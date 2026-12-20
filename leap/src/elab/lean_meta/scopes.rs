@@ -31,9 +31,9 @@ pub(super) fn open_decls<C: Core>(h: &mut H<C>, opens: &[OpenDecl]) -> Obj<List<
     l
 }
 
-/// Lean's `openDecls` (newest first) of the native `opens` (oldest first), cached by `Rc` identity.
-pub(super) fn open_decls_cached<C: Core>(h: &mut H<C>, opens: &std::rc::Rc<Vec<OpenDecl>>) -> Obj<List<lean::OpenDecl>> {
-    if let Some((cached, list)) = &h.open_decls_cache && std::rc::Rc::ptr_eq(cached, opens) {
+/// Lean's `openDecls` (newest first) of the native `opens` (oldest first), cached by `std::sync::Arc` identity.
+pub(super) fn open_decls_cached<C: Core>(h: &mut H<C>, opens: &std::sync::Arc<Vec<OpenDecl>>) -> Obj<List<lean::OpenDecl>> {
+    if let Some((cached, list)) = &h.open_decls_cache && std::sync::Arc::ptr_eq(cached, opens) {
         return list.clone();
     }
     let list = open_decls(h, opens);
@@ -200,7 +200,8 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
             }
         };
         let entries = p.changes().iter().map(|kv| (kv.fst().as_str().to_string(), kv.snd().as_str().to_string())).collect();
-        scope.options = super::ScopeOptions::forwarded(p.opts(), entries);
+        scope.options = super::ScopeOptions::forwarded(rt, p.opts(), entries)?;
+        let h = &mut rt.host;
         scope.ns = syntax::native_name_ref(h, p.curr_namespace());
         if let Some((cached_opens, cached_lean)) = &h.open_decls_cache && cached_lean.borrow().same(p.open_decls()) {
             scope.opens = cached_opens.clone();
@@ -213,7 +214,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
                 });
             }
             opens.reverse();
-            scope.opens = std::rc::Rc::new(opens);
+            scope.opens = std::sync::Arc::new(opens);
             if d == outer_count {
                 h.open_decls_cache = Some((scope.opens.clone(), p.open_decls().to_owned()));
             }
@@ -231,7 +232,7 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
             let (cached_decls, cached_uids) = h.section_vars.as_ref().expect("checked").0.clone();
             let reuse_elab_vars = scope.var_uids == cached_uids
                 && scope.var_decls.len() == cached_decls.len()
-                && scope.var_decls.iter().zip(&cached_decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1);
+                && scope.var_decls.iter().zip(&cached_decls).all(|(a, b)| std::sync::Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1);
             scope.var_decls = cached_decls;
             scope.var_uids = cached_uids;
             if !reuse_elab_vars {

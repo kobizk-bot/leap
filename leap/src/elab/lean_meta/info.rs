@@ -1,7 +1,7 @@
 //! Native info trees (`elab::info_tree`) as Lean `InfoTree`s, made when the declaration whose terms they refer to ends.
 //! Scoped command contexts are captured where Lean saves them (`withSaveInfoContext`). Their terms, metavariables instantiated,
-//! and local contexts are materialized as Lean objects, so that the trees outlive the declaration; a tree Lean code
-//! recorded is made so too (`Leap.freezeInfoTree`, whose primitives this module implements). The engine's free
+//! and local contexts outlive the declaration. Terms with no local dependencies keep their store handles. The
+//! remaining nodes are rebuilt as Lean objects, also in trees recorded by Lean code (`Leap.freezeInfoTree`). The engine's free
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 #![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
@@ -134,8 +134,31 @@ enum ContextStorage {
     Tactic((u32, u32, usize), Rc<Metavariables>),
 }
 
+/// Only frozen values cross command runtimes. Live tactic projections
+/// still belong to their original metavariable context.
+pub(super) enum FrozenKind { Context, Tree }
+
 impl FrozenContexts {
-    /// This context's bindings are materialized Lean objects and can be read without the engine.
+    /// Each indexed root owns a reference in addition to the incoming
+    /// edge in the command. Interior nodes with a sole owner need no probe.
+    pub(super) fn mark(&self, node: Ref<'_>) -> Option<FrozenKind> {
+        if node.is_sole_reference() || !matches!(node.object_kind(), lean_rt::obj::ObjKind::Ctor(_)) { return None; }
+        if self.frozen_trees.contains_key(&node.addr()) { return Some(FrozenKind::Tree); }
+        matches!(self.owned.get(&node.addr()), Some((_, ContextStorage::Frozen))).then_some(FrozenKind::Context)
+    }
+
+    pub(super) fn install(&mut self, index: Vec<(FrozenKind, usize)>, values: &[Obj]) -> std::result::Result<(), String> {
+        for (kind, slot) in index {
+            let node = values[slot].borrow();
+            match kind {
+                FrozenKind::Context => self.insert(node.downcast()?, ContextStorage::Frozen),
+                FrozenKind::Tree => self.insert_frozen_tree(node.downcast()?),
+            }
+        }
+        Ok(())
+    }
+
+    /// This context's bindings can be read after its declaration's metavariables retire.
     pub(super) fn is_frozen(&self, m: Ref<'_, MetavarContext>) -> bool {
         matches!(self.owned.get(&m.addr()), Some((_, ContextStorage::Frozen)))
     }
@@ -145,10 +168,10 @@ impl FrozenContexts {
         self.frozen_trees.contains_key(&t.addr())
     }
 
-    fn sweep_frozen_trees(&mut self) {
+    fn sweep_frozen_trees(&mut self, mut unused: impl FnMut(Ref<'_>) -> bool) {
         loop {
             let before = self.frozen_trees.len();
-            self.frozen_trees.retain(|_, o| !o.is_exclusive());
+            self.frozen_trees.retain(|_, o| !unused(o.borrow().erase()));
             if self.frozen_trees.len() == before {
                 break;
             }
@@ -159,7 +182,7 @@ impl FrozenContexts {
     /// Record `t` as a frozen top-level `InfoTree` while any external reader holds it.
     pub(super) fn insert_frozen_tree(&mut self, t: Ref<'_, lean::InfoTree>) {
         if self.frozen_trees.len() >= self.trees_after_sweep.saturating_mul(2).max(64) {
-            self.sweep_frozen_trees();
+            self.sweep_frozen_trees(|o| o.is_sole_reference());
         }
         self.frozen_trees.entry(t.addr()).or_insert_with(|| t.to_owned());
     }
@@ -211,8 +234,8 @@ impl FrozenContexts {
         // Readers, including deferred linters, can hold a context after its command returns. Release
         // contexts only this set holds once the set doubles (a persistent context is not exclusive).
         if self.owned.len() >= self.live_after_sweep.saturating_mul(2).max(64) {
-            self.sweep_frozen_trees();
-            self.owned.retain(|_, (o, _)| !o.is_exclusive());
+            self.sweep_frozen_trees(|o| o.is_sole_reference());
+            self.owned.retain(|_, (o, _)| !o.borrow().erase().is_sole_reference());
             self.live_after_sweep = self.owned.len();
             let owned = &self.owned;
             self.inst_caches.retain(|k, _| owned.contains_key(k));
@@ -231,12 +254,13 @@ impl FrozenContexts {
         }
     }
 
-    pub(super) fn forget_tactics(&mut self) {
-        // A large declaration can leave the insertion sweep threshold above the rest
-        // of the module's context count. Sweep frozen trees first so their dropped
-        // references release any MetavarContexts only they held.
-        self.sweep_frozen_trees();
-        self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !m.is_exclusive());
+    pub(super) fn forget_tactics(&mut self, objects: &mut super::handles::Objects) {
+        // Release tree roots and their certificates before looking for
+        // contexts that only those trees held.
+        objects.sweep_with(|unused| self.sweep_frozen_trees(unused));
+        objects.sweep_with(|unused| {
+            self.owned.retain(|_, (m, storage)| matches!(storage, ContextStorage::Frozen) && !unused(m.borrow().erase()));
+        });
         self.live_after_sweep = self.owned.len();
         self.inst_caches.clear();
         self.inst_entries = 0;
@@ -439,6 +463,14 @@ impl Conv {
         }
     }
 
+    /// The reader has the same stable store IDs and resolves each handle in
+    /// its own runtime. Only a variable needs a name from this conversion.
+    fn stable_expr<C: Core>(rt: &mut Rt<H<C>>, e: Expr) -> Option<Obj<lean::Expr>> {
+        let ex = &rt.elab().m.st_ref().ex;
+        (ex.is_stable(e) && !ex.has_any_mvar(e) && !ex.has_fvar(e))
+            .then(|| handles::term(&mut rt.host, e))
+    }
+
     fn expr_rec<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: Expr, depth: u32, record: bool) -> R<Obj<lean::Expr>> {
         if let Some(o) = self.exprs.get(&e.0) {
             let o = o.clone();
@@ -447,10 +479,7 @@ impl Conv {
             }
             return Ok(o);
         }
-        let lasting = { let ex = &rt.elab().m.st_ref().ex; ex.is_lasting(e) && !ex.has_any_mvar(e) };
-        if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&e.0) {
-            let o = o.clone();
-            self.exprs.insert(e.0, o.clone());
+        if let Some(o) = Self::stable_expr(rt, e) {
             return Ok(o);
         }
         if depth >= 2048 {
@@ -534,9 +563,7 @@ impl Conv {
                 mk_proj(rt, s, typed(index)?, y)?
             }
         };
-        if lasting {
-            rt.host.info_lasting_exprs.insert(e.0, o.clone());
-        } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(e) {
+        if !record && rt.elab().m.st_ref().ex.has_any_mvar(e) {
             self.tactic_unrecorded.insert(e);
         }
         self.exprs.insert(e.0, o.clone());
@@ -556,9 +583,8 @@ impl Conv {
                 }
                 continue;
             }
-            let lasting = { let ex = &rt.elab().m.st_ref().ex; ex.is_lasting(x) && !ex.has_any_mvar(x) };
-            if lasting && let Some(o) = rt.host.info_lasting_exprs.get(&x.0) {
-                self.exprs.insert(x.0, o.clone());
+            if !ready && let Some(o) = Self::stable_expr(rt, x) {
+                self.exprs.insert(x.0, o);
                 continue;
             }
             let n = rt.elab().m.st_ref().get(x);
@@ -633,9 +659,7 @@ impl Conv {
                     }
                 };
                 if let Some(o) = leaf {
-                    if lasting {
-                        rt.host.info_lasting_exprs.insert(x.0, o.clone());
-                    } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
+                    if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
                         self.tactic_unrecorded.insert(x);
                     }
                     self.exprs.insert(x.0, o);
@@ -665,9 +689,7 @@ impl Conv {
                 }
                 _ => unreachable!("leaf expr handled on first visit"),
             };
-            if lasting {
-                rt.host.info_lasting_exprs.insert(x.0, o.clone());
-            } else if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
+            if !record && rt.elab().m.st_ref().ex.has_any_mvar(x) {
                 self.tactic_unrecorded.insert(x);
             }
             self.exprs.insert(x.0, o);
@@ -809,7 +831,7 @@ impl Conv {
     /// Native syntax as Lean's, a subtree converted once.
     fn syntax<C: Core>(&mut self, rt: &mut Rt<H<C>>, s: &Syntax) -> Obj<lean::Syntax> {
         use crate::syntax::Node;
-        let key = (std::rc::Rc::as_ptr(&s.0) as usize, s.1);
+        let key = (std::sync::Arc::as_ptr(&s.0) as usize, s.1);
         if let Some(o) = self.stxs.get(&key) {
             return o.clone();
         }
@@ -1626,17 +1648,16 @@ impl Conv {
         use super::terms::constructors::{mk_app, mk_binding, mk_const, mk_fvar, mk_let, mk_sort};
         use super::terms::{mk_mdata, mk_proj};
         let r = if o.is_external() {
-            // A lazy value root: the store term of its value.
-            let e = match super::lazy_value::term(&mut rt.host, o.erase()) {
-                Some(e) => e,
-                None => {
-                    let (k, e) = handles::handle_id(o.erase())?;
-                    if k != handles::K_EXPR {
-                        return Err(Trap(format!("an external object of kind {k} as a term")));
-                    }
-                    Expr(e)
-                }
-            };
+            // Imported constants have no local variables to rename. Their
+            // lazy roots locate the artifact independently in each runtime.
+            if o.erase().external::<super::lazy_value::LazyValue>().is_some() {
+                return Ok(o.to_owned());
+            }
+            let (kind, id) = handles::handle_id(o.erase())?;
+            if kind != handles::K_EXPR {
+                return Err(Trap(format!("an external object of kind {kind} as a term")));
+            }
+            let e = Expr(id);
             if RECORDED { self.recorded_term(rt, e)? } else { self.term(rt, e)? }
         } else {
             match o.view(rt)? {
@@ -1985,7 +2006,37 @@ struct ProofBodies {
     complete: std::cell::OnceCell<Trees>,
 }
 
+/// Root slots are in the same graph as the frozen environment. In
+/// particular, the environments occurring in tactic contexts retain the same
+/// identity as the corresponding command and declaration environments.
+pub(super) struct InfoRoots {
+    stx: usize,
+    trees: usize,
+    lazy: Option<usize>,
+}
+
+impl InfoRoots {
+    pub(super) fn read(self, values: &[Obj]) -> std::result::Result<CommandInfo, String> {
+        let bodies = if let Some(i) = self.lazy {
+            Some(Rc::new(ProofBodies { lazy: values[i].clone().downcast()?, complete: Default::default() }))
+        } else { None };
+        Ok(CommandInfo {
+            stx: values[self.stx].clone().downcast()?,
+            trees: values[self.trees].clone().downcast()?,
+            bodies,
+        })
+    }
+}
+
 impl CommandInfo {
+    pub(super) fn roots(&self, roots: &mut env::reader::Roots) -> InfoRoots {
+        InfoRoots {
+            stx: roots.add(self.stx.borrow().erase()),
+            trees: roots.add(self.trees.borrow().erase()),
+            lazy: self.bodies.as_ref().map(|b| roots.add(b.lazy.borrow().erase())),
+        }
+    }
+
     pub(super) fn new(
         stx: Obj<lean::Syntax>, trees: Vec<LeanTree>, bodies: Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>,
     ) -> Self {
@@ -2844,19 +2895,43 @@ mod tests {
         let mut contexts = FrozenContexts::default();
         let saved = context();
         contexts.insert(saved.borrow(), ContextStorage::Frozen);
+        saved.mark_mt();
+        let tree = Obj::<lean::InfoTree>::hole(Obj::<lean::Name>::of_str("pending"));
+        contexts.insert_frozen_tree(tree.borrow());
+        tree.mark_mt();
         let mut others = Vec::new();
         for _ in 0..128 {
             let m = context();
             contexts.insert(m.borrow(), ContextStorage::Frozen);
             others.push(m);
         }
+        {
+            use lean_rt::containers::transfer::{Access, Heap};
+            let roots = [saved.borrow().erase(), tree.borrow().erase()];
+            let (heap, selected) = Heap::<()>::publish_indexed(
+                &roots, &mut contexts, |_, _| Ok(Access::Inspect), FrozenContexts::mark,
+            ).unwrap();
+            let copies = heap.open(1, |_, _| unreachable!()).unwrap();
+            let mut reader = FrozenContexts::default();
+            reader.install(selected, &copies).unwrap();
+            assert!(reader.is_frozen(copies[0].borrow().downcast().unwrap()));
+            assert!(reader.is_frozen_tree(copies[1].borrow().downcast().unwrap()));
+            assert_eq!(reader.owned.len(), 1);
+            assert!(!reader.is_frozen(others[0].borrow()));
+        }
+        let mut objects = super::super::handles::Objects::default();
+        objects.certify_published(saved.borrow().erase());
+        objects.certify_published(tree.borrow().erase());
+        for m in &others { objects.certify_published(m.borrow().erase()); }
         drop(others);
-        contexts.forget_tactics();
+        contexts.forget_tactics(&mut objects);
         assert!(contexts.is_frozen(saved.borrow()));
         assert_eq!(contexts.owned.len(), 1);
-        drop(saved);
-        contexts.forget_tactics();
+        assert!(contexts.is_frozen_tree(tree.borrow()));
+        drop((saved, tree));
+        contexts.forget_tactics(&mut objects);
         assert!(contexts.owned.is_empty());
+        assert!(contexts.frozen_trees.is_empty());
     }
 
     #[test]
@@ -3068,7 +3143,7 @@ mod tests {
                 drop(rust_frozen);
                 drop(lean_frozen);
                 drop(tree_orig);
-                rt.host.frozen_mctxs.forget_tactics();
+                rt.host.exts.forget_tactics(&mut rt.host.frozen_mctxs);
                 assert!(!rt.host.frozen_mctxs.frozen_trees.contains_key(&frozen_addr), "unreferenced frozen tree should be swept");
 
                 // 6. Tactic-to-recorded cache reuse records both expr and level mvars, and finish_mctx declares level mvars in creation order.

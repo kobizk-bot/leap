@@ -10,10 +10,11 @@ use super::stx::{Info, Stx};
 use crate::name::{Name, Names};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A file being parsed, and where its next command starts (`ModuleParserState`).
 pub struct File {
-    pub src: Rc<str>,
+    pub src: Arc<str>,
     pub(crate) lines: Vec<u32>,
     pub pos: u32,
     pub recovering: bool,
@@ -57,7 +58,7 @@ impl File {
 
     /// `parseHeader` (`Lean/Parser/Module.lean:67–115`).
     pub fn header(&mut self, ps: &Parsers, rt: &mut dyn Interp) -> Stx {
-        let scope = Rc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
+        let scope = Arc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
         let c = Parsers::ctx(scope);
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
         let mut s = St::new(self.src.len(), 0);
@@ -82,7 +83,7 @@ impl File {
     }
 
     /// `parseCommand`: the next command in `scope`.
-    pub fn command(&mut self, ps: &Parsers, rt: &mut dyn Interp, scope: &Rc<Scope>) -> Stx {
+    pub fn command(&mut self, ps: &Parsers, rt: &mut dyn Interp, scope: &Arc<Scope>) -> Stx {
         let c = Ctx { verso: self.verso, verso_module: self.verso_module, ..Parsers::ctx(scope.clone()) };
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
         let mut stx;
@@ -192,7 +193,7 @@ pub enum Kind {
 pub struct Frontend {
     pub file: File,
     /// The parser state, innermost scope last.
-    pub scopes: Vec<Rc<Scope>>,
+    pub scopes: Vec<Arc<Scope>>,
     /// Whether each scope delimits local entries (`ScopedEnvExtension.State.delimitsLocal`), innermost last.
     pub delimits_local: Vec<bool>,
     /// The modules the header imports.
@@ -203,7 +204,7 @@ pub struct Frontend {
 
 /// A frontend's parser state (`Frontend::save`).
 pub struct Saved {
-    scopes: Vec<Rc<Scope>>,
+    scopes: Vec<Arc<Scope>>,
     delimits_local: Vec<bool>,
 }
 
@@ -223,18 +224,18 @@ impl Frontend {
 
     /// The parser state the file starts from: what its imports declare.
     pub fn start(&mut self, ps: &mut Parsers, src: &mut Src, export: &Export) {
-        self.scopes = vec![Rc::new(ps.scope(src, export, &self.imports, self.is_module))];
+        self.scopes = vec![Arc::new(ps.scope(src, export, &self.imports, self.is_module))];
         self.delimits_local = vec![true];
     }
 
     /// Like [`Frontend::start`], for a single-module build that does not reuse prefix scopes.
     pub fn start_once(&mut self, ps: &mut Parsers, src: &mut Src, export: &Export) {
-        self.scopes = vec![Rc::new(ps.scope_once(src, export, &self.imports, self.is_module))];
+        self.scopes = vec![Arc::new(ps.scope_once(src, export, &self.imports, self.is_module))];
         self.delimits_local = vec![true];
     }
 
     /// The parser state in force.
-    pub fn scope(&self) -> &Rc<Scope> {
+    pub fn scope(&self) -> &Arc<Scope> {
         self.scopes.last().expect("parser state")
     }
 
@@ -269,7 +270,7 @@ impl Frontend {
                             for (pid, first, tokens) in upgraded {
                                 for scope in &mut self.scopes {
                                     if scope.needs_reindex(pid, &first, &tokens) {
-                                        Rc::make_mut(scope).reindex_parser(pid, &first, &tokens);
+                                        Arc::make_mut(scope).reindex_parser(pid, &first, &tokens);
                                     }
                                 }
                             }
@@ -318,7 +319,7 @@ impl Frontend {
             // Lean's `stateStackModify`: the top, and each level below a top that does not delimit local entries.
             let local_from = self.delimits_local.iter().rposition(|&d| d).unwrap_or(0);
             for (i, s) in self.scopes.iter_mut().enumerate() {
-                let s = Rc::make_mut(s);
+                let s = Arc::make_mut(s);
                 match kind {
                     Kind::Global => s.apply(&x),
                     Kind::Scoped(ns) => {
@@ -371,7 +372,7 @@ impl Frontend {
         }
         for scope_rc in &mut self.scopes {
             if scope_rc.deferred_scoped.contains_key(&ns) {
-                let s = Rc::make_mut(scope_rc);
+                let s = Arc::make_mut(scope_rc);
                 s.deferred_scoped.remove(&ns);
                 if !compiled.is_empty() {
                     let mut combined = compiled.clone();
@@ -389,14 +390,14 @@ impl Frontend {
             return;
         }
         self.materialize_scoped(ps, src, ns);
-        Rc::make_mut(self.scopes.last_mut().expect("parser state")).activate(ns);
+        Arc::make_mut(self.scopes.last_mut().expect("parser state")).activate(ns);
     }
 
     pub fn activate(&mut self, ns: Name) {
         if self.scope().active.contains(&ns) {
             return;
         }
-        Rc::make_mut(self.scopes.last_mut().expect("parser state")).activate(ns);
+        Arc::make_mut(self.scopes.last_mut().expect("parser state")).activate(ns);
     }
     pub fn push_scope(&mut self) {
         let top = self.scope().clone();
@@ -680,7 +681,7 @@ impl Interp for NullInterp<'_> {
 struct RawHeaderGrammar {
     g: Graph,
     k: Kinds,
-    scope: Rc<Scope>,
+    scope: Arc<Scope>,
     header: Pid,
     antiquot_expr: Pid,
     names: Names,
@@ -844,7 +845,7 @@ impl RawHeaderGrammar {
         for &tk in HEADER_BUILTIN_TOKENS {
             tokens.insert(tk);
         }
-        let scope = Rc::new(Scope {
+        let scope = Arc::new(Scope {
             tokens,
             cats: Default::default(),
             scoped: Default::default(),
@@ -939,9 +940,9 @@ pub fn parse_raw_header_with_parsers(
     ps: &Parsers,
     rt: &mut dyn Interp,
 ) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
-    let src_rc: Rc<str> = source.into();
+    let src_rc: Arc<str> = source.into();
     let lines = line_starts(source);
-    let scope = Rc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
+    let scope = Arc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
     let c = Parsers::ctx(scope);
     let mut e = Engine::new(&ps.g, rt, &ps.k, &src_rc, &lines, ps.antiquot_expr);
     let mut s = St::new(source.len(), 0);
@@ -969,7 +970,7 @@ pub fn parse_raw_header_or_builtin(
 ) -> Result<(bool, Vec<crate::build::plan::Import>), Vec<(usize, Option<usize>, String)>> {
     let (res, saw_nested_antiquot) = RAW_HEADER_GRAMMAR.with(|cell| {
         let RawHeaderGrammar { g, k, scope, header, antiquot_expr, names } = &mut *cell.borrow_mut();
-        let src_rc: Rc<str> = source.into();
+        let src_rc: Arc<str> = source.into();
         let lines = line_starts(source);
         let c = Parsers::ctx(scope.clone());
         let mut rt = NullInterp { names, saw_nested_antiquot: false };

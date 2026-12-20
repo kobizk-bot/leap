@@ -355,7 +355,7 @@ fn order(st: &crate::env::Store, consts: Vec<Const>) -> Result<Vec<Const>, Strin
         let ui = unit[i];
         todo.clear();
         todo.push(c.ty);
-        if let Some(v) = c.value_if_ready() { todo.push(v); }
+        if let Some(v) = c.eager_value() { todo.push(v); }
         if let Kind::Rec { rules, all, .. } = &c.kind {
             todo.extend(rules.iter().map(|r| r.rhs));
             waits[ui].extend(all.iter().filter_map(|n| index.get(n)).map(|&j| unit[j]));

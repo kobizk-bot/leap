@@ -5,6 +5,7 @@
 //! Option A kernel rollback (`rollback_module` + `begin_module` + prefix re-submit) so edits
 //! re-elaborate only from the first changed command onward.
 #![forbid(unsafe_code)]
+use std::sync::Arc;
 use super::artifacts::Artifacts;
 use super::checkpoint;
 use super::deps::DependencySet;
@@ -81,8 +82,8 @@ pub(crate) enum ElaborateOutcome {
     Cancelled,
     /// The file's header (`module` / `prelude` / `import`s) changed; watchdog must restart the worker.
     HeaderChanged,
-    /// Header failed to parse or named an unavailable import; fatal diagnostics were emitted.
-    FatalHeader,
+    /// A header or internal failure stopped this document version. Fatal diagnostics were emitted.
+    Fatal,
 }
 
 /// `LEAP_LOG_STARTUP`: the wall time of an LSP startup phase on stderr.
@@ -149,7 +150,7 @@ impl ParsedHeaderKey {
 pub(crate) struct LspSession {
     cx: Cx,
     fe: Lent<Frontend>,
-    aliases: Rc<FxHashMap<Name, AliasInfo>>,
+    aliases: Arc<FxHashMap<Name, AliasInfo>>,
     native_module: crate::kernel::worker::NativeModule,
     consts: Vec<crate::env::Const>,
     parser_entries: Vec<(Option<Name>, ParserEntry)>,
@@ -571,10 +572,8 @@ impl LspBase {
             partial_axioms,
             unexposed_defs,
         );
-        let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(
-            &std::fs::read(deps_lease.path.join(SET_DATA)).map_err(|e| (0, e.to_string()))?,
-        )
-        .map_err(|e| (0, e.to_string()))?;
+        let set_data = super::deps::SetModuleData::read_bin(&deps_lease.path.join(SET_DATA))
+            .map_err(|e| (0, e))?;
 
         let mut images: Vec<(String, lean_meta::DependencyImage)> = base
             .modules
@@ -1419,6 +1418,10 @@ impl LspSession {
         Ok(resubmitted)
     }
 
+    pub(crate) fn kernel_failure(&self) -> Option<&str> {
+        self.cx.e.m.kernel.as_ref().and_then(|k| k.internal_failure())
+    }
+
     /// Incrementally elaborate `file_map` from the first changed command onward, streaming
     /// progress and diagnostic events through `emit` and cooperatively servicing ready requests
     /// between commands via `poll_action` / `send_response`.
@@ -1445,7 +1448,7 @@ impl LspSession {
             Err((pos, err_msg)) => {
                 let diag = fatal_header_diagnostic(file_map, pos, err_msg);
                 emit(ElaborateEvent::Fatal { diagnostics: vec![diag] });
-                return ElaborateOutcome::FatalHeader;
+                return ElaborateOutcome::Fatal;
             }
             Ok((is_module, imports)) => {
                 let key = ParsedHeaderKey::from_imports(is_module, &imports);
@@ -1470,7 +1473,7 @@ impl LspSession {
                         emit(ElaborateEvent::Fatal {
                             diagnostics: vec![fatal_header_diagnostic(file_map, 0, reason)],
                         });
-                        return ElaborateOutcome::FatalHeader;
+                        return ElaborateOutcome::Fatal;
                     }
                 }
                 let mut src = Src::new(&mut self.cx.e, None);
@@ -1511,7 +1514,7 @@ impl LspSession {
                         emit(ElaborateEvent::Fatal {
                             diagnostics: vec![fatal_header_diagnostic(file_map, 0, reason)],
                         });
-                        return ElaborateOutcome::FatalHeader;
+                        return ElaborateOutcome::Fatal;
                     }
                 }
                 keep
@@ -1549,6 +1552,22 @@ impl LspSession {
         // or a non-overlap-safe command arrives.
         let mut pending_import_lints: std::collections::VecDeque<PendingKernel> = std::collections::VecDeque::new();
 
+        // The worker discards this session on a host failure. Answer a request already
+        // taken from the queue before abandoning the document and its pending linters.
+        let mut active_request = None;
+        macro_rules! check_internal_failure {
+            () => {
+                if let Some(reason) = self.kernel_failure() {
+                    if let Some(id) = active_request.take() {
+                        send_response(id, Err(reason.to_owned()));
+                    }
+                    let diag = fatal_header_diagnostic(file_map, 0, reason.to_owned());
+                    emit(ElaborateEvent::Fatal { diagnostics: vec![diag] });
+                    return ElaborateOutcome::Fatal;
+                }
+            };
+        }
+
         macro_rules! finish_pending_entry {
             ($pk:expr, $finish_ok:expr, $take_cp:expr, $linters_end:expr) => {{
                 let PendingKernel { snap_idx, cmd_start: prev_cmd_start, env_len: prev_env_len, extra_names, lint } = $pk;
@@ -1568,11 +1587,11 @@ impl LspSession {
                 let mut ran_deferred_lint = false;
                 if let Some(pending_lint) = lint {
                     ran_deferred_lint = true;
-                    let top_ref = pending_lint.top_ref.clone();
+                    let top_ref = pending_lint.frame.top_ref.clone();
                     let own_refusals = if finish_ok
                         && let Some(kernel) = &mut self.cx.e.m.kernel
                     {
-                        kernel.take_refusals_of(&self.cx.e.m.st, &pending_lint.all)
+                        kernel.take_refusals_of(&self.cx.e.m.st, &pending_lint.frame.all)
                     } else {
                         Vec::new()
                     };
@@ -1598,6 +1617,7 @@ impl LspSession {
                     self.last_text = new_text[..valid_end].to_owned();
                     return ElaborateOutcome::Cancelled;
                 }
+                check_internal_failure!();
                 if !extra_names.is_empty() {
                     let rest_refusals = if finish_ok
                         && let Some(kernel) = &mut self.cx.e.m.kernel
@@ -1671,6 +1691,7 @@ impl LspSession {
 
         macro_rules! flush_import_lints {
             ($take_cp:expr) => {
+                check_internal_failure!();
                 if !pending_import_lints.is_empty() {
                     let t_k0 = log_startup.then(std::time::Instant::now);
                     let mut fatal_err: Option<String> = None;
@@ -1695,6 +1716,7 @@ impl LspSession {
                             }
                         }
                     }
+                    check_internal_failure!();
                     if let Some(reason) = fatal_err
                         && let Some(first) = pending_import_lints.front()
                     {
@@ -1723,11 +1745,13 @@ impl LspSession {
         macro_rules! drain_pending_kernel {
             () => { drain_pending_kernel!(true) };
             ($barrier:expr) => {
+                check_internal_failure!();
                 while let Some((through, pk)) = pending_kernel.pop_due(self.cx.e.m.kernel.as_ref(), $barrier) {
                     let t_k0 = log_startup.then(std::time::Instant::now);
                     let mut finish_ok = false;
                     if let Some(kernel) = &mut self.cx.e.m.kernel {
                         if let Err(reason) = kernel.finish_through(through) {
+                            check_internal_failure!();
                             let diag = fatal_header_diagnostic(file_map, pk.cmd_start, reason);
                             emit(ElaborateEvent::Diagnostics {
                                 diagnostics: vec![diag.clone()],
@@ -1892,6 +1916,7 @@ impl LspSession {
                         }
                     }
                 }
+                check_internal_failure!();
                 let mut diags =
                     messages_to_diagnostics(&cmd_msgs, file_map, self.silent_diagnostic_support);
                 diags.extend(extra_diags);
@@ -2039,6 +2064,7 @@ impl LspSession {
                                 }
                             }
                         }
+                        check_internal_failure!();
                         let mut later = Vec::new();
                         let mut later_packed = false;
                         match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, lean_meta::LintInput::Recorded(&top_ref), &all, &mut self.consts, lint_in_place, kernel_ready, std::convert::identity) {
@@ -2055,6 +2081,7 @@ impl LspSession {
                             }
                             Err(reason) => extra_diags.push(fatal_header_diagnostic(file_map, cmd_start, reason)),
                         }
+                        check_internal_failure!();
                         let mut consts = std::mem::take(&mut self.cx.e.effects.consts);
                         self.cx.e.apply_refusal_fallbacks(&later, &mut self.consts);
                         let reported = if later_packed {
@@ -2101,7 +2128,7 @@ impl LspSession {
                 cmd_const_names.extend(effects.consts.iter().map(|c| c.name));
                 self.consts.extend(effects.consts);
                 self.cx.e.module_records.extend(effects.entries.into_records());
-                let handler: Rc<str> = "".into();
+                let handler: std::sync::Arc<str> = "".into();
                 for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                     todo.insert(at, (c, handler.clone(), Some(scope)));
                 }
@@ -2155,7 +2182,7 @@ impl LspSession {
                 };
                 if let Some(ref lint) = captured_lint {
                     if !submitted_names.is_empty() {
-                        let own_set: rustc_hash::FxHashSet<crate::name::Name> = lint.all.iter().copied().collect();
+                        let own_set: rustc_hash::FxHashSet<crate::name::Name> = lint.frame.all.iter().copied().collect();
                         extra_names = submitted_names.into_iter().filter(|n| !own_set.contains(n)).collect();
                     }
                 } else {
@@ -2177,6 +2204,7 @@ impl LspSession {
                 }
             }
 
+            check_internal_failure!();
             let mut cmd_diags =
                 messages_to_diagnostics(&cmd_msgs, file_map, self.silent_diagnostic_support);
             cmd_diags.extend(extra_diags);
@@ -2280,10 +2308,12 @@ impl LspSession {
                             let _ = self.rpc_release(&p);
                         }
                         CooperativeAction::Request { id, method, params_json } => {
+                            active_request = Some(id);
                             flush_import_lints!(true);
                             drain_pending_kernel!();
                             let res = self.dispatch_request(&method, &params_json);
-                            send_response(id, res);
+                            check_internal_failure!();
+                            send_response(active_request.take().unwrap(), res);
                         }
                     }
                     if is_cancelled() {

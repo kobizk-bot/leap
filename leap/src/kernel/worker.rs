@@ -1,7 +1,7 @@
 //! The file build's kernel process. Requests carry self-contained declarations, retaining metadata for readback.
 //! The kernel environment survives requests; decoded elaborator terms live only for one request. Inductive
 //! recursors return to the elaborator for binder-name reconstruction.
-use super::Kernel;
+use super::{Diagnostic, Kernel};
 use crate::build::write::Writer;
 use crate::env::{Const, Env, Hints, Block, Kind, Store};
 use crate::expr::Expr;
@@ -129,7 +129,17 @@ pub struct BootstrapSections {
 #[derive(Debug, Serialize, Deserialize)]
 pub enum BootstrapImageError {
     Kernel(String),
+    Internal(String),
     Write(String),
+}
+
+impl From<leap_kernel::error::Error> for BootstrapImageError {
+    fn from(e: leap_kernel::error::Error) -> Self {
+        match super::internal_message(&e) {
+            Some(message) => Self::Internal(message),
+            None => Self::Kernel(e.to_string()),
+        }
+    }
 }
 
 impl From<String> for BootstrapImageError {
@@ -431,7 +441,7 @@ pub enum RequestError {
 struct Response {
     #[serde(with = "bytes::result")]
     result: Result<Vec<u8>, RequestError>,
-    report: Option<super::report::Report>,
+    diagnostic: Option<Diagnostic>,
     instructions: u64,
     /// The worker's [`crate::instr::cpu_times`].
     cpu: [u64; 2],
@@ -1234,6 +1244,15 @@ impl BuildKernel {
             }),
             #[cfg(test)]
             Self::Local(_) => Ok(()),
+        }
+    }
+
+    /// A host failure invalidates the document even if the command caught its error.
+    pub(crate) fn internal_failure(&self) -> Option<&str> {
+        match self {
+            Self::Background(w) => w.internal_failure(),
+            #[cfg(test)]
+            Self::Local(_) => None,
         }
     }
 
@@ -2185,7 +2204,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.ensure_connected()?;
-                if let Some((_, error)) = &w.deferred_failure { return Err(error.clone()); }
+                if let Some(failure) = &w.deferred_failure { return Err(failure.reason().to_owned()); }
                 if let Some(error) = &w.import_failure { return Err(error.clone()); }
                 if w.pending_imports != 0 || w.pending_bootstrap.is_some() || w.pending_begin_module.is_some() {
                     return Err("cannot checkpoint a command while its imports are pending".into());
@@ -2258,23 +2277,23 @@ impl BuildKernel {
         }
     }
 
-    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
+    pub fn try_declared(&mut self, st: &Store, n: Name) -> Result<bool, String> {
         match self {
             Self::Background(w) => {
+                w.finish()?;
                 // An absent name's declaration is installed, but not in the view's environment.
-                if w.absent.contains(&n) {
-                    return false;
-                }
-                let response = (|| {
-                    w.finish()?;
-                    w.request(&Request::Declared(name(st, n)));
-                    w.done()
-                })().expect("kernel process availability");
-                response == [1]
+                if w.absent.contains(&n) { return Ok(false); }
+                w.request(&Request::Declared(name(st, n)));
+                Ok(w.done()? == [1])
             }
             #[cfg(test)]
-            Self::Local(k) => k.declared(st, n),
+            Self::Local(k) => Ok(k.declared(st, n)),
         }
+    }
+
+    #[cfg(test)]
+    pub fn declared(&mut self, st: &Store, n: Name) -> bool {
+        self.try_declared(st, n).unwrap()
     }
 
     pub fn inductive(&mut self, st: &mut Store, env: &Env, block: &[Const]) -> Result<Vec<Const>, String> {
@@ -2313,6 +2332,19 @@ impl BuildKernel {
     }
 }
 
+enum CheckFailure {
+    Batch { at: CheckId, reason: String },
+    Internal(String),
+}
+
+impl CheckFailure {
+    fn reason(&self) -> &str {
+        match self {
+            Self::Batch { reason, .. } | Self::Internal(reason) => reason,
+        }
+    }
+}
+
 pub struct Worker {
     /// The worker's process, when this process started it; a session another opened for it ends with its connection.
     child: Option<Child>,
@@ -2338,9 +2370,8 @@ pub struct Worker {
     /// First error returned by a pipelined import reply; never cleared on module rollback so a failed async import
     /// can never be dropped and leave `installed` / `replayed_count` out of sync with the worker.
     import_failure: Option<String>,
-    /// The first check for which this transaction failed. Earlier commands
-    /// retain their own refusals and can still be completed and rolled back to.
-    deferred_failure: Option<(CheckId, String)>,
+    /// The first failed check, or an internal failure covering the entire transaction.
+    deferred_failure: Option<CheckFailure>,
     /// Why the kernel process can no longer be reached, once a request or an answer failed.
     lost: Option<String>,
     /// Cached exit status observed via `child.try_wait()`, kept separate from pipe-level `lost`.
@@ -2570,6 +2601,7 @@ impl Worker {
     fn retract(&mut self, env: &Env, names: &[Name]) -> Vec<Installation> {
         // A failed batch is the module's failure; its layer is not installed.
         let _ = self.finish();
+        if self.internal_failure().is_some() { return Vec::new(); }
         let Some(depth) = self.kept.layer_holding(names) else { return Vec::new() };
         self.request(&Request::Retract(depth as u32));
         self.done().expect("retract kernel layers");
@@ -2863,15 +2895,40 @@ impl Worker {
         self.read_done(response)
     }
 
+    fn internal_failure(&self) -> Option<&str> {
+        match &self.deferred_failure {
+            Some(CheckFailure::Internal(reason)) => Some(reason),
+            _ => None,
+        }
+    }
+
     /// Account for a complete response exactly once, whether it came from
     /// a blocking read or from a complete frame in the poll buffer.
     fn read_done(&mut self, response: Response) -> Result<Result<Vec<u8>, String>, String> {
-        let Response { result, report, instructions, cpu, cycles } = response;
+        let Response { result, diagnostic, instructions, cpu, cycles } = response;
         self.reported = Totals { instructions, cycles, cpu };
         self.charge();
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
-        if report.is_some() { self.report = report; }
+        match diagnostic {
+            Some(Diagnostic::Refused(report)) => {
+                if self.internal_failure().is_none() { self.report = Some(report); }
+            }
+            Some(Diagnostic::Internal) => {
+                let Err(RequestError::Refused(message)) = result else {
+                    return Err("invalid internal kernel failure reply".into());
+                };
+                crate::build::output::fail_if_supervised(&message);
+                // A host failure invalidates every command, including pending imports
+                // and commands before a caught query. It supersedes a batch refusal.
+                self.report = None;
+                if self.internal_failure().is_none() {
+                    self.deferred_failure = Some(CheckFailure::Internal(message.clone()));
+                }
+                return Ok(Err(message));
+            }
+            None => {}
+        }
         // An irreversible reply closes a session, or the whole host for its base endpoint.
         // Mark it lost before the caller can attempt rollback or a source retry.
         match result {
@@ -3015,8 +3072,8 @@ impl Worker {
                         // A caught query error must still fail the module. Drain this
                         // prefix even on failure so a subsequent rollback reads its reply.
                         if !self.kept.in_module() { return Err(error); }
-                        let failed = self.completed_through();
-                        self.deferred_failure.get_or_insert((failed, error));
+                        let at = self.completed_through();
+                        self.deferred_failure.get_or_insert(CheckFailure::Batch { at, reason: error });
                         continue;
                     }
                 }
@@ -3025,10 +3082,11 @@ impl Worker {
             };
             self.incorporate(layer, names, preliminary, bytes)?;
         }
-        if let Some((failed, error)) = &self.deferred_failure && failed.0 <= through.0 {
-            return Err(error.clone());
+        match &self.deferred_failure {
+            Some(CheckFailure::Batch { at, .. }) if at.0 > through.0 => Ok(self.completed(through)),
+            Some(failure) => Err(failure.reason().to_owned()),
+            None => Ok(self.completed(through)),
         }
-        Ok(self.completed(through))
     }
 
     /// The only unsolicited replies are short receipts. A split receipt stays
@@ -4060,6 +4118,7 @@ impl TrustState {
 
 #[cfg(test)]
 thread_local! {
+    static IMPORT_FAILURE: std::cell::Cell<Option<leap_kernel::error::Error>> = const { std::cell::Cell::new(None) };
     static LOAD_REPLAY_BEFORE_COMMIT_HOOK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -4695,14 +4754,14 @@ impl Endpoint {
         }
     }
 
-    fn response(&mut self, result: Result<Vec<u8>, RequestError>, report: Option<super::report::Report>, sample_cpu: bool) -> Response {
+    fn response(&mut self, result: Result<Vec<u8>, RequestError>, diagnostic: Option<Diagnostic>, sample_cpu: bool) -> Response {
         if sample_cpu {
             let cpu = self.id.cpu_times();
             self.last_cpu = [cpu[0].saturating_sub(self.cpu[0]), cpu[1].saturating_sub(self.cpu[1])];
         }
         Response {
             result,
-            report,
+            diagnostic,
             instructions: crate::instr::count_with_threads() - self.instructions,
             cpu: self.last_cpu,
             cycles: crate::instr::cycles_with_threads() - self.cycles,
@@ -4935,7 +4994,9 @@ fn requests(
                     next_kernel.input.name_native_module(m.index, &m.name).map_err(|e| e.to_string())?;
                 }
                 register_prefix_unexposed(&mut next_kernel, &set.unexposed_defs, &set.sections[..start])?;
-                replay_bootstrap_sections(&mut next_kernel, &set.partial_axioms, &set.unexposed_defs, &set.sections[start..])?;
+                // A failed replay drops next_kernel. Its diagnostic belongs to the live endpoint.
+                replay_bootstrap_sections(&mut next_kernel, &set.partial_axioms, &set.unexposed_defs, &set.sections[start..])
+                    .map_err(|e| kernel.to.input_error(e))?;
                 #[cfg(test)]
                 if let Some(hook) = LOAD_REPLAY_BEFORE_COMMIT_HOOK.with(|h| h.borrow_mut().take()) {
                     hook();
@@ -5002,8 +5063,8 @@ fn requests(
             }
             Request::RollbackModule => module.rollback(kernel).map(|()| Vec::new()),
             Request::CheckDetails => {
-                let (result, report) = check_details.pop_front().ok_or("no outstanding kernel refusal")?;
-                send(output, &endpoint.response(result, report, false))?;
+                let (result, diagnostic) = check_details.pop_front().ok_or("no outstanding kernel refusal")?;
+                send(output, &endpoint.response(result, diagnostic, false))?;
                 continue;
             }
             Request::Check(bytes, budgets) => {
@@ -5117,7 +5178,7 @@ fn requests(
             Ok(bytes)
         });
         let close = matches!(result, Err(RequestError::Irreversible(_)));
-        let report = kernel.take_report().filter(|_| result.is_err());
+        let diagnostic = kernel.to.diagnostic.take().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
         if checking && in_session()
             && BATCHES_SINCE_IMAGE_TRIM.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % IMAGE_TRIM_BATCHES == IMAGE_TRIM_BATCHES - 1
@@ -5130,10 +5191,10 @@ fn requests(
         // A check never installs a module. Only the small receipt is unsolicited,
         // so sending another full request cannot deadlock with a large diagnostic.
         if check && !close && !matches!(&result, Ok(data) if data.is_empty()) {
-            check_details.push_back((result, report));
+            check_details.push_back((result, diagnostic));
             send(output, &endpoint.response(Ok(CHECK_DETAILS.to_vec()), None, false))?;
         } else {
-            send(output, &endpoint.response(result, report, sample_cpu))?;
+            send(output, &endpoint.response(result, diagnostic, sample_cpu))?;
         }
         cancel_flag().store(false, std::sync::atomic::Ordering::Relaxed);
         if close { return Ok(Stop::Closed); }
@@ -5203,7 +5264,7 @@ struct ModuleCheckpoint {
 
 impl ModuleCheckpoint {
     fn new(kernel: &mut Kernel) -> Result<Self, String> {
-        let input = kernel.input.checkpoint().map_err(|e| e.to_string())?;
+        let input = kernel.input.checkpoint().map_err(|e| kernel.to.input_error(e))?;
         Ok(Self { input, memo: kernel.to.checkpoint() })
     }
 }
@@ -5416,14 +5477,16 @@ fn attempt(kernel: &mut Kernel, st: &Store, cs: &[&Const], budget: CheckLimit) -
     let result = leap_kernel::limits::with_limits(budget.heartbeats, budget.max_rec_depth, cancel_flag(), || kernel.check_finished(st, cs));
     match result {
         Ok(()) => {
-            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| kernel.to.input_error(e))?;
             Ok(Ok(()))
         }
         Err(message) => {
-            let report = kernel.take_report();
             kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string())?;
             kernel.to.rollback(checkpoint.memo);
-            Ok(Err((message, report)))
+            // Retrying as individual declarations or replacing one with an axiom
+            // requires a verdict. Leave host failures for the request's caller.
+            if matches!(kernel.to.diagnostic, Some(Diagnostic::Internal)) { return Err(message); }
+            Ok(Err((message, kernel.take_report())))
         }
     }
 }
@@ -5459,7 +5522,7 @@ impl Tentative {
     /// Keep every layer in the enclosing transaction, innermost first.
     fn settle(&mut self, kernel: &mut Kernel) -> Result<(), String> {
         while let Some(checkpoint) = self.0.pop() {
-            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| e.to_string())?;
+            kernel.input.commit_checkpoint(&checkpoint.input).map_err(|e| kernel.to.input_error(e))?;
         }
         Ok(())
     }
@@ -5473,7 +5536,7 @@ struct ModuleTransaction(Option<(NativeModule, leap_kernel::parse::artifact::Mod
 impl ModuleTransaction {
     fn begin(&mut self, kernel: &mut Kernel, module: NativeModule) -> Result<(), String> {
         assert!(self.0.is_none(), "a module transaction is active");
-        let checkpoint = module.with_kernel(&mut kernel.input, |input, m| input.begin_module_artifact(m)).map_err(|e| e.to_string())?;
+        let checkpoint = module.with_kernel(&mut kernel.input, |input, m| input.begin_module_artifact(m)).map_err(|e| kernel.to.input_error(e))?;
         self.0 = Some((module, checkpoint, kernel.to.checkpoint()));
         Ok(())
     }
@@ -5486,7 +5549,7 @@ impl ModuleTransaction {
             Err(e) => {
                 kernel.to.rollback(memo);
                 release_checking_memory(kernel)?;
-                return Err(e.to_string());
+                return Err(kernel.to.input_error(e));
             }
         };
         Ok((module.index, section.hash, section.bytes))
@@ -5626,22 +5689,33 @@ fn register_prefix_unexposed(
     Ok(())
 }
 
+/// Keep the kernel's error type through both live imports and bootstrap replay.
+fn import_artifact(
+    input: &mut leap_kernel::parse::Input,
+    module: &leap_kernel::parse::artifact::Module<'_>,
+    bytes: &[u8],
+    hash: crate::artifact::Hash,
+) -> Result<(), leap_kernel::error::Error> {
+    #[cfg(test)]
+    if let Some(e) = IMPORT_FAILURE.take() { return Err(e); }
+    input.import_module_artifact(module, bytes, hash).map(drop)
+}
+
 /// Read section bytes in parallel batches with `pread` so cold disk I/O overlaps with replay.
 fn replay_bootstrap_sections(
     kernel: &mut Kernel,
     partial_axioms: &[(u32, WireName)],
     unexposed_defs: &HiddenByModule,
     tail: &[(NativeModule<u32>, SectionAt)],
-) -> Result<(), String> {
+) -> Result<(), leap_kernel::error::Error> {
     // An endpoint's image writer replays on the same checking threads as its requests.
     if let Some(slot) = SLOT.get() {
         kernel.input.bind_checkers(slot.checkers.clone());
     }
     let mut names = AxiomNames::new(partial_axioms);
-    let mut import = |kernel: &mut Kernel, m: &NativeModule<u32>, bytes: &[u8], hash| -> Result<(), String> {
+    let mut import = |kernel: &mut Kernel, m: &NativeModule<u32>, bytes: &[u8], hash| -> Result<(), leap_kernel::error::Error> {
         let seen = names.seen(&mut kernel.input, m);
-        m.with_kernel_axioms(&mut kernel.input, &seen, |input, m| input.import_module_artifact(m, bytes, hash))
-            .map(|_| ()).map_err(|e| e.to_string())?;
+        m.with_kernel_axioms(&mut kernel.input, &seen, |input, m| import_artifact(input, m, bytes, hash))?;
         if let Some(ns) = unexposed_defs.get(&m.index) {
             ns.register(&mut kernel.input, m.index)?;
         }
@@ -5653,7 +5727,7 @@ fn replay_bootstrap_sections(
         }
     } else {
         const BATCH: usize = 64;
-        std::thread::scope(|scope| -> Result<(), String> {
+        std::thread::scope(|scope| -> Result<(), leap_kernel::error::Error> {
             let (tx, rx) = std::sync::mpsc::sync_channel::<Result<Vec<u8>, String>>(BATCH);
             let reader = scope.spawn(move || {
                 for chunk in tail.chunks(BATCH) {
@@ -5670,11 +5744,11 @@ fn replay_bootstrap_sections(
                 let bytes = match rx.recv() {
                     Ok(Ok(bytes)) => bytes,
                     Ok(Err(e)) => {
-                        result = Err(e);
+                        result = Err(e.into());
                         break;
                     }
                     Err(_) => {
-                        result = Err(format!("{}: kernel section reader exited early", at.path.display()));
+                        result = Err(format!("{}: kernel section reader exited early", at.path.display()).into());
                         break;
                     }
                 };
@@ -5752,7 +5826,7 @@ fn enter_root(
     expose_private_of: &[u32],
 ) -> Result<leap_kernel::parse::Checkpoint, String> {
     let partial_axioms: Vec<_> = partial_axioms.iter().map(|(owner, name)| (*owner, kernel_name(&mut kernel.input, name))).collect();
-    let checkpoint = kernel.input.checkpoint().map_err(|e| e.to_string())?;
+    let checkpoint = kernel.input.checkpoint().map_err(|e| kernel.to.input_error(e))?;
     match kernel.input.enter_root_view(index, name, imports, &partial_axioms, expose_all, expose_private_of) {
         Ok(()) => Ok(checkpoint),
         Err(e) => {
@@ -5777,7 +5851,8 @@ fn read_section_bytes(at: &SectionAt) -> Result<Vec<u8>, String> {
 /// Install `module` from the kernel section at `at`. The kernel validates and replays the bytes it is handed.
 fn import_section(kernel: &mut Kernel, module: &NativeModule, at: &SectionAt) -> Result<(), String> {
     let bytes = read_section_bytes(at)?;
-    module.with_kernel(&mut kernel.input, |input, m| input.import_module_artifact(m, &bytes, at.hash)).map(|_| ()).map_err(|e| e.to_string())?;
+    module.with_kernel(&mut kernel.input, |input, m| import_artifact(input, m, &bytes, at.hash))
+        .map_err(|e| kernel.to.input_error(e))?;
     module.unexposed_defs.register(&mut kernel.input, module.index)
 }
 
@@ -7224,6 +7299,34 @@ mod tests {
             }).collect(),
         };
         let order: Vec<(u32, crate::artifact::Hash)> = all_sections.iter().map(|(m, a)| (m.index, a.hash)).collect();
+        // The import can fail while flushing the kernel checkpoint. Both replay paths
+        // use a temporary kernel, but the client must still see the internal failure.
+        let fail_import = |request| {
+            let mut stream = Vec::new();
+            send(&mut stream, &register(0)).unwrap();
+            send(&mut stream, &request).unwrap();
+            send(&mut stream, &Request::Quit).unwrap();
+            IMPORT_FAILURE.set(Some(leap_kernel::error::Error::Internal("checker unavailable".into())));
+            let out = run(stream);
+            let mut out = out.as_slice();
+            receive::<Response>(&mut out).unwrap().result.unwrap();
+            receive::<Response>(&mut out).unwrap()
+        };
+        let expected = "unexpected internal error: kernel: checker unavailable";
+        for request in [
+            Request::ImportSection(native(0), all_sections[0].1.clone()),
+            Request::LoadAndReplayBootstrap(None, bootstrap(18)),
+        ] {
+            let reply = fail_import(request);
+            assert!(matches!(reply.diagnostic, Some(Diagnostic::Internal)));
+            assert!(matches!(reply.result, Err(RequestError::Refused(e)) if e == expected));
+        }
+        let failed = dir.join("failed.image");
+        let reply = fail_import(Request::WriteBootstrapImage(failed.clone(), bootstrap(1), None));
+        let result = bincode::deserialize::<BootstrapImageReply>(&reply.result.unwrap()).unwrap();
+        assert!(matches!(result, Err(BootstrapImageError::Internal(e)) if e == expected));
+        assert!(!failed.exists());
+
         // Write a prefix image for module 0 alone, then extend it with modules 1..18 (17 modules -> parallel path).
         let img_prefix = dir.join("prefix.image");
         write_bootstrap_image(&img_prefix, &bootstrap(1), None).unwrap().unwrap();
@@ -7502,7 +7605,65 @@ mod tests {
     }
 
     fn check_reply(result: Result<Vec<u8>, RequestError>) -> Response {
-        Response { result, report: None, instructions: 0, cpu: [0; 2], cycles: 0 }
+        Response { result, diagnostic: None, instructions: 0, cpu: [0; 2], cycles: 0 }
+    }
+
+    #[test]
+    fn internal_error_is_not_a_declaration_refusal() {
+        use leap_kernel::error::Error;
+        let mut k = test_kernel();
+        let st = Store::empty();
+        let reason = "cannot create checker thread";
+        assert_eq!(k.to.check_error(&st, &k.input, Error::Invalid(reason.into())), reason);
+        assert!(k.take_report().is_some());
+        let message = k.to.check_error(&st, &k.input, Error::Internal(reason.into()));
+        assert_eq!(message, format!("unexpected internal error: kernel: {reason}"));
+
+        // An editor can catch a synchronous failure, but cannot publish the module.
+        let (mut bk, mut peer) = scripted_checks();
+        let mut reply = check_reply(Err(RequestError::Refused(message.clone())));
+        reply.diagnostic = k.to.diagnostic.take();
+        send(&mut peer, &reply).unwrap();
+        let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+        assert_eq!(w.answer().unwrap().unwrap_err(), message);
+        assert_eq!(bk.finish().unwrap_err(), message);
+        assert_eq!(bk.internal_failure(), Some(message.as_str()));
+        assert!(bk.take_report().is_none());
+        assert!(bk.take_refusals().is_empty());
+        send(&mut peer, &check_reply(Ok(Vec::new()))).unwrap();
+        bk.rollback_module().unwrap();
+        assert_eq!(bk.internal_failure(), None);
+        bk.finish().unwrap();
+    }
+
+    #[test]
+    fn internal_failure_supersedes_batch_errors_and_invalidates_earlier_commands() {
+        let (mut bk, mut peer) = scripted_checks();
+        let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+        w.submitted = 3;
+        w.deferred_failure = Some(CheckFailure::Batch { at: CheckId(2), reason: "failed batch".into() });
+        let mut reply = check_reply(Err(RequestError::Refused("host failure".into())));
+        reply.diagnostic = Some(Diagnostic::Internal);
+        send(&mut peer, &reply).unwrap();
+        assert_eq!(w.answer().unwrap().unwrap_err(), "host failure");
+        assert_eq!(bk.internal_failure(), Some("host failure"));
+        assert_eq!(bk.finish_through(CheckId(1)).unwrap_err(), "host failure");
+        let mut st = Store::empty();
+        let name = st.names.of("dropped");
+        assert_eq!(bk.try_declared(&st, name).unwrap_err(), "host failure");
+    }
+
+    #[test]
+    fn internal_import_failure_invalidates_the_session_before_begin_module() {
+        let (mut bk, mut peer) = scripted_checks();
+        let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+        w.kept.rollback_module();
+        w.pending_imports = 1;
+        let mut reply = check_reply(Err(RequestError::Refused("host failure".into())));
+        reply.diagnostic = Some(Diagnostic::Internal);
+        send(&mut peer, &reply).unwrap();
+        assert_eq!(bk.flush_imports().unwrap_err(), "host failure");
+        assert_eq!(bk.internal_failure(), Some("host failure"));
     }
 
     #[test]
@@ -7564,6 +7725,7 @@ mod tests {
             send(&mut peer, &check_reply(result)).unwrap();
         }
         assert_eq!(bk.finish_through(ids[1]).unwrap_err(), "second failed");
+        assert_eq!(bk.internal_failure(), None);
         bk.finish_through(ids[0]).unwrap();
         assert_eq!(bk.take_refusals_of(&st, &[first])[0].message, "first refusal");
         assert!(bk.command_checkpoint(env.len()).is_err());

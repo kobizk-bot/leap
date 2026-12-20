@@ -95,6 +95,7 @@ impl ImageEntryTable {
 
 #[path = "env/realize.rs"]
 mod realize;
+pub(super) use realize::reader;
 pub(super) use realize::{freeze_current, with_lint_scope};
 
 #[derive(Clone)]
@@ -155,15 +156,15 @@ impl OLeanLevel {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct ModuleId(u32);
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ModuleNames {
-    pub(super) ids: FxHashMap<std::rc::Rc<str>, ModuleId>,
-    names: Vec<std::rc::Rc<str>>,
+    pub(super) ids: FxHashMap<std::sync::Arc<str>, ModuleId>,
+    names: Vec<std::sync::Arc<str>>,
     images: Vec<Option<usize>>,
 }
 
 /// Interned persistent extension names for compact per-module entry tables (`Exts::module_entries`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct ExtNames {
     ids: FxHashMap<Box<str>, u16>,
     names: Vec<Box<str>>,
@@ -198,7 +199,7 @@ impl ExtNames {
 }
 
 /// Sorted `(ext_id, entries_array)` slice for one olean level of a build module.
-pub(super) type ModuleEntryPart = Box<[(u16, Ref<'static>)]>;
+pub(super) type ModuleEntryPart = Box<[(u16, Persistent)]>;
 
 const IR_OWNER_MULTI_TAG: u32 = 1 << 31;
 
@@ -277,12 +278,12 @@ impl IrOwnerSlice<'_> {
 
 /// Compact map from 128-bit BLAKE3 hash of dotted IR declaration name to owning build module(s).
 /// Frozen read-only in forked lanes so lanes neither CoW inherited zygote pages nor duplicate IR names.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct IrOwners {
-    zygote: FxHashMap<IrNameKey, u32>,
-    own: FxHashMap<IrNameKey, u32>,
-    zygote_multi: Vec<Vec<ModuleId>>,
-    multi: Vec<Vec<ModuleId>>,
+    zygote: Shared<FxHashMap<IrNameKey, u32>>,
+    own: Shared<FxHashMap<IrNameKey, u32>>,
+    zygote_multi: Shared<Vec<Vec<ModuleId>>>,
+    multi: Shared<Vec<Vec<ModuleId>>>,
 }
 
 impl IrOwners {
@@ -463,8 +464,8 @@ struct StoredPendingIr {
 }
 
 #[inline]
-pub(super) fn lookup_entry_part(part: &[(u16, Ref<'static>)], id: u16) -> Option<Ref<'static>> {
-    part.binary_search_by_key(&id, |&(k, _)| k).ok().map(|i| part[i].1)
+pub(super) fn lookup_entry_part(part: &[(u16, Persistent)], id: u16) -> Option<Ref<'static>> {
+    part.binary_search_by_key(&id, |&(k, _)| k).ok().map(|i| part[i].1.get())
 }
 
 fn compact_entries(ext_names: &mut ExtNames, raw: Ref<'static>) -> ModuleEntryPart {
@@ -472,17 +473,17 @@ fn compact_entries(ext_names: &mut ExtNames, raw: Ref<'static>) -> ModuleEntryPa
     if n == 0 {
         return Box::new([]);
     }
-    let mut entries: Vec<(u16, Ref<'static>)> = Vec::with_capacity(n);
+    let mut entries: Vec<(u16, Persistent)> = Vec::with_capacity(n);
     for j in 0..n {
         let pair = raw.array_get(j);
         let name = name_text(pair.field(0));
         let ext_id = ext_names.intern(&name);
-        entries.push((ext_id, pair.field(1)));
+        entries.push((ext_id, Persistent::of(pair.field(1)).expect("mapped module entry")));
     }
     // Stable sort + dedup keeps the first entry per extension name, matching `Images::index_entries`.
     entries.sort_by_key(|&(ext_id, _)| ext_id);
     entries.dedup_by_key(|&mut (ext_id, _)| ext_id);
-    entries.retain(|&(_, arr)| non_empty_array(arr));
+    entries.retain(|&(_, arr)| non_empty_array(arr.get()));
     entries.into_boxed_slice()
 }
 
@@ -659,7 +660,7 @@ struct Marks {
     all: usize,
     /// The earliest revision any of the states holds the module's records through.
     earliest: usize,
-    behind: Option<std::rc::Rc<FxHashMap<usize, usize>>>,
+    behind: Option<std::sync::Arc<FxHashMap<usize, usize>>>,
 }
 
 impl Marks {
@@ -667,7 +668,7 @@ impl Marks {
     /// `all`, but for the states of `behind`, each through its own revision before `all`.
     fn pinned(all: usize, behind: FxHashMap<usize, usize>) -> Self {
         let earliest = behind.values().copied().fold(all, usize::min);
-        Self { all, earliest, behind: (!behind.is_empty()).then(|| std::rc::Rc::new(behind)) }
+        Self { all, earliest, behind: (!behind.is_empty()).then(|| std::sync::Arc::new(behind)) }
     }
     /// The revision extension `i`'s state holds the module's records through.
     fn of(&self, i: usize) -> usize { self.behind.as_ref().and_then(|b| b.get(&i).copied()).unwrap_or(self.all) }
@@ -707,6 +708,40 @@ struct RetiredConstant {
     staged: Option<Box<(usize, crate::elab::decl::AuxDecl)>>,
 }
 
+/// Native versions share installation identities and records. Their Lean
+/// values can contain handles that belong to a single runtime. A weak key
+/// keeps its address unique until the value is collected.
+struct RuntimeValues<K, V> {
+    values: FxHashMap<usize, (std::sync::Weak<K>, V)>,
+    live: usize,
+}
+
+impl<K, V> Default for RuntimeValues<K, V> {
+    fn default() -> Self { Self { values: Default::default(), live: 0 } }
+}
+
+impl<K, V> RuntimeValues<K, V> {
+    fn get(&self, key: &K) -> Option<&V> {
+        self.values.get(&std::ptr::from_ref(key).addr()).map(|(_, v)| v)
+    }
+
+    fn keep(&mut self, key: &std::sync::Arc<K>, value: V) {
+        let address = std::sync::Arc::as_ptr(key).addr();
+        let old = self.values.insert(address, (std::sync::Arc::downgrade(key), value));
+        assert!(old.is_none(), "a runtime value is installed once");
+    }
+
+    fn sweep(&mut self) {
+        if self.values.len() <= self.live + self.live / 2 { return; }
+        self.collect();
+    }
+
+    fn collect(&mut self) {
+        self.values.retain(|_, (key, _)| key.strong_count() != 0);
+        self.live = self.values.len();
+    }
+}
+
 /// Rollback removes the live binding. Environments that contained it retain both
 /// visibility forms until the last snapshot of the binding is released.
 #[derive(Clone)]
@@ -714,10 +749,12 @@ struct Binding {
     module: Name,
     epoch: usize,
     /// A new branch can reuse an installation that already belongs to another branch.
-    previous: Option<std::rc::Rc<Binding>>,
+    previous: Option<std::sync::Arc<Binding>>,
     /// Whether discarding the installation's last binding retracts the declaration.
     owns_installation: bool,
-    retired: std::rc::Rc<std::cell::OnceCell<RetiredConstant>>,
+    /// All the branches of one installation share an identity. Its Lean
+    /// representations, if needed after rollback, live in the reading runtime.
+    identity: std::sync::Arc<()>,
     /// The installation's position in the native constant index, when it has one: a branch that adds a constant of a
     /// name another branch's binding has makes an installation of its own, chained to that binding (`previous`).
     installation: Option<u32>,
@@ -727,12 +764,12 @@ type Bindings = im::HashMap<u32, Binding, rustc_hash::FxBuildHasher>;
 
 impl Binding {
     fn new(module: Name, epoch: usize, installation: Option<u32>) -> Self {
-        Self { module, epoch, previous: None, owns_installation: true, retired: Default::default(), installation }
+        Self { module, epoch, previous: None, owns_installation: true, identity: Default::default(), installation }
     }
 
     /// A binding at `epoch` of `installation`, which replaces this binding's in the environments that see it.
     fn superseded(&self, epoch: usize, owns_installation: bool, installation: Option<u32>) -> Self {
-        Self { epoch, previous: Some(std::rc::Rc::new(self.clone())), owns_installation, retired: Default::default(), installation, ..self.clone() }
+        Self { epoch, previous: Some(std::sync::Arc::new(self.clone())), owns_installation, identity: Default::default(), installation, ..self.clone() }
     }
 
     /// The newest of this binding and those it supersedes that environments at `seen` see.
@@ -745,7 +782,7 @@ impl Binding {
     }
 
     fn on_branch(&self, epoch: usize) -> Self {
-        Self { epoch, previous: Some(std::rc::Rc::new(self.clone())), ..self.clone() }
+        Self { epoch, previous: Some(std::sync::Arc::new(self.clone())), ..self.clone() }
     }
 
     fn before(&self, epoch: usize) -> Option<&Self> {
@@ -1082,14 +1119,57 @@ fn constants_data(o: Ref<'_>) -> usize {
     o.external::<Constants>().map_or(0, |c| c.get().epoch_scope)
 }
 
+/// Artifact-backed import tables. Readers share both the original layer
+/// and the module's additions. Mapping a deferred section only changes the
+/// layer of the runtime that requested it.
+#[derive(Clone, Default)]
+pub(super) struct BuildImports {
+    /// Interned extension names used as keys in `module_entries`.
+    pub(super) ext_names: Shared<ExtNames>,
+    pub(super) module_names: Shared<ModuleNames>,
+    /// The build modules whose IR (`declMapExt` entries) declares each name, indexed by 128-bit hash of dotted name.
+    ir_owners: IrOwners,
+    /// The entries a build module exports at each olean level, or the entries of a stand-in's olean parts.
+    pub(super) module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
+    /// Cold compiler/LSP entries a build module exports at each olean level (`Section::ColdEntries`).
+    pub(super) module_cold_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
+    /// The entries each build module's `.ir` holds, compacted by interned extension id; frozen read-only in forked lanes.
+    pub(super) module_ir_entries: crate::shared::LaneMap<ModuleId, ModuleEntryPart>,
+    /// Unmapped `Section::Entries` descriptors for installed build modules, read-only in forked lanes.
+    pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
+    /// Unmapped `Section::Ir` descriptors for installed build modules, read-only in forked lanes.
+    pending_module_ir: crate::shared::LaneMap<ModuleId, StoredPendingIr>,
+    /// Unmapped `Section::ColdEntries` descriptors for installed build modules, read-only in forked lanes.
+    pending_module_cold_entries: crate::shared::LaneMap<ModuleId, StoredPendingIr>,
+    /// Unmapped build modules whose artifact did not record `ir_decls` (legacy fallback scan set).
+    pending_module_ir_unknown: Shared<FxHashSet<ModuleId>>,
+    /// Legacy unknown modules already mapped in this lane (avoids mutating `pending_module_ir_unknown` after fork).
+    resolved_ir_unknown: Shared<FxHashSet<ModuleId>>,
+    /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
+    /// by.
+    module_entries_content: crate::shared::LaneMap<ModuleId, [u8; 32]>,
+    /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
+    build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
+    /// Build modules whose `Lean.regularInitAttr` initializers already ran in this process.
+    ran_build_inits: Shared<FxHashSet<ModuleId>>,
+    /// Incremented whenever `module_entries` / `pending_module_entries` changes, to invalidate `project_ext_index`.
+    entries_revision: usize,
+    /// Changes of `ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
+    owners_revision: usize,
+}
+
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
 /// modifying them in this declaration (persistent maps from extension index to state).
 #[derive(Default)]
 pub struct Exts {
+    pub(super) artifacts: BuildImports,
     is_build_image: Vec<bool>,
     ir_decl_map_cache: Option<(State, lean_rt::name::NameSet)>,
     compiler_entries: compiler::Entries,
     persistent_registry: Option<PersistentRegistry>,
+    pub(super) builtin_attributes: reader::Attributes,
+    published_extensions: reader::ExtensionCache,
+    published_declarations: reader::DeclarationCache,
     pub base: ExtensionStates,
     realizations: realize::Scopes,
     /// The import roots running programs' `importModules` made (`import_modules`), which number the next one's name.
@@ -1125,12 +1205,8 @@ pub struct Exts {
     extra_owners: NameMap<usize>,
     /// The images' IR regions by address (begin, end, image), for the image that holds a declaration (`extra_owner`).
     ir_regions: Vec<(usize, usize, usize)>,
-    /// The build modules whose IR (`declMapExt` entries) declares each name, indexed by 128-bit hash of dotted name.
-    ir_owners: IrOwners,
     /// On-demand cache of IR declarations requested by `build_ir_decl` (only decls actually queried by the interpreter).
     build_ir_cache: NameMap<Ref<'static>>,
-    /// Changes of `ir_owners` and of the modules' headers, which `lean_module_idx` answers from.
-    owners_revision: usize,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
     module_idx_memo: Option<ModuleIdxMemo>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
@@ -1187,6 +1263,8 @@ pub struct Exts {
     forwarded_exts: Option<State>,
     /// The epoch at which Lean code, or a command it elaborated natively, added each constant.
     added_at: BoundConstants,
+    retired_bindings: RuntimeValues<(), RetiredConstant>,
+    journal_payloads: RuntimeValues<super::Logged, State>,
     /// The highest constants epoch the environments of the Lean frames that finished during the running native call
     /// ended at (`Out.env`): what Lean code the native elaborator ran for its Lean caller added and kept. Each
     /// native callback and each Lean command counts afresh, and restoring an extension view brings back the view's.
@@ -1205,7 +1283,6 @@ pub struct Exts {
     /// The axiom forms the public environment has of constants without an exposed value, by constant name.
     public_axioms: FxHashMap<u32, State>,
     module_indices: FxHashMap<String, usize>,
-    pub(super) module_names: ModuleNames,
     imports: ImportLayers,
     import_plan: lifetimes::ImportPlan,
     pub(super) imported_paths: Option<super::simp::trie::ImportedPaths>,
@@ -1307,20 +1384,8 @@ pub struct Exts {
     /// each made and the module's extension states before it, which Lean code that goes back to an earlier
     /// environment goes back to.
     forwarded: Vec<Forwarded>,
-    /// Interned extension names used as keys in `module_entries`.
-    pub(super) ext_names: ExtNames,
-    /// The entries a build module exports at each olean level, or the entries of a stand-in's olean parts.
-    pub(super) module_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
-    /// Unmapped `Section::Entries` descriptors for installed build modules, read-only in forked lanes.
-    pending_module_entries: crate::shared::LaneMap<ModuleId, PendingModuleEntries>,
-    /// Whether an installed build module may carry `Lean.regularInitAttr` entries in its entries or IR sections.
-    build_has_regular_init: crate::shared::LaneMap<ModuleId, bool>,
-    /// Build modules whose `Lean.regularInitAttr` initializers already ran in this process.
-    ran_build_inits: FxHashSet<ModuleId>,
     /// Cached names of persistent extensions registered in `persistentEnvExtensionsRef`, keyed by its length.
     registered_ext_names_cache: (usize, FxHashSet<String>),
-    /// Incremented whenever `module_entries` / `pending_module_entries` changes, to invalidate `project_ext_index`.
-    entries_revision: usize,
     /// Per-view inverted index `ext_id -> [(ModuleId, non-empty array)]` for non-cold `module_entries`,
     /// built lazily once per module view so `build_state` / `lean_entries` avoid O(modules × extensions) scans.
     project_ext_index: Option<ProjectExtIndex>,
@@ -1381,24 +1446,9 @@ pub struct Exts {
     name_cache_len: usize,
     image_by_name: crate::shared::LaneMap<Name, Option<usize>>,
     module_id_by_name: crate::shared::LaneMap<Name, ModuleId>,
-    /// Cold compiler/LSP entries a build module exports at each olean level (`Section::ColdEntries`).
-    pub(super) module_cold_entries: crate::shared::LaneMap<ModuleId, [ModuleEntryPart; 3]>,
-    /// Unmapped `Section::ColdEntries` descriptors for installed build modules, read-only in forked lanes.
-    pending_module_cold_entries: crate::shared::LaneMap<ModuleId, StoredPendingIr>,
-    /// The entries each build module's `.ir` holds, compacted by interned extension id; frozen read-only in forked lanes.
-    pub(super) module_ir_entries: crate::shared::LaneMap<ModuleId, ModuleEntryPart>,
-    /// Unmapped `Section::Ir` descriptors for installed build modules, read-only in forked lanes.
-    pending_module_ir: crate::shared::LaneMap<ModuleId, StoredPendingIr>,
-    /// Unmapped build modules whose artifact did not record `ir_decls` (legacy fallback scan set).
-    pending_module_ir_unknown: rustc_hash::FxHashSet<ModuleId>,
-    /// Legacy unknown modules already mapped in this lane (avoids mutating `pending_module_ir_unknown` after fork).
-    resolved_ir_unknown: rustc_hash::FxHashSet<ModuleId>,
     /// Un-displaced, immutable mapped regions of build modules (`Section::Entries`, `Section::ColdEntries`, `Section::Ir`)
     /// whose clean file-backed pages can be released with `MADV_DONTNEED` from the zygote's page tables.
     mapped_build_regions: Vec<lean_rt::region::Region>,
-    /// The content hash of each build module's entries (its artifact's section), which its precompiled library is kept
-    /// by.
-    module_entries_content: crate::shared::LaneMap<ModuleId, [u8; 32]>,
     /// The import layer of the dependencies and the current module's imports among the build's modules, for
     /// extensions without records.
     entries_layer: usize,
@@ -1461,16 +1511,16 @@ impl Exts {
     }
 
     fn intern_module(&mut self, name: &str) -> ModuleId {
-        if let Some(&id) = self.module_names.ids.get(name) { return id; }
-        let id = ModuleId(u32::try_from(self.module_names.names.len()).expect("module name index"));
-        let name: std::rc::Rc<str> = name.into();
-        self.module_names.names.push(name.clone());
-        self.module_names.images.push(self.module_indices.get(name.as_ref()).copied());
-        self.module_names.ids.insert(name, id);
+        if let Some(&id) = self.artifacts.module_names.ids.get(name) { return id; }
+        let id = ModuleId(u32::try_from(self.artifacts.module_names.names.len()).expect("module name index"));
+        let name: std::sync::Arc<str> = name.into();
+        self.artifacts.module_names.names.push(name.clone());
+        self.artifacts.module_names.images.push(self.module_indices.get(name.as_ref()).copied());
+        self.artifacts.module_names.ids.insert(name, id);
         id
     }
 
-    fn module_name(&self, id: ModuleId) -> std::rc::Rc<str> { self.module_names.names[id.0 as usize].clone() }
+    fn module_name(&self, id: ModuleId) -> std::sync::Arc<str> { self.artifacts.module_names.names[id.0 as usize].clone() }
 
     #[inline]
     pub(super) fn in_lane_mode(&self) -> bool { self.lane_mode }
@@ -1484,20 +1534,20 @@ impl Exts {
     pub fn layer_for_lane(&mut self) {
         self.lane_mode = true;
         std::mem::forget(self.project_ext_index.take());
-        self.ir_owners.layer_for_lane();
+        self.artifacts.ir_owners.layer_for_lane();
         self.imported_modules.layer_for_lane();
         self.build_data.layer_for_lane();
         self.image_by_name.layer_for_lane();
         self.module_id_by_name.layer_for_lane();
         self.empty_import_states.layer_for_lane();
-        self.module_entries.layer_for_lane();
-        self.pending_module_entries.layer_for_lane();
-        self.build_has_regular_init.layer_for_lane();
-        self.module_cold_entries.layer_for_lane();
-        self.pending_module_cold_entries.layer_for_lane();
-        self.module_entries_content.layer_for_lane();
-        self.module_ir_entries.layer_for_lane();
-        self.pending_module_ir.layer_for_lane();
+        self.artifacts.module_entries.layer_for_lane();
+        self.artifacts.pending_module_entries.layer_for_lane();
+        self.artifacts.build_has_regular_init.layer_for_lane();
+        self.artifacts.module_cold_entries.layer_for_lane();
+        self.artifacts.pending_module_cold_entries.layer_for_lane();
+        self.artifacts.module_entries_content.layer_for_lane();
+        self.artifacts.module_ir_entries.layer_for_lane();
+        self.artifacts.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
         self.ir_decl_map_cache = None;
         std::mem::forget(self.library_search.take());
@@ -1514,7 +1564,7 @@ impl Exts {
 
     #[inline(always)]
     fn has_unresolved_ir_unknown(&self) -> bool {
-        self.resolved_ir_unknown.len() < self.pending_module_ir_unknown.len()
+        self.artifacts.resolved_ir_unknown.len() < self.artifacts.pending_module_ir_unknown.len()
     }
 
     pub(super) fn memory_counts(&self) -> serde_json::Value {
@@ -1526,8 +1576,8 @@ impl Exts {
             "scopedFinalized": self.scoped_imports.values().map(|i| i.finalized.len()).sum::<usize>(),
             "orderedEntries": self.ordered_entries.len(), "irStates": self.ir_states.len(),
             "entrySources": self.entry_sources.len(),
-            "buildIRModules": self.module_ir_entries.len(), "buildIRDecls": self.build_ir_cache.len(),
-            "irOwners": self.ir_owners.len(), "buildData": self.build_data.len(),
+            "buildIRModules": self.artifacts.module_ir_entries.len(), "buildIRDecls": self.build_ir_cache.len(),
+            "irOwners": self.artifacts.ir_owners.len(), "buildData": self.build_data.len(),
             "lazySimpTries": self.lazy_tries.counts().0, "lazySimpTriesBuilt": self.lazy_tries.counts().1})
     }
     /// Retain the immutable dependency folds, and the project folds the build plans a later reader for
@@ -1691,15 +1741,29 @@ impl Exts {
         self.collect_realizations();
     }
 
+    fn finish_module(&mut self) {
+        self.published_declarations = Default::default();
+        self.published_extensions = Default::default();
+        self.realizations.end_module();
+        self.retired_bindings.collect();
+        self.journal_payloads.collect();
+    }
+
     /// Reclaim expired/retired realization contexts, extension versions and retired objects immediately.
     pub(super) fn collect_realizations(&mut self) {
         loop {
             self.collect_versions();
+            self.retired_bindings.sweep();
+            self.journal_payloads.sweep();
             let collected = self.realizations.collect();
             let retired = std::mem::take(&mut *self.retired_objects.borrow_mut());
             if retired.is_empty() && !collected { break; }
             drop(retired);
         }
+    }
+
+    pub(super) fn forget_tactics(&mut self, contexts: &mut super::info::FrozenContexts) {
+        contexts.forget_tactics(self.realizations.objects_mut());
     }
 
     /// File commands keep their extension states and release their term-conversion roots.
@@ -2087,6 +2151,9 @@ pub(super) fn own_diagnostic_environment<C: Core>(
             Some(previous) => realize::updated_state(rt, current.env.ref_handle(), previous.ref_handle())?.0,
             None => retain_value(rt, current.env.ref_handle())?,
         });
+        // Each message can embed the entire declaration history, both in
+        // its saved reader and again in the resulting MessageData.
+        rt.host.exts.realizations.objects_mut().track_declarations(owned.ref_handle().field(6));
         rt.host.exts.diagnostic_env = Some(DiagnosticEnvironment { input: Some(current.env), owned: owned.clone(), extensions: None });
         owned
     };
@@ -2138,7 +2205,7 @@ fn diagnostic_auxiliary_environment<C: Core>(
             }
         };
         let binding = Binding::new(module, epoch, None);
-        assert!(binding.retired.set(RetiredConstant { forms: [Some(private), public], staged: None }).is_ok());
+        rt.host.exts.retired_bindings.keep(&binding.identity, RetiredConstant { forms: [Some(private), public], staged: None });
         bindings.insert(c.name.0, binding);
     }
     let consts = constants_object_with_extra(&rt.host.exts, constants.epoch_scope, &bindings, constants.extra.clone());
@@ -2401,7 +2468,7 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     let text = rt.elab().m.st_ref().names.display(m);
     if super::precompiled::is_precompiled(&text)
         && let Some(decls) = module_ir_entries(rt, &text, "Lean.IR.declMapExt")
-        && let Some(&content) = rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries_content.get(id))
+        && let Some(&content) = rt.host.exts.artifacts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.artifacts.module_entries_content.get(id))
     {
         let n = super::syntax::lean_name_owned(&mut rt.host, m);
         let exports = super::precompiled::exports(module_private_entries(rt, &text, "Lean.exportAttr"));
@@ -2711,7 +2778,7 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
                     let kind = if matches!(c.kind, Kind::Opaque { .. }) { super::lazy_value::OPAQUE } else { super::lazy_value::DEFINITION };
                     Some(super::lazy_value::make(h, (source.0, node), kind))
                 }
-                None => c.value_if_ready().map(|v| expr(h, v).erase()),
+                None => c.eager_value().map(|v| expr(h, v).erase()),
             };
             encode_constant_terms(h, &c, ty, value)
         }
@@ -2722,7 +2789,9 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
     };
     let o = State::from(o);
     h.elab_held().m.import_work_end(mark);
-    h.exts.imported_consts.insert((i, axiom), o.clone());
+    if h.elab_ref().m.env().stable_slot(i) {
+        h.exts.imported_consts.insert((i, axiom), o.clone());
+    }
     o
 }
 
@@ -2742,7 +2811,7 @@ impl ConstVersion {
 
 fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> Obj {
     let ty = expr(h, c.ty).erase();
-    let value = c.value_if_ready().map(|v| expr(h, v).erase());
+    let value = c.eager_value().map(|v| expr(h, v).erase());
     encode_constant_terms(h, c, ty, value)
 }
 
@@ -3066,7 +3135,7 @@ impl Exts {
                 Some(b) if b.epoch == epoch || self.sees_epoch(parent, b.epoch) => continue,
                 // A forwarded command can publish a declaration already installed by a nested frame. Both branches
                 // refer to that installation until it is retracted.
-                Some(b) if b.installation == installation && b.retired.get().is_none_or(|r| r.staged.is_none()) => b.on_branch(epoch),
+                Some(b) if b.installation == installation && self.retired_bindings.get(&b.identity).is_none_or(|r| r.staged.is_none()) => b.on_branch(epoch),
                 // A constant of a name another branch bound: its own installation, that branch's staying for it.
                 Some(b) => b.superseded(epoch, owns_installation, installation),
                 None => Binding { owns_installation, ..Binding::new(module, epoch, installation) },
@@ -3114,8 +3183,8 @@ impl Exts {
             .or_else(|| binding.before(epoch0)).cloned();
         if let Some(kept) = kept {
             self.added_at.insert(n, kept.clone(), self.newest_epoch());
-            if !std::rc::Rc::ptr_eq(&kept.retired, &binding.retired)
-                && let Some(pending) = kept.retired.get().and_then(|r| r.staged.clone())
+            if !std::sync::Arc::ptr_eq(&kept.identity, &binding.identity)
+                && let Some(pending) = self.retired_bindings.get(&kept.identity).and_then(|r| r.staged.clone())
             {
                 return Some(Retracted::Staged(binding, pending));
             }
@@ -3502,18 +3571,33 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
 
+/// Only the owner can promote handles into a permanent slot in place.
+fn retain_forms<C: Core>(rt: &mut Rt<H<C>>, mut forms: [Option<State>; 2]) -> R<[Option<State>; 2]> {
+    if rt.elab().m.st_ref().names.is_reader() {
+        for value in forms.iter_mut().flatten() {
+            *value = State::from(realize::owned(rt, value.ref_handle())?);
+        }
+    } else {
+        let mut previous = Ref::scalar(0);
+        for value in forms.iter().flatten() {
+            super::handles::make_lasting(&mut rt.host, value.ref_handle(), previous)?;
+            previous = value.ref_handle();
+        }
+    }
+    Ok(forms)
+}
+
 /// The installation of `n`, whose binding `binding` left: the environments that hold the binding keep its constant.
 fn retire_binding<C: Core>(
     rt: &mut Rt<H<C>>, n: Name, binding: &Binding, staged: Option<Box<(usize, crate::elab::decl::AuxDecl)>>,
 ) -> R<()> {
-    if std::rc::Rc::strong_count(&binding.retired) > 1 && binding.retired.get().is_none() {
+    if std::sync::Arc::strong_count(&binding.identity) > 1 && rt.host.exts.retired_bindings.get(&binding.identity).is_none() {
         let [private, public] = match binding.installation {
             Some(i) => retain_installed_constant(rt, i as usize),
             None => [constant_info(&mut rt.host, n), public_constant(&mut rt.host, n)],
         };
-        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
-        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
-        let _ = binding.retired.set(RetiredConstant { forms: [private, public], staged });
+        let [private, public] = retain_forms(rt, [private, public])?;
+        rt.host.exts.retired_bindings.keep(&binding.identity, RetiredConstant { forms: [private, public], staged });
     }
     rt.host.exts.public_axioms.remove(&n.0);
     rt.host.exts.consts.remove(&n.0);
@@ -3824,7 +3908,7 @@ pub(super) fn reselect_record_layers<C: Core>(rt: &mut Rt<H<C>>, visibility: &[(
 }
 
 /// Rewind module extension states that have passed records whose layer selection changed.
-pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::rc::Rc<super::Logged>], resumed: &[std::rc::Rc<super::Logged>]) {
+pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std::sync::Arc<super::Logged>], resumed: &[std::sync::Arc<super::Logged>]) {
     if removed.is_empty() && resumed.is_empty() { return; }
     for c in rt.host.exts.pinned_catch_ups.values_mut() { c.with_records = None; }
     let exts = &mut rt.host.exts;
@@ -3870,7 +3954,7 @@ pub(super) fn settle_record_layers<C: Core>(rt: &mut Rt<H<C>>) -> bool {
 
 /// A record that left the module's log, kept for environments that see its ownership epoch.
 pub(super) struct Retired {
-    record: std::rc::Rc<super::Logged>,
+    record: std::sync::Arc<super::Logged>,
     epoch: usize,
     bound_to_layer: bool,
 }
@@ -3885,7 +3969,7 @@ fn retire_records(exts: &mut Exts, removed: impl IntoIterator<Item = Retired>) {
 }
 
 /// The records of layers the selected environment sees again.
-pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(RecordLayer, usize, bool)]) -> Vec<std::rc::Rc<super::Logged>> {
+pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(RecordLayer, usize, bool)]) -> Vec<std::sync::Arc<super::Logged>> {
     let exts = &mut rt.host.exts;
     let restored: Vec<_> = exts.retired.extract_if(.., |r| {
         r.bound_to_layer && selected.contains(&(r.record.layer, r.epoch, true))
@@ -3899,7 +3983,7 @@ pub(super) fn resume_retired_layers<C: Core>(rt: &mut Rt<H<C>>, selected: &[(Rec
 
 /// A callback's records belong to the epoch at which it published its layer to Lean. Environments saved before
 /// that publication see their own state.
-pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::rc::Rc<super::Logged>>, layers: &[(RecordLayer, usize, bool)]) {
+pub(super) fn retire_dropped<C: Core>(rt: &mut Rt<H<C>>, removed: Vec<std::sync::Arc<super::Logged>>, layers: &[(RecordLayer, usize, bool)]) {
     let retired = removed.into_iter().map(|record| {
         let epoch = layers.iter().find(|&&(layer, _, visible)| layer == record.layer && !visible)
             .map(|&(_, epoch, _)| epoch).expect("a dropped layer's record");
@@ -3918,7 +4002,7 @@ pub(super) fn enter_branch<C: Core>(rt: &mut Rt<H<C>>) -> usize {
 /// The records `removed` that left the module's log as the native elaborator went back to a checkpoint, whose constants
 /// epoch is the current one again: the environments at the epoch a record was taken at keep it, unless the current
 /// epoch sees that epoch (it was taken before the epoch changed, where no environment tells the branches apart).
-pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::rc::Rc<super::Logged>>) {
+pub(super) fn retire_rolled_back(exts: &mut Exts, removed: Vec<std::sync::Arc<super::Logged>>) {
     let restored = exts.current_epoch;
     let retired: Vec<_> = removed.into_iter().filter(|r| !exts.sees_epoch(restored, r.epoch))
         .map(|record| Retired { epoch: record.epoch, record, bound_to_layer: false }).collect();
@@ -3957,7 +4041,7 @@ fn retired_view<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State, seen: usize) -> 
     if let Some((from, made, view)) = exts.retired_views.get(&(i, seen)) && *from == s && *made == revision {
         return Ok(view.clone());
     }
-    let mut visible: Vec<std::rc::Rc<super::Logged>> = exts.retired.iter()
+    let mut visible: Vec<std::sync::Arc<super::Logged>> = exts.retired.iter()
         .filter(|r| exts.sees_epoch(seen, r.epoch)).map(|r| r.record.clone()).collect();
     if visible.is_empty() {
         rt.host.exts.retired_views.insert((i, seen), (s.clone(), revision, s.clone()));
@@ -4027,7 +4111,7 @@ fn has_retired_constant<C: Core>(rt: &Rt<H<C>>, consts: Ref<'_>, n: Name, public
     let seen = realize::epoch(map.epoch_scope);
     if !map.bindings.ptr_eq(&rt.host.exts.added_at)
         && let Some(binding) = map.bindings.get(&n.0).and_then(|b| b.seen_by(&rt.host.exts.epochs, seen))
-        && let Some(RetiredConstant { forms, .. }) = binding.retired.get()
+        && let Some(RetiredConstant { forms, .. }) = rt.host.exts.retired_bindings.get(&binding.identity)
     {
         let m = &rt.host.elab_ref().m;
         if m.is_hidden(n) && m.find_kernel(n).is_none() { return Some(false); }
@@ -4049,9 +4133,9 @@ fn retired_constant<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name, public
     let seen = realize::epoch(map.epoch_scope);
     if !map.bindings.ptr_eq(&rt.host.exts.added_at)
         && let Some(binding) = map.bindings.get(&n.0).and_then(|b| b.seen_by(&rt.host.exts.epochs, seen))
-        && let Some(RetiredConstant { forms, .. }) = binding.retired.get()
+        && let Some(RetiredConstant { forms, .. }) = rt.host.exts.retired_bindings.get(&binding.identity)
     {
-        let m = &rt.elab().m;
+        let m = &rt.host.elab_ref().m;
         if m.is_hidden(n) && m.find_kernel(n).is_none() { return Some(None); }
         return Some(forms[public as usize].clone());
     }
@@ -4080,8 +4164,7 @@ pub(super) fn retire_discarded<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], epoch
     for &n in names {
         let private = constant_info_in::<C, true>(&mut rt.host, n);
         let public = public_constant(&mut rt.host, n);
-        if let Some(ci) = &private { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), Ref::scalar(0))?; }
-        if let Some(ci) = &public { super::handles::make_lasting(&mut rt.host, ci.ref_handle(), private.as_ref().map_or(Ref::scalar(0), State::ref_handle))?; }
+        let [private, public] = retain_forms(rt, [private, public])?;
         if private.is_some() || public.is_some() {
             rt.host.exts.discarded.entry(n.0).or_default().push((epoch, [private, public]));
         }
@@ -4603,7 +4686,7 @@ fn has_lean_async(env: Env<'_>) -> bool {
     env.full() && !async_consts::reports_no_states(env)
 }
 
-pub(super) use compiler::SimpDeclCacheEntry;
+pub(super) use compiler::{InlineDeclLookup, SimpDeclCacheEntry};
 
 pub(super) fn simp_decl_cache_begin<C: Core>(
     rt: &mut Rt<H<C>>,
@@ -4614,25 +4697,36 @@ pub(super) fn simp_decl_cache_begin<C: Core>(
     let module = rt.elab().module;
     let exts_ver = exts_version(checked_env.exts())?;
     let checked_ver = checked_exts_version(rt, checked_env.get())?;
-    let key = (
+    let recording = checked_env.is_recording_deps();
+    let env_key = (
         module,
         checked_env.epoch(),
         checked_env.scope(),
         exts_ver,
         checked_ver,
         checked_env.exporting(),
-        phase,
-        small_threshold,
+        recording,
     );
-    let hit = rt
+    let decl_key = (env_key, phase, small_threshold);
+    let decl_hit = rt
         .host
         .exts
         .compiler_entries
-        .simp_decl_cache_matches(key)
+        .simp_decl_cache_matches(decl_key)
         .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
-    if !hit {
+    let env_hit = rt
+        .host
+        .exts
+        .compiler_entries
+        .simp_env_cache_matches(env_key)
+        .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
+    if !decl_hit {
         let stamp = try_built_state_stamp(rt, checked_env.get());
-        rt.host.exts.compiler_entries.simp_decl_cache_reset(key, stamp);
+        rt.host.exts.compiler_entries.simp_decl_cache_reset(decl_key, stamp);
+    }
+    if !env_hit {
+        let stamp = try_built_state_stamp(rt, checked_env.get());
+        rt.host.exts.compiler_entries.simp_env_cache_reset(env_key, stamp);
     }
     Ok(())
 }
@@ -4650,6 +4744,21 @@ pub(super) fn simp_decl_cache_insert<C: Core>(
     entry: SimpDeclCacheEntry,
 ) {
     rt.host.exts.compiler_entries.simp_decl_cache_insert(name, entry);
+}
+
+pub(super) fn impl_by_cache_get<C: Core>(
+    rt: &Rt<H<C>>,
+    name: Ref<'_, lean::Name>,
+) -> Option<Option<Obj<lean::Name>>> {
+    rt.host.exts.compiler_entries.impl_by_cache_get(name)
+}
+
+pub(super) fn impl_by_cache_insert<C: Core>(
+    rt: &mut Rt<H<C>>,
+    name: Obj<lean::Name>,
+    val: Option<Obj<lean::Name>>,
+) {
+    rt.host.exts.compiler_entries.impl_by_cache_insert(name, val);
 }
 
 pub(super) fn to_lcnf_flags_begin<C: Core>(rt: &mut Rt<H<C>>, checked_env: Env<'_>) -> R<()> {
@@ -5754,13 +5863,13 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> R<Option<usize>> {
     let persistent = !n.is_scalar() && n.is_persistent();
     {
         let exts = &mut rt.host.exts;
-        if exts.module_idx_memo.as_ref().is_none_or(|m| m.module != module || m.owners_revision != exts.owners_revision
+        if exts.module_idx_memo.as_ref().is_none_or(|m| m.module != module || m.owners_revision != exts.artifacts.owners_revision
             || !crate::shared::Shared::ptr_eq(&m.project, &exts.project))
         {
             exts.module_idx_memo = Some(ModuleIdxMemo {
                 module,
                 project: exts.project.clone(),
-                owners_revision: exts.owners_revision,
+                owners_revision: exts.artifacts.owners_revision,
                 answers: FxHashMap::default(),
                 persistent_answers: FxHashMap::default(),
                 recent: Box::new(std::array::from_fn(|_| std::cell::Cell::new((0, 0)))),
@@ -5878,14 +5987,14 @@ fn has_ambiguous_dotted_component(names: &crate::name::Names, mut n: Name) -> bo
 /// The position among module `module`'s imports of the first build module whose IR declares `n` (a Lean name,
 /// borrowed).
 fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name) -> Option<usize> {
-    if rt.host.exts.ir_owners.is_empty() && !rt.host.exts.has_unresolved_ir_unknown() {
+    if rt.host.exts.artifacts.ir_owners.is_empty() && !rt.host.exts.has_unresolved_ir_unknown() {
         return None;
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.artifacts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, Some(module));
     }
-    let owners = rt.host.exts.ir_owners.get(key)?;
+    let owners = rt.host.exts.artifacts.ir_owners.get(key)?;
     let build_pos = &rt.host.exts.headers[&module.0].build_pos;
     let mut candidates = smallvec::SmallVec::<[(ModuleId, usize); 1]>::new();
     for &id in owners.as_slice() {
@@ -5897,12 +6006,12 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name)
     for (id, idx) in candidates {
         // Mapped IR always gets an exact name check. Only an unmapped owner
         // needs to know whether the dotted spelling alone is ambiguous.
-        if rt.host.exts.module_ir_entries.get(&id).is_none() {
+        if rt.host.exts.artifacts.module_ir_entries.get(&id).is_none() {
             if !has_ambiguous_dotted_component(&rt.elab().m.st_ref().names, c) {
                 return Some(idx);
             }
             ensure_module_ir_by_id(rt, id);
-            if rt.host.exts.module_ir_entries.get(&id).is_none() {
+            if rt.host.exts.artifacts.module_ir_entries.get(&id).is_none() {
                 return Some(idx);
             }
         }
@@ -6108,8 +6217,8 @@ pub fn warm_precompiled_module<C: Core>(rt: &mut Rt<H<C>>, module: &str) {
         native = next;
     }
     if let Some(decls) = module_ir_entries(rt, module, "Lean.IR.declMapExt")
-        && let Some(&content) = rt.host.exts.module_names.ids.get(module)
-            .and_then(|id| rt.host.exts.module_entries_content.get(id))
+        && let Some(&content) = rt.host.exts.artifacts.module_names.ids.get(module)
+            .and_then(|id| rt.host.exts.artifacts.module_entries_content.get(id))
         && let Ok(decls) = decls.downcast::<lean_rt::view::Array<Any>>()
     {
         let n = super::syntax::lean_name_owned(&mut rt.host, native);
@@ -6180,16 +6289,16 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize
             lean_rt::region::module_data::ENTRIES => {
                     let text = rt.elab().m.st_ref().names.display(m);
                     let mut entries = Vec::new();
-                    if let Some(id) = rt.host.exts.module_names.ids.get(text.as_str()).copied() {
+                    if let Some(id) = rt.host.exts.artifacts.module_names.ids.get(text.as_str()).copied() {
                         ensure_module_entries_by_id(rt, id);
                         ensure_module_cold_entries_by_id(rt, id);
                         let level = OLeanLevel::declaration(private) as usize;
                         let mut exts: Vec<(&str, Ref<'static>)> = Vec::new();
-                        if let Some(parts) = rt.host.exts.module_entries.get(&id) {
-                            exts.extend(parts[level].iter().map(|&(ext_id, es)| (rt.host.exts.ext_names.name(ext_id), es)));
+                        if let Some(parts) = rt.host.exts.artifacts.module_entries.get(&id) {
+                            exts.extend(parts[level].iter().map(|&(ext_id, es)| (rt.host.exts.artifacts.ext_names.name(ext_id), es.get())));
                         }
-                        if let Some(parts) = rt.host.exts.module_cold_entries.get(&id) {
-                            exts.extend(parts[level].iter().map(|&(ext_id, es)| (rt.host.exts.ext_names.name(ext_id), es)));
+                        if let Some(parts) = rt.host.exts.artifacts.module_cold_entries.get(&id) {
+                            exts.extend(parts[level].iter().map(|&(ext_id, es)| (rt.host.exts.artifacts.ext_names.name(ext_id), es.get())));
                         }
                         exts.sort_unstable_by(|a, b| a.0.cmp(b.0));
                         for (ext, es) in exts {
@@ -6429,7 +6538,7 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
     let (mut dependency, mut entries) = (0, 0);
     for (module, private) in rt.host.exts.order.clone().iter().copied() {
         let ls = &mut rt.host.exts.imports;
-        if let Some(&i) = rt.host.exts.module_names.images[module.0 as usize].as_ref() {
+        if let Some(&i) = rt.host.exts.artifacts.module_names.images[module.0 as usize].as_ref() {
             let source = ImportSource::Image(i, private);
             let d = dependency;
             dependency = ls.extend(d, source);
@@ -6452,14 +6561,14 @@ fn module_entries_fast<C: Core>(
     {
         return es.unwrap_or_else(empty_array);
     }
-    if rt.host.exts.module_entries.get(&module).is_none() {
+    if rt.host.exts.artifacts.module_entries.get(&module).is_none() {
         ensure_module_entries_by_id(rt, module);
         if ext_id.is_none() {
-            *ext_id = rt.host.exts.ext_names.get(name);
+            *ext_id = rt.host.exts.artifacts.ext_names.get(name);
         }
     }
     if let Some(id) = *ext_id
-        && let Some(es) = rt.host.exts.module_entries.get(&module)
+        && let Some(es) = rt.host.exts.artifacts.module_entries.get(&module)
             .and_then(|parts| lookup_entry_part(&parts[level as usize], id))
     {
         return es;
@@ -6481,14 +6590,14 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
     let valid = rt.host.exts.project_ext_index.as_ref().is_some_and(|idx| {
         crate::shared::Shared::ptr_eq(&idx.project, &rt.host.exts.project)
             && idx.main_module == rt.host.exts.main_module
-            && idx.entries_revision == rt.host.exts.entries_revision
+            && idx.entries_revision == rt.host.exts.artifacts.entries_revision
     });
     if valid {
         return;
     }
     let project = rt.host.exts.project.clone();
     let main_module = rt.host.exts.main_module;
-    let entries_revision = rt.host.exts.entries_revision;
+    let entries_revision = rt.host.exts.artifacts.entries_revision;
     let mut by_ext: Vec<Vec<(ModuleId, Ref<'static>)>> = rt.host.exts.project_ext_index.take()
         .map(|mut old| {
             for v in &mut old.by_ext {
@@ -6497,7 +6606,7 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
             old.by_ext
         })
         .unwrap_or_default();
-    let ext_len = rt.host.exts.ext_names.len();
+    let ext_len = rt.host.exts.artifacts.ext_names.len();
     if by_ext.len() < ext_len {
         by_ext.resize_with(ext_len, Vec::new);
     }
@@ -6506,18 +6615,19 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
             continue;
         }
         let level = OLeanLevel::declaration(private) as usize;
-        let parts = if let Some(parts) = rt.host.exts.module_entries.get(&m) {
+        let parts = if let Some(parts) = rt.host.exts.artifacts.module_entries.get(&m) {
             Some(parts)
         } else {
             ensure_module_entries_by_id(rt, m);
-            let new_len = rt.host.exts.ext_names.len();
+            let new_len = rt.host.exts.artifacts.ext_names.len();
             if by_ext.len() < new_len {
                 by_ext.resize_with(new_len, Vec::new);
             }
-            rt.host.exts.module_entries.get(&m)
+            rt.host.exts.artifacts.module_entries.get(&m)
         };
         if let Some(parts) = parts {
             for &(ext_id, arr) in parts[level].iter() {
+                let arr = arr.get();
                 debug_assert!(non_empty_array(arr));
                 by_ext[ext_id as usize].push((m, arr));
             }
@@ -6531,7 +6641,7 @@ fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
     let is_cold = is_cold_entry_ext(name);
     if !is_cold && name != "Lean.IR.declMapExt" {
         ensure_project_ext_index(rt);
-        let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
+        let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(name) else {
             return false;
         };
         return rt.host.exts.project_ext_index.as_ref()
@@ -6540,7 +6650,7 @@ fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
     }
     let project = rt.host.exts.project.clone();
     let main_module = rt.host.exts.main_module;
-    let mut ext_id = rt.host.exts.ext_names.get(name);
+    let mut ext_id = rt.host.exts.artifacts.ext_names.get(name);
     for &(m, private) in project.iter() {
         if Some(m) == main_module {
             continue;
@@ -6558,7 +6668,7 @@ fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(Modul
     let is_cold = is_cold_entry_ext(name);
     if !is_cold && name != "Lean.IR.declMapExt" {
         ensure_project_ext_index(rt);
-        let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
+        let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(name) else {
             return Vec::new();
         };
         return rt.host.exts.project_ext_index.as_ref()
@@ -6568,7 +6678,7 @@ fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(Modul
     }
     let project = rt.host.exts.project.clone();
     let main_module = rt.host.exts.main_module;
-    let mut ext_id = rt.host.exts.ext_names.get(name);
+    let mut ext_id = rt.host.exts.artifacts.ext_names.get(name);
     let mut out = Vec::new();
     for &(m, private) in project.iter() {
         if Some(m) == main_module {
@@ -6586,7 +6696,7 @@ fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(Modul
 /// (borrowed).
 fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: ModuleId, private: bool, name: &str) -> Ref<'static> {
     let is_cold = is_cold_entry_ext(name);
-    let mut ext_id = rt.host.exts.ext_names.get(name);
+    let mut ext_id = rt.host.exts.artifacts.ext_names.get(name);
     module_entries_fast(rt, module, private, name, is_cold, &mut ext_id)
 }
 
@@ -6837,6 +6947,12 @@ fn exts_version(exts: Ref<'_>) -> R<usize> {
         Some(v) => Ok(v.get().index),
         None => trap("extension states that are not the engine's"),
     }
+}
+
+/// The live module and frozen contexts publish their roots at the source.
+/// Only numbered versions have a separate table to revisit on publication.
+pub(super) fn published_extension(ext: Ref<'_>) -> bool {
+    exts_version(ext).is_ok_and(|v| v == 0 || v & realize::FROZEN != 0)
 }
 
 /// The extensions of `indices` whose states environments `env0` and `env` (both borrowed) may read differently, decided
@@ -7563,7 +7679,7 @@ fn catch_up<C: Core>(rt: &mut Rt<H<C>>, i: usize, s: State) -> R<State> {
 
 /// The state `st` (owned) of the persistent extension `p` with the entries of the records `recs` for it added, each as
 /// Lean's `PersistentEnvExtension.addEntry` adds it, the records' entries encoded in `env` when not cached.
-fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, env: Ref<'_>, recs: impl IntoIterator<Item = &'r std::rc::Rc<super::Logged>>, bucket_bit: Option<u64>) -> R<Obj> {
+fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, env: Ref<'_>, recs: impl IntoIterator<Item = &'r std::sync::Arc<super::Logged>>, bucket_bit: Option<u64>) -> R<Obj> {
     let add = p.ref_handle().field(3).to_owned();
     let ext_name_ref = p.ref_handle().field(1);
     let mut ext_name_lazy: Option<String> = None;
@@ -7574,7 +7690,7 @@ fn add_record_entries<'r, C: Core>(rt: &mut Rt<H<C>>, p: &State, mut st: Obj, en
             continue;
         }
         if bucket_bit.is_none()
-            && rec.lean_entries.get().is_none()
+            && rt.host.exts.journal_payloads.get(rec).is_none()
             && !rt.host.exts.record_entries.contains_key(&rec.id)
         {
             let ext_name = ext_name_lazy.get_or_insert_with(|| name_text(ext_name_ref));
@@ -7746,7 +7862,7 @@ fn entries_of<'a>(es: Ref<'a>, name: Ref<'_>) -> Vec<Ref<'a>> {
 
 /// The logged record's encoded entries, from the journal or the module's cache.
 fn cached_record_entries(exts: &Exts, rec: &super::Logged) -> Option<State> {
-    rec.lean_entries.get().or_else(|| exts.record_entries.get(&rec.id)).cloned()
+    exts.journal_payloads.get(rec).or_else(|| exts.record_entries.get(&rec.id)).cloned()
 }
 
 /// The logged record's entries (owned), encoding them in `env` when the cache has none.
@@ -7798,7 +7914,7 @@ pub(super) fn recent_entries<C: Core>(rt: &mut Rt<H<C>>, since: usize, start: &S
     let retired = exts.retired.iter()
         .filter(|r| exts.sees_epoch(seen, r.epoch))
         .map(|r| r.record.clone());
-    let recs: Vec<std::rc::Rc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
+    let recs: Vec<std::sync::Arc<super::Logged>> = super::records_after(&name, since).into_iter().chain(retired).collect();
     super::layers::select_for_read(rt, env).map_err(Trap)?;
     let (mut all, mut held) = (Vec::new(), Vec::new());
     if !recs.is_empty() {
@@ -7844,9 +7960,9 @@ fn holds_records<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, module: &str, since: 
 }
 
 /// A saved journal owns the Lean objects that cannot be reconstructed from a native record.
-pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &super::Logged, entries: Obj<lean_rt::view::Array<Any>>) -> R<()> {
+pub(super) fn retain_record_entries<C: Core>(rt: &mut Rt<H<C>>, record: &std::sync::Arc<super::Logged>, entries: Obj<lean_rt::view::Array<Any>>) -> R<()> {
     let lasting = State::from(realize::owned(rt, entries.borrow().erase())?);
-    assert!(record.lean_entries.set(lasting).is_ok(), "a journal entry owns one Lean payload");
+    rt.host.exts.journal_payloads.keep(record, lasting);
     Ok(())
 }
 
@@ -8162,10 +8278,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     let (name, is_cold, ext_id, sparse) = ext_name_cache.get_or_insert_with(|| {
                         let name = name_text(p.field(1));
                         let is_cold = is_cold_entry_ext(&name);
-                        let ext_id = rt.host.exts.ext_names.get(&name);
+                        let ext_id = rt.host.exts.artifacts.ext_names.get(&name);
                         let sparse = if !is_cold && name != "Lean.IR.declMapExt" {
                             ensure_project_ext_index(rt);
-                            let eid = ext_id.or_else(|| rt.host.exts.ext_names.get(&name));
+                            let eid = ext_id.or_else(|| rt.host.exts.artifacts.ext_names.get(&name));
                             match eid.and_then(|id| rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize)) {
                                 Some(v) if v.is_empty() => SparseEntries::AllEmpty,
                                 Some(v) if v.len() <= 8 => SparseEntries::Small(v.clone()),
@@ -8889,7 +9005,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.envs.clear();
     if super::file_build() {
         rt.host.exts.headers.clear();
-        rt.host.exts.owners_revision += 1;
+        rt.host.exts.artifacts.owners_revision += 1;
     }
     rt.host.exts.module_constant_map = None;
     rt.host.exts.async_cache = Default::default();
@@ -8917,7 +9033,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_parser
     rt.host.exts.forget_terms();
     if super::file_build() {
         rt.host.hs.collect_lasting();
-        rt.host.exts.realizations.end_module();
+        rt.host.exts.finish_module();
     }
 }
 
@@ -8954,12 +9070,12 @@ fn enter_module_resolved<C: Core>(
         rt.host.exts.forget_terms();
         if super::file_build() {
             rt.host.exts.realizations.forget_imported();
-            rt.host.exts.realizations.end_module();
+            rt.host.exts.finish_module();
         }
         return;
     }
     if let Some(&(id, _)) = compact_order.last() {
-        let module = rt.host.exts.module_names.names[id.0 as usize].clone();
+        let module = rt.host.exts.artifacts.module_names.names[id.0 as usize].clone();
         rt.host.exts.advance_import_plan(&module);
     }
     rt.host.grind_simprocs.clear();
@@ -8969,7 +9085,7 @@ fn enter_module_resolved<C: Core>(
     rt.host.exts.envs.clear();
     if super::file_build() {
         rt.host.exts.headers.clear();
-        rt.host.exts.owners_revision += 1;
+        rt.host.exts.artifacts.owners_revision += 1;
     }
     rt.host.exts.module_constant_map = None;
     rt.host.exts.async_cache = Default::default();
@@ -9001,7 +9117,7 @@ fn enter_module_resolved<C: Core>(
     }
     rt.host.exts.forget_terms();
     if super::file_build() {
-        rt.host.exts.realizations.end_module();
+        rt.host.exts.finish_module();
         if !rt.host.exts.lane_mode {
             rt.host.hs.collect_lasting();
         }
@@ -9044,7 +9160,7 @@ pub(super) fn visible_image_ranks<C: Core>(rt: &mut Rt<H<C>>) -> Option<&FxHashM
     if !cache_hit {
         let mut ranks = FxHashMap::with_capacity_and_hasher(rt.host.exts.order.len(), Default::default());
         for (pos, &(module, _)) in rt.host.exts.order.iter().enumerate() {
-            if let Some(img) = rt.host.exts.module_names.images[module.0 as usize] {
+            if let Some(img) = rt.host.exts.artifacts.module_names.images[module.0 as usize] {
                 ranks.insert(img, pos);
             }
         }
@@ -9581,7 +9697,7 @@ struct AxiomCtx<'a> {
 }
 
 fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, module: Name, consts: &[Name], is_module: bool) -> R<Obj> {
-    let ax_ext_id = rt.host.exts.ext_names.get(EXPORTED_AXIOMS);
+    let ax_ext_id = rt.host.exts.artifacts.ext_names.get(EXPORTED_AXIOMS);
     let ax_table = image_entry_table(rt, EXPORTED_AXIOMS)?;
     let mut ctx = AxiomCtx {
         module,
@@ -9882,8 +9998,8 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
 /// The IR declaration named `n` in a mapped module's `Lean.IR.declMapExt` array, caching the result on hit. The array
 /// is sorted by `Name.quickLt`, as Lean's `findEnvDecl` searches it: the first declaration of the name, by binary search.
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
-    let ext_id = rt.host.exts.ext_names.get("Lean.IR.declMapExt")?;
-    let decls = rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
+    let ext_id = rt.host.exts.artifacts.ext_names.get("Lean.IR.declMapExt")?;
+    let decls = rt.host.exts.artifacts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
     let (mut lo, mut hi) = (0, decls.array_size());
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -9910,10 +10026,10 @@ pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'stat
         return Some(d);
     }
     let key = ir_name_key_ref(n);
-    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.ir_owners.get(key).is_none() {
+    if rt.host.exts.has_unresolved_ir_unknown() && rt.host.exts.artifacts.ir_owners.get(key).is_none() {
         ensure_ir_for_name(rt, n, key, None);
     }
-    let owner_ids: Vec<ModuleId> = rt.host.exts.ir_owners.get(key)?.as_slice().to_vec();
+    let owner_ids: Vec<ModuleId> = rt.host.exts.artifacts.ir_owners.get(key)?.as_slice().to_vec();
     for id in owner_ids {
         ensure_module_ir_by_id(rt, id);
         if let Some(d) = find_ir_decl_in_module(rt, id, n) {
@@ -9935,14 +10051,14 @@ pub struct PendingModuleIr {
     pub decls: Option<Vec<String>>,
 }
 
-fn index_ir_decls_owners<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, part: &[(u16, Ref<'static>)]) {
-    let Some(ext_id) = rt.host.exts.ext_names.get("Lean.IR.declMapExt") else { return };
+fn index_ir_decls_owners<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, part: &[(u16, Persistent)]) {
+    let Some(ext_id) = rt.host.exts.artifacts.ext_names.get("Lean.IR.declMapExt") else { return };
     let Some(decls) = lookup_entry_part(part, ext_id) else { return };
     for k in 0..decls.array_size() {
         let name = name_text(decls.array_get(k).field(0));
-        rt.host.exts.ir_owners.insert(&name, id);
+        rt.host.exts.artifacts.ir_owners.insert(&name, id);
     }
-    rt.host.exts.owners_revision += 1;
+    rt.host.exts.artifacts.owners_revision += 1;
 }
 
 const ZYGOTE_PACK_BASE: usize = 0x5800_0000_0000;
@@ -9980,10 +10096,10 @@ pub(super) fn zygote_pack_used_range() -> Option<lean_rt::region::RegionRange> {
 
 /// Map module `id`'s deferred `Section::Ir` if it has not been mapped yet, without mutating inherited zygote maps.
 pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
-    if rt.host.exts.module_ir_entries.get(&id).is_some() {
+    if rt.host.exts.artifacts.module_ir_entries.get(&id).is_some() {
         return;
     }
-    let Some(mut pending) = rt.host.exts.pending_module_ir.get(&id).cloned() else { return };
+    let Some(mut pending) = rt.host.exts.artifacts.pending_module_ir.get(&id).cloned() else { return };
     pending.path = crate::build::partial::with_section(&pending.path, pending.offset as u64, pending.len as u64);
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
@@ -10004,19 +10120,19 @@ pub(super) fn ensure_module_ir_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
             rt.host.exts.mapped_build_regions.push(region);
         }
     }
-    let part = compact_entries(&mut rt.host.exts.ext_names, region.root());
-    let was_unknown = rt.host.exts.pending_module_ir_unknown.contains(&id)
-        && rt.host.exts.resolved_ir_unknown.insert(id);
+    let part = compact_entries(&mut rt.host.exts.artifacts.ext_names, region.root());
+    let was_unknown = rt.host.exts.artifacts.pending_module_ir_unknown.contains(&id)
+        && rt.host.exts.artifacts.resolved_ir_unknown.insert(id);
     if was_unknown {
         index_ir_decls_owners(rt, id, &part);
     }
-    rt.host.exts.module_ir_entries.insert(id, part);
+    rt.host.exts.artifacts.module_ir_entries.insert(id, part);
 }
 
 /// Fallback for legacy artifacts without `ModuleData.ir_decls`: map pending unknown modules until `key` is found.
 fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: IrNameKey, only_module: Option<Name>) {
     if !rt.host.exts.has_unresolved_ir_unknown() { return; }
-    let unknown_len = rt.host.exts.pending_module_ir_unknown.len();
+    let unknown_len = rt.host.exts.artifacts.pending_module_ir_unknown.len();
     if let Some(m) = only_module
         && let Some(h) = rt.host.exts.headers.get(&m.0)
         && h.ir_unknown_checked_len == unknown_len
@@ -10030,14 +10146,14 @@ fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: IrNameKey, on
             if let Some(owner_mod) = rt.elab().m.module_of(native) {
                 let mod_id = rt.host.exts.module_id_by_name.get(&owner_mod).copied().or_else(|| {
                     let owner_name = rt.elab().m.st_ref().names.display(owner_mod);
-                    rt.host.exts.module_names.ids.get(owner_name.as_str()).copied()
+                    rt.host.exts.artifacts.module_names.ids.get(owner_name.as_str()).copied()
                 });
                 if let Some(id) = mod_id
-                    && rt.host.exts.pending_module_ir_unknown.contains(&id)
-                    && !rt.host.exts.resolved_ir_unknown.contains(&id)
+                    && rt.host.exts.artifacts.pending_module_ir_unknown.contains(&id)
+                    && !rt.host.exts.artifacts.resolved_ir_unknown.contains(&id)
                 {
                     ensure_module_ir_by_id(rt, id);
-                    if rt.host.exts.ir_owners.get(key).is_some() {
+                    if rt.host.exts.artifacts.ir_owners.get(key).is_some() {
                         return;
                     }
                 }
@@ -10049,25 +10165,25 @@ fn ensure_ir_for_name<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>, key: IrNameKey, on
     let to_load: Vec<ModuleId> = match only_module.and_then(|m| rt.host.exts.headers.get(&m.0)) {
         Some(header) => {
             header.build_pos.keys().copied()
-                .filter(|id| rt.host.exts.pending_module_ir_unknown.contains(id)
-                    && !rt.host.exts.resolved_ir_unknown.contains(id))
+                .filter(|id| rt.host.exts.artifacts.pending_module_ir_unknown.contains(id)
+                    && !rt.host.exts.artifacts.resolved_ir_unknown.contains(id))
                 .collect()
         }
-        None => rt.host.exts.pending_module_ir_unknown.iter()
+        None => rt.host.exts.artifacts.pending_module_ir_unknown.iter()
             .copied()
-            .filter(|id| !rt.host.exts.resolved_ir_unknown.contains(id))
+            .filter(|id| !rt.host.exts.artifacts.resolved_ir_unknown.contains(id))
             .collect(),
     };
     for id in to_load {
         ensure_module_ir_by_id(rt, id);
-        if rt.host.exts.ir_owners.get(key).is_some() {
+        if rt.host.exts.artifacts.ir_owners.get(key).is_some() {
             return;
         }
     }
     if let Some(m) = only_module
         && let Some(h) = rt.host.exts.headers.get_mut(&m.0)
     {
-        h.ir_unknown_checked_len = rt.host.exts.pending_module_ir_unknown.len();
+        h.ir_unknown_checked_len = rt.host.exts.artifacts.pending_module_ir_unknown.len();
     }
 }
 
@@ -10099,9 +10215,9 @@ fn add_module_entries<C: Core>(
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,
 ) {
     let id = rt.host.exts.intern_module(module);
-    rt.host.exts.entries_revision += 1;
+    rt.host.exts.artifacts.entries_revision += 1;
     rt.host.exts.project_ext_index = None;
-    rt.host.exts.module_entries_content.insert(id, content);
+    rt.host.exts.artifacts.module_entries_content.insert(id, content);
     super::drop_records(module);
     forget_record_entries(rt);
     index_module_entries(rt, module, root, pending_cold, has_cold_split, pending_ir);
@@ -10113,10 +10229,10 @@ fn compact_module_entries_parts(ext_names: &mut ExtNames, root: Ref<'static>) ->
 
 /// Map module `id`'s deferred `Section::Entries` if it has not been mapped yet, without mutating inherited zygote maps.
 pub(super) fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
-    if rt.host.exts.module_entries.get(&id).is_some() {
+    if rt.host.exts.artifacts.module_entries.get(&id).is_some() {
         return;
     }
-    let Some(mut pending) = rt.host.exts.pending_module_entries.get(&id).cloned() else { return };
+    let Some(mut pending) = rt.host.exts.artifacts.pending_module_entries.get(&id).cloned() else { return };
     pending.path = crate::build::partial::with_section(&pending.path, pending.offset as u64, pending.len as u64);
     let file = std::fs::File::open(&pending.path)
         .unwrap_or_else(|e| panic!("{}: {}: {e}", rt.host.exts.module_name(id), pending.path.display()));
@@ -10137,16 +10253,16 @@ pub(super) fn ensure_module_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: Module
             rt.host.exts.mapped_build_regions.push(region);
         }
     }
-    let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, region.root());
-    rt.host.exts.module_entries.insert(id, parts);
+    let parts = compact_module_entries_parts(&mut rt.host.exts.artifacts.ext_names, region.root());
+    rt.host.exts.artifacts.module_entries.insert(id, parts);
 }
 
 /// Map module `id`'s deferred `Section::ColdEntries` if it has not been mapped yet, without mutating inherited zygote maps.
 pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) {
-    if rt.host.exts.module_cold_entries.get(&id).is_some() {
+    if rt.host.exts.artifacts.module_cold_entries.get(&id).is_some() {
         return;
     }
-    let Some(mut pending) = rt.host.exts.pending_module_cold_entries.get(&id).cloned() else { return };
+    let Some(mut pending) = rt.host.exts.artifacts.pending_module_cold_entries.get(&id).cloned() else { return };
     // A partial artifact lacks its cold entries until it is completed.
     pending.path = crate::build::partial::with_section(&pending.path, pending.offset as u64, pending.len as u64);
     let file = std::fs::File::open(&pending.path)
@@ -10168,8 +10284,8 @@ pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: M
             rt.host.exts.mapped_build_regions.push(region);
         }
     }
-    let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, region.root());
-    rt.host.exts.module_cold_entries.insert(id, parts);
+    let parts = compact_module_entries_parts(&mut rt.host.exts.artifacts.ext_names, region.root());
+    rt.host.exts.artifacts.module_cold_entries.insert(id, parts);
 }
 
 /// Look up a cold extension in module `id`'s `Section::ColdEntries`.
@@ -10178,8 +10294,8 @@ pub(super) fn ensure_module_cold_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: M
 fn module_cold_entries_opt_fast<C: Core>(
     rt: &mut Rt<H<C>>, id: ModuleId, level: OLeanLevel, name: &str, ext_id: &mut Option<u16>,
 ) -> Option<Option<Ref<'static>>> {
-    if rt.host.exts.module_cold_entries.get(&id).is_none() {
-        let pending = rt.host.exts.pending_module_cold_entries.get(&id)?;
+    if rt.host.exts.artifacts.module_cold_entries.get(&id).is_none() {
+        let pending = rt.host.exts.artifacts.pending_module_cold_entries.get(&id)?;
         if let Some(exts) = &pending.exts {
             let Some(eid) = *ext_id else {
                 return Some(None);
@@ -10190,36 +10306,36 @@ fn module_cold_entries_opt_fast<C: Core>(
         }
         ensure_module_cold_entries_by_id(rt, id);
         if ext_id.is_none() {
-            *ext_id = rt.host.exts.ext_names.get(name);
+            *ext_id = rt.host.exts.artifacts.ext_names.get(name);
         }
     }
     let eid = match *ext_id {
         Some(eid) => eid,
         None => return Some(None),
     };
-    let found = rt.host.exts.module_cold_entries.get(&id)
+    let found = rt.host.exts.artifacts.module_cold_entries.get(&id)
         .and_then(|parts| lookup_entry_part(&parts[level as usize], eid));
     Some(found)
 }
 
 fn module_cold_entries_opt<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, level: OLeanLevel, name: &str) -> Option<Option<Ref<'static>>> {
-    let mut ext_id = rt.host.exts.ext_names.get(name);
+    let mut ext_id = rt.host.exts.artifacts.ext_names.get(name);
     module_cold_entries_opt_fast(rt, id, level, name, &mut ext_id)
 }
 
 fn install_pending_cold<C: Core>(
     rt: &mut Rt<H<C>>, id: ModuleId, pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool,
 ) {
-    rt.host.exts.pending_module_cold_entries.remove_own(&id);
-    rt.host.exts.module_cold_entries.remove_own(&id);
+    rt.host.exts.artifacts.pending_module_cold_entries.remove_own(&id);
+    rt.host.exts.artifacts.module_cold_entries.remove_own(&id);
     if let Some(pending) = pending_cold {
         if pending.exts.as_ref().is_some_and(Vec::is_empty) {
-            rt.host.exts.module_cold_entries.insert(id, [Box::new([]), Box::new([]), Box::new([])]);
+            rt.host.exts.artifacts.module_cold_entries.insert(id, [Box::new([]), Box::new([]), Box::new([])]);
         } else {
             let exts = pending.exts.map(|list| {
-                list.iter().map(|e| rt.host.exts.ext_names.intern(e)).collect::<Vec<_>>().into_boxed_slice()
+                list.iter().map(|e| rt.host.exts.artifacts.ext_names.intern(e)).collect::<Vec<_>>().into_boxed_slice()
             });
-            rt.host.exts.pending_module_cold_entries.insert(id, StoredPendingIr {
+            rt.host.exts.artifacts.pending_module_cold_entries.insert(id, StoredPendingIr {
                 path: pending.path,
                 offset: pending.offset,
                 len: pending.len,
@@ -10230,7 +10346,7 @@ fn install_pending_cold<C: Core>(
         }
     } else if has_cold_split {
         // Artifact uses the cold-entries split and has zero cold entries: mark empty so cold queries never map `Section::Entries`.
-        rt.host.exts.module_cold_entries.insert(id, [Box::new([]), Box::new([]), Box::new([])]);
+        rt.host.exts.artifacts.module_cold_entries.insert(id, [Box::new([]), Box::new([]), Box::new([])]);
     }
 }
 
@@ -10241,14 +10357,14 @@ pub fn install_pending_module_entries<C: Core>(
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,
 ) {
     let id = rt.host.exts.intern_module(module);
-    rt.host.exts.entries_revision += 1;
+    rt.host.exts.artifacts.entries_revision += 1;
     rt.host.exts.project_ext_index = None;
-    rt.host.exts.module_entries_content.insert(id, content);
+    rt.host.exts.artifacts.module_entries_content.insert(id, content);
     super::drop_records(module);
     forget_record_entries(rt);
-    rt.host.exts.module_entries.remove_own(&id);
-    rt.host.exts.pending_module_entries.insert(id, pending_entries);
-    rt.host.exts.build_has_regular_init.insert(id, true);
+    rt.host.exts.artifacts.module_entries.remove_own(&id);
+    rt.host.exts.artifacts.pending_module_entries.insert(id, pending_entries);
+    rt.host.exts.artifacts.build_has_regular_init.insert(id, true);
     install_pending_cold(rt, id, pending_cold, has_cold_split);
     if let Some(pending) = pending_ir {
         install_pending_ir(rt, id, pending);
@@ -10257,35 +10373,35 @@ pub fn install_pending_module_entries<C: Core>(
 
 fn install_pending_ir<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, pending: PendingModuleIr) {
     // Clear any previously indexed or pending IR entries for `module` (e.g., replaced by a stand-in) and defer mapping.
-    let had_old = rt.host.exts.pending_module_ir.remove_own(&id).is_some()
-        | rt.host.exts.module_ir_entries.remove_own(&id).is_some()
-        | rt.host.exts.pending_module_ir_unknown.remove(&id);
+    let had_old = rt.host.exts.artifacts.pending_module_ir.remove_own(&id).is_some()
+        | rt.host.exts.artifacts.module_ir_entries.remove_own(&id).is_some()
+        | rt.host.exts.artifacts.pending_module_ir_unknown.remove(&id);
     if had_old {
-        rt.host.exts.resolved_ir_unknown.remove(&id);
-        rt.host.exts.ir_owners.remove_module(id);
+        rt.host.exts.artifacts.resolved_ir_unknown.remove(&id);
+        rt.host.exts.artifacts.ir_owners.remove_module(id);
         rt.host.exts.build_ir_cache.clear();
-        rt.host.exts.owners_revision += 1;
+        rt.host.exts.artifacts.owners_revision += 1;
     }
     if pending.exts.as_ref().is_some_and(Vec::is_empty) {
-        rt.host.exts.module_ir_entries.insert(id, Box::new([]));
+        rt.host.exts.artifacts.module_ir_entries.insert(id, Box::new([]));
     } else {
         let exts = pending.exts.map(|list| {
-            list.iter().map(|e| rt.host.exts.ext_names.intern(e)).collect::<Vec<_>>().into_boxed_slice()
+            list.iter().map(|e| rt.host.exts.artifacts.ext_names.intern(e)).collect::<Vec<_>>().into_boxed_slice()
         });
         match pending.decls {
             Some(decls) => {
                 if !decls.is_empty() {
                     for name in &decls {
-                        rt.host.exts.ir_owners.insert(name, id);
+                        rt.host.exts.artifacts.ir_owners.insert(name, id);
                     }
-                    rt.host.exts.owners_revision += 1;
+                    rt.host.exts.artifacts.owners_revision += 1;
                 }
             }
             None => {
-                rt.host.exts.pending_module_ir_unknown.insert(id);
+                rt.host.exts.artifacts.pending_module_ir_unknown.insert(id);
             }
         }
-        rt.host.exts.pending_module_ir.insert(id, StoredPendingIr {
+        rt.host.exts.artifacts.pending_module_ir.insert(id, StoredPendingIr {
             path: pending.path,
             offset: pending.offset,
             len: pending.len,
@@ -10300,34 +10416,34 @@ fn index_module_entries<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, root: Ref<'static>,
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,
 ) {
-    let parts = compact_module_entries_parts(&mut rt.host.exts.ext_names, root);
+    let parts = compact_module_entries_parts(&mut rt.host.exts.artifacts.ext_names, root);
     let id = rt.host.exts.intern_module(module);
-    let init_ext_id = rt.host.exts.ext_names.get("Lean.regularInitAttr");
+    let init_ext_id = rt.host.exts.artifacts.ext_names.get("Lean.regularInitAttr");
     let init_in_entries = init_ext_id.is_some_and(|eid| {
         parts.iter().any(|part| lookup_entry_part(part, eid).is_some())
     });
-    rt.host.exts.pending_module_entries.remove_own(&id);
-    rt.host.exts.module_entries.insert(id, parts);
+    rt.host.exts.artifacts.pending_module_entries.remove_own(&id);
+    rt.host.exts.artifacts.module_entries.insert(id, parts);
     install_pending_cold(rt, id, pending_cold, has_cold_split);
     let init_in_ir = if let Some(pending) = pending_ir {
         let has_ir_init = pending.exts.as_ref().is_none_or(|exts| exts.iter().any(|e| e == "Lean.regularInitAttr"));
         install_pending_ir(rt, id, pending);
         has_ir_init
     } else if root.num_objs() >= 4 {
-        let part = compact_entries(&mut rt.host.exts.ext_names, root.field(3));
-        let has_ir_init = rt.host.exts.ext_names.get("Lean.regularInitAttr")
+        let part = compact_entries(&mut rt.host.exts.artifacts.ext_names, root.field(3));
+        let has_ir_init = rt.host.exts.artifacts.ext_names.get("Lean.regularInitAttr")
             .is_some_and(|eid| lookup_entry_part(&part, eid).is_some());
-        if rt.host.exts.module_ir_entries.remove_own(&id).is_some() {
-            rt.host.exts.ir_owners.remove_module(id);
+        if rt.host.exts.artifacts.module_ir_entries.remove_own(&id).is_some() {
+            rt.host.exts.artifacts.ir_owners.remove_module(id);
             rt.host.exts.build_ir_cache.clear();
         }
         index_ir_decls_owners(rt, id, &part);
-        rt.host.exts.module_ir_entries.insert(id, part);
+        rt.host.exts.artifacts.module_ir_entries.insert(id, part);
         has_ir_init
     } else {
         false
     };
-    rt.host.exts.build_has_regular_init.insert(id, init_in_entries || init_in_ir);
+    rt.host.exts.artifacts.build_has_regular_init.insert(id, init_in_entries || init_in_ir);
     if !rt.host.exts.lane_mode && super::is_multi_module_build() {
         prepopulate_build_header_entries(rt, module, id);
     }
@@ -10377,15 +10493,15 @@ fn prepopulate_build_header_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, id
 /// The entries build module `module`'s private part (`.olean.private`, what importing all of it sees) holds for extension
 /// `name` (borrowed), when it has any: its private declarations' with the others'.
 fn module_private_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Option<Ref<'static>> {
-    let id = *rt.host.exts.module_names.ids.get(module)?;
+    let id = *rt.host.exts.artifacts.module_names.ids.get(module)?;
     if is_cold_entry_ext(name)
         && let Some(es) = module_cold_entries_opt(rt, id, OLeanLevel::Private, name)
     {
         return es;
     }
     ensure_module_entries_by_id(rt, id);
-    if let Some(ext_id) = rt.host.exts.ext_names.get(name)
-        && let Some(es) = rt.host.exts.module_entries.get(&id)
+    if let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(name)
+        && let Some(es) = rt.host.exts.artifacts.module_entries.get(&id)
             .and_then(|parts| lookup_entry_part(&parts[OLeanLevel::Private as usize], ext_id))
     {
         return Some(es);
@@ -10398,23 +10514,23 @@ fn module_private_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) 
 
 /// The entries build module `id`'s `.ir` holds for extension `name` (borrowed), when it has any.
 fn module_ir_entries_by_id<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, name: &str) -> Option<Ref<'static>> {
-    if rt.host.exts.module_ir_entries.get(&id).is_none() {
-        let pending = rt.host.exts.pending_module_ir.get(&id)?;
+    if rt.host.exts.artifacts.module_ir_entries.get(&id).is_none() {
+        let pending = rt.host.exts.artifacts.pending_module_ir.get(&id)?;
         if let Some(exts) = &pending.exts {
-            let ext_id = rt.host.exts.ext_names.get(name)?;
+            let ext_id = rt.host.exts.artifacts.ext_names.get(name)?;
             if !exts.contains(&ext_id) {
                 return None;
             }
         }
         ensure_module_ir_by_id(rt, id);
     }
-    let ext_id = rt.host.exts.ext_names.get(name)?;
-    rt.host.exts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))
+    let ext_id = rt.host.exts.artifacts.ext_names.get(name)?;
+    rt.host.exts.artifacts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))
 }
 
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.
 fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Option<Ref<'static>> {
-    let id = *rt.host.exts.module_names.ids.get(module)?;
+    let id = *rt.host.exts.artifacts.module_names.ids.get(module)?;
     module_ir_entries_by_id(rt, id, name)
 }
 
@@ -10493,7 +10609,7 @@ pub fn add_stand_in_entries<C: Core>(
     pending_cold: Option<PendingModuleColdEntries>, has_cold_split: bool, pending_ir: Option<PendingModuleIr>,
 ) {
     let id = rt.host.exts.intern_module(module);
-    rt.host.exts.module_entries_content.insert(id, content);
+    rt.host.exts.artifacts.module_entries_content.insert(id, content);
     forget_record_entries(rt);
     index_module_entries(rt, module, root, pending_cold, has_cold_split, pending_ir);
 }
@@ -10553,7 +10669,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: Ref<'_>) -> R<State> 
     let sources = ir_sources(rt, module)?;
     let build = |rt: &mut Rt<H<C>>| -> Vec<(ModuleId, Ref<'static>)> {
         let is_cold = is_cold_entry_ext(&name);
-        let mut ext_id = rt.host.exts.ext_names.get(&name);
+        let mut ext_id = rt.host.exts.artifacts.ext_names.get(&name);
         sources.build.iter().filter_map(|(m, source)| {
             let es = match source {
                 BuildIr::Exported => module_entries_fast(rt, *m, false, &name, is_cold, &mut ext_id),
@@ -10607,7 +10723,7 @@ fn import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool) -> OL
 
 fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSources>> {
     if let Some(s) = &rt.host.exts.ir_sources
-        && s.module == module && s.owners_revision == rt.host.exts.owners_revision
+        && s.module == module && s.owners_revision == rt.host.exts.artifacts.owners_revision
     {
         return Ok(s.clone());
     }
@@ -10646,7 +10762,7 @@ fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSourc
             img
         }).collect()
     });
-    let sources = std::rc::Rc::new(IrSources { module, owners_revision: rt.host.exts.owners_revision, build, build_map, ir_images });
+    let sources = std::rc::Rc::new(IrSources { module, owners_revision: rt.host.exts.artifacts.owners_revision, build, build_map, ir_images });
     rt.host.exts.ir_sources = Some(sources.clone());
     Ok(sources)
 }
@@ -10713,8 +10829,8 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                             es
                         } else {
                             ensure_module_entries_by_id(rt, id);
-                            rt.host.exts.ext_names.get(name)
-                                .and_then(|ext_id| rt.host.exts.module_entries.get(&id)
+                            rt.host.exts.artifacts.ext_names.get(name)
+                                .and_then(|ext_id| rt.host.exts.artifacts.module_entries.get(&id)
                                     .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
                                 .or_else(|| (name == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, name)).flatten())
                         }
@@ -10834,7 +10950,7 @@ fn single_module_decl_entries<C: Core>(
             } else {
                 let private = data == Some(OLeanLevel::Private);
                 let is_cold = is_cold_entry_ext(&name);
-                let mut ext_id = rt.host.exts.ext_names.get(&name);
+                let mut ext_id = rt.host.exts.artifacts.ext_names.get(&name);
                 let es = module_entries_fast(rt, m, private, &name, is_cold, &mut ext_id);
                 non_empty_array(es).then_some(es)
             }
@@ -10890,8 +11006,8 @@ fn single_module_server_entries<C: Core>(
                     es
                 } else {
                     ensure_module_entries_by_id(rt, id);
-                    rt.host.exts.ext_names.get(&name)
-                        .and_then(|ext_id| rt.host.exts.module_entries.get(&id)
+                    rt.host.exts.artifacts.ext_names.get(&name)
+                        .and_then(|ext_id| rt.host.exts.artifacts.module_entries.get(&id)
                             .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
                         .or_else(|| (name.as_ref() == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, &name)).flatten())
                 }
@@ -12423,12 +12539,15 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     est_value_obj(rt, out.erase(), "the imported modules' initializers")?;
     let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns[f as usize].name().to_owned()));
     let runs = lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?;
+    let mut completed = Vec::new();
     for (k, f) in inits.into_iter().enumerate() {
         if runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
             return Ok(Err(e.into_raw()));
         }
+        completed.push(f);
     }
+    std::sync::Arc::make_mut(&mut rt.host.initialized_images).push((image, completed));
     Ok(Ok(()))
 }
 
@@ -12451,7 +12570,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     };
     let waiting = |rt: &Rt<H<C>>, src: &Src| match src {
         Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)),
-        Src::Build(_, id) => !rt.host.exts.ran_build_inits.contains(id) && rt.host.exts.build_has_regular_init.get(id).copied().unwrap_or(true),
+        Src::Build(_, id) => !rt.host.exts.artifacts.ran_build_inits.contains(id) && rt.host.exts.artifacts.build_has_regular_init.get(id).copied().unwrap_or(true),
     };
     if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
@@ -12483,7 +12602,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
             // Only record full completion when `mod.irPhases != .runtime`, so a later `meta` or `inServer`
             // import of the same build module still runs any runtime-phase initializers skipped here.
             if let Src::Build(_, id) = src && m.ir_phases() != 0 {
-                rt.host.exts.ran_build_inits.insert(*id);
+                rt.host.exts.artifacts.ran_build_inits.insert(*id);
             }
         }
         Ok(Ok(()))
@@ -13061,6 +13180,7 @@ fn check_staged_add_decl<C: Core>(
         }).collect();
         let batch: Vec<_> = decls.iter().collect();
         if let Err(error) = elab.check_staged_aux(&batch, mutual, &limits) {
+            if let Some(reason) = elab.m.kernel_internal_failure() { return trap(reason); }
             let report = elab.m.take_kernel_report();
             StagedRefusal::Kernel(report, super::messages::ex_text(rt, &error))
         } else {
@@ -13084,6 +13204,7 @@ fn check_staged_add_decl<C: Core>(
     } else {
         elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false, &limits))
     };
+    if let Some(reason) = elab.m.kernel_internal_failure() { return trap(reason); }
     let mut retained = None;
     if let Some(axiom) = axiom {
         let name = axiom.name;
@@ -13286,6 +13407,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
                 elab.m.submit_pending_kernel_declarations()?;
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
+                    if elab.m.kernel_internal_failure().is_some() { return Err(e); }
                     let report = elab.m.take_kernel_report();
                     let exhausted = report.as_ref().is_some_and(crate::kernel::report::Report::exhausted);
                     let recovered = elab.publish_refused(decls, mutual, &limits, exhausted)?;
@@ -13302,6 +13424,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             Ok(())
         })();
         elab.live_add_decl = prev_add_decl;
+        if let Some(reason) = elab.m.kernel_internal_failure() { return trap(reason); }
         if let Err(e) = result {
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
@@ -13450,7 +13573,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     // first request made, whichever branch asks.
     if let Some(memo) = rt.elab().memoized_realization(n) {
         let made = memo.consts.clone();
-        let snapshot = memo.snapshot.clone();
+        let snapshot = rt.elab().command.realized_by.snapshot(&n);
         replayed_constants(rt, &made, core_state)?;
         // What the realization logged, reported to this request as to the first.
         if let Some(task) = snapshot {
@@ -14197,9 +14320,9 @@ mod import_tests {
                     }
                     assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
                     let extension = name_text(p.field(1));
-                    let ext_id = rt.host.exts.ext_names.intern(&extension);
+                    let ext_id = rt.host.exts.artifacts.ext_names.intern(&extension);
                     let module = rt.host.exts.intern_module("ImportTest.project");
-                    rt.host.exts.module_entries.insert(module, [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
+                    rt.host.exts.artifacts.module_entries.insert(module, [Box::from([(ext_id, Persistent::of(b).unwrap())]), Box::from([]), Box::from([])]);
                     let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
                     let (got, _) = scoped_state(rt, p, descr.ref_handle(), ctx, project, true, image).unwrap();
                     let dependency = rt.host.exts.dependency_states[&(second, i)].addr();
@@ -14389,21 +14512,21 @@ mod import_tests {
             hash: [2u8; 32],
             immutable: Some(false),
         };
-        exts.pending_module_entries.insert(m1, p1);
-        exts.pending_module_entries.insert(m2, p2);
-        assert!(exts.module_entries.get(&m1).is_none());
-        assert_eq!(exts.pending_module_entries.get(&m1).unwrap().offset, 4096);
+        exts.artifacts.pending_module_entries.insert(m1, p1);
+        exts.artifacts.pending_module_entries.insert(m2, p2);
+        assert!(exts.artifacts.module_entries.get(&m1).is_none());
+        assert_eq!(exts.artifacts.pending_module_entries.get(&m1).unwrap().offset, 4096);
 
         // Freeze for a forked lane: pending descriptors stay read-only in zygote layer,
         // and lane-mapped entries insert into lane `own` layer without mutating zygote.
         exts.layer_for_lane();
-        assert_eq!(exts.pending_module_entries.get(&m1).unwrap().offset, 4096);
-        assert_eq!(exts.pending_module_entries.get(&m2).unwrap().offset, 8192);
+        assert_eq!(exts.artifacts.pending_module_entries.get(&m1).unwrap().offset, 4096);
+        assert_eq!(exts.artifacts.pending_module_entries.get(&m2).unwrap().offset, 8192);
 
         let empty_parts: [ModuleEntryPart; 3] = [Box::new([]), Box::new([]), Box::new([])];
-        exts.module_entries.insert(m1, empty_parts);
-        assert!(exts.module_entries.get(&m1).is_some());
-        assert!(exts.module_entries.get(&m2).is_none());
+        exts.artifacts.module_entries.insert(m1, empty_parts);
+        assert!(exts.artifacts.module_entries.get(&m1).is_some());
+        assert!(exts.artifacts.module_entries.get(&m2).is_none());
 
         // Overwriting a module in lane mode shadows its pending descriptor.
         let p1_new = PendingModuleEntries {
@@ -14413,10 +14536,10 @@ mod import_tests {
             hash: [3u8; 32],
             immutable: Some(true),
         };
-        exts.module_entries.remove_own(&m1);
-        exts.pending_module_entries.insert(m1, p1_new);
-        assert!(exts.module_entries.get(&m1).is_none());
-        assert_eq!(exts.pending_module_entries.get(&m1).unwrap().offset, 16384);
+        exts.artifacts.module_entries.remove_own(&m1);
+        exts.artifacts.pending_module_entries.insert(m1, p1_new);
+        assert!(exts.artifacts.module_entries.get(&m1).is_none());
+        assert_eq!(exts.artifacts.pending_module_entries.get(&m1).unwrap().offset, 16384);
     }
 
     #[test]
@@ -14452,8 +14575,8 @@ mod import_tests {
 
         let mut exts = Exts::default();
         let m1 = exts.intern_module("Test.Cold1");
-        let mono_id = exts.ext_names.intern("Lean.Compiler.LCNF.monoExt");
-        exts.pending_module_cold_entries.insert(m1, StoredPendingIr {
+        let mono_id = exts.artifacts.ext_names.intern("Lean.Compiler.LCNF.monoExt");
+        exts.artifacts.pending_module_cold_entries.insert(m1, StoredPendingIr {
             path: std::path::PathBuf::from("/tmp/cold1.oleap"),
             offset: 8192,
             len: 4096,
@@ -14462,10 +14585,10 @@ mod import_tests {
             exts: Some(Box::new([mono_id])),
         });
         exts.layer_for_lane();
-        assert_eq!(exts.pending_module_cold_entries.get(&m1).unwrap().offset, 8192);
-        assert!(exts.module_cold_entries.get(&m1).is_none());
-        exts.module_cold_entries.insert(m1, [Box::new([]), Box::new([]), Box::new([])]);
-        assert!(exts.module_cold_entries.get(&m1).is_some());
+        assert_eq!(exts.artifacts.pending_module_cold_entries.get(&m1).unwrap().offset, 8192);
+        assert!(exts.artifacts.module_cold_entries.get(&m1).is_none());
+        exts.artifacts.module_cold_entries.insert(m1, [Box::new([]), Box::new([]), Box::new([])]);
+        assert!(exts.artifacts.module_cold_entries.get(&m1).is_some());
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub mod conv;
 pub mod decl;
 mod branch_result;
 mod branch_scope;
-mod proof_worker;
+mod command_worker;
 pub mod deriving;
 mod deprecated_syntax;
 mod deriving_stx;
@@ -116,7 +116,7 @@ pub enum OpenDecl {
 #[derive(Clone, Debug, Default)]
 pub struct Scope {
     pub ns: Name,
-    pub opens: std::rc::Rc<Vec<OpenDecl>>,
+    pub opens: std::sync::Arc<Vec<OpenDecl>>,
     pub univs: Vec<Name>,
     /// Unique section-variable names from Lean's `include` and `omit` commands.
     pub includes: Vec<Name>,
@@ -137,7 +137,7 @@ pub struct Scope {
     pub simp_depth: usize,
     pub(crate) red_scope: LocalEntries<crate::info::RedScopeEvent>,
     /// The module's `local` native macros (`syntax_cmds::native_macro`), by declaration order.
-    pub local_macros: LocalEntries<(u64, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub local_macros: LocalEntries<(u64, std::sync::Arc<syntax_cmds::native_macro::NativeMacro>)>,
     /// Default body exposure from an enclosing `@[expose] section`.
     pub expose: bool,
     /// An enclosing `meta section` (Lean's `Scope.isMeta`).
@@ -331,7 +331,7 @@ pub enum SynthKind {
 #[derive(Debug)]
 pub struct SavedTermContext {
     err_to_sorry: bool,
-    opens: std::rc::Rc<Vec<OpenDecl>>,
+    opens: std::sync::Arc<Vec<OpenDecl>>,
     scope_options: lean_meta::ScopeOptions,
     inherited_options: lean_meta::SavedOptions,
     reader: lean_meta::TermReader,
@@ -551,7 +551,7 @@ pub struct Elab<C: Core> {
     /// The parser state the current command was parsed in, for syntax commands and quotations.
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
-    pub file_text: std::rc::Rc<str>,
+    pub file_text: std::sync::Arc<str>,
     pub file_lines: Vec<u32>,
     /// The deriving clause class a deriving handler runs for: the reference of the commands it makes.
     pub(crate) deriving_ref: Syntax,
@@ -615,9 +615,9 @@ pub struct Elab<C: Core> {
     /// The constants Lean has not enabled realizations for (`enableRealizationsForConst`) when it applies an
     /// attribute this elaborator runs as a command of its own after the one that makes it, by the declaration the
     /// attribute applies to: an inductive command's constants while its `sizeOf_spec` theorems get `grind =`.
-    pub realizations_off: rustc_hash::FxHashMap<Name, std::rc::Rc<Vec<Name>>>,
+    pub realizations_off: rustc_hash::FxHashMap<Name, std::sync::Arc<Vec<Name>>>,
     /// Owners without a realization context in any active declaration-attribute frame.
-    realization_barriers: Vec<std::rc::Rc<Vec<Name>>>,
+    realization_barriers: Vec<std::sync::Arc<Vec<Name>>>,
     /// Whether the synthesis step runs tactic blocks.
     run_tactics: bool,
     pub trace_simp: bool,
@@ -3094,10 +3094,8 @@ pub(in crate::elab) struct RealizationUndo {
 /// unit that a request replays into the caller's environment.
 #[derive(Clone)]
 pub(in crate::elab) struct Realization {
-    pub(in crate::elab) consts: std::rc::Rc<[Name]>,
-    records: std::rc::Rc<[RealizationRecord]>,
-    /// Lean's realization result includes the snapshot task replayed with its constants.
-    snapshot: Option<lean_rt::obj::Obj>,
+    pub(in crate::elab) consts: std::sync::Arc<[Name]>,
+    records: std::sync::Arc<[RealizationRecord]>,
 }
 
 #[derive(Clone)]
@@ -3146,7 +3144,7 @@ impl<C: Core> Elab<C> {
     /// memoized realizations its nested requests found: memoized for every later request, whichever branch makes it.
     pub(in crate::elab) fn memoize_realization(&mut self, key: Name, start: RealizationStart, snapshot: Option<lean_rt::obj::Obj>) {
         let mut seen = rustc_hash::FxHashSet::default();
-        let consts: std::rc::Rc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
+        let consts: std::sync::Arc<[Name]> = self.replayed.get(start.replayed..).unwrap_or_default().iter().copied()
             .chain(self.effects.consts.get(start.consts..).unwrap_or_default().iter().map(|c| c.name))
             .chain(self.aux_decls.get(start.aux_decls..).unwrap_or_default().iter().map(|d| d.name))
             .filter(|&n| seen.insert(n)).collect();
@@ -3156,7 +3154,7 @@ impl<C: Core> Elab<C> {
             .chain(self.new_entries.visible_since(start.pending).cloned().map(RealizationRecord::Pending))
             .collect();
         self.command.realized_consts.extend(consts.iter().copied());
-        self.command.realized_by.insert(key, Realization { consts, records, snapshot });
+        self.command.realized_by.insert(key, Realization { consts, records }, snapshot);
     }
 
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
@@ -3259,12 +3257,12 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        self.command.realized_by.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));
+        self.command.realized_by.forget_containing(left);
     }
 
     /// The constants of the memoized realization that made `n`: the one keyed on `n`, or one that made it nested. None
     /// once a restore of the native environment took `n` back (`dropped_realized`): the next request realizes it again.
-    pub(in crate::elab) fn realization_of(&self, n: Name) -> Option<std::rc::Rc<[Name]>> {
+    pub(in crate::elab) fn realization_of(&self, n: Name) -> Option<std::sync::Arc<[Name]>> {
         if !self.command.realized_consts.contains(&n) || self.command.dropped_realized.contains(&n) || self.m.find(n).is_none() { return None; }
         if let Some(r) = self.command.realized_by.get(&n) && r.consts.contains(&n) { return Some(r.consts.clone()); }
         self.command.realized_by.values().find(|r| r.consts.contains(&n)).map(|r| r.consts.clone())

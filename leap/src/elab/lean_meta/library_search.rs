@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 use super::MetaHost;
+use super::lend::Lend;
 use crate::build::const_section::ConstSection;
 use crate::core::Core;
 use crate::env::{Env, Kind, Store};
@@ -2308,7 +2309,12 @@ lean_rt::prim! {
                 cstate,
             )? {
                 Ok(Some((dropped, _))) => {
-                    super::handles::make_lasting(&mut rt.host, dropped.borrow().erase(), Ref::scalar(0))?;
+                    let dropped = if rt.elab().m.st_ref().names.is_reader() {
+                        super::env::retain_value(rt, dropped.borrow())?
+                    } else {
+                        super::handles::make_lasting(&mut rt.host, dropped.borrow().erase(), Ref::scalar(0))?;
+                        dropped
+                    };
                     if let Some(cache) = &mut rt.host.exts.library_search {
                         cache.imported_star_lemmas = Some(dropped.clone());
                     }

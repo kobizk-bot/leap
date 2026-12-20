@@ -6,7 +6,7 @@
 //! quotation preresolved it to where the macro was declared.
 use crate::name::{Name, Names};
 use crate::syntax::{Info, Node, Pre, Syntax};
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// A pattern of a macro alternative, as Lean's compiled match tests it.
 #[derive(Clone, Debug)]
@@ -22,13 +22,13 @@ pub enum Pat {
     /// An identifier, up to macro scopes (`matchesIdent`).
     Ident(Name),
     /// A literal of a kind with its text (`matchesLit`).
-    Lit(Name, Rc<str>),
+    Lit(Name, Arc<str>),
 }
 
 /// A quotation's syntax, its antiquotations variables.
 #[derive(Clone, Debug)]
 pub enum Tmpl {
-    Atom(Rc<str>),
+    Atom(Arc<str>),
     /// An identifier, the names the quotation preresolved it to, and whether the quotation was hygienic (the
     /// `hygiene` option): its identifiers take the expansion's macro scope.
     Ident(Name, Vec<Pre>, bool),
