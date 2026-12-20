@@ -39,7 +39,7 @@ static NEXT_RUNTIME_ID: AtomicUsize = AtomicUsize::new(1);
 /// of this process.
 #[derive(Default)]
 struct SharedState {
-    runtimes: rustc_hash::FxHashMap<usize, u32>,
+    runtimes: rustc_hash::FxHashMap<usize, (u32, bool)>,
     in_transit: rustc_hash::FxHashMap<u32, usize>,
 }
 
@@ -150,10 +150,18 @@ impl Tasks {
         let mut tasks = Self::default();
         tasks.id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         assert!(tasks.id <= MAX_RUNTIME_ID, "runtime identity exhausted");
-        SHARED_STATE.lock().unwrap().runtimes.insert(tasks.id, std::process::id());
+        SHARED_STATE.lock().unwrap().runtimes.insert(tasks.id, (std::process::id(), true));
         tasks
     }
     pub fn owner_id(&self) -> usize { self.id }
+    /// A runtime parked outside its command jobs cannot resolve a promise.
+    /// Keep its identity registered so shared tasks still name their owner.
+    pub fn set_active(&mut self, active: bool) {
+        if let Some((_, running)) = SHARED_STATE.lock().unwrap().runtimes.get_mut(&self.id) {
+            *running = active;
+        }
+        if !active { notify_shared_completion(); }
+    }
     /// Whether the scheduler still has queued, dependent, waiting, or suspended cooperative tasks.
     pub fn has_pending(&self) -> bool {
         self.ready.iter().any(|q| !q.is_empty())
@@ -479,7 +487,7 @@ fn task_may_complete_remotely(task: Ref<'_>, my_id: usize, here: u32, state: &Sh
     }
     let owner = task.task_owner();
     let has_other_thread = || {
-        state.runtimes.iter().any(|(&id, &pid)| id != my_id && pid == here)
+        state.runtimes.iter().any(|(&id, &(pid, active))| id != my_id && pid == here && active)
             || state.in_transit.get(&here).copied().unwrap_or(0) > 0
     };
     if owner == my_id {
@@ -487,7 +495,7 @@ fn task_may_complete_remotely(task: Ref<'_>, my_id: usize, here: u32, state: &Sh
     } else if owner == ESCAPED_CONTEXT {
         has_other_thread()
     } else {
-        state.runtimes.get(&owner) == Some(&here)
+        state.runtimes.get(&owner) == Some(&(here, true))
     }
 }
 
@@ -1162,11 +1170,11 @@ mod tests {
         assert!(task.borrow().task_has_shared_resolver());
 
         let mut state = SharedState::default();
-        state.runtimes.insert(my_id, here);
+        state.runtimes.insert(my_id, (here, true));
         assert!(!task_may_complete_remotely(task.borrow(), my_id, here, &state));
 
         // Another runtime or handoff from a parent process before fork() cannot complete in this child.
-        state.runtimes.insert(my_id + 1, here.wrapping_add(1));
+        state.runtimes.insert(my_id + 1, (here.wrapping_add(1), true));
         state.in_transit.insert(here.wrapping_add(1), 1);
         assert!(!task_may_complete_remotely(task.borrow(), my_id, here, &state));
 
@@ -1176,8 +1184,10 @@ mod tests {
 
         // Once the handoff is consumed, another live runtime in this process still keeps waiting.
         state.in_transit.remove(&here);
-        state.runtimes.insert(my_id + 2, here);
+        state.runtimes.insert(my_id + 2, (here, true));
         assert!(task_may_complete_remotely(task.borrow(), my_id, here, &state));
+        state.runtimes.insert(my_id + 2, (here, false));
+        assert!(!task_may_complete_remotely(task.borrow(), my_id, here, &state));
         drop(promise);
     }
 }

@@ -1,10 +1,10 @@
-//! A command worker's Lean runtime, linked to the command thread's initialized imports.
+//! A command worker's Lean runtime over the command thread's import images.
 #![forbid(unsafe_code)]
 use super::{IMPORTS, Meta, MetaHost, env, lend};
 use crate::elab::Elab;
 use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
-use lean_rt::interp::{InitializedConstants, SharedImports, Trap};
+use lean_rt::interp::Trap;
 use rustc_hash::FxHashMap;
 
 pub(in crate::elab) struct CommandRuntime {
@@ -14,19 +14,31 @@ pub(in crate::elab) struct CommandRuntime {
     build_modules: crate::shared::Shared<rustc_hash::FxHashSet<String>>,
     dependencies: crate::shared::Shared<FxHashMap<String, super::DependencyImage>>,
     expected_extensions: FxHashMap<usize, String>,
-    initialized: InitializedConstants,
-    imports_directory: SharedImports<MetaHost<NativeMeta>>,
+    initialized_images: std::sync::Arc<Vec<(usize, Vec<u32>)>>,
+    startup_roots: Option<Vec<String>>,
+    imports_directory: lean_rt::interp::SharedImports<MetaHost<NativeMeta>>,
+    replay_imports: super::ReplayImports,
     active_image_scope: Option<std::sync::Arc<[bool]>>,
     imports: Option<Vec<String>>,
 }
 
 impl CommandRuntime {
-    /// Capture the immutable program and initialized import values while the command runtime is entered.
+    /// Capture the import images and completed import initializer sequence at a command boundary.
     pub(in crate::elab) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
         let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
         let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
+        let startup_roots = super::STARTUP_ROOTS.with(|value| value.borrow().clone());
+        let mut pending = rt.host.pending_inits.clone();
+        for (image, completed) in rt.host.initialized_images.iter() { pending.insert(*image, completed.clone()); }
+        let replay_imports = super::ReplayImports {
+            startup: rt.initialized_startup.clone(),
+            pending,
+            regular: rt.host.imported_regular_inits.clone(),
+            imported_fns_len: rt.host.imported_fns_len,
+            pending_at_start: rt.host.pending_at_start,
+        };
         Ok(Self {
             path,
             images: rt.host.im.clone(),
@@ -34,8 +46,10 @@ impl CommandRuntime {
             build_modules: super::BUILD_MODULES.with(|b| b.borrow().clone()),
             dependencies: super::DEPENDENCY_IMAGES.with(|d| d.borrow().clone()),
             expected_extensions,
-            initialized: super::reader_constants(rt),
+            initialized_images: rt.host.initialized_images.clone(),
+            startup_roots,
             imports_directory: rt.shared_imports(),
+            replay_imports,
             active_image_scope: rt.host.active_image_scope.clone(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
         })
@@ -46,18 +60,24 @@ impl CommandRuntime {
         super::BUILD_MODULES.set(self.build_modules);
         super::DEPENDENCY_IMAGES.set(self.dependencies);
         IMPORTS.with(|value| value.replace(self.imports));
-        let mut meta = Meta::<NativeMeta>::from_initialized_images(
-            &self.path,
-            self.images,
-            self.initialized,
-            self.imports_directory,
-            self.active_image_scope,
+        super::STARTUP_ROOTS.with(|value| *value.borrow_mut() = self.startup_roots);
+        super::DIRECT_IMPORTS.with(|value| *value.borrow_mut() = None);
+        let mut meta = Meta::<NativeMeta>::from_replayed_images(
+            &self.path, self.images, self.imports_directory, self.replay_imports, self.active_image_scope,
         );
         meta.rt.host.exts.artifacts = self.artifacts;
-        let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
-        if actual != self.expected_extensions {
-            return Err("command runtime's extension indices differ".into());
+        for (image, completed) in self.initialized_images.iter() {
+            env::replay_image_initializers(&mut meta.rt, *image, completed)?;
         }
+        let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
+        // Import initializers can append registrations during startup.
+        // Every slot the owner published must retain the same meaning.
+        for (index, name) in self.expected_extensions {
+            if actual.get(&index) != Some(&name) {
+                return Err(format!("command reader expected extension {name} at index {index}, found {:?}", actual.get(&index)));
+            }
+        }
+        meta.rt.tasks.set_active(false);
         Ok(lend::install_worker_runtime(meta))
     }
 }

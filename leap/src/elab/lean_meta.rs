@@ -356,6 +356,8 @@ pub struct MetaHost<C: Core> {
     /// image index: the first import that reaches the image (a module's header, an `importModules` with `loadExts`)
     /// runs them (`env::run_initializers`), as Lean's `runInitAttrs` does at import.
     pending_inits: FxHashMap<usize, Vec<u32>>,
+    /// Import initializers completed after startup, in the order their effects became visible.
+    initialized_images: std::sync::Arc<Vec<(usize, Vec<u32>)>>,
     /// Imported image functions carrying `Lean.regularInitAttr` (whether already run or still pending).
     imported_regular_inits: rustc_hash::FxHashSet<u32>,
     imported_regular_inits_ready: bool,
@@ -964,7 +966,7 @@ thread_local! {
     static RECORDS: std::cell::RefCell<Records> = std::cell::RefCell::new(Records::default());
     /// The syntax kinds with a `[term_elab]` of a dependency outside Lean's core or of a module of the build: those
     /// whose elaborators run before the builtin one (`elabUsingElabFns`, the latest first).
-    static TERM_ELAB_KINDS: std::cell::RefCell<rustc_hash::FxHashSet<String>> = std::cell::RefCell::new(Default::default());
+    static TERM_ELAB_KINDS: std::cell::RefCell<std::sync::Arc<rustc_hash::FxHashSet<String>>> = std::cell::RefCell::new(Default::default());
     /// `TERM_ELAB_KINDS`'s answers by kind, until the set changes.
     static TERM_ELAB_KIND_CACHE: std::cell::RefCell<rustc_hash::FxHashMap<crate::name::Name, bool>> = std::cell::RefCell::new(Default::default());
 }
@@ -975,7 +977,7 @@ pub fn note_record(names: &crate::name::Names, r: &crate::record::Record) {
     if let crate::record::Record::TermElab { name, .. } = r {
         let k = crate::record::name_json(names, *name);
         let kind = k.as_array().expect("a name").iter().map(|c| c.as_str().map_or_else(|| c.to_string(), |s| s.to_string())).collect::<Vec<_>>().join(".");
-        if TERM_ELAB_KINDS.with(|t| t.borrow_mut().insert(kind)) {
+        if TERM_ELAB_KINDS.with(|t| std::sync::Arc::make_mut(&mut t.borrow_mut()).insert(kind)) {
             TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         }
     }
@@ -2512,6 +2514,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         native_lib: None,
         native_stale: Vec::new(),
         pending_inits: FxHashMap::default(),
+        initialized_images: std::sync::Arc::default(),
         imported_regular_inits: rustc_hash::FxHashSet::default(),
         imported_regular_inits_ready: false,
         imported_fns_len: 0,
@@ -2570,13 +2573,17 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
     }
 }
 
+pub(super) struct ReplayImports {
+    startup: Vec<u32>,
+    pending: FxHashMap<usize, Vec<u32>>,
+    regular: rustc_hash::FxHashSet<u32>,
+    imported_fns_len: usize,
+    pending_at_start: usize,
+}
+
 enum RuntimeInitialization<C: Core> {
     Run,
-    Reuse(
-        lean_rt::interp::InitializedConstants,
-        lean_rt::interp::SharedImports<MetaHost<C>>,
-        Option<std::sync::Arc<[bool]>>,
-    ),
+    Replay(lean_rt::interp::SharedImports<MetaHost<C>>, ReplayImports, Option<std::sync::Arc<[bool]>>),
 }
 
 impl<C: Core> Meta<C> {
@@ -2602,15 +2609,12 @@ impl<C: Core> Meta<C> {
         Self::from_images_with_initialization(path, images, RuntimeInitialization::Run)
     }
 
-    fn from_initialized_images(path: &str, images: Images, initialized: lean_rt::interp::InitializedConstants,
-        shared: lean_rt::interp::SharedImports<MetaHost<C>>,
-        active_image_scope: Option<std::sync::Arc<[bool]>>) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Reuse(initialized, shared, active_image_scope))
+    fn from_replayed_images(path: &str, images: Images, shared: lean_rt::interp::SharedImports<MetaHost<C>>,
+        initialized: ReplayImports, active_image_scope: Option<std::sync::Arc<[bool]>>) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, RuntimeInitialization::Replay(shared, initialized, active_image_scope))
     }
 
-    fn from_images_with_initialization(
-        path: &str, images: Images, initialization: RuntimeInitialization<C>,
-    ) -> Box<Self> {
+    fn from_images_with_initialization(path: &str, images: Images, initialization: RuntimeInitialization<C>) -> Box<Self> {
         let log_startup = std::env::var_os("LEAP_LOG_STARTUP").is_some();
         let mut t_phase = std::time::Instant::now();
         let mut log_meta = |label: &str| {
@@ -2619,28 +2623,30 @@ impl<C: Core> Meta<C> {
             }
             t_phase = std::time::Instant::now();
         };
-        let run_initializers = matches!(&initialization, RuntimeInitialization::Run);
-        let (mut rt, mut im, initialized, reused_scope) = match initialization {
+        let (mut rt, mut im, replay, reused_scope, fresh) = match initialization {
             RuntimeInitialization::Run => {
                 let (rt, im) = load_rt::<C>(images, None);
-                (rt, im, None, None)
+                (rt, im, None, None, true)
             }
-            RuntimeInitialization::Reuse(initialized, shared, scope) => {
+            RuntimeInitialization::Replay(shared, replay, scope) => {
                 let (rt, im) = load_rt::<C>(images, Some(shared));
-                (rt, im, Some(initialized), scope)
+                (rt, im, Some(replay), scope, false)
             }
         };
         log_meta("load_rt");
-        let startup_runs = run_initializers.then(|| {
-            initialized_at_start(&im, STARTUP_ROOTS.with(|c| c.borrow().clone()).as_deref())
-        });
+        let startup_runs = initialized_at_start(&im, STARTUP_ROOTS.with(|c| c.borrow().clone()).as_deref());
         let mut active_scope: Option<std::sync::Arc<[bool]>> = reused_scope;
-        if let Some(scope) = &active_scope {
-            rt.host.active_image_scope = Some(std::sync::Arc::clone(scope));
+        if let Some(scope) = &active_scope { rt.host.active_image_scope = Some(std::sync::Arc::clone(scope)); }
+        if let Some(replay) = replay {
+            rt.init_order = replay.startup;
+            rt.host.pending_inits = replay.pending;
+            rt.host.imported_regular_inits = replay.regular;
+            rt.host.imported_regular_inits_ready = true;
+            rt.host.imported_fns_len = replay.imported_fns_len;
+            rt.host.pending_at_start = replay.pending_at_start;
         }
-        if let Some(runs_ref) = &startup_runs
-            && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone())
-        {
+        if fresh && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone()) {
+            let runs_ref = &startup_runs;
             let in_scope: Vec<bool> = (0..im.modules().len())
                 .map(|i| runs_ref[i] || reachable_names.contains(&lean_rt::name::to_string(im.module_name(i))))
                 .collect();
@@ -2656,7 +2662,7 @@ impl<C: Core> Meta<C> {
                 drop((rt, im));
                 DIRECT_IMPORTS.with(|d| *d.borrow_mut() = None);
                 let fallback_images = load_images(path, direct_names);
-                return Self::from_images_with_initialization(path, fallback_images, RuntimeInitialization::Run);
+                return Self::from_images(path, fallback_images);
             }
             if in_scope.iter().any(|&ok| !ok) {
                 rt.restrict_imported_modules(&im, &in_scope);
@@ -2667,21 +2673,16 @@ impl<C: Core> Meta<C> {
         }
         // The owner manages the mappings. A reader must not evict its
         // directory pages while the next command is using them.
-        if run_initializers {
+        if fresh {
             release_dependency_images();
             crate::build::startup_files::snapshot_before_release();
             let pack_span = startup_pack_span();
             image_index::release_ir_pages_outside(&im, pack_span);
-            if pack_span.is_some() {
-                release_startup_pack_pages();
-            }
+            if pack_span.is_some() { release_startup_pack_pages(); }
         }
         alias_stock_names(&mut rt, path);
         crate::elab::return_freed_memory();
         log_meta("release_ir_pages");
-        if let Some(initialized) = initialized {
-            rt.install_initialized_constants(initialized);
-        }
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
@@ -2747,7 +2748,7 @@ impl<C: Core> Meta<C> {
             .collect();
         TERM_ELAB_KINDS.with(|t| {
             let core = &rt.host.core_modules;
-            t.borrow_mut().extend(rt.host.terms.iter().filter(|(_, es)| es.iter().any(|e| e.2 != usize::MAX && !core.contains(&e.2))).map(|(k, _)| name_string(k.name())));
+            std::sync::Arc::make_mut(&mut t.borrow_mut()).extend(rt.host.terms.iter().filter(|(_, es)| es.iter().any(|e| e.2 != usize::MAX && !core.contains(&e.2))).map(|(k, _)| name_string(k.name())));
         });
         TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         rt.host.im = im;
@@ -2817,7 +2818,8 @@ impl<C: Core> Meta<C> {
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_else(|| std::env::current_exe().expect("the toolchain executable").display().to_string())
         };
-        if let Some(runs) = startup_runs {
+        {
+            let runs = startup_runs;
             // The images of the startup roots' closure run their initializers now ([`STARTUP_ROOTS`]). The regular
             // ones of the others wait for an import that reaches them, their declarations uninitialized until then;
             // their builtin ones never run, as an executable's unlinked modules' do not: such a declaration is its
@@ -4185,14 +4187,6 @@ fn frontend_cells() -> impl Iterator<Item = &'static str> {
     ])
 }
 
-/// Import registrations have process-wide identity. Mutable frontend state
-/// belongs to the runtime executing the command, including temporary values
-/// passed between a command and the next call into LeapMeta.
-fn reader_constants<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::interp::InitializedConstants {
-    let private: Vec<_> = frontend_cells().map(|name| rt.find_str(name).expect("LeapMeta frontend cell")).collect();
-    rt.initialized_constants(&private)
-}
-
 /// Save `LeapMeta`'s cross-command frontend linter state directly on an active runtime.
 fn save_frontend_linter_refs_rt<C: Core>(rt: &mut Rt<MetaHost<C>>) -> FrontendLinterCheckpoint {
     let mut refs = Vec::with_capacity(FRONTEND_LINTER_REFS.len());
@@ -4361,7 +4355,7 @@ fn package_root(file: &str, module_name: &str) -> Option<std::path::PathBuf> {
 
 /// A diagnostic command may change a global `IO.Ref` before a later
 /// command reads it. The initialized declaration and its field identify
-/// the shared cell in both runtimes. Only the original data travels.
+/// the cell in this runtime. Its original data remains local.
 struct SavedInitRef {
     function: u32,
     field: Option<usize>,
@@ -4391,7 +4385,7 @@ pub(crate) struct FileNameLog {
     /// Whether it was observed otherwise.
     full: bool,
     /// The first value of each changed cell, restored at the module boundary.
-    changed: rustc_hash::FxHashMap<usize, SavedInitRef>,
+    changed: rustc_hash::FxHashMap<usize, (usize, SavedInitRef)>,
 }
 
 impl FileNameLog {
@@ -4400,11 +4394,25 @@ impl FileNameLog {
     }
 
     fn extend(&mut self, other: Self) {
-        // If a later observation on the owner overtook this command, a
-        // prefix alone cannot attest to the observed order of effects.
-        self.full |= other.full || other.entries.first().is_some_and(|(first, _)| !self.accepts(*first));
+        // If a later observation on the owner overtook this command, or
+        // the reader modified its own initialized cells, a prefix cannot
+        // attest to the observed order of effects.
+        self.full |= other.full || !other.changed.is_empty()
+            || other.entries.first().is_some_and(|(first, _)| !self.accepts(*first));
         self.entries.extend(other.entries);
-        for (addr, saved) in other.changed { self.changed.entry(addr).or_insert(saved); }
+        // A reader's initialized references are separate objects. Their
+        // addresses and saved contents cannot restore an owner's cell.
+    }
+
+    /// Replies can follow later observations on the owner. Restore the
+    /// value before the first command which modified this cell.
+    fn remember(&mut self, addr: usize, index: usize, saved: SavedInitRef) {
+        use std::collections::hash_map::Entry;
+        match self.changed.entry(addr) {
+            Entry::Vacant(slot) => { slot.insert((index, saved)); }
+            Entry::Occupied(mut slot) if index < slot.get().0 => { slot.insert((index, saved)); }
+            Entry::Occupied(_) => {}
+        }
     }
 
     fn verdict(self, observed: bool) -> FileNameVerdict {
@@ -4416,6 +4424,26 @@ impl FileNameLog {
             digest.update(&hash);
         }
         FileNameVerdict::Prefix { last, digest: *digest.finalize().as_bytes() }
+    }
+}
+
+#[test]
+fn a_reader_observation_with_cell_writes_cannot_restore_owner_cells() {
+    let saved = |n| SavedInitRef {
+        function: 0, field: None,
+        original: lean_rt::obj::PublishedObj::pure(Obj::scalar(n)).unwrap(),
+    };
+    let mut log = FileNameLog::default();
+    log.remember(1, 5, saved(5));
+    log.remember(2, 1, saved(1));
+    let mut earlier = FileNameLog::default();
+    earlier.remember(1, 3, saved(3));
+    earlier.remember(2, 3, saved(3));
+    log.extend(earlier);
+    assert!(log.full);
+    for (addr, expected) in [(1, 5), (2, 1)] {
+        let (_, saved) = log.changed.remove(&addr).unwrap();
+        assert_eq!(saved.original.into_obj().borrow().unbox(), expected);
     }
 }
 
@@ -4524,7 +4552,7 @@ fn note_file_name_observation<C: Core>(
     {
         let log = &mut rt.host.file_name_log;
         log.entries.push((index, digest));
-        for (addr, saved) in changed { log.changed.entry(addr).or_insert(saved); }
+        for (addr, saved) in changed { log.remember(addr, index, saved); }
         rt.set_file_name_observed(false);
     } else {
         rt.host.file_name_log.full = true;
@@ -4959,7 +4987,7 @@ pub fn take_file_name_verdict<C: Core>(e: &mut Elab<C>) -> Option<FileNameVerdic
     let mut log = std::mem::take(&mut meta.rt.host.file_name_log);
     let restored = meta.rt.without_ref_undo(|rt| {
         let mut ok = true;
-        for (addr, saved) in log.changed.drain() {
+        for (addr, (_, saved)) in log.changed.drain() {
             ok &= saved.restore(rt, addr).is_some();
         }
         ok

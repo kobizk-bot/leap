@@ -3711,7 +3711,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         trace: matches!(lint_mode.as_deref(), Ok("worker")),
         ..Default::default()
     };
-    let mut last_inline = None;
+    let mut last_prepared = None;
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     macro_rules! flush_pending_lint {
@@ -3790,10 +3790,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         // An ordinary linter can update an imported IO.Ref. Commands
         // that can observe linter effects wait for the checked reports.
         let outstanding = !pending_lints.is_empty() || !lints.running.is_empty();
-        let barrier = (outstanding || last_inline.is_some())
+        let barrier = (outstanding || last_prepared.is_some())
             && (e.lints_in_place() || !e.is_overlap_safe_command(&stx));
-        if let Some(work) = last_inline.take() && !barrier { lints.admission.observe(work); }
-        let concurrent = reader_available && (lints.trace || lints.admission.admit(start, text.len()));
+        if let Some(work) = last_prepared.take() && !barrier { lints.admission.observe(work); }
+        let concurrent = reader_available && !lints.unavailable && (lints.trace || lints.admission.admit(start, text.len()));
         if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
                 // A failed check is reported by the command that submitted it.
@@ -3802,14 +3802,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // Decide after parsing the successor, before it elaborates.
             // There is nothing to overlap at an observation boundary. Keep
             // that version local rather than publishing and then waiting.
-            if !barrier && reader_available && let Some(pending) = pending_lints.last_mut() {
+            if !barrier && reader_available && let Some(pending) = pending_lints.last_mut()
+                && pending.report.cmd_idx + 1 == k && matches!(pending.target, LintTarget::Owner)
+            {
                 if concurrent && (lints.trace || lints.admission.probe()) {
                     // A runtime-local resource keeps this command on the owner.
                     let input = lint_worker::Input::capture(e, &pending.lint);
                     lints.admission.published(input.is_ok());
                     if let Ok(input) = input { pending.target = LintTarget::Reader(input); }
-                } else if !concurrent {
-                    pending.target = LintTarget::Sample;
                 }
             }
             flush_pending_lint!(barrier);
@@ -3939,6 +3939,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                     };
                     if let Some(prepared) = prepared {
+                        if reader_available && !concurrent {
+                            last_prepared = Some((fe.file.pos as usize).saturating_sub(start));
+                        }
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
                         let ready = match lint_mode.as_deref() {
                             Ok("defer") => Ok(false),
@@ -3980,15 +3983,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
-                    // A prepared command here has already passed the kernel.
-                    // Exclude the kernel wait and info conversion from the sample.
-                    let sample = (reader_available && !concurrent
-                        && matches!(&input, crate::elab::lean_meta::LintInput::Frozen(_))).then(std::time::Instant::now);
                     let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true, drop) {
                         Ok(l) => (l.linted, l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
-                    last_inline = sample.map(|start| start.elapsed());
                     let linted = linted.and_then(|()| {
                         let mut cmd_consts = std::mem::take(&mut e.effects.consts);
                         e.apply_refusal_fallbacks(&later, &mut consts);
@@ -4268,7 +4266,6 @@ use crate::elab::lean_meta::lint_worker;
 
 enum LintTarget {
     Owner,
-    Sample,
     Reader(lint_worker::Input),
 }
 
@@ -4316,6 +4313,8 @@ impl CommandReport {
 struct LintResults {
     admission: super::completion::LintAdmission,
     trace: bool,
+    unavailable: bool,
+    unavailable_reason: Option<String>,
     lane: Option<lint_worker::Lane>,
     running: std::collections::VecDeque<RunningLint>,
 }
@@ -4327,11 +4326,28 @@ struct RunningLint {
 }
 
 impl LintResults {
+    /// A failed bootstrap has executed no command. Normal builds keep the module local.
+    /// After submission a failed job may have made observable changes and
+    /// must never run a second time.
+    fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> bool {
+        if self.lane.is_none() && !self.unavailable {
+            match lint_worker::Lane::start(e) {
+                Ok(lane) => self.lane = Some(lane),
+                Err(reason) => {
+                    if self.trace { eprintln!("command reader unavailable: {reason}"); }
+                    self.unavailable_reason = Some(reason);
+                    self.unavailable = true;
+                }
+            }
+        }
+        self.lane.is_some()
+    }
+
     fn finish_one(
         &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, first_error: &mut Option<Status>,
     ) -> Result<(), Status> {
         let RunningLint { report, reply, .. } = self.running.pop_front().expect("an unfinished command");
-        let log = reply.finish(e).map_err(|reason| report.failure(reason))?;
+        let log = reply.finish(e).map_err(|reason| report.failure(format!("linter reader: {reason}")))?;
         report.complete(e, log, first_error);
         Ok(())
     }
@@ -4366,8 +4382,12 @@ impl LintResults {
         };
         stages.check += crate::instr::count_with_workers() - i0;
         let DriverPendingLint { lint, target, report } = pending;
-        let sample = matches!(target, LintTarget::Sample);
         if refusals.is_empty() && let LintTarget::Reader(input) = target {
+            if !self.ensure_reader(e) && self.trace {
+                return Err(report.failure(format!("linter reader unavailable: {}",
+                    self.unavailable_reason.as_deref().unwrap_or("no reader runtime"))));
+            }
+            if self.lane.is_some() {
             // The kernel window bounds speculative declarations. These
             // commands have already passed it. Allow small commands to run
             // ahead of a slow linter until they grow the retained heap.
@@ -4379,9 +4399,6 @@ impl LintResults {
             {
                 self.finish_one(e, first_error)?;
             }
-            if self.lane.is_none() {
-                self.lane = Some(lint_worker::Lane::start(e).map_err(|reason| report.failure(reason))?);
-            }
             let lane = self.lane.as_ref().expect("a running reader");
             let reply = lane.submit(input, lint).map_err(|reason| report.failure(reason))?;
             if self.trace {
@@ -4389,6 +4406,7 @@ impl LintResults {
             }
             self.running.push_back(RunningLint { report, reply, heap: lean_rt::obj::small_object_reserved() });
             return Ok(());
+            }
         }
         self.drain(e, first_error)?;
         if !refusals.is_empty() {
@@ -4397,9 +4415,7 @@ impl LintResults {
         let meta0 = meta_instructions();
         let workers0 = (crate::instr::background(), crate::instr::tools());
         let i0 = crate::instr::raw();
-        let start = sample.then(std::time::Instant::now);
         let ran = e.run_deferred_lint(lint, refusals, false);
-        if let Some(start) = start { self.admission.observe(start.elapsed()); }
         stages.elaborated(i0, meta0, workers0);
         let (msgs, extra) = ran.map_err(|x| report.failure(message(e, x)))?;
         report.complete(e, crate::elab::Elab::<crate::meta::Meta>::render_log(msgs, extra), first_error);

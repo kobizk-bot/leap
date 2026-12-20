@@ -534,6 +534,16 @@ impl Handles {
         let name = self.lmvar_name.get(&old)?;
         self.metavariable_names.levels.get(name).copied().filter(|&current| current != old)
     }
+    /// The ID-keyed caches surviving end_declaration may only refer to
+    /// the owner's prefix. A subsequent job can reuse every other index.
+    pub(super) fn verify_reader(&self, st: &crate::env::Store) {
+        assert!(self.local.is_empty() && self.local_lv.is_empty());
+        assert!(self.lasting.keys().chain(self.lits.keys()).all(|&id| st.ex.is_stable(Expr(id))));
+        assert!(self.lasting_lv.keys().all(|&id| st.lv.is_stable(Level(id))));
+        assert!(self.lists.keys().all(|&id| st.lv.list_is_stable(crate::level::Levels(id))));
+        assert!(self.retained_lmvars.iter().all(|&name| st.names.is_stable(name)));
+    }
+
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         self.applications.clear();
@@ -1043,10 +1053,9 @@ pub fn make_lasting<C: Core>(h: &mut MetaHost<C>, root: Ref, previous: Ref) -> R
         };
         h.hs.applications.clear();
         h.hs.term_front.clear();
-        // A reader's private persisted ID remains valid for this job only.
         let st = h.elab_held().m.st_ref();
         if !(if k == K_EXPR { st.ex.is_stable(Expr(id)) } else { st.lv.is_stable(Level(id)) }) {
-            continue;
+            return trap("a reader-private handle cannot be made lasting in place");
         }
         // The handle's entry moves to a lasting slot, with the fields it lent; the local id finds it there.
         let word = handle_word(k, h.hs.owner, t, id);
@@ -1500,6 +1509,9 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
     let Some((k_full, d)) = o.external_word() else { return Ok(o.field(i)) };
     let k = k_full & 0xff;
     if k == K_EXPR || k == K_LEVEL {
+        if d & LOCAL == 0 && !rt.host.hs.entries.get(d).and_then(Option::as_ref).is_some_and(|entry| entry.object().same(o)) {
+            return trap(format!("term slot {d} belongs to another runtime (kind {k}, id {}): {}", k_full >> 32, rt.current_frames()));
+        }
         if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
         return handle_field(rt, o, i, k, d);
     }
@@ -3036,7 +3048,7 @@ mod tests {
             let mut reader = EnvironmentReader::default();
             let publish = |m: &mut Native| {
                 let state = m.realization_environment(false).into();
-                m.publish_environment(state)
+                m.publish_environment(state).unwrap()
             };
             let mut first = Elab::new(reader.enter(publish(&mut owner.m)));
             let private = first.m.st.names.of("ReaderUniverse");
@@ -3045,7 +3057,7 @@ mod tests {
             let x = first.m.st.cnst(private, &[u]);
             assert!(first.m.st.ex.is_lasting(x));
             assert!(!first.m.st.ex.is_stable(x));
-            let spelling = {
+            let (spelling, published) = {
                 let mut layer = Layer::<Native>::enter(&mut first).unwrap();
                 let h = &mut layer.rt.host;
                 let spelling = syntax::lean_name_ref(h, private);
@@ -3053,7 +3065,10 @@ mod tests {
                 let obj = expr(h, x);
                 assert_eq!(handle_tag(obj.borrow().external_word().unwrap().0), tags::CONST);
                 drop(levels(h, us));
-                spelling
+                assert!(make_lasting(h, obj.borrow(), Ref::scalar(0)).is_err());
+                let captured = super::super::env::retain_value(&mut layer.rt, obj.borrow()).unwrap();
+                assert!(!captured.borrow().is_external());
+                (spelling, captured)
             };
             super::super::forget_terms::<Native>();
             reader.release(first.m);
@@ -3068,6 +3083,9 @@ mod tests {
             let mut layer = Layer::<Native>::enter(&mut second).unwrap();
             let h = &mut layer.rt.host;
             assert_ne!(syntax::native_name_ref(h, spelling), name);
+            let restored = to_expr(h, published.borrow()).unwrap();
+            let E::Const(n, _) = h.elab_held().m.st_ref().get(restored) else { panic!("published constant") };
+            assert_eq!(h.elab_held().m.st_ref().names.display(n), "ReaderUniverse");
             assert!(syntax::same_name(&h.elab_held().m.st_ref().names, name,
                 Obj::<Name>::of_str("OwnerUniverse").borrow().erase()));
             assert!(!syntax::lean_name_ref(h, name).same(spelling));

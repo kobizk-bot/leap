@@ -81,6 +81,7 @@ pub(crate) struct Input {
     command: PublishedCommand,
     options: options::PublishedOptions,
     image: env::reader::Image,
+    initialized_images: Arc<Vec<(usize, Vec<u32>)>>,
     info: info::InfoRoots,
     frozen: usize,
     messages: LogRoots,
@@ -107,9 +108,10 @@ impl Input {
         }).collect::<Result<_>>()?;
         let options = lint.saved_options.publish(rt).map_err(|Trap(t)| t)?;
         let image = env::reader::Image::capture(rt, &roots)?;
+        let initialized_images = Arc::clone(&rt.host.initialized_images);
         let environment = env::reader::publish_environment(rt, lint.frozen_env.borrow())?;
         let observe = rt.io.is_observing_active();
-        Ok(Self { environment, command, options, image, info, frozen, messages, task_logs, observe })
+        Ok(Self { environment, command, options, image, initialized_images, info, frozen, messages, task_logs, observe })
     }
 }
 
@@ -212,6 +214,10 @@ impl Lane {
 
 impl Reader {
     fn run(&mut self, input: Input, frame: LintFrame) -> (Observations, Result<Output>) {
+        {
+            let mut layer = Meta::<Native>::enter_alone().expect("reader runtime");
+            layer.rt.tasks.set_active(true);
+        }
         let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
         let f = &mut self.file;
         e.module = f.module;
@@ -230,6 +236,13 @@ impl Reader {
                     }
                 }
                 if input.observe { layer.rt.io.start_observing(None); }
+                let installed = &layer.rt.host.initialized_images;
+                if !input.initialized_images.starts_with(installed) {
+                    return Err("command reader import initialization changed".into());
+                }
+                for (image, completed) in input.initialized_images[installed.len()..].iter() {
+                    env::replay_image_initializers(&mut layer.rt, *image, completed)?;
+                }
                 input.image.install(&mut layer.rt)?
             };
             let task_logs = input.task_logs.into_iter().map(|(lean_before, log)| {
@@ -254,13 +267,21 @@ impl Reader {
             let mut layer = Meta::<Native>::enter(&mut e).expect("reader runtime");
             // The producer can still own the same trees. A sweep on each
             // side would see the other runtime holding the final reference.
-            layer.rt.host.frozen_mctxs.clear();
+            env::reader::finish(&mut layer.rt);
             Observations::take(&mut layer.rt)
         };
         std::mem::swap(&mut e.file_lines, &mut f.lines);
         std::mem::swap(&mut e.project_options, &mut f.project_options);
         super::forget_terms::<Native>();
+        if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
+            let layer = Meta::<Native>::enter(&mut e).expect("reader runtime");
+            env::reader::verify(&layer.rt);
+        }
         self.engine.release(e.m);
+        {
+            let mut layer = Meta::<Native>::enter_alone().expect("reader runtime");
+            layer.rt.tasks.set_active(false);
+        }
         (observations, output)
     }
 }

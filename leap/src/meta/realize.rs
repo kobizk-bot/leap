@@ -469,12 +469,14 @@ impl Meta {
 
     /// Publish at the same instant as the frozen environment. Its local
     /// checkpoint and persistent segments define the shared identifier space.
-    pub(crate) fn publish_environment(&mut self, state: std::sync::Arc<Environment>) -> PublishedEnvironment {
-        assert_eq!((state.revision, state.constants), (self.env.revision(), self.env.len()));
-        PublishedEnvironment {
+    pub(crate) fn publish_environment(&mut self, state: std::sync::Arc<Environment>) -> Result<PublishedEnvironment, String> {
+        if (state.revision, state.constants) != (self.env.revision(), self.env.len()) {
+            return Err("the native environment advanced past this command".into());
+        }
+        Ok(PublishedEnvironment {
             state, store: self.st.publish(), constants: self.env.publish(),
             known: self.k.clone(), data_names: self.data_names, import_revision: self.import_revision,
-        }
+        })
     }
 
     fn use_environment(&mut self, env: &Environment) {
@@ -684,7 +686,8 @@ mod tests {
         m.prepare_instance_indexes();
         m.set_scope(&[], &[(instance, 1000)], &[]);
         let state = m.realization_environment(false).into();
-        let first = m.publish_environment(state);
+        let first = m.publish_environment(state).unwrap();
+        let stale = m.realization_environment(false).into();
         let (send, receive) = std::sync::mpsc::sync_channel(0);
         let reader = std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(move || {
             let mut reader = EnvironmentReader::default();
@@ -705,7 +708,8 @@ mod tests {
         m.set_scope(&[], &[], &[]);
         m.env.push(axiom(later, prop));
         let state = m.realization_environment(false).into();
-        send.send(m.publish_environment(state)).unwrap();
+        assert!(m.publish_environment(stale).is_err());
+        send.send(m.publish_environment(state).unwrap()).unwrap();
         reader.join().unwrap();
         assert!(m.find(private).is_none());
         assert_eq!(m.find(later).unwrap().ty, prop);
