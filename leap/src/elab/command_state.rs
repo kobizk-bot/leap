@@ -15,6 +15,22 @@ use crate::{name::Name, shared::Shared, syntax::Syntax};
 /// Lean environment. An editor restart has its own parser and kernel checkpoints.
 #[derive(Clone, Default)]
 pub struct CommandState {
+    roots: CommandRoots,
+    pub(super) realized_by: Realizations,
+}
+
+impl std::ops::Deref for CommandState {
+    type Target = CommandRoots;
+    fn deref(&self) -> &Self::Target { &self.roots }
+}
+
+impl std::ops::DerefMut for CommandState {
+    fn deref_mut(&mut self) -> &mut Self::Target { &mut self.roots }
+}
+
+/// The roots a reader can use without entering the command's runtime.
+#[derive(Clone, Default)]
+pub struct CommandRoots {
     pub(super) definitions: DefinitionMetadata,
     pub scope: Shared<Scope>,
     /// The enclosing scopes, outermost first.
@@ -51,11 +67,9 @@ pub struct CommandState {
     /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
     /// constants and the environment takes them anew).
     pub(super) dropped_realized: PersistentSet<Name>,
-    /// What each realization key made: `realizeConst`'s memoized result.
-    pub(super) realized_by: PersistentMap<Name, Realization>,
     /// The constants each theorem elaborated on a branch of its own added there, in the order the module has them,
     /// itself among them: the theorem's nested constants in Lean's `Environment.asyncConstsMap`.
-    pub proof_branches: PersistentMap<Name, std::rc::Rc<[Name]>>,
+    pub proof_branches: PersistentMap<Name, std::sync::Arc<[Name]>>,
     /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
     /// memoizes a realization for every branch.
     pub(super) realized_consts: PersistentSet<Name>,
@@ -68,7 +82,7 @@ pub struct CommandState {
     /// Matcher and auxiliary lemma limits at the point a declaration enables realizations.
     pub(super) realization_offsets: PersistentMap<Name, (usize, usize)>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
-    pub(super) module_macros: LocalEntries<(u64, Option<Name>, std::rc::Rc<syntax_cmds::native_macro::NativeMacro>)>,
+    pub(super) module_macros: LocalEntries<(u64, Option<Name>, std::sync::Arc<syntax_cmds::native_macro::NativeMacro>)>,
     /// The declaration order of the module's native macros.
     pub(super) macro_seq: u64,
     /// The constants `addAndCompileUnsafe` added (`_unsafe_rec` cliques and `unsafe` definitions), which have no
@@ -97,22 +111,81 @@ pub(super) struct DefinitionMetadata {
     /// Structural and well-founded recursion metadata (`Structural.eqnInfoExt`
     /// and `WF.eqnInfoExt`) of the environment, indexed by each function of a
     /// clique. Import and checkpoint loading install these before the file starts.
-    pub(super) rec_eqn_infos: PersistentMap<Name, std::rc::Rc<predef::fun_ind::RecEqnInfo>>,
+    pub(super) rec_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
     /// (`PartialFixpoint.eqnInfoExt`).
-    pub(super) pf_eqn_infos: PersistentMap<Name, std::rc::Rc<predef::partial_fixpoint::EqnInfo>>,
+    pub(super) pf_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::partial_fixpoint::EqnInfo>>,
     /// The argument correspondences of native functional principles.
     pub(super) fun_ind_infos: PersistentMap<Name, predef::fun_ind::FunIndInfo>,
 }
 
+/// Lean replays a realization's snapshot task with its constants. The entries are
+/// immutable native data. A task may contain a callback into its originating
+/// runtime, so the two roots are updated together and projected only as a unit.
+#[derive(Clone, Default)]
+pub(super) struct Realizations {
+    entries: PersistentMap<Name, Realization>,
+    tasks: PersistentMap<Name, lean_rt::obj::Obj>,
+}
+
+impl std::ops::Deref for Realizations {
+    type Target = PersistentMap<Name, Realization>;
+    fn deref(&self) -> &Self::Target { &self.entries }
+}
+
+impl Realizations {
+    pub(super) fn insert(&mut self, n: Name, value: Realization, task: Option<lean_rt::obj::Obj>) {
+        self.entries.insert(n, value);
+        if let Some(task) = task {
+            self.tasks.insert(n, task);
+        } else {
+            self.tasks.remove(&n);
+        }
+    }
+
+    pub(super) fn snapshot(&self, n: &Name) -> Option<lean_rt::obj::Obj> {
+        self.tasks.get(n).cloned()
+    }
+
+    pub(super) fn remove(&mut self, n: &Name) {
+        self.entries.remove(n);
+        self.tasks.remove(n);
+    }
+
+    pub(super) fn forget_containing(&mut self, left: &[Name]) {
+        self.entries.retain(|_, r| !r.consts.iter().any(|m| left.contains(m)));
+        self.tasks.retain(|n, _| self.entries.contains_key(n));
+    }
+}
+
+pub(super) struct PublishedCommand {
+    roots: CommandRoots,
+    entries: PersistentMap<Name, Realization>,
+}
+
+impl PublishedCommand {
+    pub(super) fn into_local(self) -> CommandState {
+        CommandState {
+            roots: self.roots,
+            realized_by: Realizations { entries: self.entries, tasks: Default::default() },
+        }
+    }
+}
+
 impl CommandState {
+    /// A snapshot task has to be replayed by the runtime that created it.
+    pub(super) fn publish(&self) -> Option<PublishedCommand> {
+        self.realized_by.tasks.is_empty().then(|| PublishedCommand {
+            roots: self.roots.clone(),
+            entries: self.realized_by.entries.clone(),
+        })
+    }
+
     /// Start a fresh file in the same engine. Cache generations belong to the engine,
     /// so two files must not reuse a realization cache generation.
     pub(super) fn begin_file(&mut self, red: &crate::info::Reducibility) {
-        let mut next = Self {
-            definitions: std::mem::take(&mut self.definitions),
-            ..Self::default()
-        };
+        let mut next = Self::default();
+        next.definitions = std::mem::take(&mut self.definitions);
         next.equation_views.new_file(red);
         self.install(next);
     }
@@ -135,6 +208,34 @@ mod tests {
     use crate::{elab::Elab, env::{Env, Store}, meta::Meta, syntax::{Info, Node}};
 
     #[test]
+    fn publishing_a_command_preserves_the_whole_realization_result() {
+        let mut st = Store::empty();
+        let name = st.names.of("a");
+        let nested = st.names.of("a.nested");
+        let memo = || Realization { consts: vec![name, nested].into(), records: Vec::new().into() };
+        let mut state = CommandState::default();
+        let task = || lean_rt::obj::Obj::scalar(7);
+        state.realized_by.insert(name, memo(), Some(task()));
+        let saved = state.clone();
+        assert!(state.publish().is_none());
+        state.realized_by.insert(name, memo(), None);
+        let reader = state.publish().unwrap();
+        state.realized_by.remove(&name);
+        let reader = std::thread::spawn(move || {
+            assert_eq!(reader.entries[&name].consts.as_ref(), &[name, nested]);
+            reader
+        }).join().unwrap().into_local();
+        assert!(reader.realized_by.snapshot(&name).is_none());
+        state.resume(&saved);
+        assert_eq!(state.realized_by.snapshot(&name).unwrap().borrow().addr(), task().borrow().addr());
+        state.realized_by.forget_containing(&[nested]);
+        assert!(state.publish().unwrap().entries.is_empty());
+        state.resume(&saved);
+        state.realized_by.remove(&name);
+        assert!(state.publish().unwrap().entries.is_empty());
+    }
+
+    #[test]
     fn readers_keep_their_lexical_scope_and_declaration_sites() {
         let mut elab = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let outer = elab.m.st.names.of("Outer");
@@ -143,7 +244,8 @@ mod tests {
         let site = |pos| Syntax::with_info(Node::Atom("first".into()), Info::Synth { pos, end: pos + 5, canonical: true });
         let live = &mut elab.command;
         live.scope.ns = outer;
-        live.scopes.push(command::OuterScope { id: 1, header: inner, saved: live.scope.clone() });
+        let saved = live.scope.clone();
+        live.scopes.push(command::OuterScope { id: 1, header: inner, saved });
         live.scope.ns = inner;
         live.decl_refs.insert(decl, site(12));
         live.marked_meta.insert(decl);

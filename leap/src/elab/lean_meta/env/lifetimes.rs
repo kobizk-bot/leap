@@ -679,21 +679,21 @@ pub(in crate::elab::lean_meta) fn warm_module_parser_decodes<C: Core>(
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return Ok(false);
     }
-    let Some(&id) = rt.host.exts.module_names.ids.get(module) else {
+    let Some(&id) = rt.host.exts.artifacts.module_names.ids.get(module) else {
         return Ok(false);
     };
-    if rt.host.exts.module_entries.get(&id).is_none() {
+    if rt.host.exts.artifacts.module_entries.get(&id).is_none() {
         if !has_parser_entries {
             return Ok(false);
         }
         ensure_module_entries_by_id(rt, id);
     }
-    let Some(ext_id) = rt.host.exts.ext_names.get(PARSER_EXT) else {
+    let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(PARSER_EXT) else {
         return Ok(false);
     };
     let mut arrays: Vec<State> = Vec::new();
     let mut any_needed = false;
-    if let Some(parts) = rt.host.exts.module_entries.get(&id) {
+    if let Some(parts) = rt.host.exts.artifacts.module_entries.get(&id) {
         for level in [0usize, 2usize] {
             if let Some(arr) = lookup_entry_part(&parts[level], ext_id) {
                 let s = State::of(arr);
@@ -797,7 +797,7 @@ fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return Ok(false);
     }
-    if rt.host.exts.module_entries.get(&id).is_none() {
+    if rt.host.exts.artifacts.module_entries.get(&id).is_none() {
         return Ok(false);
     }
     ensure_scoped_descrs(rt)?;
@@ -806,7 +806,7 @@ fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool
     };
     let mut todo: Vec<(usize, State, Vec<State>)> = Vec::new();
     {
-        let Some(parts) = rt.host.exts.module_entries.get(&id) else { return Ok(false); };
+        let Some(parts) = rt.host.exts.artifacts.module_entries.get(&id) else { return Ok(false); };
         let descrs = rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors");
         for (&idx, (descr, scoped)) in descrs {
             let decode = descr.ref_handle().field(2);
@@ -816,7 +816,7 @@ fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool
             let Ok(ext_name) = scoped.ref_handle().field(1).field(1).downcast::<lean_rt::views::Name>() else {
                 continue;
             };
-            let Some(ext_id) = rt.host.exts.ext_names.get(&lean_rt::name::to_string(ext_name)) else {
+            let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(&lean_rt::name::to_string(ext_name)) else {
                 continue;
             };
             let mut arrays: Vec<State> = Vec::new();

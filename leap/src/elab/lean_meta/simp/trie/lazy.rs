@@ -84,6 +84,9 @@ pub(in crate::elab::lean_meta) struct LazyTries {
     open_inst: Vec<Lazy<'static, InstanceEntry>>,
     /// Whether the call running is an import fold's `addEntry`, whose root alterations defer.
     pub(in crate::elab::lean_meta) folding: bool,
+    // A sealed external is persistent, so its address names the same
+    // prefix on every command read by this runtime.
+    installed: rustc_hash::FxHashMap<usize, Ref<'static>>,
     made: usize,
     forced: usize,
     /// Check mode (`LEAP_SIMP_VIEW=check`): each object also keeps the eager subtree, and is built and compared with
@@ -110,6 +113,63 @@ fn persist_ref<T>(r: Ref<T>) -> Ref<'static, T> {
         r.lasting()
     } else {
         r.to_owned().persist()
+    }
+}
+
+/// The immutable part of a trie version. A fold may append to the owner's
+/// list after publication. Only the sealed prefix belongs to the reader,
+/// and each runtime memoizes evaluation independently.
+pub(in crate::elab::lean_meta) struct Prefix {
+    id: usize,
+    instance: bool,
+    base: bool,
+}
+
+impl Prefix {
+    pub(in crate::elab::lean_meta) fn capture(o: Ref<'_>) -> Result<(Self, Vec<Ref<'static>>), String> {
+        fn read<V: LazyValue>(l: Lazy<'_, V>) -> Result<(Prefix, Vec<Ref<'static>>), String> {
+            let t = l.get();
+            if t.open.get() { return Err("unsealed import fold".into()); }
+            let mut values = Vec::new();
+            if let Some(base) = t.base { values.push(base.erase()); }
+            let list = t.pending.borrow();
+            for &(keys, value) in &list.borrow().entries[..t.len.get()] {
+                values.push(keys.erase());
+                values.push(value.erase());
+            }
+            Ok((Prefix { id: l.addr(), instance: V::KIND == K_LAZY_INST_TRIE, base: t.base.is_some() }, values))
+        }
+        if let Some(l) = o.external::<LazyTrie<SimpTheorem>>() {
+            read(l)
+        } else {
+            read(o.external::<LazyTrie<InstanceEntry>>().expect("instance trie"))
+        }
+    }
+
+    pub(in crate::elab::lean_meta) fn install(&self, tries: &mut LazyTries, mut values: std::vec::IntoIter<Obj>) -> Result<Obj, String> {
+        fn make<V: LazyValue>(tries: &mut LazyTries, base: bool, values: &mut std::vec::IntoIter<Obj>) -> Result<Ref<'static>, String>
+        where V::Lean: lean_rt::verified::Shape {
+            let base = if base {
+                Some(values.next().expect("trie base").downcast::<DiscrTrie<V::Lean>>()?.persist())
+            } else { None };
+            let mut entries = Vec::with_capacity(values.len() / 2);
+            while let Some(keys) = values.next() {
+                let value = values.next().expect("trie entry");
+                entries.push((keys.downcast::<Array<DiscrKey>>()?.persist(), value.downcast::<V::Lean>()?.persist()));
+            }
+            let len = entries.len();
+            let pending = Rc::new(RefCell::new(Pending { entries, built: Vec::new() }));
+            let l = LazyTrie::<V> {
+                base, pending: RefCell::new(pending), len: Cell::new(len),
+                open: Cell::new(false), built: Cell::new(None), eager: Cell::new(None),
+            };
+            Ok(tries.make(l).stand_in().erase())
+        }
+        if let Some(&t) = tries.installed.get(&self.id) { return Ok(t.to_owned()); }
+        let t = if self.instance { make::<InstanceEntry>(tries, self.base, &mut values)? }
+            else { make::<SimpTheorem>(tries, self.base, &mut values)? };
+        tries.installed.insert(self.id, t);
+        Ok(t.to_owned())
     }
 }
 

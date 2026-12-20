@@ -1374,6 +1374,7 @@ def escapeVal : Nat := 3
             .env("LEAP_BUILD_CACHE", run_cache())
             .env("LAKE_NO_CACHE", "1")
             .env("LEAP_NATIVE", "off")
+            .env("LEAP_TEST_LINT_MODE", "worker")
             .env_remove("LEAP_BUILD_LANES")
             .env_remove("LEAN_PATH")
             .env_remove("LEAP_LEAN_PATH")
@@ -1388,6 +1389,9 @@ def escapeVal : Nat := 3
     let stdout1 = String::from_utf8_lossy(&out1.stdout);
     let stderr1 = String::from_utf8_lossy(&out1.stderr);
     assert!(out1.status.success(), "wt1 build failed:\nstdout:\n{stdout1}\nstderr:\n{stderr1}");
+
+    let log = fs::read_to_string(ws1.join(".lake/leap/build.log")).unwrap();
+    assert!(log.contains("linter worker: App.UseMemo:0"), "the silent write must reach the command worker:\n{log}");
 
     // 2. Fresh worktree wt2-longer verifies Dep.LintedUser's linter and reuses every Dep module, building none.
     let out2 = run_build(&ws2, &["App.Use"]);
@@ -2560,4 +2564,55 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
         }
     }
     run("", 0);
+}
+
+/// Ordinary linters can have ordered effects without registering as
+/// stateful linters. A command that reads them observes all earlier jobs.
+#[test]
+fn command_reader_preserves_linter_effects_and_reports() {
+    let defs = r#"import Lean
+open Lean Elab Command
+
+initialize observedDecls : IO.Ref Nat ← IO.mkRef 0
+
+def observingLinter : Linter where
+  run stx := do
+    unless stx.isOfKind ``Parser.Command.declaration do return
+    let n ← observedDecls.modifyGet fun n => (n + 1, n + 1)
+    let env ← getEnv
+    logInfoAt stx m!"visit {n}, later visible {env.contains `later}"
+
+initialize addLinter observingLinter
+"#;
+    let body = r#"import Aeneas
+open Lean Elab Command
+initialize localObserved : IO.Ref Nat ← IO.mkRef 0
+def earlier := 10
+section
+theorem checked : earlier = 10 := by rfl
+end
+def later := earlier + 1
+run_cmd do logInfo m!"completed {← observedDecls.get}"
+set_option Elab.async false
+def synchronous := later + 1
+run_cmd do logInfo m!"completed {← observedDecls.get}"
+"#;
+    let project = fixture_failing(&[("Aeneas", defs), ("AeneasMeta", body)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").expect("module status");
+        assert_eq!(row["status"], "built", "{row}\n{stderr}");
+        if mode == "worker" {
+            assert!(stderr.lines().any(|l| l.starts_with("linter worker: AeneasMeta:")), "no linter reached the reader: {stderr}");
+        }
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        (messages, row["artifact"].clone())
+    };
+    let expected = run("sync");
+    assert!(expected.0.contains("visit 1, later visible false"), "{}", expected.0);
+    assert!(expected.0.contains("visit 3, later visible true"), "{}", expected.0);
+    assert!(expected.0.contains("completed 3"), "{}", expected.0);
+    assert!(expected.0.contains("completed 4"), "{}", expected.0);
+    assert_eq!(run("worker"), expected);
 }

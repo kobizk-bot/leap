@@ -1,6 +1,7 @@
 //! Lean's command elaboration (`Elab/Command`, `Elab/BuiltinCommand`): the commands of a file one at a time, with
 //! the scope stack kept across them and their effects collected for the file-build driver.
 use super::decl::Var;
+use std::sync::Arc;
 use super::{AfterCompilation, Elab, Scope};
 use crate::core::Core;
 use crate::meta::{Ex, R, err};
@@ -1178,8 +1179,9 @@ impl<C: Core> Elab<C> {
         self.target_height = None;
         let mods = commands[0].arg(0);
         let name = names[0];
+        let options = (*self.m.opts(), self.command.scope.options.clone());
         for &n in names {
-            self.command.declaration_options.insert(n, (*self.m.opts(), self.command.scope.options.clone()));
+            self.command.declaration_options.insert(n, options.clone());
         }
         let abandoned = self.abandoned_theorem.take();
         let el = match el {
@@ -2464,7 +2466,7 @@ impl<C: Core> Elab<C> {
             let Some(name) = me.attr_syntax_name(&attr) else {
                 return me.with_ref(&attr, |_| err("Unknown attribute"));
             };
-            let instance = if std::rc::Rc::ptr_eq(&attr.0, &original.0) {
+            let instance = if Arc::ptr_eq(&attr.0, &original.0) {
                 inst.clone()
             } else {
                 inst.set_arg(1, attr)
@@ -2491,7 +2493,7 @@ impl<C: Core> Elab<C> {
             return self.expand_attr_macros(&expanded?, depth + 1);
         }
         let expanded = args.iter().map(|a| self.expand_attr_macros(a, depth + 1)).collect::<R<Vec<_>>>()?;
-        if args.iter().zip(&expanded).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0)) {
+        if args.iter().zip(&expanded).all(|(a, b)| Arc::ptr_eq(&a.0, &b.0)) {
             Ok(stx.clone())
         } else {
             Ok(Syntax::with_info(crate::syntax::Node::Node(*kind, expanded), stx.1))

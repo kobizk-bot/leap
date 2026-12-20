@@ -103,7 +103,7 @@ impl<C: Core> Elab<C> {
     /// declaration.
     pub(super) fn run_tactic(&mut self, mvar: u32, by: &Syntax, kind: TacticKind, report: bool) -> R<()> {
         let auto_bound = self.auto_bound.take();
-        let incremental = self.incremental_by.as_ref().is_some_and(|b| std::rc::Rc::ptr_eq(&b.0, &by.0));
+        let incremental = self.incremental_by.as_ref().is_some_and(|b| std::sync::Arc::ptr_eq(&b.0, &by.0));
         let saved = std::mem::replace(&mut self.tac_incremental, incremental);
         let r = self.run_tactic_core(mvar, by, kind, report);
         self.tac_incremental = saved;

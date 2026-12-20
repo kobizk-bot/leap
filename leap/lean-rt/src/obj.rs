@@ -1136,6 +1136,12 @@ impl<T> PublishedObj<T> {
         Ok(Self { obj: Some(object), transit_pid: None })
     }
 
+    /// Take a runtime-local reference to a published immutable root.
+    pub fn acquire(&self) -> Obj<T> {
+        assert!(self.transit_pid.is_none(), "a pending task handoff has a single receiver");
+        self.obj.as_ref().expect("published object").clone()
+    }
+
     pub fn into_obj(mut self) -> Obj<T> { self.obj.take().expect("published object") }
 }
 
@@ -1189,6 +1195,17 @@ impl Obj {
         }
         Obj(o, std::marker::PhantomData)
     }
+    /// Install a constructor's scalar area with its newly bound object fields.
+    #[inline]
+    pub(crate) fn ctor_with_scalars(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, bytes: &[u8]) -> Obj {
+        let mut result = Self::ctor_of(tag, fields, bytes.len());
+        if !bytes.is_empty() {
+            let (_, _, dst) = result.ctor_parts_mut().expect("fresh exclusive constructor");
+            dst[..bytes.len()].copy_from_slice(bytes);
+        }
+        result
+    }
+
     /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
     #[inline(always)]
     pub fn ctor_from_fn(tag: u8, num_objs: usize, scalar_sz: usize, mut f: impl FnMut(usize) -> Obj) -> Obj {
@@ -2397,15 +2414,17 @@ impl<'a, T> Ref<'a, T> {
             increase_count(h, n);
         }
     }
+    /// The scalar area of a constructor, including its alignment padding.
+    #[inline(always)]
+    pub(crate) fn ctor_scalars(self) -> &'a [u8] {
+        self.erase().ctor_parts().expect("scalar area of a constructor").2
+    }
+
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
         let (h, objs, scalars) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
-        let mut copy = Obj::ctor_from_fn(h.tag, objs.len(), scalars.len(), |i| objs[i].to_owned());
-        if !scalars.is_empty() {
-            let (_, _, dst_scalars) = copy.ctor_parts_mut().expect("fresh exclusive constructor");
-            dst_scalars[..scalars.len()].copy_from_slice(scalars);
-        }
+        let copy = Obj::ctor_with_scalars(h.tag, objs.iter().map(|&o| o.to_owned()), scalars);
         Obj(copy.into_raw(), std::marker::PhantomData)
     }
     /// The same value, its Lean type forgotten.
@@ -2660,7 +2679,7 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
 
 /// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
 /// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
-struct SpanLookup<'a> {
+pub(crate) struct SpanLookup<'a> {
     min: usize,
     max: usize,
     epoch: u64,
@@ -2672,7 +2691,7 @@ struct SpanLookup<'a> {
 
 impl SpanLookup<'_> {
     #[inline(always)]
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let max = IMMUTABLE_MAX.load(Ordering::Acquire);
         let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
         let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
@@ -2680,7 +2699,7 @@ impl SpanLookup<'_> {
     }
 
     #[inline(always)]
-    fn is_immutable(&mut self, addr: usize) -> bool {
+    pub(crate) fn is_immutable(&mut self, addr: usize) -> bool {
         if self.max == 0 || addr < self.min || addr >= self.max {
             return false;
         }

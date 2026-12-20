@@ -1033,9 +1033,14 @@ mod tests {
             type Native = crate::meta::Meta;
             type Layer = super::super::super::Meta<Native>;
 
-            let path = std::env::var("LEAP_LEAN_PATH").unwrap();
-            let imports = super::super::super::load_images(&path, vec!["Batteries".into()]);
-            let mut main = Layer::from_images(&path, imports.clone());
+            use crate::elab::{Elab, command_worker::CommandWorker, lean_meta};
+            use crate::env::{Env, Store};
+            use crate::info::Info;
+            let fresh = || Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+            lean_meta::set_imports(&["Batteries".into()]);
+            let mut owner = fresh();
+            let runtime = lean_meta::CommandRuntime::capture(&mut owner).unwrap();
+            let mut main = Layer::enter(&mut owner).unwrap();
             let expected = extension_names(&mut main.rt).unwrap();
             let registry = lean_rt::calls::pexts_ref(&mut main.rt).unwrap().borrow().addr();
             let ignore = "Batteries.Linter.UnreachableTactic.ignoreTacticKindsRef";
@@ -1044,11 +1049,18 @@ mod tests {
             let ignore_ref_addr = ignore_ref.borrow().addr();
             let ignore_value = ignore_ref.borrow().as_any_ref().expect("ST.Ref").get_owned().borrow().addr();
             assert!(!expected.is_empty());
-            let modules = imports.modules().as_ptr() as usize;
-            let worker = super::super::super::compiler_worker::CompilerWorker::start(&mut main.rt).unwrap();
+            let modules = main.rt.host.im.modules().as_ptr() as usize;
+            let worker = CommandWorker::start_native(runtime, fresh).unwrap();
             let (started, running) = std::sync::mpsc::channel();
             let (finish, release) = std::sync::mpsc::channel();
-            let task = worker.submit(&mut main.rt, move |rt| {
+            let (send, task) = lean_rt::tasks::background_task(&mut main.rt, move |_, actual: R<FxHashMap<usize, String>>| {
+                let actual = actual?;
+                assert_eq!(actual, expected);
+                Ok(Obj::scalar(actual.len()))
+            }).unwrap();
+            let job = worker.submit(move |reader| {
+                let mut layer = Layer::enter(reader).unwrap();
+                let rt = &mut layer.rt;
                 assert_eq!(rt.host.im.modules().as_ptr() as usize, modules);
                 assert_eq!(lean_rt::calls::pexts_ref(rt).unwrap().borrow().addr(), registry);
                 let ignore_fn = rt.find_str(ignore).unwrap();
@@ -1057,16 +1069,14 @@ mod tests {
                 assert_eq!(worker_ref.borrow().as_any_ref().expect("ST.Ref").get_owned().borrow().addr(), ignore_value);
                 started.send(()).unwrap();
                 release.recv().unwrap();
-                extension_names(rt)
-            }, move |_, actual| {
-                assert_eq!(actual, expected);
-                Ok(Obj::scalar(actual.len()))
+                send.finish(extension_names(rt));
             }).unwrap();
             running.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
             finish.send(()).unwrap();
             let get = main.rt.find_str("Task.get").unwrap();
             let count = main.rt.call_values(get, vec![Value::Obj(Obj::scalar(0)), Value::Obj(task)]).unwrap();
             assert!(!count.borrow().same(Ref::scalar(0)));
+            job.wait().unwrap();
         }).unwrap().join().unwrap();
     }
 
