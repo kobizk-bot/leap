@@ -163,7 +163,7 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         if d.kind() != self.k.instance { return Ok(c.clone()); }
         // `mkDefViewOfInstance`'s `toAttributeKind` uses the declaration's current namespace.
-        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.scope.ns.is_anon() {
+        if AttrKind::of(&d.arg(0)) == AttrKind::Scoped && self.command.scope.ns.is_anon() {
             return self.with_ref(c, |_| err("Scoped attributes must be used inside namespaces"));
         }
         // `mkDefViewOfInstance`'s `expandOptNamedPrio`, under `elabMutualDef`'s `withExporting (isExporting :=
@@ -194,7 +194,7 @@ impl<C: Core> Elab<C> {
         let exporting = !self.decl_private(&mods);
         let name = self.without_modifying_quot(|me| me.mk_instance_name(sig.arg(0).args(), &sig.arg(1).arg(1), exporting))?;
         if tracing {
-            let full = self.m.st().names.append(self.scope.ns, name);
+            let full = self.m.st().names.append(self.command.scope.ns, name);
             let input = Syntax::node(self.k.null, vec![d.arg(1), Syntax::ident(full), declared.clone()]);
             self.lean_builtin_command("Leap.traceInstanceName", "instance name", false, &input.to_stx())?;
         }
@@ -245,7 +245,7 @@ impl<C: Core> Elab<C> {
     fn mk_instance_name_saved(&mut self, binders: &[Syntax], ty: &Syntax, exporting: bool) -> R<Name> {
         // `runTermElabM`: a fresh elaboration, nothing of the command before it cached (its own names were hidden).
         self.reset();
-        self.scope.sync(&mut self.m);
+        self.command.scope.sync(&mut self.m);
         let saved = self.save_elab();
         let info = std::mem::take(&mut self.info);
         self.info.enabled = info.enabled;
@@ -257,8 +257,8 @@ impl<C: Core> Elab<C> {
         let exporting = self.replace_exporting(exporting);
         let saved_errors = std::mem::take(&mut self.errors);
         let lctx = self.m.lctx();
-        let univs = std::mem::replace(&mut self.level_names, self.scope.univs.clone());
-        let vars = self.scope.vars.clone();
+        let univs = std::mem::replace(&mut self.level_names, self.command.scope.univs.clone());
+        let vars = self.command.scope.vars.clone();
         // `runTermElabM`'s `sectionFVars`: the variables' unique names stand for these locals.
         let section_fvars = std::mem::take(&mut self.section_fvars);
         let name: R<Name> = (|| {
@@ -300,7 +300,7 @@ impl<C: Core> Elab<C> {
     /// `mkUnusedBaseName`: `name`, or `name_i` for the first `i` from 1 on, whichever the current namespace does not
     /// have yet, in its private or its public form (`Macro.hasDecl`).
     pub(super) fn unused_base_name(&mut self, name: Name) -> R<Name> {
-        let ns = self.scope.ns;
+        let ns = self.command.scope.ns;
         let taken = |me: &mut Self, n: Name| {
             let full = me.m.st().names.append_scoped(ns, n);
             let private = me.mk_private_name(full);
@@ -329,7 +329,7 @@ impl<C: Core> Elab<C> {
         let ty = self.m.instantiate_mvars(ty);
         let mut st = NameState::default();
         // `visitNamespace`: each prefix of the namespace that is a constant counts as seen.
-        let mut ns = self.scope.ns;
+        let mut ns = self.command.scope.ns;
         while !ns.is_anon() {
             if matches!(self.m.st_ref().names.part(ns), Part::Str(_)) && self.m.find(ns).is_some() {
                 st.seen.insert(self.m.st().cnst(ns, &[]));
@@ -588,7 +588,7 @@ impl<C: Core> Elab<C> {
             return self.lean_meta_local_entry(&rec, "Leap.addLocalInstanceEntry");
         }
         if kind == AttrKind::Scoped && let crate::record::Record::Instance { scope, .. } = &mut rec {
-            *scope = Some(self.scope.ns);
+            *scope = Some(self.command.scope.ns);
         }
         self.pend_entry(rec);
         Ok(())
