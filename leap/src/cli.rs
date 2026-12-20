@@ -8344,10 +8344,12 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         Default::default()
     };
     let use_spec = !prior_ws_hashes.is_empty();
-    let pre: Vec<Option<(crate::artifact::Hash, PathBuf, PathBuf, Option<(crate::artifact::Hash, Option<crate::build::user_cache::CandidateEntry>)>)>> =
+    let phase1: Vec<(Option<(crate::artifact::Hash, PathBuf, PathBuf)>, Option<(crate::artifact::Hash, Option<crate::build::user_cache::CandidateEntry>)>)> =
         crate::build::par::map(&(0..modules.len()).collect::<Vec<_>>(), |&idx| {
             let m = modules[idx];
-            let source = std::fs::read(&m.file).ok()?;
+            let Ok(source) = std::fs::read(&m.file) else {
+                return (None, None);
+            };
             let mk = crate::build::user_cache::UserCache::module_key_with_natives(
                 &key,
                 &m.name,
@@ -8368,7 +8370,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
                     })
                     .collect::<Option<Vec<_>>>()
                     .map(|spec_imports| {
-                        let spec_key = crate::build::user_cache::UserCache::key(mk, &spec_imports);
+                        let spec_key = crate::build::user_cache::UserCache::key(&mk, &spec_imports);
                         let reject_stand_in = check_stock_oleans
                             && native_keys.get(&m.name).is_some_and(|k| k.starts_with("u:"))
                             && m.olean.is_none();
@@ -8381,8 +8383,14 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             } else {
                 None
             };
-            Some((mk, norm_src.clone(), real_src.clone(), spec))
+            (Some((mk, norm_src.clone(), real_src.clone())), spec)
         });
+    let mut pre = Vec::with_capacity(modules.len());
+    let mut specs = Vec::with_capacity(modules.len());
+    for (p, s) in phase1 {
+        pre.push(p);
+        specs.push(s);
+    }
 
     // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
     let mut hashes = base_hashes;
@@ -8390,8 +8398,8 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     let mut iface_hit: rustc_hash::FxHashSet<&str> = Default::default();
     let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry, bool)>> =
         Vec::with_capacity(modules.len());
-    for (idx, (m, pre_m)) in modules.iter().zip(pre).enumerate() {
-        let Some((mk, norm_src, real_src, spec)) = pre_m else {
+    for (idx, ((m, pre_m), spec)) in modules.iter().zip(&pre).zip(specs).enumerate() {
+        let Some((mk, norm_src, real_src)) = pre_m else {
             candidates.push(None);
             continue;
         };
@@ -8410,7 +8418,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let exact_cand = if !dep_iface {
             match spec {
                 Some((spec_key, cand)) if spec_key == exact_key => cand,
-                _ => cache.read_candidate(&exact_key, &norm_src, &real_src, &canon_ws, leap_only, pref),
+                _ => cache.read_candidate(&exact_key, norm_src, real_src, &canon_ws, leap_only, pref),
             }
         } else {
             None
@@ -8478,7 +8486,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
                 continue;
             };
             let ik = crate::build::user_cache::UserCache::interface_key(mk, m.module, trace);
-            let Some(c) = cache.read_candidate(&ik, &norm_src, &real_src, &canon_ws, leap_only, pref) else {
+            let Some(c) = cache.read_candidate(&ik, norm_src, real_src, &canon_ws, leap_only, pref) else {
                 candidates.push(None);
                 continue;
             };
@@ -8590,8 +8598,32 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             if is_iface {
                 final_iface.insert(&m.name);
             }
-            if allow_interface && let Some(&md) = digests.get(m.name.as_str()) {
-                final_digests.insert(&m.name, md);
+            if allow_interface {
+                if let Some(&md) = digests.as_ref().and_then(|d| d.get(m.name.as_str())) {
+                    final_digests.insert(&m.name, md);
+                } else if let Some(edges) = m
+                    .imports
+                    .iter()
+                    .map(|imp| {
+                        let d = final_digests.get(imp.module.as_str()).copied()?;
+                        Some((
+                            crate::build::interface::ImportEdge {
+                                module: &imp.module,
+                                public: imp.is_exported,
+                                all: imp.import_all,
+                                meta: imp.is_meta,
+                            },
+                            d,
+                        ))
+                    })
+                    .collect::<Option<Vec<_>>>()
+                {
+                    let (_, trans_d) = crate::build::interface::compute_import_and_trans(m.module, edges);
+                    let self_d = e
+                        .self_digests
+                        .unwrap_or_else(|| crate::build::interface::SelfDigests::opaque(e.artifact));
+                    final_digests.insert(&m.name, crate::build::interface::ModuleDigests { self_d, trans_d });
+                }
             }
             entries.push((m.name.clone(), ck, e, is_iface));
             continue;
