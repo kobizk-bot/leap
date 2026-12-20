@@ -17,6 +17,18 @@ use rustc_hash::FxHashMap;
 pub mod report;
 pub mod worker;
 
+/// Only a declaration refusal carries a Lean Kernel.Exception. The error text travels
+/// with the failed request in both cases.
+#[derive(serde::Serialize, serde::Deserialize)]
+enum Diagnostic {
+    Refused(report::Report),
+    Internal,
+}
+
+fn internal_message(e: &leap_kernel::error::Error) -> Option<String> {
+    matches!(e, leap_kernel::error::Error::Internal(_)).then(|| format!("unexpected internal error: kernel: {e}"))
+}
+
 /// A lasting memo entry, logged for rollback.
 enum Logged {
     Name(Name),
@@ -88,8 +100,7 @@ pub struct ToKernel {
     /// Constants declared under another name; while there are any, every term is the declaration's own (a lasting
     /// term may mention a renamed constant).
     rename: FxHashMap<Name, Name>,
-    /// The structured exception of the last declaration the kernel refused.
-    report: Option<report::Report>,
+    diagnostic: Option<Diagnostic>,
     /// The kernel's resolution of repeated names (`Input::view_generation`) the lasting term memo was made under.
     view: u64,
     /// The declaration's terms that name a constant through the module's view (one modules outside each other's
@@ -493,13 +504,11 @@ impl ToKernel {
     /// input and the memos are back where they were. An error names the constant whose declaration the kernel
     /// refused.
     fn constants(&mut self, st: &Store, k: &mut Input, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
-        let cp = k.checkpoint().map_err(|e| e.to_string())?;
+        let cp = k.checkpoint().map_err(|e| self.input_error(e))?;
         let memo = self.checkpoint();
         // Committing finishes the checks: a typing failure found then has its structured exception too.
-        let r = self.declare_batch(st, k, cs, mutual).and_then(|()| k.commit_checkpoint(&cp).map_err(|e| {
-            self.report = Some(self.report_of(st, k, &e));
-            e.to_string()
-        }));
+        let r = self.declare_batch(st, k, cs, mutual)
+            .and_then(|()| k.commit_checkpoint(&cp).map_err(|e| self.check_error(st, k, e)));
         if r.is_err() {
             k.rollback(cp).expect("rollback to the checkpoint");
             self.rollback(memo);
@@ -515,10 +524,7 @@ impl ToKernel {
         let first = block.first().ok_or("invalid empty mutual definition")?;
         let safety = if first.unsafe_ { Safety::Unsafe } else { Safety::Partial };
         let defs = self.mutual_definitions(st, k, block);
-        k.declare(Declaration::MutualDefinitions { defs, safety }).map_err(|e| {
-            self.report = Some(self.report_of(st, k, &e));
-            e.to_string()
-        })
+        k.declare(Declaration::MutualDefinitions { defs, safety }).map_err(|e| self.check_error(st, k, e))
     }
 
     /// Declare the constants `cs` in order: an inductive type with its block (its types and constructors, by name
@@ -599,11 +605,30 @@ impl ToKernel {
                 Kind::Ctor { .. } => continue,
             };
             if let Err(e) = k.declare(d) {
-                self.report = Some(self.report_of(st, k, &e));
-                return Err(format!("{}: {e}", st.names.display(c.name)));
+                let message = self.check_error(st, k, e);
+                if matches!(self.diagnostic, Some(Diagnostic::Internal)) { return Err(message); }
+                return Err(format!("{}: {message}", st.names.display(c.name)));
             }
         }
         Ok(())
+    }
+
+    /// An internal failure gives no verdict on the input. Preserve that distinction
+    /// before extracting the exception, which can be Other in either case.
+    fn input_error(&mut self, e: leap_kernel::error::Error) -> String {
+        if let Some(message) = internal_message(&e) {
+            self.diagnostic = Some(Diagnostic::Internal);
+            message
+        } else {
+            e.to_string()
+        }
+    }
+
+    fn check_error(&mut self, st: &Store, k: &Input, e: leap_kernel::error::Error) -> String {
+        if !matches!(e, leap_kernel::error::Error::Internal(_)) {
+            self.diagnostic = Some(Diagnostic::Refused(self.report_of(st, k, &e)));
+        }
+        self.input_error(e)
     }
 
     /// The report of the kernel's refusal `e`, made before its input rolls back: a binder the kernel's terms
@@ -656,7 +681,10 @@ impl ToKernel {
 
     /// The structured exception of the last declaration the kernel refused, once.
     pub fn take_report(&mut self) -> Option<report::Report> {
-        self.report.take()
+        match self.diagnostic.take() {
+            Some(Diagnostic::Refused(report)) => Some(report),
+            _ => None,
+        }
     }
 }
 
@@ -1182,13 +1210,8 @@ impl Kernel {
     }
 
     fn check_finished_batch(&mut self, st: &Store, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
-        let r = self.to.constants(st, &mut self.input, cs, mutual).and_then(|()| match self.input.flush() {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                self.to.report = Some(self.to.report_of(st, &self.input, &e));
-                Err(e.to_string())
-            }
-        });
+        let r = self.to.constants(st, &mut self.input, cs, mutual)
+            .and_then(|()| self.input.flush().map_err(|e| self.to.check_error(st, &self.input, e)));
         self.to.reset();
         r
     }
@@ -1206,7 +1229,7 @@ impl Kernel {
         if queries.iter().any(|&e| st.ex.has_wide_projection(e)) {
             return Err("invalid projection".into());
         }
-        let cp = self.input.checkpoint().map_err(|e| e.to_string())?;
+        let cp = self.input.checkpoint().map_err(|e| self.to.input_error(e))?;
         let memo = self.to.checkpoint();
         let result = (|| {
             let mut fk = FromKernel::default();
@@ -1235,10 +1258,7 @@ impl Kernel {
                 _ => return Err(format!("a kernel query of {} terms for {op:?}", terms.len())),
             };
             // A refusal has its structured exception for `take_report`, made before the rollback.
-            answer.map_err(|e| {
-                self.to.report = Some(self.to.report_of(st, &self.input, &e));
-                e.to_string()
-            })
+            answer.map_err(|e| self.to.check_error(st, &self.input, e))
         })();
         let back = self.input.rollback(cp).map_err(|e| e.to_string());
         self.to.rollback(memo);
