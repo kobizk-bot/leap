@@ -109,34 +109,45 @@ struct Published {
 /// *out* of a cell, promise or unfinished task must be read on every visit.
 struct Frontier {
     root: Root,
-    mutable: Vec<Root>,
+    mutable: std::cell::OnceCell<Option<Vec<Root>>>,
 }
 
 impl Frontier {
-    fn capture(root: Ref<'_>, published: &Published) -> Option<Self> {
+    /// A captured error may be discarded without forcing its message.
+    /// Index the map only when a consumer actually reaches it.
+    fn edges(&self, objects: &Objects, images: &mut super::ImageRanges) -> Option<&[Root]> {
+        self.mutable.get_or_init(|| self.scan(objects, images)).as_deref()
+    }
+
+    fn scan(&self, objects: &Objects, images: &mut super::ImageRanges) -> Option<Vec<Root>> {
         use lean_rt::obj::GraphNode::*;
         let results = lean_rt::obj::Holder::default();
-        let mut todo = vec![root];
+        let mut todo = vec![self.root.ref_handle()];
         let mut seen = FxHashSet::default();
         let mut mutable = Vec::new();
         while let Some(o) = todo.pop() {
-            if o.is_scalar() || !seen.insert(o.id()) || published.contains(o) { continue; }
+            if o.is_scalar() || !seen.insert(o.id()) { continue; }
+            if o.ref_count() == 0 && (images.contains(o.addr()) || objects.persistent.contains(o.addr())) { continue; }
+            if objects.published.contains(o) { continue; }
             match o.graph_node() {
                 Compound(children) => todo.extend(children.iter().rev().copied()),
                 Leaf => {}
                 External if local_handle(o) => return None,
-                External if !extensions(o) || !super::super::env::owns_extension_states(o) => {}
+                External if !extensions(o) || super::super::env::published_extension(o) => {}
                 Ref | Thunk if o.is_shared_cell() => {}
-                Task if o.task_state().converted => {
-                    // A converted task never replaces its result.
-                    if !o.task_state().stable {
+                Task => {
+                    let state = o.task_state();
+                    if !state.converted {
+                        mutable.push(Root::of(o));
+                    } else if !state.stable {
+                        // Only the conversion can replace a task's result.
                         todo.push(results.keep(o.task_result_owned().expect("converted task")));
                     }
                 }
-                External | Promise | Ref | Thunk | Task => mutable.push(Root::of(o)),
+                External | Promise | Ref | Thunk => mutable.push(Root::of(o)),
             }
         }
-        Some(Self { root: Root::of(root), mutable })
+        Some(mutable)
     }
 }
 
@@ -806,7 +817,8 @@ impl Objects {
         if map.is_scalar() || self.published.contains(map) {
             self.published.declarations = None;
         } else if self.published.declarations.as_ref().is_none_or(|f| f.root.addr() != map.addr()) {
-            self.published.declarations = Frontier::capture(map, &self.published).map(std::rc::Rc::new);
+            let frontier = Frontier { root: Root::of(map), mutable: Default::default() };
+            self.published.declarations = Some(std::rc::Rc::new(frontier));
         }
     }
 
@@ -992,9 +1004,11 @@ impl Objects {
                             continue;
                         }
                     }
-                    if let Some(f) = &frontier && key == f.root.addr() {
+                    if let Some(f) = &frontier && key == f.root.addr()
+                        && let Some(edges) = f.edges(self, &mut rt.host.hs.images)
+                    {
                         values.insert(key, Out::UnchangedUnstable);
-                        stack.extend(f.mutable.iter().rev().map(|leaf| (leaf.ref_handle(), Ref::scalar(0))));
+                        stack.extend(edges.iter().rev().map(|leaf| (leaf.ref_handle(), Ref::scalar(0))));
                         continue;
                     }
                     if rc.unsigned_abs() != 1 && let Some((_, output)) = self.stable.get(&key) {
@@ -1289,8 +1303,9 @@ mod tests {
     #[test]
     fn a_declaration_map_revisits_each_mutable_edge_once() {
         let cell = Obj::new_cell(Obj::scalar(0));
-        let pending = Obj::pending_task(Obj::scalar(0), 0);
-        let done = Obj::completed_task(cell.clone(), 0);
+        let owner = 1;
+        let pending = Obj::pending_task(Obj::scalar(0), owner);
+        let done = Obj::completed_task(cell.clone(), owner);
         done.borrow().task_mark_result_converted();
         let mut map = Obj::ctor(0, [done, pending.clone()], 0);
         for _ in 0..64 {
@@ -1299,9 +1314,11 @@ mod tests {
         let mut objects = Objects::default();
         objects.track_declarations(map.borrow());
         let frontier = objects.published.declarations.as_ref().unwrap();
-        assert_eq!(frontier.mutable.len(), 2);
-        assert!(frontier.mutable.iter().any(|o| o.id() == cell.borrow().id()));
-        assert!(frontier.mutable.iter().any(|o| o.id() == pending.borrow().id()));
+        assert!(frontier.mutable.get().is_none());
+        let edges = frontier.edges(&objects, &mut Default::default()).unwrap();
+        assert_eq!(edges.len(), 2);
+        assert!(edges.iter().any(|o| o.id() == cell.borrow().id()));
+        assert!(edges.iter().any(|o| o.id() == pending.borrow().id()));
         assert!(!objects.published.contains(map.borrow()));
         assert!(!map.is_exclusive());
         objects.end_declaration();

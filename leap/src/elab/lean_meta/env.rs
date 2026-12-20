@@ -6909,10 +6909,10 @@ fn exts_version(exts: Ref<'_>) -> R<usize> {
     }
 }
 
-/// Only numbered, writable versions own a table that a later command can change.
 /// The live module and frozen contexts publish their roots at the source.
-pub(super) fn owns_extension_states(ext: Ref<'_>) -> bool {
-    exts_version(ext).is_ok_and(|v| v != 0 && v & realize::FROZEN == 0)
+/// Only numbered versions have a separate table to revisit on publication.
+pub(super) fn published_extension(ext: Ref<'_>) -> bool {
+    exts_version(ext).is_ok_and(|v| v == 0 || v & realize::FROZEN != 0)
 }
 
 /// The extensions of `indices` whose states environments `env0` and `env` (both borrowed) may read differently, decided
