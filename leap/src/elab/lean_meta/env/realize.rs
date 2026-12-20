@@ -1688,9 +1688,9 @@ mod tests {
                 // command can advance that root before the first cache read.
                 let current = rt.host.exts.realizations.declared.take();
                 let insert = rt.host.fns.realization_helpers[3];
-                let key = Obj::<lean::Name>::of_str("nextContext").erase();
+                let next_name = Obj::<lean::Name>::of_str("nextContext").erase();
                 let next = State::from(helper_obj(rt, insert, [
-                    env.field(6).to_owned(), key, env.field(5).field(0).to_owned(),
+                    env.field(6).to_owned(), next_name, env.field(5).field(0).to_owned(),
                 ]).unwrap());
                 rt.host.exts.realizations.declared = Some(next.clone());
                 let frozen = freeze(rt, super::Env::lean(env), false).unwrap();
