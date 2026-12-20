@@ -19,6 +19,8 @@
 # - in the language server, the proof with the server down beside a file that needs no deferred part, and a partial
 #   set without its kernel image;
 # - a build that succeeds online, whose background completion (`leap cache complete`) completes the artifacts after it.
+# - a baseline (`leap cache get --baseline=ID`): the dependencies as a published producer built them, the workspace's
+#   dependency set as it is, refused of another Lean core.
 # It passes when each does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -422,4 +424,30 @@ stop
 leap build --offline Proof > "$work/background-offline.log" 2>&1 || { cat "$work/background-offline.log" >&2; fail "background: the offline build reading a proof failed"; }
 no_cache_failure "$work/background-offline.log"
 ! grep -q "building it from source" "$work/background-offline.log" || { cat "$work/background-offline.log" >&2; fail "background: the offline build evicted an artifact"; }
+# 9. A baseline: the workspace's dependencies as a published producer built them (here this binary, whose metadata the
+# server serves as a producer's), taken as the workspace's dependency set without any index entry of theirs, which
+# builds then use as it is; one of another Lean core is refused, and a plain get returns the workspace to its own.
+settle
+export HOME=$work/baseline
+home "$HOME"
+mkdir "$work/baseline-ws"
+tar -C "$work/producer-ws" --exclude=./.lake/leap --exclude=./.lake/build -cf - . | tar -C "$work/baseline-ws" -xf -
+cd "$work/baseline-ws"
+serve
+producers=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")/producers
+mkdir -p "$producers"
+id=$("$leap" cache-identity | python3 -c 'import json, sys; print(json.load(sys.stdin)["buildId"])')
+"$leap" cache-identity > "$producers/$id.json"
+python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); m["buildId"] += "-other"; m["coreId"] = "0" * 64; print(json.dumps(m))' "$producers/$id.json" > "$producers/$id-other.json"
+! leap cache get --baseline="$id-other" > "$work/baseline-other.log" 2>&1 || { cat "$work/baseline-other.log" >&2; fail "baseline: a baseline of another Lean core was taken"; }
+grep -q "Lean core" "$work/baseline-other.log" || { cat "$work/baseline-other.log" >&2; fail "baseline: the refusal of another Lean core does not say so"; }
+leap cache get --baseline="$id" > "$work/baseline-get.log" 2>&1 || { cat "$work/baseline-get.log" >&2; fail "baseline: leap cache get --baseline failed"; }
+grep -q "^took the baseline $id: 3 dependency modules of 2 packages" "$work/baseline-get.log" || { cat "$work/baseline-get.log" >&2; fail "baseline: the get took no baseline set of the workspace's 3 dependency modules"; }
+[ -z "$(ls "$HOME/.cache/leap/index" 2> /dev/null)" ] || fail "baseline: the user's cache took index entries of the baseline"
+leap build Root > "$work/baseline-build.log" 2>&1 || { cat "$work/baseline-build.log" >&2; fail "baseline: the build over the baseline set failed"; }
+! grep -q "Built \(Dep\|Base\)" "$work/baseline-build.log" || { cat "$work/baseline-build.log" >&2; fail "baseline: the build built a dependency module the baseline holds"; }
+no_cache_failure "$work/baseline-build.log"
+leap cache get > "$work/baseline-plain.log" 2>&1 || { cat "$work/baseline-plain.log" >&2; fail "baseline: a plain get after the baseline failed"; }
+[ ! -e .lake/leap/baseline ] || fail "baseline: a plain get left the baseline set"
+settle
 echo "deferred-tier: pass"

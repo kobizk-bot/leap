@@ -117,6 +117,10 @@ Subcommands:
   get [--full]        Download the workspace's dependencies from the leap cache (with --full, also the parts of
                       their artifacts a build fetches when it needs them: theorem proofs, kernel sections, cold
                       entries)
+  get --baseline=ID   Take the workspace's dependencies as the published build ID (another binary's, of the same
+                      Lean core and artifact format) built them, as its dependency set, which builds then use as it
+                      is, rebuilding none of it: for comparing binaries over the same dependencies. A plain `get`
+                      returns the workspace to its own builds of them
   status              Show ~/.cache/leap disk usage by category
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
@@ -1246,6 +1250,10 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).cache_get(cfg, true)
                 }
+                [sub, baseline] if sub == "get" && baseline.starts_with("--baseline=") => {
+                    let cfg = BuildCfg::new(LogStream::Build, &opts);
+                    workspace_at(&workspace).cache_get_baseline(&baseline["--baseline=".len()..], cfg)
+                }
                 // What a build starts when archives brought partial artifacts (`Workspace::complete_in_background`).
                 [sub] if sub == "complete" => {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
@@ -1255,7 +1263,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     let cfg = BuildCfg::new(LogStream::Build, &opts);
                     workspace_at(&workspace).pack_dependencies(Path::new(out), package, cfg)
                 }
-                _ => fail_usage("expected `cache <get [--full]|status|clean|key|pack DIR PACKAGE>` (run `leap cache --help` for usage)"),
+                _ => fail_usage("expected `cache <get [--full|--baseline=ID]|status|clean|key|pack DIR PACKAGE>` (run `leap cache --help` for usage)"),
             }
         }
         "lean" => {
@@ -5928,6 +5936,19 @@ impl Workspace {
     ) -> DependencySetMatch {
         let dependencies = plan.dependencies();
         if dependencies.is_empty() { return DependencySetMatch::None; }
+        // A baseline set ([`Workspace::cache_get_baseline`]) is the workspace's while it is there.
+        let baseline = self.baseline();
+        if crate::build::deps::DependencySet::is_complete(&baseline) {
+            let listed = std::fs::read_to_string(baseline.join("modules.txt"))
+                .unwrap_or_else(|e| fail(&format!("{}: {e}", baseline.join("modules.txt").display())));
+            let toolchain = crate::build::deps::Layers::read(&baseline)
+                .unwrap_or_else(|| fail(&format!("{}: a baseline set without layers", baseline.display()))).base;
+            if !listed.lines().skip(toolchain).map(|l| l.split(' ').next().unwrap_or("")).eq(dependencies.iter().map(|m| m.name.as_str())) {
+                fail(&format!("{}: a baseline set of other dependency modules than the workspace's: take it again (`leap cache get \
+                    --baseline=ID`), or return to the workspace's own builds of them (`leap cache get`)", baseline.display()));
+            }
+            return DependencySetMatch::Complete(PackedDeps { dir: baseline, messages: Vec::new() });
+        }
         let settings = plan.settings();
         let memo = self.state.join("dependency-set.json");
         let mut sorted_deps = dependencies.clone();
@@ -6560,9 +6581,89 @@ impl Workspace {
     /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
     /// has them: the exit status.
     fn cache_get(&self, cfg: BuildCfg, full: bool) -> i32 {
+        let baseline = self.baseline();
+        if baseline.exists() {
+            std::fs::remove_dir_all(&baseline).unwrap_or_else(|e| fail(&format!("{}: {e}", baseline.display())));
+            log_line(cfg, "the workspace's baseline set is removed: its builds use their own dependencies again");
+        }
         let status = self.get_dependencies(cfg);
         if status != 0 || !full { return status; }
         self.complete_dependencies(cfg)
+    }
+
+    /// The workspace's baseline set ([`Workspace::cache_get_baseline`]), which its builds take as their dependency set
+    /// while it is there.
+    fn baseline(&self) -> PathBuf {
+        self.state.join("baseline")
+    }
+
+    /// `leap cache get --baseline=ID`: the workspace's dependency modules as the producer ID's build of them
+    /// ([`crate::build::dependency_cache::Producer`]), another binary's of the same Lean core and artifact format, taken
+    /// as the workspace's baseline set: its toolchain set's modules, then each dependency module in the plan's order with
+    /// the artifact of the producer's manifest of its package, whose imports are the set's. Builds take the set as it is
+    /// while the workspace's dependency modules are its; the user's cache takes no index entry of the producer's.
+    fn cache_get_baseline(&self, id: &str, cfg: BuildCfg) -> i32 {
+        use crate::build::dependency_cache as dc;
+        let plan = self.plan(&[], cfg);
+        let dependencies = plan.dependencies();
+        if dependencies.is_empty() { fail("the workspace imports no dependency module: a baseline has none to bring"); }
+        let cache = crate::elab::lean_meta::cache_dir();
+        let producer = dc::producer(id, &cache).unwrap_or_else(|e| fail(&e));
+        let core = crate::build::deps::core_id(&self.base);
+        if producer.core_id != core {
+            fail(&format!("the baseline {id} is of Lean core {}, and this binary's toolchain set of Lean core {core}", producer.core_id));
+        }
+        let manifest = std::fs::read_to_string(self.dir.join("lake-manifest.json"))
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", self.dir.join("lake-manifest.json").display())));
+        let pins = dc::pinned(&manifest).unwrap_or_else(|e| fail(&e));
+        let mut packages: Vec<&str> = dependencies.iter().filter_map(|m| m.package.as_deref()).collect();
+        packages.sort();
+        packages.dedup();
+        // Each dependency module's artifact, from its own package's manifest alone.
+        let mut artifacts: std::collections::HashMap<&str, crate::artifact::Hash> = std::collections::HashMap::new();
+        for package in &packages {
+            let Some((_, rev)) = pins.iter().find(|(name, _)| name == package) else {
+                fail(&format!("the workspace's manifest pins no dependency package `{package}` by git revision, which a baseline holds"))
+            };
+            let key = producer.key(package, rev, &self.own_pins(package)).unwrap_or_else(|e| fail(&e));
+            log_line(cfg, &format!("Downloading {package} of the baseline {id}..."));
+            let fetched = dc::fetch_artifacts(&key, &cache, true).unwrap_or_else(|e| fail(&e))
+                .unwrap_or_else(|| fail(&format!("the baseline {id} has no build of {package} at {rev}")));
+            let own: std::collections::HashMap<&str, &str> = dependencies.iter()
+                .filter(|m| m.package.as_deref() == Some(*package)).map(|m| (m.name.as_str(), m.name.as_str())).collect();
+            for (module, hash) in fetched {
+                if let Some(name) = own.get(module.as_str()) { artifacts.insert(name, hash); }
+            }
+        }
+        let missing: Vec<&str> = dependencies.iter().map(|m| m.name.as_str()).filter(|m| !artifacts.contains_key(m)).collect();
+        if !missing.is_empty() {
+            fail(&format!("{} of the workspace's {} dependency modules are not in the baseline {id}, such as {}",
+                missing.len(), dependencies.len(), missing[..missing.len().min(5)].join(", ")));
+        }
+        // The set's artifacts, each of its module, importing the set's own.
+        let base = load_set(&self.base);
+        let mut set: std::collections::HashMap<&str, crate::artifact::Hash> = base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+        let store = cache.join("artifacts");
+        let mut modules = Vec::with_capacity(dependencies.len());
+        for m in &dependencies {
+            let hash = artifacts[m.name.as_str()];
+            let a = crate::artifact::Artifact::map(&crate::artifact::path(&store, &hash), &hash).unwrap_or_else(|e| fail(&format!("module {}: {e}", m.name)));
+            if a.header.module != m.name { fail(&format!("the baseline {id}: an artifact of {} for {}", a.header.module, m.name)); }
+            for import in a.manifest().unwrap_or_else(|e| fail(&format!("module {}: {e}", m.name))) {
+                if set.get(import.module.as_str()) != Some(&import.hash) {
+                    fail(&format!("the baseline {id}: {} imports another {} than the set's", m.name, import.module));
+                }
+            }
+            set.insert(m.name.as_str(), hash);
+            modules.push((m.name.clone(), hash));
+        }
+        let dir = self.baseline();
+        if dir.exists() { std::fs::remove_dir_all(&dir).unwrap_or_else(|e| fail(&format!("{}: {e}", dir.display()))); }
+        std::fs::create_dir_all(&self.state).unwrap_or_else(|e| fail(&format!("{}: {e}", self.state.display())));
+        crate::build::deps::DependencySet::write(&dir, &base, &store, &modules, &self.base.join("head.jsonl"),
+            Some(crate::build::deps::Layers::over(&base))).unwrap_or_else(|e| fail(&e));
+        log_line(cfg, &format!("took the baseline {id}: {} dependency modules of {} packages, as the workspace's dependency set", modules.len(), packages.len()));
+        0
     }
 
     /// The marker that archives this workspace's builds admitted hold partial artifacts not yet completed
@@ -8809,11 +8910,15 @@ pub fn lake_options_command(args: &[String]) -> i32 {
 }
 
 /// `leap-elab cache-identity`: what this binary's keys in the release server's cache hash besides a package's own
-/// (`build::dependency_cache::key`), as JSON: its build identity and its toolchain set's key. release/build.sh records them
-/// in a release's metadata.json, from which release/cache-key.py computes an archive's key without running the binary.
+/// (`build::dependency_cache::key`), as JSON: its build identity and its toolchain set's key, and its toolchain set's
+/// Lean core (`build::deps::core_id`). release/build.sh records them in a release's metadata.json, from which
+/// release/cache-key.py computes an archive's key without running the binary; a producer's metadata on the server
+/// (`FORMAT/producers/ID.json`) is them, which `leap cache get --baseline=ID` reads.
 pub fn cache_identity_command() -> i32 {
-    let base = load_set(&toolchain_set()).key();
-    println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base)}));
+    let toolchain = toolchain_set();
+    let base = load_set(&toolchain).key();
+    let core = crate::build::deps::core_id(&toolchain);
+    println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base), "coreId": core}));
     0
 }
 

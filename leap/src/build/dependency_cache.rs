@@ -569,19 +569,7 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
         let mut entries = Vec::new();
         let mut bytes = 0;
         if !had {
-            // Each pack in a directory of its own, and no artifact in two of them.
-            let mut seen = std::collections::HashSet::new();
-            for (i, id) in manifest.packs.iter().enumerate() {
-                if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
-                let pack_url = format!("{server}/{}", pack_path(id));
-                let root = staging.join(format!("pack-{i}"));
-                let (files, pack_bytes) = stream_pack(&pack_url, id, &staging, &root, Role::Artifacts, progress)?;
-                for a in stage_pack(files, &pack_url, &root, server)? {
-                    if !seen.insert(a.hash) { return Err(format!("{url}: artifact {} in two packs", crate::artifact::hex(&a.hash))); }
-                    artifacts.push(a);
-                }
-                bytes += pack_bytes;
-            }
+            (artifacts, bytes) = stage_packs(server, &url, &manifest, &staging, progress)?;
             // The index entries, which the manifest holds, each of an entry's form, under its key.
             let index = staging.join("files/index");
             std::fs::create_dir_all(&index).map_err(|e| format!("{}: {e}", index.display()))?;
@@ -634,6 +622,91 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
             Err(e)
         }
     }
+}
+
+/// The packs of the manifest `manifest` (at `url` on the server directory `server`) staged in `staging`, each in a
+/// directory of its own and checked against its SHA-256, no artifact in two of them: their artifacts and size.
+fn stage_packs(server: &str, url: &str, manifest: &Manifest, staging: &Path, progress: bool) -> Result<(Vec<StagedArtifact>, u64), String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut artifacts = Vec::new();
+    let mut bytes = 0;
+    for (i, id) in manifest.packs.iter().enumerate() {
+        if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
+        let pack_url = format!("{server}/{}", pack_path(id));
+        let root = staging.join(format!("pack-{i}"));
+        let (files, pack_bytes) = stream_pack(&pack_url, id, staging, &root, Role::Artifacts, progress)?;
+        for a in stage_pack(files, &pack_url, &root, server)? {
+            if !seen.insert(a.hash) { return Err(format!("{url}: artifact {} in two packs", crate::artifact::hex(&a.hash))); }
+            artifacts.push(a);
+        }
+        bytes += pack_bytes;
+    }
+    Ok((artifacts, bytes))
+}
+
+/// A published build of a binary that `leap cache get --baseline=ID` takes the dependencies of
+/// (`FORMAT/producers/ID.json` on the server, written with each release and nightly build of main): its build identity,
+/// which ID is, its toolchain set's key and its Lean core (`leap-elab cache-identity`). Its manifests are under the keys
+/// that binary computes ([`key_of`]).
+#[derive(serde::Deserialize)]
+pub(crate) struct Producer {
+    #[serde(rename = "buildId")]
+    pub build_id: String,
+    #[serde(rename = "baseKey")]
+    pub base_key: String,
+    #[serde(rename = "coreId")]
+    pub core_id: String,
+}
+
+impl Producer {
+    /// The key of the producer's manifest of package `package` at revision `rev`, whose own manifest pins `pinned`.
+    pub(crate) fn key(&self, package: &str, rev: &str, pinned: &[(String, String)]) -> Result<Hash, String> {
+        let base = crate::artifact::of_hex(&self.base_key).ok().filter(|b| crate::artifact::hex(b) == self.base_key)
+            .ok_or_else(|| format!("producer {}: a base key not in hex: {}", self.build_id, self.base_key))?;
+        Ok(key_of(&self.build_id, &base, package, rev, pinned))
+    }
+}
+
+/// The producer `id` on the server ([`Producer`]), its metadata staged beside the user's cache `cache`.
+pub(crate) fn producer(id: &str, cache: &Path) -> Result<Producer, String> {
+    let named = !id.is_empty() && !id.starts_with('.') && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
+    if !named { return Err(format!("a producer not named by a build identity: {id}")); }
+    let url = format!("{}/{}/producers/{id}.json", url(), crate::artifact::hex(&crate::artifact::toolchain()));
+    let staging = tempdir(cache, "producer")?;
+    let path = staging.join("producer.json");
+    let result = match fetch(&url, &path, false) {
+        Ok(true) => std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+            .and_then(|bytes| serde_json::from_slice::<Producer>(&bytes).map_err(|e| format!("{url}: {e}"))),
+        Ok(false) => Err(format!("{url}: the server has no producer {id} of this binary's artifact format")),
+        Err(e) => Err(e),
+    };
+    let _ = std::fs::remove_dir_all(&staging);
+    let producer = result?;
+    if producer.build_id != id { return Err(format!("{url}: the metadata of producer {}", producer.build_id)); }
+    Ok(producer)
+}
+
+/// The artifacts of the server's manifest of `key`, checked against their hashes and moved into the user's cache
+/// `cache` (`store`, content-addressed, with the records of partial ones), each with the module its header names: none
+/// when the server has no manifest of the key. Its index entries, of the binary that built it, are not taken.
+pub(crate) fn fetch_artifacts(key: &Hash, cache: &Path, progress: bool) -> Result<Option<Vec<(String, Hash)>>, String> {
+    let server = url();
+    let url = format!("{server}/{}", manifest_path(key));
+    remove_abandoned_downloads(cache);
+    let staging = tempdir(cache, "download")?;
+    leap_sys::process::remove_dir_at_exit(staging.clone());
+    let result = (|| {
+        let compressed = staging.join("manifest.json.zst");
+        if !fetch(&url, &compressed, false)? { return Ok(None); }
+        let file = std::fs::File::open(&compressed).map_err(|e| format!("{}: {e}", compressed.display()))?;
+        let decoder = zstd::stream::read::Decoder::new(file).map_err(|e| format!("{url}: {e}"))?;
+        let manifest: Manifest = serde_json::from_reader(std::io::BufReader::new(decoder)).map_err(|e| format!("{url}: {e}"))?;
+        let (artifacts, _) = stage_packs(&server, &url, &manifest, &staging, progress)?;
+        move_artifacts(&artifacts, &url, cache)?;
+        Ok(Some(artifacts.into_iter().map(|a| (a.module, a.hash)).collect()))
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
 }
 
 /// Whether `name` is a SHA-256 in lowercase hex, as packs are named.
