@@ -507,6 +507,16 @@ fn exported_axioms_use_the_visible_realization() {
     }
 }
 
+/// An importer can realize both forms of induction using the recursion metadata
+/// of definitions restored before the importing file begins.
+#[test]
+fn imported_recursion_keeps_induction_principles() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/imported_induct_source.lean")),
+        ("CompPoly", include_str!("../fixtures/imported_induct_use.lean")),
+    ]);
+}
+
 /// `@[method_specs]` (used by `deriving BEq` and `deriving Ord`) is recorded and restored across modules so
 /// downstream modules can realize `inst.op_spec` theorems and rewrite with `reduceBEq`.
 #[test]

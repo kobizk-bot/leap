@@ -339,6 +339,8 @@ mod tests {
             resolution_order: Vec::new(),
         });
         elab.m.info_mut().method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
+        let importer = elab.m.st().names.of("Importer");
+        elab.new_file(importer, true);
         for suffix in ["add_spec", "add_spec_1", "add_spec_1_2"] {
             let nm = elab.m.st().names.str(inst, suffix);
             assert_eq!(elab.spec_theorem_instance(nm), Some(inst), "expected Some for {suffix}");

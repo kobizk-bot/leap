@@ -183,7 +183,7 @@ fn async_constant<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, n: Name, public: 
     if let Some(value) = retired_constant(rt, consts, n, public) { return value; }
     if rt.host.exts.hidden_at(consts, n) { return None; }
     if !public { return constant_info(&mut rt.host, n); }
-    if rt.elab().private_realizations.contains(&n) { return None; }
+    if rt.elab().command.private_realizations.contains(&n) { return None; }
     public_constant(&mut rt.host, n)
 }
 
@@ -204,7 +204,7 @@ fn async_entries<C: Core>(rt: &mut Rt<H<C>>, consts: Ref<'_>, public: bool) -> V
     retained.sort_unstable();
     names.extend(retained.into_iter().map(|(_, n)| n));
     let names = declaration_order(rt, names);
-    let branches = rt.elab().proof_branches.clone();
+    let branches = rt.elab().command.proof_branches.clone();
     let mut theorem_of: FxHashMap<Name, Name> = FxHashMap::default();
     for &n in &names {
         if let Some(branch) = branches.get(&n) {

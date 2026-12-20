@@ -641,6 +641,11 @@ pub(super) mod tests {
     /// An artifact whose Constants section has a theorem, so proof nodes end it, with the Records section `records` and
     /// Kernel and ColdEntries sections.
     pub(in crate::build) fn artifact(store: &Path, records: &[u8]) -> Hash {
+        artifact_with(store, records, &[4u8; 5000])
+    }
+
+    /// [`artifact`] with the ColdEntries section `cold`, which its deferred part holds.
+    pub(in crate::build) fn artifact_with(store: &Path, records: &[u8], cold: &[u8]) -> Hash {
         let mut st = Store::empty();
         let (name, proof) = (st.names.of("thm"), st.names.of("proof"));
         let c = Const { name, lparams: vec![], ty: st.prop(), unsafe_: false, kind: Kind::Thm { value: st.cnst(proof, &[]).into(), all: Block::Alone } };
@@ -651,13 +656,11 @@ pub(super) mod tests {
         };
         let constants = super::super::const_section::write(&st, &[&c, &hidden], &Env::new(vec![]));
         let header = crate::artifact::Header { module: "P".into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![] };
-        let cold = vec![4u8; 5000];
         crate::artifact::store(store, &header, &[], &[(Section::Constants, &constants), (Section::Records, records),
-            (Section::Module, br#"{"cold_entries_exts":["Lean.declRangeExt"]}"#), (Section::Kernel, b"kernel"), (Section::ColdEntries, &cold)]).unwrap()
+            (Section::Module, br#"{"cold_entries_exts":["Lean.declRangeExt"]}"#), (Section::Kernel, b"kernel"), (Section::ColdEntries, cold)]).unwrap()
     }
 
-    /// A partial artifact's prefix checks against its hash and cut; a prefix with another cut or another byte does not;
-    /// completion joins the suffix its record names, served, and refuses a suffix that is not it.
+    /// Frames of a deferred pack each beginning where the one before ends make one run, fetched by one range request.
     #[test]
     fn adjacent_frames_run_together() {
         let frames: std::collections::BTreeMap<(u64, u64), char> = [((30, 5), 'c'), ((0, 10), 'a'), ((10, 20), 'b'), ((40, 1), 'd'), ((41, 2), 'e')].into();
@@ -665,6 +668,8 @@ pub(super) mod tests {
         assert_eq!(runs, [vec!['a', 'b', 'c'], vec!['d', 'e']]);
     }
 
+    /// A partial artifact's prefix checks against its hash and cut; a prefix with another cut or another byte does not;
+    /// completion joins the suffix its record names, served, and refuses a suffix that is not it.
     #[test]
     fn a_prefix_checks_and_completes() {
         let root = std::env::temp_dir().join(format!("leap-partial-{}", std::process::id()));

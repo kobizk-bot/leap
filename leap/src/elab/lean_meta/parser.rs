@@ -245,7 +245,7 @@ fn run_go<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, input: &str, file: &str, ctx: 
     let module = rt.elab().module;
     let env = super::env::environment(rt, module)?.ref_handle().to_owned();
     let opts = super::options::caller(rt)?;
-    let ns = rt.elab().scope.ns;
+    let ns = rt.elab().command.scope.ns;
     let ns = super::syntax::lean_name_owned(&mut rt.host, ns);
     let r = lean_rt::calls::run_parser_fn(rt, f, inp, Obj::string_of(file), env, opts, ns, tokens, cc, s)?;
     decode_state(rt, r.borrow(), st)

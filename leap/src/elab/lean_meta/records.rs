@@ -336,7 +336,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::Tag(Tag::PartialFixpoint, name) => {
             // The clique's cleaned definitions, which native declarations keep in the file's fixpoint information
             // before publishing this record.
-            let Some(info) = rt.elab().pf_eqn_infos.get(name).cloned() else {
+            let Some(info) = rt.elab().command.definitions.pf_eqn_infos.get(name).cloned() else {
                 return trap(format!("a partial fixpoint record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
             };
             let i = info.decl_names.iter().position(|n| n == name).expect("a function of its clique");
@@ -353,7 +353,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
         Record::Tag(Tag::WfRec, name) => {
             // Native declarations register the cleaned definitions in the persistent store before publishing this
             // record; their argument packer stays with the file's recursion information.
-            let (Some(info), Some(eqns)) = (rt.elab().m.env().wf.get(name).cloned(), rt.elab().rec_eqn_infos.get(name).cloned()) else {
+            let (Some(info), Some(eqns)) = (rt.elab().m.env().wf.get(name).cloned(), rt.elab().command.definitions.rec_eqn_infos.get(name).cloned()) else {
                 return trap(format!("a well-founded recursion record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
             };
             let crate::elab::predef::fun_ind::RecEqnInfo::Wf { ap, .. } = &*eqns else {
