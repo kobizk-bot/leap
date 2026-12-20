@@ -197,7 +197,7 @@ Leap.structureTrace as structure_trace
 Leap.flushNativeTraces as flush_native_traces
 Leap.matchingReflLemmas as matching_refl_lemmas
 Leap.deprecatedArgsOf as deprecated_args_of
-Leap.deprecatedSyntaxEntries as deprecated_syntax_entries
+Leap.deprecatedSyntaxKinds as deprecated_syntax_kinds
 Leap.queryEqns as query_eqns
 Leap.elabSimpConfig as elab_simp_config
 Leap.elabNormCastConfig as elab_norm_cast_config
@@ -302,7 +302,7 @@ Lean.LocalContext.get! as local_context_get
 Lean.Meta.Grind.Goal.getENode as grind_goal_get_enode
 Leap.runCbvSimproc as run_cbv_simproc
 Leap.mkScope as mk_scope
-Leap.scopeParts as scope_parts
+Leap.scopeOptionChanges as scope_option_changes
 Lean.isMarkedMeta as is_marked_meta
 Leap.isNoncomputableDecl as is_noncomputable_decl
 Leap.equationOptions as equation_options
@@ -568,3 +568,4 @@ _private.Lean.Environment.0.Lean.AsyncConsts.find? as async_consts_find
 _private.Lean.Environment.0.Lean.AsyncConsts.findRecAndParent? as async_consts_find_parent
 Std.DTreeMap.Internal.Impl.Const.get?._at_.Lean.NameMap.find?.spec_0._redArg as realization_find
 _private.Lean.Environment.0.Lean.EnvExtension.getStateImpl._redArg as env_ext_state_impl
+Leap.scopeExposes as scope_exposes

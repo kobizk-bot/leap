@@ -10,7 +10,7 @@ impl<C: Core> Elab<C> {
     /// `checkDeprecatedSyntax stx macroStack` under the current macro stack: Lean's, for a kind `deprecated_syntax`
     /// deprecates.
     pub(super) fn check_deprecated_syntax(&mut self, stx: &Syntax) -> R<()> {
-        if self.deprecated_syntax_of(stx.kind())?.is_none() {
+        if !self.syntax_is_deprecated(stx.kind())? {
             return Ok(());
         }
         self.lean_check_deprecated_syntax(stx)
@@ -24,7 +24,7 @@ impl<C: Core> Elab<C> {
 
     /// `withDeprecationContextForSyntax stx`: `f` reporting only what the user wrote when `stx`'s kind is deprecated.
     pub(super) fn with_deprecation_context_for_syntax<T>(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let deprecated = self.deprecated_syntax_of(stx.kind())?.is_some();
+        let deprecated = self.syntax_is_deprecated(stx.kind())?;
         self.with_deprecated_syntax_context(deprecated, f)
     }
 }
