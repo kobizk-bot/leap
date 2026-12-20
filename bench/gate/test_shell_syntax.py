@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for bench/gate/shell-syntax.py."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 import tempfile
@@ -54,6 +55,33 @@ class ShellSyntaxTests(unittest.TestCase):
         r = self.check(rev)
         self.assertEqual(r.returncode, 1)
         self.assertIn("bin/tool does not parse", r.stderr)
+
+    def test_shebangs_that_run_bash_are_checked_and_others_are_not(self):
+        broken = "if true; then\n"
+        rev = self.commit({"tab": "#!/usr/bin/env\tbash\n" + broken, "split": "#!/usr/bin/env -S bash -e\n" + broken,
+                           "direct": "#!/bin/bash -e\n" + broken, "env-i": "#!/usr/bin/env -i bash\n" + broken,
+                           "python": "#!/usr/bin/env -S python3 -X bash\nprint('ok' if True else (\n",
+                           "named": "#!/usr/bin/bashful\n" + broken})
+        r = self.check(rev)
+        self.assertEqual(r.returncode, 1)
+        for name in ("tab", "split", "direct", "env-i"):
+            self.assertIn(f"{name} does not parse", r.stderr)
+        for name in ("python", "named"):
+            self.assertNotIn(f"{name} does not parse", r.stderr)
+
+    def test_a_script_is_checked_as_a_file_not_a_pipe(self):
+        rev = self.commit({"nul.sh": "#!/bin/bash\ntrue\0\n"})
+        self.assertEqual(self.check(rev).returncode, 1)
+
+    def test_a_path_that_is_not_utf8_does_not_stop_the_check(self):
+        (self.repo / "ok.sh").write_text("true\n")
+        (self.repo / os.fsdecode(b"nonutf-\xff.data")).write_bytes(b"data\n")
+        (self.repo / os.fsdecode(b"bad-\xfe.sh")).write_text("if\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "c")
+        r = self.check("HEAD")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("does not parse", r.stderr)
 
     def test_reads_the_revision_not_the_work_tree(self):
         bad = self.commit({"a.sh": "if\n"})
