@@ -6838,6 +6838,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+        if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
+            return Ok(());
+        }
+        // A non-speculative group has passed addDecl. Its metadata is in force
+        // inside compileDecls, even when compilation precedes the end of the command.
+        if !recovering { self.publish_command_entries(); }
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
@@ -6858,9 +6864,6 @@ impl<C: Core> Elab<C> {
     }
 
     fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
-        if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
-            return Ok(());
-        }
         let Some(mut meta) = Meta::enter(self) else { return err("compileDecls without the meta layer") };
         let (inlines, impls, arr) = compile_arguments(&mut meta.rt, groups, inlines, impls);
         let mut threw = false;
@@ -6874,7 +6877,13 @@ impl<C: Core> Elab<C> {
         match r {
             Ok(Some(recs)) => {
                 self.take_records(recs)?;
-                if threw { return Err(crate::meta::Ex::abort()); }
+                if threw {
+                    // runCommand committed the compiler's state and diagnostic. Keep
+                    // its records and the declaration's traces, skipping its continuations.
+                    self.publish_command_entries();
+                    self.retain_meta_traces()?;
+                    return Err(crate::meta::Ex::abort());
+                }
                 Ok(())
             }
             Ok(None) => err("compileDecls: unsupported syntax"),

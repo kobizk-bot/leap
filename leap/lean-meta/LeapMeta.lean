@@ -4335,14 +4335,16 @@ def runCompileDeclsSnapshot (decls : Array Name) (logErrors : Bool) : CoreM (Opt
       snapshotTasks := #[]
       infoState := {}
     }
-    try
-      withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
-        compileDecls.doCompile decls logErrors
-    catch e =>
-      unless e.isInterrupt do
-        logError e.toMessageData
-    finally
-      addTraceAsMessages
+    -- wrapAsyncAsSnapshot catches at the underlying EIO layer, including runtime
+    -- exceptions. An interrupt finishes the task silently.
+    let compile : CoreM Unit := withTraceNode `Elab.async (fun _ => return "Lean.compileDecls") do
+      compileDecls.doCompile decls logErrors
+    let run : CoreM Unit := fun ctx ref => do
+      try compile ctx ref
+      catch e =>
+        unless e.isInterrupt do
+          (logError e.toMessageData : CoreM Unit) ctx ref
+    tryFinally run addTraceAsMessages
   Core.mkSnapshot? output (← read) (← get) (desc := "Lean.compileDecls")
 
 /-- The module whose declarations `closedTermsBefore` holds, and for each of its compiled declarations the closed-term

@@ -885,3 +885,46 @@ run_cmd do
   unless (← findDeclarationRangesCore? `failedCode).isNone do throwError "unexpected source range"
 "#)]);
 }
+
+/// `addDecl` registers prefixes and protected constructors before compiling. The
+/// records are immediately visible in a nested command and belong to its environment.
+#[test]
+fn compiler_failure_publishes_records_in_the_declaring_environment() {
+    let args = "UInt64 → ".repeat(129);
+    let source = format!(r#"import Lean.Elab.BuiltinCommand
+open Lean Elab Command
+set_option Elab.async false
+set_option hygiene false
+
+inductive Published where | protected mk : {args}Published
+run_cmd do
+  let env ← getEnv
+  unless env.isNamespace `Published && isProtected env `Published.mk do
+    throwError "missing top-level records"
+
+run_cmd do
+  withoutModifyingEnv do
+    elabCommand (← `(command| inductive LocalOnly where | protected mk : {args}LocalOnly))
+    let env ← getEnv
+    unless env.isNamespace `LocalOnly && isProtected env `LocalOnly.mk do
+      throwError "missing nested records"
+  let env ← getEnv
+  if env.isNamespace `LocalOnly || isProtected env `LocalOnly.mk then
+    throwError "records escaped withoutModifyingEnv"
+
+run_cmd do
+  let env ← getEnv
+  if env.isNamespace `LocalOnly || isProtected env `LocalOnly.mk then
+    throwError "records escaped into the next command"
+  logInfo "checked both environments"
+"#);
+    let project = fixture_failing(&[("CompPoly", &source)]);
+    let out = project.0.join("out");
+    run_build(&project, &out, "CompPoly", &[]);
+    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    assert_eq!(messages.matches("error:").count(), 2, "{messages}");
+    for name in ["Published", "LocalOnly"] {
+        assert!(messages.contains(&format!("constructor '{name}.mk' has too many scalar fields")), "{messages}");
+    }
+    assert!(messages.contains("checked both environments"), "{messages}");
+}
