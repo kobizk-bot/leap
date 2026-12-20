@@ -82,7 +82,7 @@ impl<C: Core> Elab<C> {
         el.m.set_lctx(ctx);
         el.m.set_transparency(transparency);
         let scope = core_state.as_ref().map_or(Ok(()), |cell| frame::give_macro_scope(rt, cell.borrow()));
-        rt.host.sync.resume(versions);
+        super::state::resume(rt, versions);
         scope.map_err(trap)?;
         result
     }

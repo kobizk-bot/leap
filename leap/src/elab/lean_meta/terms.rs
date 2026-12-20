@@ -5,7 +5,7 @@
 #![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
 use super::MetaHost;
-use super::handles::term as expr;
+use super::handles::{inspect_level_id, term as expr};
 use crate::core::Core;
 use lean_rt::interp::{Host, R, Rt, Trap};
 use lean_rt::obj::*;
@@ -767,33 +767,45 @@ fn abstract_go_ext<C: Core>(
 }
 
 
-/// The constructor index and fields of a level (scalar `zero`, handle or Lean's object): its level fields, or the
-/// name of a parameter or metavariable.
+/// A level's constructor index.
+fn level_kind(v: LevelView) -> usize {
+    match v {
+        LevelView::Zero => 0,
+        LevelView::Succ(_) => 1,
+        LevelView::Max(_) => 2,
+        LevelView::Imax(_) => 3,
+        LevelView::Param(_) => 4,
+        LevelView::Mvar(_) => 5,
+    }
+}
+
+/// Fields of a pair of levels are only needed once their constructors agree.
 enum LevelFields<'a> {
     Levels(smallvec::SmallVec<[Ref<'a, lean::Level>; 2]>),
     Name(Ref<'a, lean::Name>),
 }
 
-fn level_view<'a, C: Core>(rt: &mut Rt<H<C>>, l: Ref<'a, lean::Level>) -> R<(usize, LevelFields<'a>)> {
-    Ok(match l.view(rt)? {
-        LevelView::Zero => (0, LevelFields::Levels(smallvec::SmallVec::new())),
-        LevelView::Succ(v) => (1, LevelFields::Levels([v.field0(rt)?].into_iter().collect())),
-        LevelView::Max(v) => (2, LevelFields::Levels([v.field0(rt)?, v.field1(rt)?].into_iter().collect())),
-        LevelView::Imax(v) => (3, LevelFields::Levels([v.field0(rt)?, v.field1(rt)?].into_iter().collect())),
-        LevelView::Param(v) => (4, LevelFields::Name(v.field0(rt)?)),
-        LevelView::Mvar(v) => (5, LevelFields::Name(v.field0(rt)?)),
+fn level_fields<'a, C: Core>(rt: &mut Rt<H<C>>, l: LevelView<'a>) -> R<LevelFields<'a>> {
+    Ok(match l {
+        LevelView::Zero => LevelFields::Levels(smallvec::SmallVec::new()),
+        LevelView::Succ(v) => LevelFields::Levels([v.field0(rt)?].into_iter().collect()),
+        LevelView::Max(v) => LevelFields::Levels([v.field0(rt)?, v.field1(rt)?].into_iter().collect()),
+        LevelView::Imax(v) => LevelFields::Levels([v.field0(rt)?, v.field1(rt)?].into_iter().collect()),
+        LevelView::Param(v) => LevelFields::Name(v.field0(rt)?),
+        LevelView::Mvar(v) => LevelFields::Name(inspect_level_id(rt, v)?),
     })
 }
+
 pub fn level_eq<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Level>) -> R<bool> {
     if a.same(b) {
         return Ok(true);
     }
-    let (ta, fa) = level_view(rt, a)?;
-    let (tb, fb) = level_view(rt, b)?;
+    let (va, vb) = (a.view(rt)?, b.view(rt)?);
+    let (ta, tb) = (level_kind(va), level_kind(vb));
     if ta != tb {
         return Ok(false);
     }
-    match (fa, fb) {
+    match (level_fields(rt, va)?, level_fields(rt, vb)?) {
         (LevelFields::Name(x), LevelFields::Name(y)) => Ok(lean_rt::name::eq(x, y)),
         (LevelFields::Levels(xs), LevelFields::Levels(ys)) => {
             for (x, y) in xs.into_iter().zip(ys) {
@@ -1472,12 +1484,12 @@ fn level_eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, la: crate::level::Level, lb:
             if !rt.host.hs.is_retained_lmvar(n) {
                 return Ok(false);
             }
-            let vn = v.field0(rt)?.erase();
+            let vn = inspect_level_id(rt, v)?.erase();
             Ok(super::syntax::same_name(&rt.elab().m.st_ref().names, n, vn))
         }
         (LNode::MVar(i), LevelView::Mvar(v)) => {
-            let vn = v.field0(rt)?;
-            let n = super::handles::lmvar_name(&mut rt.host, i);
+            let vn = inspect_level_id(rt, v)?;
+            let n = super::handles::level_name(&mut rt.host, i);
             Ok(name_eq(n.borrow(), vn))
         }
         _ => Ok(false),
@@ -2243,8 +2255,8 @@ fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Level>
     if da >> 40 != db >> 40 {
         return Ok(da >> 40 < db >> 40);
     }
-    let (ta, fa) = level_view(rt, a)?;
-    let (tb, fb) = level_view(rt, b)?;
+    let (va, vb) = (a.view(rt)?, b.view(rt)?);
+    let (ta, tb) = (level_kind(va), level_kind(vb));
     if ta != tb {
         return Ok(ta < tb);
     }
@@ -2254,7 +2266,7 @@ fn level_lt<C: Core>(rt: &mut Rt<H<C>>, a: Ref<lean::Level>, b: Ref<lean::Level>
     if level_eq(rt, a, b)? {
         return Ok(false);
     }
-    match (fa, fb) {
+    match (level_fields(rt, va)?, level_fields(rt, vb)?) {
         (LevelFields::Name(x), LevelFields::Name(y)) => Ok(name_cmp(x, y).is_lt()),
         (LevelFields::Levels(xs), LevelFields::Levels(ys)) => {
             for (x, y) in xs.into_iter().zip(ys) {
@@ -5603,7 +5615,7 @@ mod tests {
                 let crate::level::LNode::MVar(ul_g_id) = rt.elab().m.st_ref().lv.get(ul_g) else { unreachable!() };
                 let sort_ul_nat = rt.elab().m.st().sort(ul_g);
                 let sort_ul_handle = super::super::boundary::lean_expr(&mut rt.host, sort_ul_nat);
-                let ul_g_name = super::super::handles::lmvar_name(&mut rt.host, ul_g_id);
+                let ul_g_name = super::super::handles::level_name(&mut rt.host, ul_g_id);
                 let l_one_g = constructors::mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
                 let sort_one_g = constructors::mk_sort(rt, l_one_g.clone()).unwrap();
                 let mctx_5g_l = super::super::state::assign_level(mctx.clone(), ul_g_name.borrow(), l_one_g);
@@ -6359,7 +6371,7 @@ mod tests {
                     assert_eq!(rt.elab().m.assignment(p_18c_id), Some(p_wb_one));
 
                     let p_18c_name = super::super::handles::mvar_name(&mut rt.host, p_18c_id);
-                    let ul_18c_name = super::super::handles::lmvar_name(&mut rt.host, ul_18c_id);
+                    let ul_18c_name = super::super::handles::level_name(&mut rt.host, ul_18c_id);
                     let p_body_18c_handle = super::super::boundary::lean_expr(&mut rt.host, p_body_18c);
                     let p_18c_handle = super::super::boundary::lean_expr(&mut rt.host, p_18c);
                     let mctx_18c_base = add_e(mctx.clone(), p_18c_name, p_body_18c_handle);

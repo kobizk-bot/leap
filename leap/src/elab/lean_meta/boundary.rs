@@ -2996,7 +2996,7 @@ fn elab_command_of<C: Core>(rt: &mut Rt<H<C>>, syntax: Ref<'_, lean::Syntax>, cc
     rt.elab().check_deprecated = outer_check_deprecated;
     state::replace_projection_counters(rt, outer_indices);
     rt.elab().m.replace_core_budget(outer_budget);
-    rt.host.sync.resume_command(outer);
+    state::resume_command(rt, outer);
     // The scopes the elaborator leaves are the caller's.
     let scopes = super::scopes::all(rt);
     // `forwarded_command`'s `with_native_from` restored `m.opts()` to the outer command's; restore
@@ -5061,7 +5061,7 @@ mod expression_tests {
                 }).unwrap();
                 // Assignments changed, but the engine still has all the declarations.
                 assert!(m.cheap_whnf_sync(rt));
-                rt.host.sync.resume(saved);
+                state::resume(rt, saved);
                 // The engine reserves all the indices, but only the reachable declarations
                 // need importing. Count differences in the maps, even at matching counters.
                 assert!(rt.host.sync.cheap_whnf_sync(prefix.borrow()));
