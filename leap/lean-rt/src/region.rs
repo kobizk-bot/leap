@@ -210,17 +210,29 @@ pub struct CachedHeader {
     pub root_rel: usize,
 }
 
+fn try_advise(file: &File, offset: usize, size: usize, advice: libc::c_int) -> std::io::Result<()> {
+    // SAFETY: `file.as_raw_fd()` is an open descriptor; `posix_fadvise` is advisory.
+    let rc = unsafe { libc::posix_fadvise(file.as_raw_fd(), offset as libc::off_t, size as libc::off_t, advice) };
+    if rc == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(rc)) }
+}
+
 /// Advise the kernel against sequential readahead on `[offset, offset + size)` of `file` before
 /// header probes (`read_at` / `read_exact_at`).
 pub fn try_advise_random(file: &File, offset: usize, size: usize) -> std::io::Result<()> {
-    // SAFETY: `file.as_raw_fd()` is an open descriptor; `posix_fadvise` is advisory.
-    let rc = unsafe { libc::posix_fadvise(file.as_raw_fd(), offset as libc::off_t, size as libc::off_t, libc::POSIX_FADV_RANDOM) };
-    if rc == 0 { Ok(()) } else { Err(std::io::Error::from_raw_os_error(rc)) }
+    try_advise(file, offset, size, libc::POSIX_FADV_RANDOM)
 }
 
 /// Advise the kernel against sequential readahead on `[offset, offset + size)` of `file`, ignoring errors.
 pub fn advise_random(file: &File, offset: usize, size: usize) {
     let _ = try_advise_random(file, offset, size);
+}
+
+/// Advise the kernel to prefetch `[offset, offset + size)` of `file` into the page cache (`POSIX_FADV_WILLNEED`),
+/// without copying bytes into userspace; ignores errors.
+pub fn advise_willneed(file: &File, offset: u64, size: u64) {
+    if let (Ok(off), Ok(len)) = (usize::try_from(offset), usize::try_from(size)) {
+        let _ = try_advise(file, off, len, libc::POSIX_FADV_WILLNEED);
+    }
 }
 
 /// Encode `value` relative to `region` (scalar kept as odd `usize`, pointer as offset in `[HEADER + 8, size)`).

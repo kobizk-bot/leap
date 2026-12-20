@@ -157,16 +157,15 @@ impl Module {
 }
 
 const SET_INDEX: &str = "set-index.bin";
-const SET_INDEX_VERSION: u32 = 1;
+const SET_INDEX_VERSION: u32 = 2;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 struct SetIndexEntry {
     hash: Hash,
     header: Header,
     directory: crate::artifact::Directory,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
 struct SetIndex {
     version: u32,
     toolchain: Hash,
@@ -260,22 +259,133 @@ fn try_read_stand_in_sidecar(
     Some(out)
 }
 
+fn encode_set_index(idx: &SetIndex) -> Vec<u8> {
+    let mut intern: rustc_hash::FxHashMap<&str, u32> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(idx.modules.len(), Default::default());
+    let mut str_blob = Vec::<u8>::with_capacity(idx.modules.len() * 28);
+    let mut str_ends = Vec::<u32>::with_capacity(idx.modules.len());
+    let mut intern_str = |s: &str| -> u32 {
+        if let Some(&id) = intern.get(s) {
+            return id;
+        }
+        let id = u32::try_from(str_ends.len()).expect("string table below 2^32");
+        str_blob.extend_from_slice(s.as_bytes());
+        str_ends.push(u32::try_from(str_blob.len()).expect("string blob below 4 GiB"));
+        intern.insert(s, id);
+        id
+    };
+    for m in &idx.modules {
+        intern_str(&m.header.module);
+        for d in &m.header.direct {
+            intern_str(&d.module);
+        }
+    }
+    let total_direct: usize = idx.modules.iter().map(|m| m.header.direct.len()).sum();
+    let est = 76 + 8 + str_blob.len() + str_ends.len() * 4 + idx.modules.len() * 340 + total_direct * 5;
+    let mut out = Vec::with_capacity(est);
+    // Prefix matches `set_index_header_matches`: version (u32 LE) + toolchain (32) + manifest_hash (32) + modules.len (u64 LE).
+    out.extend_from_slice(&idx.version.to_le_bytes());
+    out.extend_from_slice(&idx.toolchain);
+    out.extend_from_slice(&idx.manifest_hash);
+    out.extend_from_slice(&(idx.modules.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(str_ends.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(str_blob.len() as u32).to_le_bytes());
+    out.extend_from_slice(&str_blob);
+    for end in str_ends {
+        out.extend_from_slice(&end.to_le_bytes());
+    }
+    for m in &idx.modules {
+        out.extend_from_slice(&m.hash);
+        out.extend_from_slice(&intern[m.header.module.as_str()].to_le_bytes());
+        out.push(m.header.origin as u8);
+        out.extend_from_slice(&m.header.base);
+        out.extend_from_slice(&(m.header.direct.len() as u32).to_le_bytes());
+        for d in &m.header.direct {
+            out.extend_from_slice(&intern[d.module.as_str()].to_le_bytes());
+            let flags = u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2);
+            out.push(flags);
+        }
+        m.directory.encode_flat(&mut out);
+    }
+    out
+}
+
+fn decode_set_index(bytes: &[u8], toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
+    fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = cur.split_at_checked(n)?;
+        *cur = tail;
+        Some(head)
+    }
+    fn read_u32(cur: &mut &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
+    }
+    let mut cur = bytes;
+    let version = read_u32(&mut cur)?;
+    let tc: Hash = take(&mut cur, 32)?.try_into().ok()?;
+    let mh: Hash = take(&mut cur, 32)?.try_into().ok()?;
+    let n_mods = usize::try_from(u64::from_le_bytes(take(&mut cur, 8)?.try_into().ok()?)).ok()?;
+    if version != SET_INDEX_VERSION || tc != *toolchain || mh != *manifest_hash || n_mods != expected_len {
+        return None;
+    }
+    let n_strings = read_u32(&mut cur)? as usize;
+    let blob_len = read_u32(&mut cur)? as usize;
+    let blob = std::str::from_utf8(take(&mut cur, blob_len)?).ok()?;
+    let ends_raw = take(&mut cur, n_strings.checked_mul(4)?)?;
+    let mut strings: Vec<&str> = Vec::with_capacity(n_strings);
+    let mut prev = 0usize;
+    for chunk in ends_raw.chunks_exact(4) {
+        let end = u32::from_le_bytes(chunk.try_into().unwrap()) as usize;
+        if end < prev || end > blob.len() || !blob.is_char_boundary(end) {
+            return None;
+        }
+        strings.push(&blob[prev..end]);
+        prev = end;
+    }
+    let mut modules = Vec::with_capacity(n_mods);
+    for _ in 0..n_mods {
+        let hash: Hash = take(&mut cur, 32)?.try_into().ok()?;
+        let mod_id = read_u32(&mut cur)? as usize;
+        let module = (*strings.get(mod_id)?).to_owned();
+        let origin = match take(&mut cur, 1)?[0] {
+            0 => crate::artifact::Origin::Built,
+            1 => crate::artifact::Origin::StandIn,
+            2 => crate::artifact::Origin::Bootstrap,
+            _ => return None,
+        };
+        let base: Hash = take(&mut cur, 32)?.try_into().ok()?;
+        let n_direct = read_u32(&mut cur)? as usize;
+        let direct_raw = take(&mut cur, n_direct.checked_mul(5)?)?;
+        let mut direct = Vec::with_capacity(n_direct);
+        for chunk in direct_raw.chunks_exact(5) {
+            let dep_id = u32::from_le_bytes(chunk[..4].try_into().unwrap()) as usize;
+            let flags = chunk[4];
+            direct.push(crate::artifact::DirectImport {
+                module: (*strings.get(dep_id)?).to_owned(),
+                public: flags & 1 != 0,
+                all: flags & 2 != 0,
+                meta: flags & 4 != 0,
+            });
+        }
+        let directory = crate::artifact::Directory::decode_flat(&mut cur)?;
+        modules.push(SetIndexEntry {
+            hash,
+            header: Header { module, origin, base, direct },
+            directory,
+        });
+    }
+    if !cur.is_empty() {
+        return None;
+    }
+    Some(SetIndex { version, toolchain: tc, manifest_hash: mh, modules })
+}
+
 fn try_read_set_index(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
     let bytes = std::fs::read(path).ok()?;
-    let idx: SetIndex = bincode::deserialize(&bytes).ok()?;
-    if idx.version == SET_INDEX_VERSION
-        && idx.toolchain == *toolchain
-        && idx.manifest_hash == *manifest_hash
-        && idx.modules.len() == expected_len
-    {
-        Some(idx)
-    } else {
-        None
-    }
+    decode_set_index(&bytes, toolchain, manifest_hash, expected_len)
 }
 
 fn try_write_set_index(path: &Path, idx: &SetIndex) -> bool {
-    let Ok(bytes) = bincode::serialize(idx) else { return false };
+    let bytes = encode_set_index(idx);
     crate::cli::write_atomic(path, &bytes).is_ok()
 }
 

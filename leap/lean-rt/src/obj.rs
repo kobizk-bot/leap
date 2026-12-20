@@ -1894,6 +1894,18 @@ impl Persistent {
     pub fn of(o: Ref<'static>) -> Option<Self> {
         (SpanLookup::new().is_immutable(o.addr()) || o.is_persistent()).then_some(Self(o))
     }
+    /// Fast path for an object already known to come from mapped immutable region `region`:
+    /// checks the region's bounds directly without consulting the global immutable span table.
+    #[inline(always)]
+    pub fn from_region(region: &crate::region::Region, o: Ref<'static>) -> Option<Self> {
+        let addr = o.addr();
+        let end = region.begin.saturating_add(region.size);
+        if o.is_scalar() || (addr >= region.begin && addr < end) {
+            Some(Self(o))
+        } else {
+            Self::of(o)
+        }
+    }
     /// An owned handle without touching the persistent object's reference count.
     pub fn to_obj(self) -> Obj { Obj(self.0.0, std::marker::PhantomData) }
     /// [`empty_array`].

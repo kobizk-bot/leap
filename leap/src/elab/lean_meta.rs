@@ -2385,12 +2385,12 @@ fn load_images(path: &str, names: Vec<String>) -> Images {
     if prepare_startup_pack(&ordered) != StartupPackMatch::Full {
         prefault_artifact_headers(&ordered);
     }
-    let mut name_cache = FxHashMap::default();
-    let roots: Vec<_> = ordered.iter().map(|n| intern_name(&mut name_cache, n)).collect();
+    let mut img_cache = ArtifactImageCache::new();
+    let roots: Vec<_> = ordered.iter().map(|n| intern_name(&mut img_cache.names, n)).collect();
     let images = image_index::imported(
         path.split(':').map(Into::into).collect(),
         &roots,
-        &mut |module| artifact_image_with(module, &mut name_cache),
+        &mut |module| artifact_image_with(module, &mut img_cache),
     );
     save_region_headers();
     images
@@ -6020,12 +6020,12 @@ pub fn native_env(args: &[String]) {
         let (rt, _) = load_rt::<crate::meta::Meta>(load_images(&path, names.clone()), None);
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
-        let mut name_cache = FxHashMap::default();
-        let roots: Vec<_> = names.iter().map(|n| intern_name(&mut name_cache, n)).collect();
+        let mut img_cache = ArtifactImageCache::new();
+        let roots: Vec<_> = names.iter().map(|n| intern_name(&mut img_cache.names, n)).collect();
         let images = Images::imported(
             path.split(':').map(Into::into).collect(),
             &roots,
-            &mut |module| artifact_image_with(module, &mut name_cache),
+            &mut |module| artifact_image_with(module, &mut img_cache),
         ).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
         // An artifact's image is named by its artifact's hash, as the runtime names it.
         let image_hash = |name: &str, p: &std::path::Path| artifact_ir_hash(name).map_or_else(|| lean_rt::native::image_hash(p).map_err(|e| e.to_string()), Ok);
@@ -6187,7 +6187,7 @@ pub fn set_direct_imports(scope: Option<(Vec<String>, rustc_hash::FxHashSet<Stri
 /// (`empty`), and whether it is a module of the module system.
 fn wrap_module_data(reg: lean_rt::region::Region, entries: Ref<'static>, imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> lean_rt::region::Region {
     // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
-    let entries = Persistent::of(entries).expect("a mapped image's entries");
+    let entries = Persistent::from_region(&reg, entries).expect("a mapped image's entries");
     let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj()], 1);
     data.set_scalar_field::<u8>(5, 0, is_module as u8);
     reg.with_root(data.persist())
@@ -6224,6 +6224,38 @@ fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, 
     out
 }
 
+struct ArtifactImageCache {
+    names: FxHashMap<String, Ref<'static, lean_rt::views::Name>>,
+    imports: FxHashMap<(usize, u8), Ref<'static>>,
+    toolchain: Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>,
+    complete: bool,
+}
+
+impl ArtifactImageCache {
+    fn new() -> Self {
+        let toolchain = toolchain_set();
+        let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
+        Self {
+            names: FxHashMap::default(),
+            imports: FxHashMap::default(),
+            toolchain,
+            complete,
+        }
+    }
+
+    fn import_obj(&mut self, module: &str, all: bool, public: bool, meta: bool) -> Obj {
+        let name = intern_name(&mut self.names, module);
+        let flags = u8::from(all) | (u8::from(public) << 1) | (u8::from(meta) << 2);
+        let key = (name.addr(), flags);
+        if let Some(&cached) = self.imports.get(&key) {
+            return cached.to_owned();
+        }
+        let persisted = env::import_obj(name.to_owned().erase(), all, public, meta).persist();
+        self.imports.insert(key, persisted);
+        persisted.to_owned()
+    }
+}
+
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
 /// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
 /// environment's, which the `ModuleData` Lean code gets for it makes on first access (`env::artifact_module_data`). Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
@@ -6231,11 +6263,10 @@ fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, 
 /// is its artifacts' images, IR included.
 fn artifact_image_with(
     module: &str,
-    name_cache: &mut FxHashMap<String, Ref<'static, lean_rt::views::Name>>,
+    cache: &mut ArtifactImageCache,
 ) -> Option<lean_rt::images::Provided> {
-    let toolchain = toolchain_set();
-    let built = toolchain.as_ref().and_then(|t| t.get(module));
-    let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
+    let built = cache.toolchain.as_ref().and_then(|t| t.get(module));
+    let complete = cache.complete;
     let is_leap_meta = module == "LeapMeta" || module.starts_with("LeapMeta.");
     DEPENDENCY_IMAGES.with(|deps| {
         let deps = deps.borrow();
@@ -6271,7 +6302,7 @@ fn artifact_image_with(
             (reg, cached_entries.map_or([0; 4], |c| c.parts_rel), false)
         };
         let imports = Obj::array(d.header.direct.iter().map(|i| {
-            env::import_obj(intern_name(name_cache, &i.module).to_owned().erase(), i.all, i.public, i.meta)
+            cache.import_obj(&i.module, i.all, i.public, i.meta)
         })).persist();
         let empty = Persistent::empty_array().get();
         let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| wrap_module_data(reg, entries, imports.erase(), empty, d.is_module);

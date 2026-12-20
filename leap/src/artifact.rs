@@ -386,6 +386,40 @@ impl Directory {
     pub fn clear(&mut self) {
         self.entries = Vec::new();
     }
+
+    pub(crate) fn encode_flat(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&(self.manifest_at as u64).to_le_bytes());
+        out.extend_from_slice(&(self.header_len as u64).to_le_bytes());
+        let count = u8::try_from(self.entries.len()).expect("artifact section count fits in u8");
+        out.push(count);
+        for e in &self.entries {
+            out.push(e.section as u8);
+            out.extend_from_slice(&(e.offset as u64).to_le_bytes());
+            out.extend_from_slice(&(e.len as u64).to_le_bytes());
+            out.extend_from_slice(&e.hash);
+        }
+    }
+
+    pub(crate) fn decode_flat(cur: &mut &[u8]) -> Option<Self> {
+        fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+            let (head, tail) = cur.split_at_checked(n)?;
+            *cur = tail;
+            Some(head)
+        }
+        let manifest_at = usize::try_from(u64::from_le_bytes(take(cur, 8)?.try_into().ok()?)).ok()?;
+        let header_len = usize::try_from(u64::from_le_bytes(take(cur, 8)?.try_into().ok()?)).ok()?;
+        let count = take(cur, 1)?[0] as usize;
+        let raw = take(cur, count.checked_mul(49)?)?;
+        let mut entries = Vec::with_capacity(count);
+        for rec in raw.chunks_exact(49) {
+            let section = Section::of(rec[0] as u32)?;
+            let offset = usize::try_from(u64::from_le_bytes(rec[1..9].try_into().unwrap())).ok()?;
+            let len = usize::try_from(u64::from_le_bytes(rec[9..17].try_into().unwrap())).ok()?;
+            let hash: Hash = rec[17..49].try_into().unwrap();
+            entries.push(Entry { section, offset, len, hash });
+        }
+        Some(Directory { manifest_at, header_len, entries })
+    }
 }
 
 struct R<'a> {

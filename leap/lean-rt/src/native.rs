@@ -207,6 +207,8 @@ pub struct State {
     by_desc: rustc_hash::FxHashMap<usize, usize>,
     /// Sorted non-overlapping IR image address ranges of loaded image modules, for lazy `FunDesc` lookup.
     image_ranges: Vec<ImageRange>,
+    /// Last matched index in `image_ranges` (O(1) fast path for module-clustered init/call bursts).
+    last_image_range: std::cell::Cell<usize>,
     /// The modules by the address of their initialized table, for the module of a slot.
     by_table: std::collections::BTreeMap<usize, usize>,
     /// Distinct `(prim_name, rule)` pairs already validated for this runtime.
@@ -266,6 +268,7 @@ impl State {
             modules: Vec::new(),
             by_desc: Default::default(),
             image_ranges: Vec::new(),
+            last_image_range: std::cell::Cell::new(0),
             by_table: Default::default(),
             checked_prims: Default::default(),
             trap: None,
@@ -559,11 +562,20 @@ impl<H: Host> Rt<H> {
         if st.image_ranges.is_empty() {
             return None;
         }
-        let i = st.image_ranges.partition_point(|r| r.end <= decl_addr);
-        let r = st.image_ranges.get(i)?;
-        if decl_addr < r.begin {
-            return None;
-        }
+        let r = if let Some(cached) = st.image_ranges.get(st.last_image_range.get())
+            && decl_addr >= cached.begin
+            && decl_addr < cached.end
+        {
+            cached
+        } else {
+            let i = st.image_ranges.partition_point(|r| r.end <= decl_addr);
+            let r = st.image_ranges.get(i)?;
+            if decl_addr < r.begin {
+                return None;
+            }
+            st.last_image_range.set(i);
+            r
+        };
         let off = u32::try_from(decl_addr - r.begin).ok()?;
         let funs = st.modules[r.module].desc.funs();
         let j = funs.binary_search_by_key(&off, |fd| fd.decl).ok()?;
