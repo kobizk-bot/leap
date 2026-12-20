@@ -739,6 +739,11 @@ enum Out {
 
 const _: () = assert!(std::mem::size_of::<Out>() == 16);
 
+fn verify_pure_publish() -> bool {
+    static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some())
+}
+
 #[inline(always)]
 fn out_obj(o: Ref<'_>, values: &FxHashMap<usize, Out>) -> Obj {
     if o.is_scalar() { return o.to_owned(); }
@@ -894,9 +899,76 @@ impl Objects {
         self.certify_escaped_inner::<true>(o, hs, im);
     }
 
+    /// Independently walks `root` without trusting `published`, `persistent`, `escaped`, or `escaped_with_refs`
+    /// membership, asserting every invariant required for `LEAP_VERIFY_PURE_PUBLISH`.
+    fn verify_escaped_graph(&self, root: Ref<'_>, allow_refs: bool, pure_only: bool, images: &mut super::ImageRanges) {
+        let holder = lean_rt::obj::Holder::default();
+        let mut seen = FxHashSet::default();
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if n.is_scalar() || !seen.insert(n.addr()) || images.contains(n.addr()) {
+                continue;
+            }
+            match n.graph_node() {
+                lean_rt::obj::GraphNode::Leaf => {}
+                lean_rt::obj::GraphNode::Compound(fs) => stack.extend(fs.iter().copied()),
+                lean_rt::obj::GraphNode::Thunk => {
+                    if n.ref_count() > 0 {
+                        assert!(!pure_only, "verify_escaped_graph saw mutable Thunk in pure graph");
+                        assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "verify_escaped_graph saw unescaped thunk");
+                        let tracked = self.escaped_cells.contains(&n.addr())
+                            || (allow_refs && self.escaped_ref_cells.contains(&n.addr()));
+                        assert!(tracked, "verify_escaped_graph saw untracked thunk cell");
+                        if let Some((v, f)) = n.cell_contents() {
+                            if let Some(v) = v { stack.push(holder.keep(v)); }
+                            if let Some(f) = f { stack.push(holder.keep(f)); }
+                        }
+                    }
+                }
+                lean_rt::obj::GraphNode::Ref => {
+                    if n.ref_count() > 0 {
+                        assert!(!pure_only, "verify_escaped_graph saw mutable ST.Ref in pure graph");
+                        assert!(allow_refs, "verify_escaped_graph saw mutable ST.Ref in thunk-only graph");
+                        assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "verify_escaped_graph saw unescaped ST.Ref");
+                        assert!(self.escaped_ref_cells.contains(&n.addr()), "verify_escaped_graph saw untracked ST.Ref cell");
+                        if let Some((v, f)) = n.cell_contents() {
+                            if let Some(v) = v { stack.push(holder.keep(v)); }
+                            if let Some(f) = f { stack.push(holder.keep(f)); }
+                        }
+                    }
+                }
+                lean_rt::obj::GraphNode::Promise => panic!("verify_escaped_graph saw Promise"),
+                lean_rt::obj::GraphNode::Task => {
+                    let st = n.task_state();
+                    assert!(st.completed && st.converted, "verify_escaped_graph saw incomplete/unconverted Task");
+                    if pure_only {
+                        assert!(st.stable, "verify_escaped_graph saw unstable Task in pure graph");
+                    }
+                    if let Some(res) = n.task_result_owned() {
+                        stack.push(holder.keep(res));
+                    }
+                }
+                lean_rt::obj::GraphNode::External => {
+                    assert!(!local_handle(n), "verify_escaped_graph saw local handle");
+                    if extensions(n) {
+                        assert!(!pure_only, "verify_escaped_graph saw extension version in pure graph");
+                        let v = super::super::env::exts_version(n).expect("exts version");
+                        assert!(v == 0 || (v & (1 << 63)) != 0, "verify_escaped_graph saw mutable extension version {v}");
+                    }
+                }
+            }
+        }
+    }
+
     fn certify_escaped_inner<const ALLOW_REFS: bool>(&mut self, o: Ref<'_>, hs: &mut super::Handles, im: &lean_rt::images::Images) {
         if o.is_scalar() || o.is_persistent() {
             return;
+        }
+        if !ALLOW_REFS && verify_pure_publish() {
+            assert!(
+                !self.escaped_with_refs.contains(&o.id()),
+                "certify_escaped::<false> called on object already in escaped_with_refs"
+            );
         }
         hs.images.update(im);
         if self.is_certified_in(o, &mut hs.images)
@@ -905,64 +977,8 @@ impl Objects {
         {
             return;
         }
-        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some()) {
-            let holder = lean_rt::obj::Holder::default();
-            let mut seen = FxHashSet::default();
-            let mut stack = vec![o];
-            while let Some(n) = stack.pop() {
-                if n.is_scalar() || !seen.insert(n.addr()) {
-                    continue;
-                }
-                if self.is_certified_in(n, &mut hs.images)
-                    || self.escaped.contains(&n.id())
-                    || (ALLOW_REFS && self.escaped_with_refs.contains(&n.id()))
-                {
-                    continue;
-                }
-                match n.graph_node() {
-                    lean_rt::obj::GraphNode::Leaf => {}
-                    lean_rt::obj::GraphNode::Compound(fs) => stack.extend(fs.iter().copied()),
-                    lean_rt::obj::GraphNode::Thunk => {
-                        if n.ref_count() > 0 {
-                            assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "certify_escaped saw unescaped thunk");
-                            let tracked = self.escaped_cells.contains(&n.addr())
-                                || (ALLOW_REFS && self.escaped_ref_cells.contains(&n.addr()));
-                            assert!(tracked, "certify_escaped saw untracked thunk cell");
-                            if let Some((v, f)) = n.cell_contents() {
-                                if let Some(v) = v { stack.push(holder.keep(v)); }
-                                if let Some(f) = f { stack.push(holder.keep(f)); }
-                            }
-                        }
-                    }
-                    lean_rt::obj::GraphNode::Ref => {
-                        if n.ref_count() > 0 {
-                            assert!(ALLOW_REFS, "certify_escaped saw mutable ST.Ref");
-                            assert_eq!(n.cell_context(), lean_rt::obj::ESCAPED_CONTEXT, "certify_escaped_with_refs saw unescaped ST.Ref");
-                            assert!(self.escaped_ref_cells.contains(&n.addr()), "certify_escaped_with_refs saw untracked ST.Ref cell");
-                            if let Some((v, f)) = n.cell_contents() {
-                                if let Some(v) = v { stack.push(holder.keep(v)); }
-                                if let Some(f) = f { stack.push(holder.keep(f)); }
-                            }
-                        }
-                    }
-                    lean_rt::obj::GraphNode::Promise => panic!("certify_escaped saw Promise"),
-                    lean_rt::obj::GraphNode::Task => {
-                        let st = n.task_state();
-                        assert!(st.completed && st.converted, "certify_escaped saw incomplete/unconverted Task");
-                        if let Some(res) = n.task_result_owned() {
-                            stack.push(holder.keep(res));
-                        }
-                    }
-                    lean_rt::obj::GraphNode::External => {
-                        assert!(!local_handle(n), "certify_escaped saw local handle");
-                        if extensions(n) {
-                            let v = super::super::env::exts_version(n).expect("exts version");
-                            assert!(v == 0 || (v & (1 << 63)) != 0, "certify_escaped saw mutable extension version {v}");
-                        }
-                    }
-                }
-            }
+        if verify_pure_publish() {
+            self.verify_escaped_graph(o, ALLOW_REFS, false, &mut hs.images);
         }
         if ALLOW_REFS {
             self.escaped_with_refs.insert(Root::of(o));
@@ -1010,8 +1026,7 @@ impl Objects {
         if root.is_scalar() || self.is_certified_in(root, &mut hs.images) {
             return;
         }
-        static VERIFY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *VERIFY.get_or_init(|| std::env::var_os("LEAP_VERIFY_PURE_PUBLISH").is_some()) {
+        if verify_pure_publish() {
             let mut probe = Published::default();
             let mut probe_persistent = super::persistent::Persistent::default();
             assert!(
@@ -1370,11 +1385,18 @@ impl Objects {
             } else if prior_escaped {
                 if let Some(class) = self.escaped_delta::<false>(root, previous, images) {
                     debug_assert!(class != DeltaClass::EscapedRef);
+                    if verify_pure_publish() {
+                        assert_ne!(class, DeltaClass::EscapedRef, "escaped_delta::<false> returned EscapedRef");
+                        self.verify_escaped_graph(root, false, class == DeltaClass::Pure, images);
+                    }
                     return Ok((root.to_owned(), class == DeltaClass::Pure, EscapedKind::ThunksOnly));
                 }
             } else if prior_escaped_refs {
                 if let Some(class) = self.escaped_delta::<true>(root, previous, images) {
                     let kind = if class == DeltaClass::EscapedRef { EscapedKind::WithRefs } else { EscapedKind::ThunksOnly };
+                    if verify_pure_publish() {
+                        self.verify_escaped_graph(root, kind == EscapedKind::WithRefs, class == DeltaClass::Pure, images);
+                    }
                     return Ok((root.to_owned(), class == DeltaClass::Pure, kind));
                 }
             }
@@ -1866,6 +1888,13 @@ impl Objects {
         })();
         values.clear();
         self.scratch_values = values;
+        if PUBLISH && verify_pure_publish() {
+            if let Ok((ref value, stable, kind)) = result {
+                if stable || kind != EscapedKind::None {
+                    self.verify_escaped_graph(value.borrow(), kind == EscapedKind::WithRefs, stable, &mut rt.host.hs.images);
+                }
+            }
+        }
         result
     }
 }
@@ -2199,10 +2228,35 @@ mod tests {
                 assert!(objects.escaped.contains(&pub1.borrow().id()));
                 assert!(objects.escaped_cells.contains(&thunk.borrow().addr()));
 
-                // Writing a non-escaped-safe value through a tracked `Thunk` cell clears `escaped` too.
-                let _ = objects.copy_cell(rt, thunk.borrow().addr(), pending_task.borrow(), 0).unwrap();
+                // Writing a `WithRefs` value (holding a tracked `ST.Ref`) through a tracked `Thunk`
+                // in `escaped_cells` must clear BOTH escaped sets so no `escaped` root reaches a ref.
+                let rf2 = Obj::new_cell(Obj::scalar(0));
+                let with_ref2 = Obj::ctor(0, [rf2.clone()], 0);
+                let (_, _, escaped_r2) = objects.copy_import_checked_escaped(rt, with_ref2.borrow(), Ref::scalar(0)).unwrap();
+                assert_eq!(escaped_r2, EscapedKind::WithRefs);
+                assert!(objects.escaped_with_refs.contains(&with_ref2.borrow().id()));
+                assert!(objects.escaped.contains(&pub1.borrow().id()));
+                let _ = objects.copy_cell(rt, thunk.borrow().addr(), with_ref2.borrow(), 0).unwrap();
                 assert!(objects.escaped.is_empty());
                 assert!(objects.escaped_cells.is_empty());
+                assert!(objects.escaped_with_refs.is_empty());
+                assert!(objects.escaped_ref_cells.is_empty());
+
+                // Writing a non-escaped-safe (`None`, e.g. pending task) value through a tracked
+                // `Thunk` cell likewise clears both escaped sets.
+                let thunk_pending = Obj::new_thunk_in(Obj::ctor(0, [Obj::string("pending-closure")], 0), 7);
+                let tree_pending = Obj::ctor(0, [thunk_pending.clone()], 0);
+                let (_, _, escaped_p) = objects.copy_import_checked_escaped(rt, tree_pending.borrow(), Ref::scalar(0)).unwrap();
+                assert_eq!(escaped_p, EscapedKind::ThunksOnly);
+                let (_, _, escaped_r3) = objects.copy_import_checked_escaped(rt, with_ref2.borrow(), Ref::scalar(0)).unwrap();
+                assert_eq!(escaped_r3, EscapedKind::WithRefs);
+                assert!(objects.escaped.contains(&tree_pending.borrow().id()));
+                assert!(objects.escaped_with_refs.contains(&with_ref2.borrow().id()));
+                let _ = objects.copy_cell(rt, thunk_pending.borrow().addr(), pending_task.borrow(), 0).unwrap();
+                assert!(objects.escaped.is_empty());
+                assert!(objects.escaped_cells.is_empty());
+                assert!(objects.escaped_with_refs.is_empty());
+                assert!(objects.escaped_ref_cells.is_empty());
 
                 objects.end_module();
                 assert!(objects.escaped.is_empty());
@@ -2231,6 +2285,7 @@ mod tests {
         let thunk2 = Obj::new_thunk_in(f2, 5);
         let next = Obj::ctor(0, [Obj::string("entries1"), thunk2.clone()], 0);
         assert_eq!(objects.escaped_delta::<false>(next.borrow(), prior.borrow(), &mut images), Some(DeltaClass::EscapedThunk));
+        objects.verify_escaped_graph(next.borrow(), false, false, &mut images);
         assert_eq!(thunk2.borrow().cell_context(), ESCAPED_CONTEXT);
         assert!(objects.escaped_cells.contains(&thunk2.borrow().addr()));
         assert!(objects.escaped.contains(&next.borrow().id()));
@@ -2255,6 +2310,7 @@ mod tests {
         let ref_thunk = Obj::new_thunk_in(Obj::ctor(0, [rf.clone()], 0), 9);
         let next_ref = Obj::ctor(0, [rf.clone(), ref_thunk.clone()], 0);
         assert_eq!(objects.escaped_delta::<true>(next_ref.borrow(), prior_ref.borrow(), &mut images), Some(DeltaClass::EscapedRef));
+        objects.verify_escaped_graph(next_ref.borrow(), true, false, &mut images);
         assert_eq!(ref_thunk.borrow().cell_context(), ESCAPED_CONTEXT);
         assert!(objects.escaped_ref_cells.contains(&ref_thunk.borrow().addr()));
         assert!(!objects.escaped_cells.contains(&ref_thunk.borrow().addr()));
@@ -2273,6 +2329,7 @@ mod tests {
         // A pure replacement over an escaped prior certifies the root directly in `published`.
         let pure_root = Obj::ctor(0, [Obj::string("pure-a"), Obj::string("pure-b")], 0);
         assert_eq!(objects.escaped_delta::<false>(pure_root.borrow(), next.borrow(), &mut images), Some(DeltaClass::Pure));
+        objects.verify_escaped_graph(pure_root.borrow(), false, true, &mut images);
         assert!(objects.published.contains(pure_root.borrow()));
         assert!(!objects.escaped.contains(&pure_root.borrow().id()));
 
