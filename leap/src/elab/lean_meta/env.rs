@@ -1584,7 +1584,8 @@ impl Exts {
         self.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
         self.ir_decl_map_cache = None;
-        self.clear_decl_entries_cache();
+        self.decl_entries_memo_key = None;
+        std::mem::forget(std::mem::take(&mut self.decl_entries_memo));
         std::mem::forget(self.library_search.take());
     }
 
@@ -1594,6 +1595,27 @@ impl Exts {
         self.decl_entries_memo_key = None;
         self.decl_entries_memo.clear();
         self.compiler_entries.clear_module_cache();
+    }
+
+    #[inline(always)]
+    fn decl_entry_memo_valid(&self, module: Name) -> bool {
+        self.decl_entries_memo_key.as_ref().is_some_and(|(m, rev, proj)| {
+            *m == module && *rev == self.owners_revision && proj.is(&self.project)
+        })
+    }
+
+    #[inline]
+    fn reset_decl_entry_memo(&mut self, module: Name) {
+        self.decl_entries_memo.clear();
+        self.decl_entries_memo_key = Some((module, self.owners_revision, Shared::identity(&self.project)));
+    }
+
+    #[inline]
+    fn insert_decl_entry_memo(&mut self, module: Name, name: Ref<'_>, memo_key: usize, entry: Option<Constant>) {
+        if !self.decl_entry_memo_valid(module) {
+            self.reset_decl_entry_memo(module);
+        }
+        self.decl_entries_memo.insert(name, memo_key, entry);
     }
 
     #[inline(always)]
@@ -13847,30 +13869,19 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, nam
         let memo_key = (ei << 2) | (keys as usize);
         if use_memo {
             let exts_state = &mut rt.host.exts;
-            let memo_valid = exts_state.decl_entries_memo_key.as_ref().is_some_and(|(m, rev, proj)| {
-                *m == module && *rev == exts_state.owners_revision && proj.is(&exts_state.project)
-            });
-            if memo_valid {
+            if exts_state.decl_entry_memo_valid(module) {
                 if let Some(cached) = exts_state.decl_entries_memo.get(name, memo_key) {
                     return Ok(Lookup::Imported(cached.cloned()));
                 }
             } else {
-                exts_state.decl_entries_memo.clear();
-                exts_state.decl_entries_memo_key = Some((module, exts_state.owners_revision, Shared::identity(&exts_state.project)));
+                exts_state.reset_decl_entry_memo(module);
             }
         }
         let Some(i) = lean_module_idx(rt, name)? else { return Ok(Lookup::Local); };
         if let Some(cached) = rt.host.exts.decl_entries_cache.get(&(ei, i)) {
             let entry = cached.as_ref().and_then(|arr| search_declaration_entries_opt(arr.ref_handle(), name, keys));
             if use_memo {
-                let exts_state = &mut rt.host.exts;
-                if exts_state.decl_entries_memo_key.as_ref().is_none_or(|(m, rev, proj)| {
-                    *m != module || *rev != exts_state.owners_revision || !proj.is(&exts_state.project)
-                }) {
-                    exts_state.decl_entries_memo.clear();
-                    exts_state.decl_entries_memo_key = Some((module, exts_state.owners_revision, Shared::identity(&exts_state.project)));
-                }
-                exts_state.decl_entries_memo.insert(name, memo_key, entry.clone());
+                rt.host.exts.insert_decl_entry_memo(module, name, memo_key, entry.clone());
             }
             return Ok(Lookup::Imported(entry));
         }
@@ -13879,14 +13890,7 @@ fn declaration_entry<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>, env: Env<'_>, nam
                 let entry = opt.as_ref().and_then(|arr| search_declaration_entries_opt(arr.ref_handle(), name, keys));
                 rt.host.exts.decl_entries_cache.insert((ei, i), opt);
                 if use_memo {
-                    let exts_state = &mut rt.host.exts;
-                    if exts_state.decl_entries_memo_key.as_ref().is_none_or(|(m, rev, proj)| {
-                        *m != module || *rev != exts_state.owners_revision || !proj.is(&exts_state.project)
-                    }) {
-                        exts_state.decl_entries_memo.clear();
-                        exts_state.decl_entries_memo_key = Some((module, exts_state.owners_revision, Shared::identity(&exts_state.project)));
-                    }
-                    exts_state.decl_entries_memo.insert(name, memo_key, entry.clone());
+                    rt.host.exts.insert_decl_entry_memo(module, name, memo_key, entry.clone());
                 }
                 return Ok(Lookup::Imported(entry));
             }
@@ -17370,6 +17374,24 @@ mod import_tests {
         assert!(memo.filled.is_empty());
         assert!(memo.get(n1.borrow().erase(), k_names).is_none());
         assert!(memo.get(n2.borrow().erase(), k_names).is_none());
+
+        // `Exts` memo invalidation tracks `(module, owners_revision, project)` and clears via `clear_decl_entries_cache`.
+        let mut exts = Exts::default();
+        let m1 = Name(1);
+        let m2 = Name(2);
+        exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, Some(Constant::of(v1.borrow())));
+        assert!(exts.decl_entry_memo_valid(m1));
+        assert!(!exts.decl_entry_memo_valid(m2));
+        exts.owners_revision += 1;
+        assert!(!exts.decl_entry_memo_valid(m1));
+        exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, None);
+        assert!(exts.decl_entry_memo_valid(m1));
+        exts.project = Shared::from(vec![(ModuleId(0), true)]);
+        assert!(!exts.decl_entry_memo_valid(m1));
+        exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, Some(Constant::of(v1.borrow())));
+        exts.clear_decl_entries_cache();
+        assert!(!exts.decl_entry_memo_valid(m1));
+        assert!(exts.decl_entries_memo.filled.is_empty());
     }
 
     #[test]
