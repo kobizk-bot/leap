@@ -28,6 +28,29 @@ use serde_json::json;
 use std::io::Write;
 use std::path::Path;
 
+/// Environment variable naming a newline-delimited `<module> <artifact_hex>` file of prior workspace stand-in
+/// artifacts (`Origin::StandIn`) that default mixed builds should preserve when still valid.
+pub(crate) const PREFERRED_STAND_INS_ENV: &str = "LEAP_PREFERRED_STAND_INS";
+
+fn load_preferred_stand_ins(leap_only: bool) -> FxHashMap<String, crate::artifact::Hash> {
+    if leap_only {
+        return Default::default();
+    }
+    let Some(path) = std::env::var_os(PREFERRED_STAND_INS_ENV) else {
+        return Default::default();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Default::default();
+    };
+    let mut out = FxHashMap::default();
+    for line in text.lines() {
+        let Some((module, hex)) = line.split_once(' ') else { continue };
+        let Ok(hash) = crate::artifact::of_hex(hex) else { continue };
+        out.insert(module.to_owned(), hash);
+    }
+    out
+}
+
 /// How far a module got.
 enum Status {
     Probed,
@@ -327,6 +350,11 @@ fn build_with(
     // `leap build`'s cache of module artifacts across builds, from which a plan's build takes the modules it has; a
     // program's run builds its one module afresh.
     let cache = (matches!(inputs, super::Inputs::Plan { .. }) && run_main.is_none()).then(super::user_cache::UserCache::open);
+    let preferred_stand_ins = if cache.is_some() {
+        load_preferred_stand_ins(leap_only)
+    } else {
+        Default::default()
+    };
     let workspace = std::env::current_dir().unwrap_or_default();
     let set_hashes: Vec<crate::artifact::Hash> = set.modules.iter().map(|m| m.hash).collect();
     let mut set_digests = super::interface::dep_set_digests(&set);
@@ -356,6 +384,7 @@ fn build_with(
             settings: &settings,
             native_keys: &native_keys,
             leap_only,
+            preferred_stand_ins: &preferred_stand_ins,
         };
         let mut precomputed = super::checkpoint::precompute_user_cache(&layout, &selected, &ci);
         if super::checkpoint::has_ws_kernel_candidates(cache_source)
@@ -996,7 +1025,7 @@ fn build_with(
                 cache_source: cache_source.to_path_buf(),
                 dep_end: layout.dep_end,
             });
-        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, set_digests: &set_digests, settings: &settings, native_keys: &native_keys, leap_only });
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, set_digests: &set_digests, settings: &settings, native_keys: &native_keys, leap_only, preferred_stand_ins: &preferred_stand_ins });
         let ws_kernel_source = (defer_kernel_init
             && matches!(inputs, super::Inputs::Plan { .. })
             && !toolchain
@@ -1331,14 +1360,16 @@ fn build_with(
             let key = module_key.as_ref().and_then(|module| cache_key(&layout, module, &set_hashes, k, |j| cx.artifacts.artifact(j)));
             let iface_key = module_key.as_ref().and_then(|module| cx.artifacts.interface_cache_key(k, module, layout.module[k]));
             let hit = cache.as_ref().and_then(|cache| {
+                let reject_stand_in = native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
+                    && layout.oleans[k].is_none();
+                let pref = (!reject_stand_in)
+                    .then(|| preferred_stand_ins.get(m))
+                    .flatten();
                 let try_key = |lookup_key: &crate::artifact::Hash| -> Option<super::user_cache::Entry> {
-                    let entry = cache.lookup_in(lookup_key, &layout.files[k], &workspace, leap_only)?;
+                    let entry = cache.lookup_in_prefer(lookup_key, &layout.files[k], &workspace, leap_only, pref)?;
                     // Under `--olean-only`, never serve a cached stock `.olean` stand-in for a module with unverified
                     // native libraries once stock Lake no longer considers that `.olean` up to date (e.g. after a C edit).
-                    if native_keys.get(m).is_some_and(|k| k.starts_with("u:"))
-                        && layout.oleans[k].is_none()
-                        && super::user_cache::stand_in(cache, &entry)
-                    {
+                    if reject_stand_in && super::user_cache::stand_in(cache, &entry) {
                         return None;
                     }
                     Some(entry)
@@ -3818,6 +3849,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
+                    && !e.has_pending_lean_tasks()
                     && e.m.kernel.is_some()
                     && (!e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
@@ -3831,15 +3863,29 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     }
                     match e.prepare_frontend_linters_for_driver(&top_ref) {
                         Ok(Some(prepared)) => {
-                            let kernel_done = match e.m.kernel.as_mut() {
-                                Some(kernel) => match kernel.try_finish(2) {
-                                    Ok(done) => done,
-                                    Err(reason) => {
-                                        stages.elaborated(i0, meta0, workers0);
-                                        return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
-                                    }
+                            let test_lint_mode = std::env::var("LEAP_TEST_LINT_MODE").ok();
+                            let kernel_done = match test_lint_mode.as_deref() {
+                                Some("defer") => false,
+                                Some("sync") => match e.m.kernel.as_mut() {
+                                    Some(kernel) => match kernel.finish() {
+                                        Ok(()) => true,
+                                        Err(reason) => {
+                                            stages.elaborated(i0, meta0, workers0);
+                                            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                                        }
+                                    },
+                                    None => true,
                                 },
-                                None => true,
+                                _ => match e.m.kernel.as_mut() {
+                                    Some(kernel) => match kernel.try_finish(2) {
+                                        Ok(done) => done,
+                                        Err(reason) => {
+                                            stages.elaborated(i0, meta0, workers0);
+                                            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                                        }
+                                    },
+                                    None => true,
+                                },
                             };
                             if kernel_done {
                                 let own_refusals = e.m.kernel.as_mut()
