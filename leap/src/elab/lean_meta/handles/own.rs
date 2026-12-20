@@ -223,6 +223,33 @@ impl Published {
         true
     }
 
+    /// True when a non-root compound's fields form a linear chain of at most 4 small (`<= 2`-field)
+    /// pure constructors terminating at scalars, leaves, or empty compounds (for example `IR.Arg.var`,
+    /// `Name.str`, `Name.num`, `LCNF.Arg.fvar`, `Expr.fvar`). Such nodes are acyclic and immutable and
+    /// cheaper to re-check in place than to probe, pin, and sweep in `Published::nodes`.
+    #[inline]
+    fn is_shallow_pure(mut fields: &[Ref<'_>]) -> bool {
+        for _ in 0..4 {
+            if fields.len() > 2 { return false; }
+            let mut next: Option<&[Ref<'_>]> = None;
+            for &f in fields {
+                if f.is_scalar() { continue; }
+                match f.graph_node() {
+                    lean_rt::obj::GraphNode::Leaf => {}
+                    lean_rt::obj::GraphNode::Compound(fs) => {
+                        if fs.is_empty() { continue; }
+                        if next.is_some() { return false; }
+                        next = Some(fs);
+                    }
+                    _ => return false,
+                }
+            }
+            let Some(fs) = next else { return true; };
+            fields = fs;
+        }
+        false
+    }
+
     fn immutable_fresh(&mut self, root: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
         if root.is_scalar() || images.contains(root.addr()) { return true; }
         self.path.clear();
@@ -262,8 +289,12 @@ impl Published {
             let rc = o.ref_count();
             if rc != 1 {
                 let addr = o.addr();
-                if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(tail_ok); }
-                if self.contains_id(o.id()) { return Some(tail_ok); }
+                if rc == 0 {
+                    if images.contains(addr) || persistent.contains(addr) { return Some(tail_ok); }
+                } else {
+                    if !is_root && fields.len() <= 2 && Self::is_shallow_pure(fields) { return Some(tail_ok); }
+                    if self.contains_id(o.id()) { return Some(tail_ok); }
+                }
             }
             if depth >= 1024 {
                 // `depth` does not change in the tail loop, so this only fires on entry before `tail_ok` can clear.
@@ -371,8 +402,12 @@ impl Published {
             let addr = o.addr();
             let rc = o.ref_count();
             if rc != 1 {
-                if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { continue; }
-                if self.contains_id(o.id()) { continue; }
+                if rc == 0 {
+                    if images.contains(addr) || persistent.contains(addr) { continue; }
+                } else {
+                    if !o.same(root) && fields.len() <= 2 && Self::is_shallow_pure(fields) { continue; }
+                    if self.contains_id(o.id()) { continue; }
+                }
             }
             let track = o.same(root) || rc != 1;
             let mark = pending.len();
@@ -464,8 +499,12 @@ impl Published {
         let addr = o.addr();
         let rc = o.ref_count();
         if rc != 1 {
-            if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
-            if self.contains_id(o.id()) { return Some(true); }
+            if rc == 0 {
+                if images.contains(addr) || persistent.contains(addr) { return Some(true); }
+            } else {
+                if !is_root && fields.len() <= 2 && Self::is_shallow_pure(fields) { return Some(true); }
+                if self.contains_id(o.id()) { return Some(true); }
+            }
         }
         let prior_fields = prior.children_slice();
         if !is_root && prior_fields.len() <= 5 && prior_fields.iter().any(|&pf| o.same(pf)) {
@@ -573,6 +612,7 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
+            if !o.same(root) && rc != 1 && rc != 0 && fields.len() <= 2 && Self::is_shallow_pure(fields) { continue; }
             if prior.is_scalar() {
                 let track = o.same(root) || rc != 1;
                 let mark = pending.len();
@@ -1972,7 +2012,7 @@ mod tests {
         let mut persistent = super::super::persistent::Persistent::default();
         let unique = Obj::ctor(0, [Obj::scalar(0)], 0);
         let unique_id = unique.borrow().id();
-        let shared = Obj::ctor(0, [unique], 0);
+        let shared = Obj::ctor(0, [unique, Obj::scalar(1), Obj::scalar(2)], 0);
         let root = Obj::ctor(0, [shared.clone()], 0);
 
         assert!(published.immutable::<false>(root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
@@ -1986,7 +2026,7 @@ mod tests {
         assert!(published.immutable::<false>(with_cell.borrow(), Ref::scalar(0), &mut images, &mut persistent));
         assert!(persistent.contains(with_cell.borrow().addr()));
 
-        let sibling = Obj::ctor(0, [Obj::scalar(0)], 0);
+        let sibling = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(1), Obj::scalar(2)], 0);
         sibling.mark_mt();
         let sibling_id = sibling.borrow().id();
         let mutable = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), sibling], 0);
@@ -1999,11 +2039,53 @@ mod tests {
     }
 
     #[test]
+    fn publication_skips_shallow_pure_shared_chains_and_indexes_branching_or_deep() {
+        let mut published = Published::default();
+        let mut images = super::super::ImageRanges::default();
+        let mut persistent = super::super::persistent::Persistent::default();
+
+        // 1-hop (`IR.Arg.var`), 2-hop (`Name.num`), 3-hop (`LCNF.Arg.fvar`), and 4-hop linear chains.
+        let arg_var = Obj::ctor(0, [Obj::scalar(42)], 0);
+        let name_str = Obj::ctor(1, [Obj::scalar(0), Obj::string("_x")], 0);
+        let name_num = Obj::ctor(2, [name_str.clone(), Obj::scalar(7)], 0);
+        let arg_fvar = Obj::ctor(1, [name_num.clone()], 0);
+        let hop4 = Obj::ctor(0, [arg_fvar.clone()], 0);
+        // 5-hop linear chain exceeds the 4-hop shallow limit and is indexed when shared.
+        let hop5 = Obj::ctor(0, [hop4.clone()], 0);
+        // Branching 2-field constructor is NOT shallow and is indexed when shared.
+        let branch = Obj::ctor(0, [arg_var.clone(), name_str.clone()], 0);
+        let root = Obj::ctor(
+            0,
+            [arg_var.clone(), name_num.clone(), arg_fvar.clone(), hop4.clone(), hop5.clone(), branch.clone()],
+            0,
+        );
+
+        assert!(published.immutable::<false>(root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&root.borrow().id()));
+        assert!(!published.nodes.contains(&arg_var.borrow().id()));
+        assert!(!published.nodes.contains(&name_str.borrow().id()));
+        assert!(!published.nodes.contains(&name_num.borrow().id()));
+        assert!(!published.nodes.contains(&arg_fvar.borrow().id()));
+        assert!(!published.nodes.contains(&hop4.borrow().id()));
+        assert!(published.nodes.contains(&hop5.borrow().id()));
+        assert!(published.nodes.contains(&branch.borrow().id()));
+
+        // A shallow pure object passed as root is STILL indexed so delta walks can reuse it as `previous`.
+        assert!(published.immutable::<false>(arg_fvar.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+        assert!(published.nodes.contains(&arg_fvar.borrow().id()));
+
+        // A shallow chain containing a mutable cell must still be rejected.
+        let impure_chain = Obj::ctor(0, [Obj::ctor(0, [Obj::new_cell(Obj::scalar(0))], 0)], 0);
+        let impure_root = Obj::ctor(0, [impure_chain.clone(), impure_chain], 0);
+        assert!(!published.immutable::<false>(impure_root.borrow(), Ref::scalar(0), &mut images, &mut persistent));
+    }
+
+    #[test]
     fn publication_skips_and_collects_thread_shared_certified_subtrees() {
         let mut published = Published::default();
         let mut images = super::super::ImageRanges::default();
         let mut persistent = super::super::persistent::Persistent::default();
-        let sub = Obj::ctor(0, [Obj::scalar(0)], 0);
+        let sub = Obj::ctor(0, [Obj::scalar(0), Obj::scalar(1), Obj::scalar(2)], 0);
         let first = Obj::ctor(0, [sub.clone()], 0);
         first.mark_mt();
         assert!(sub.borrow().ref_count() < 0);
@@ -2423,7 +2505,7 @@ mod tests {
 
         // A shared pure tail after an earlier mutable sibling inside an exclusive node is still indexed,
         // while the overall walk returns false.
-        let tail = Obj::ctor(0, [Obj::string("pure-tail")], 0);
+        let tail = Obj::ctor(0, [Obj::string("pure-tail"), Obj::scalar(1), Obj::scalar(2)], 0);
         let tail_id = tail.borrow().id();
         let inner = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), tail.clone()], 0);
         let root = Obj::ctor(0, [Obj::scalar(0), inner], 0);
@@ -2433,7 +2515,7 @@ mod tests {
 
         // A shared pure sibling before a mutable last field is also indexed, and a scalar last field
         // returns the accumulated `tail_ok` from earlier siblings.
-        let head = Obj::ctor(0, [Obj::string("pure-head")], 0);
+        let head = Obj::ctor(0, [Obj::string("pure-head"), Obj::scalar(1), Obj::scalar(2)], 0);
         let head_id = head.borrow().id();
         let inner2 = Obj::ctor(0, [head.clone(), Obj::new_cell(Obj::scalar(0))], 0);
         let root2 = Obj::ctor(0, [inner2, Obj::scalar(7)], 0);
