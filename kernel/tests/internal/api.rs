@@ -31,7 +31,7 @@ fn roundtrip_bootstrap(name: &str, populate: impl FnOnce(&mut Input)) -> Input {
         std::process::id()
     )));
     let mut input = Input::new(NonZeroUsize::MIN);
-    let module = Module { index: 1, name: "M", imports: &[], toolchain: TOOLCHAIN, partial_axioms: &[] };
+    let module = Module { index: 1, name: "M", imports: &[], toolchain: TOOLCHAIN, partial_axioms: &[], expose_all: true, expose_private_of: &[] };
     input.name_native_module(1, "M").unwrap();
     let cp = input.begin_module_artifact(&module).unwrap();
     populate(&mut input);

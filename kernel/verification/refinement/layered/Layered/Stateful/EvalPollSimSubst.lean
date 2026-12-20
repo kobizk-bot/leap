@@ -905,12 +905,9 @@ theorem checker_is_whnf_flat_src
   rw [scope_backend.Storage.view_node_src hwf.storeWF.packed hwf.storeWF.extra legal vRun, bind_ok]
   obtain ⟨_, pre1⟩ := body_prefix _ _ vRun
   replace legal := allReplies_suffix (pre1 ▸ legal)
-  obtain ⟨s1, hs1, run⟩ := body_bind_lift_ok run
-  rw [hs1, bind_ok]
-  cases s1 with
-  | inr b0 =>
-    exact (body_lift_ok run).1
-  | inl u =>
+  cases nv <;> dsimp only at run ⊢
+  all_goals try exact (body_lift_ok run).1
+  all_goals
     obtain ⟨⟨hd, ar⟩, _, haRun, run⟩ := body_bind_ok run
     rw [term.Terms.head_arity_src hwf.storeWF.packed.base hwf.storeWF.extra.base legal haRun, bind_ok]
     simp only [Aeneas.Std.uncurry_apply_pair]
@@ -930,6 +927,13 @@ theorem checker_is_whnf_flat_src
       rw [hs3, bind_ok]
       cases s3 with
       | inr b0 => exact (body_lift_ok run).1
+      | inl _ =>
+      obtain ⟨hidden, hiddenAt, run⟩ := body_bind_lift_ok run
+      rw [hiddenAt, bind_ok]
+      obtain ⟨native, nativeAt, run⟩ := body_bind_lift_ok run
+      rw [nativeAt, bind_ok]
+      cases native with
+      | inr _ => exact (body_lift_ok run).1
       | inl _ =>
       obtain ⟨m, hm, run⟩ := body_bind_lift_ok run
       rw [hm, bind_ok]

@@ -149,14 +149,14 @@ theorem nbe.View.class_src {self : nbe.View} {n : U32} {own : Option InputId}
     exact (body_lift_ok h).1
 
 /-- A returning pure run of `View::delta_rank` gives the source equation. -/
-theorem nbe.View.delta_rank_src {self : nbe.View} {v : nbe.V} {own : Option InputId}
+theorem nbe.View.delta_rank_src {self : nbe.View} {ctx : synthetic.Context} {v : nbe.V} {own : Option InputId}
     {q rest : Cursor pureSignature} {r : U8 × U32}
     (hfm : ∀ fm, (alloc.sync.Arc.deref self.env.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank self v).eval
-      (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank self v).entry q = ok (r, rest)) :
-    nbe.View.delta_rank self v = ok r := by
+    (h : (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank self ctx v).eval
+      (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank self ctx v).entry q = ok (r, rest)) :
+    nbe.View.delta_rank self ctx v = ok r := by
   rw [Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank.eq_body] at h
   unfold nbe.View.delta_rank
   obtain ⟨v1, hv1, h⟩ := body_bind_lift_ok h
@@ -167,22 +167,30 @@ theorem nbe.View.delta_rank_src {self : nbe.View} {v : nbe.V} {own : Option Inpu
     | Const n ls cls =>
       cases cls with
       | Definition =>
-        obtain ⟨ie, hie, h⟩ := body_bind_lift_ok h
-        simp only [hie, bind_ok]
-        by_cases he : ie = true
-        · replace h := (body_dite_pos he).symm.trans h
-          simp only [he, ↓reduceIte]
-          obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
-          rw [hm, bind_ok]
-          obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
-          have hmEq : m = alloc.sync.Arc.deref self.env.decls := (Result.ok_injective hm).symm
-          have hg' := Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
-            (hmEq ▸ hfm) hq hg
-          rw [hg', bind_ok]
+        obtain ⟨hidden, hh, h⟩ := body_bind_lift_ok h
+        simp only [hh, bind_ok]
+        by_cases hide : hidden = true
+        · replace h := (body_dite_pos hide).symm.trans h
+          simp only [hide, ↓reduceIte]
           exact (body_lift_ok h).1
-        · replace h := (body_dite_neg he).symm.trans h
-          simp only [he, ↓reduceIte, Bool.false_eq_true]
-          exact (body_lift_ok h).1
+        · replace h := (body_dite_neg hide).symm.trans h
+          simp only [hide, ↓reduceIte, Bool.false_eq_true]
+          obtain ⟨ie, hie, h⟩ := body_bind_lift_ok h
+          simp only [hie, bind_ok]
+          by_cases he : ie = true
+          · replace h := (body_dite_pos he).symm.trans h
+            simp only [he, ↓reduceIte]
+            obtain ⟨m, hm, h⟩ := body_bind_lift_ok h
+            rw [hm, bind_ok]
+            obtain ⟨o, mid, hg, h⟩ := body_bind_ok h
+            have hmEq : m = alloc.sync.Arc.deref self.env.decls := (Result.ok_injective hm).symm
+            have hg' := Leap.Host.Accessors.mapGet_U32_Arc_Decl_EqU32_Blanket_PairU32ArcDecl
+              (hmEq ▸ hfm) hq hg
+            rw [hg', bind_ok]
+            exact (body_lift_ok h).1
+          · replace h := (body_dite_neg he).symm.trans h
+            simp only [he, ↓reduceIte, Bool.false_eq_true]
+            exact (body_lift_ok h).1
       | _ => exact (body_lift_ok h).1
     | _ => exact (body_lift_ok h).1
   | _ => exact (body_lift_ok h).1
