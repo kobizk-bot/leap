@@ -6888,9 +6888,7 @@ impl<C: Core> Meta<C> {
 pub(crate) struct PendingCommandLint {
     command: super::CommandState,
     frozen_env: Obj,
-    stx: Obj<lean_rt::views::Syntax>,
-    trees: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
-    lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
+    pub(crate) info: CommandInfo,
     pub(crate) top_ref: crate::syntax::Syntax,
     command_pos: u32,
     command_scope: u64,
@@ -6924,11 +6922,40 @@ fn has_stateful_linters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> bool {
     arr.borrow().as_array().is_some_and(|a| a.len() > 0)
 }
 
-pub(crate) struct PreparedFrontendLinters {
+/// A command's immutable Lean input. The proof bodies stay behind their holes
+/// until a consumer asks for them. Clones share the syntax and both arrays.
+#[derive(Clone)]
+pub(crate) struct CommandInfo {
     stx: Obj<lean_rt::views::Syntax>,
     trees: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
     lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
-    kept_trees: Vec<crate::elab::info_tree::LeanTree>,
+}
+
+pub(crate) enum LintInput<'a> {
+    Recorded(&'a crate::syntax::Syntax),
+    Frozen(CommandInfo),
+}
+
+/// The environment is fixed at the command boundary. Expanding the proof
+/// holes and building a server snapshot wait for a request or a reference scan.
+pub(crate) enum EditorInput {
+    Frozen { env: Obj, info: CommandInfo },
+    Ready(Obj),
+}
+
+impl EditorInput {
+    pub(crate) fn read<C: Core>(&mut self, e: &mut Elab<C>, end_pos: usize) -> Result<Obj, String> {
+        match self {
+            Self::Ready(input) => Ok(input.clone()),
+            Self::Frozen { env, info } => {
+                let mut meta = Meta::enter(e).ok_or("meta layer unavailable")?;
+                let trees = info::substitute_lazy(info.trees.borrow(), info.lazy.borrow());
+                let input = lsp_server::mk_snap_input(&mut meta.rt, info.stx.borrow(), end_pos, env.borrow(), trees)?;
+                *self = Self::Ready(input.clone());
+                Ok(input)
+            }
+        }
+    }
 }
 
 impl<C: Core> Elab<C> {
@@ -7182,7 +7209,7 @@ impl<C: Core> Elab<C> {
 
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
-        let r = self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, false)).map(|_| ());
+        let r = self.lint_frontend(LintInput::Recorded(stx)).map(|_| ());
         self.clear_linted_trees();
         r
     }
@@ -7199,34 +7226,16 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
-    /// snapshot cache (avoiding any second conversion).
-    pub(crate) fn lean_meta_frontend_linters_with_trees(
-        &mut self,
-        stx: &crate::syntax::Syntax,
-    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
-        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, true))
-    }
-
-    pub(crate) fn lean_meta_frontend_linters_for_driver(
-        &mut self,
-        stx: &crate::syntax::Syntax,
-    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
-        self.with_command_aux_names(|me| me.lean_meta_frontend_linters_with_trees_inner(stx, false))
-    }
-
-    fn prepare_frontend_linters(
-        &mut self,
-        stx: &crate::syntax::Syntax,
-        keep_trees: bool,
-    ) -> R<Option<PreparedFrontendLinters>> {
+    /// Freeze all references into the current declaration's scratch storage
+    /// before the next command can reuse it.
+    pub(crate) fn command_info(&mut self, stx: &crate::syntax::Syntax) -> R<Option<CommandInfo>> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
         let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
         let Some(mut meta) = Meta::enter(self) else {
             (self.info.trees, self.info.assignment) = (trees, holes);
             return Ok(None);
         };
-        let prepared: Result<PreparedFrontendLinters, String> = (|| {
+        let prepared: Result<CommandInfo, String> = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             // The proof trees of the command's asynchronous theorems are holes the linters fill (`substituteLazy`)
@@ -7240,12 +7249,11 @@ impl<C: Core> Elab<C> {
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
-            let array = info::tree_array(&trees);
-            let kept_trees = if keep_trees { info::substitute_lazy(trees, &lazy) } else { Vec::new() };
-            let lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>> =
-                Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t)));
-            let stx = syntax::to_lean_cached(&mut meta.rt.host, stx);
-            Ok(PreparedFrontendLinters { stx, trees: array, lazy, kept_trees })
+            Ok(CommandInfo {
+                stx: syntax::to_lean_cached(&mut meta.rt.host, stx),
+                trees: Obj::array_of(trees.into_iter().map(|t| t.0)),
+                lazy: Obj::array_of(lazy.into_iter().map(|(id, t)| Obj::pair(id, t))),
+            })
         })();
         drop(meta);
         match prepared {
@@ -7254,37 +7262,28 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    pub(crate) fn prepare_frontend_linters_for_driver(
-        &mut self,
-        stx: &crate::syntax::Syntax,
-    ) -> R<Option<PreparedFrontendLinters>> {
-        self.prepare_frontend_linters(stx, false)
-    }
-
-    pub(crate) fn run_prepared_frontend_linters_sync(
-        &mut self,
-        prepared: PreparedFrontendLinters,
-    ) -> R<()> {
+    pub(crate) fn lint_frontend(&mut self, input: LintInput<'_>) -> R<Option<CommandInfo>> {
         self.with_command_aux_names(|me| {
-            me.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, true)
+            let info = match input {
+                LintInput::Recorded(stx) => me.command_info(stx)?,
+                LintInput::Frozen(info) => Some(info),
+            };
+            if let Some(info) = &info {
+                me.run_frontend_linters(info, false)?;
+            }
+            Ok(info)
         })
     }
 
-    fn run_prepared_frontend_linters(
-        &mut self,
-        stx: Obj<lean_rt::views::Syntax>,
-        array: Obj<lean_rt::view::Array<lean_rt::views::InfoTree>>,
-        lazy: Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::InfoTree>>>,
-        use_existing_lint_realized: bool,
-        take_records: bool,
-    ) -> R<()> {
+    fn run_frontend_linters(&mut self, info: &CommandInfo, deferred: bool) -> R<()> {
+        let CommandInfo { stx, trees, lazy } = info;
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let result = (|| {
             let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
-            let outer = (!use_existing_lint_realized).then(|| meta.rt.elab().begin_lint_realized());
+            let outer = (!deferred).then(|| meta.rt.elab().begin_lint_realized());
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
-                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), array.clone(), lazy.clone(), lean_rt::typed::Erased)
+                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees.clone(), lazy.clone(), lean_rt::typed::Erased)
             });
             if let Some(outer) = outer {
                 meta.rt.elab().end_lint_realized(outer);
@@ -7298,7 +7297,7 @@ impl<C: Core> Elab<C> {
         drop(meta);
         match result {
             Ok(Some(records)) => {
-                if take_records {
+                if !deferred {
                     self.take_records(records)?;
                 }
                 Ok(())
@@ -7308,39 +7307,12 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn lean_meta_frontend_linters_with_trees_inner(
-        &mut self,
-        stx: &crate::syntax::Syntax,
-        keep_trees: bool,
-    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
-        let Some(prepared) = self.prepare_frontend_linters(stx, keep_trees)? else {
-            return Ok(Vec::new());
-        };
-        self.run_prepared_frontend_linters(prepared.stx, prepared.trees, prepared.lazy, false, true)?;
-        Ok(prepared.kept_trees)
-    }
-
-    /// Capture the current command's frozen environment, info trees, messages and scope so its linters
-    /// can run after its background kernel batch finishes. Returns `None` when the meta layer is off.
+    /// Keep a command's linter inputs until its kernel checks have completed.
     pub(crate) fn capture_pending_lint(
         &mut self,
         top_ref: &crate::syntax::Syntax,
         all: Vec<Name>,
-    ) -> R<Option<(PendingCommandLint, Vec<crate::elab::info_tree::LeanTree>)>> {
-        let Some(mut prepared) = self.prepare_frontend_linters(top_ref, true)? else {
-            return Ok(None);
-        };
-        let kept_trees = std::mem::take(&mut prepared.kept_trees);
-        let pending = self.capture_pending_lint_from_prepared(top_ref, all, prepared)?;
-        Ok(Some((pending, kept_trees)))
-    }
-
-    /// Freeze and capture a command's pending lint state from already-prepared frontend linter trees.
-    pub(crate) fn capture_pending_lint_from_prepared(
-        &mut self,
-        top_ref: &crate::syntax::Syntax,
-        all: Vec<Name>,
-        prepared: PreparedFrontendLinters,
+        info: CommandInfo,
     ) -> R<PendingCommandLint> {
         self.clear_linted_trees();
         self.freeze_diagnostics();
@@ -7368,9 +7340,7 @@ impl<C: Core> Elab<C> {
         let pending = PendingCommandLint {
             command: self.command.clone(),
             frozen_env,
-            stx: prepared.stx,
-            trees: prepared.trees,
-            lazy: prepared.lazy,
+            info,
             top_ref: top_ref.clone(),
             command_pos: self.command_pos,
             command_scope: self.command_scope,
@@ -7404,7 +7374,7 @@ impl<C: Core> Elab<C> {
         log_lint_error: bool,
     ) -> R<(super::log::MessageLog, Vec<String>)> {
         let PendingCommandLint {
-            command, frozen_env, stx, trees, lazy, top_ref, command_pos, command_scope, quot, saved_options,
+            command, frozen_env, info, top_ref, command_pos, command_scope, quot, saved_options,
             suppress_elab_errors, messages, task_logs, decl_kernel, output, refused_exponents, linter_realized,
             branch_realized, command_aux_name_idx, all: _, parser_view,
         } = pending;
@@ -7444,7 +7414,7 @@ impl<C: Core> Elab<C> {
                         saved_options.with(|| -> R<(super::log::MessageLog, Vec<String>)> {
                             elab.prepare_async_linter_tasks(refusals)?;
                             let lint_res = elab.with_command_aux_names(|me| {
-                                me.run_prepared_frontend_linters(stx, trees, lazy, true, false)
+                                me.run_frontend_linters(&info, true)
                             });
                             if let Err(x) = lint_res {
                                 if log_lint_error {
@@ -7483,20 +7453,27 @@ impl<C: Core> Elab<C> {
         res
     }
 
-    pub(crate) fn lean_meta_lsp_env_snapshot(&mut self) -> Result<lean_rt::obj::Obj, String> {
-        let Some(mut meta) = Meta::enter(self) else {
-            return Err("meta layer unavailable".into());
-        };
-        let module = meta.rt.elab().module;
-        let state = env::lsp_snapshot_environment(&mut meta.rt, module).map_err(|Trap(t)| t)?;
-        Ok(state.into_obj())
+    /// The header and commands that did not reach the linters also contribute
+    /// syntax and an environment to the document.
+    pub(crate) fn unlinted_info(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+        ts: &[crate::elab::info_tree::Tree],
+    ) -> Option<CommandInfo> {
+        let mut meta = Meta::enter(self)?;
+        let trees = info::convert(&mut meta.rt, ts, &Default::default()).ok()?;
+        Some(CommandInfo {
+            stx: syntax::to_lean_cached(&mut meta.rt.host, stx),
+            trees: Obj::array_of(trees.into_iter().map(|t| t.0)),
+            lazy: Obj::array_of(std::iter::empty()),
+        })
     }
 
-    pub(crate) fn lean_meta_lsp_syntax_to_lean(&mut self, stx: &crate::syntax::Syntax) -> Result<lean_rt::obj::Obj, String> {
-        let Some(mut meta) = Meta::enter(self) else {
-            return Err("meta layer unavailable".into());
-        };
-        Ok(syntax::to_lean_owned(&mut meta.rt.host, stx).erase())
+    pub(crate) fn editor_input(&mut self, info: CommandInfo) -> Option<EditorInput> {
+        let mut meta = Meta::enter(self)?;
+        let module = meta.rt.elab().module;
+        let env = env::lsp_snapshot_environment(&mut meta.rt, module).ok()?.into_obj();
+        Some(EditorInput::Frozen { env, info })
     }
 
     pub(crate) fn lean_meta_lsp_mk_file_map(&mut self, src: &str) -> Result<lean_rt::obj::Obj, String> {
@@ -7540,19 +7517,6 @@ impl<C: Core> Elab<C> {
         }
         let m = m.into_obj();
         lsp_server::msg_to_interactive_diag(rt, file_map, m.borrow(), has_widgets)
-    }
-
-    pub(crate) fn lean_meta_lsp_mk_snap_input(
-        &mut self,
-        stx: Ref<'_>,
-        end_pos: usize,
-        env_obj: Ref<'_>,
-        trees: &[crate::elab::info_tree::LeanTree],
-    ) -> Result<lean_rt::obj::Obj, String> {
-        let Some(mut meta) = Meta::enter(self) else {
-            return Err("meta layer unavailable".into());
-        };
-        lsp_server::mk_snap_input(&mut meta.rt, stx, end_pos, env_obj, trees)
     }
 
     pub(crate) fn lean_meta_lsp_mk_sticky_diag(
@@ -7698,16 +7662,7 @@ impl<C: Core> Elab<C> {
         lsp_server::encode_module_refs(&mut meta.rt, version, mod_name, header, parts)
     }
 
-    /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
-    /// `holes` assigns filled in; `None` without the meta layer.
-    pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
-        let mut meta = Meta::enter(self)?;
-        let r = info::convert(&mut meta.rt, ts, holes).map_err(|Trap(t)| format!("info trees: {t}"));
-        drop(meta);
-        Some(r)
-    }
-
-    /// [`Self::lean_meta_info_trees`], asynchronous theorems' proof trees kept behind their holes, in `info.lazy`.
+    /// Freeze native trees and keep async proof bodies behind their holes in `info.lazy`.
     pub(crate) fn lean_meta_info_trees_lazy(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let mut meta = Meta::enter(self)?;
         let mut lazy = Vec::new();

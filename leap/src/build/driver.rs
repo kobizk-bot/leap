@@ -3786,7 +3786,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && (!e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 stages.elaborated(i0, meta0, workers0);
-                let mut input = LintInput::Build;
+                let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
                 if can_defer {
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
@@ -3797,7 +3797,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
-                    let prep = e.prepare_frontend_linters_for_driver(&top_ref);
+                    let prep = e.command_info(&top_ref);
                     let prepared = match prep {
                         Ok(prepared) => prepared,
                         Err(x) => {
@@ -3809,8 +3809,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     if let Some(prepared) = prepared {
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
                         match kernel.poll_checks() {
-                            Ok(true) => input = LintInput::Prepared(prepared),
-                            Ok(false) => match e.capture_pending_lint_from_prepared(&top_ref, all.clone(), prepared) {
+                            Ok(true) => input = crate::elab::lean_meta::LintInput::Frozen(prepared),
+                            Ok(false) => match e.capture_pending_lint(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
                                     e.reserve_deferred_messages();
                                     captured_lint = Some(DriverPendingLint {
@@ -3841,7 +3841,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
-                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, &top_ref, &all, &mut consts, lint_in_place, true, input) {
+                    let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true) {
                         Ok(l) => (l.linted.map(|_| ()), l.later, l.later_packed),
                         Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
                     };
@@ -4183,15 +4183,7 @@ fn flush_driver_pending_lint(
     Ok(())
 }
 
-/// A synchronous linter either needs the trees for the editor, consumes the
-/// prepared input of a completed check, or reads the command in place.
-pub(super) enum LintInput {
-    Editor,
-    Prepared(crate::elab::lean_meta::PreparedFrontendLinters),
-    Build,
-}
-
-/// Run the linters of the file command whose top-level syntax is `top_ref` synchronously, waiting for
+/// Run the linters of the file command synchronously, waiting for
 /// the kernel checks its linters observe (`own`: all declarations of the command when `Elab.async` is
 /// on, or those added without `Elab.async` when `lint_in_place` is true) BEFORE running any linter so
 /// every linter sees the exact post-kernel message log on its single run. The language server waits
@@ -4201,12 +4193,11 @@ pub(super) fn lint_command_sync(
     e: &mut crate::elab::Elab<crate::meta::Meta>,
     unloaded: &Option<String>,
     stages: &mut Stages,
-    top_ref: &crate::syntax::Syntax,
+    input: crate::elab::lean_meta::LintInput<'_>,
     all: &[crate::name::Name],
     module_consts: &mut Vec<crate::env::Const>,
     lint_in_place: bool,
     kernel_ready: bool,
-    input: LintInput,
 ) -> Result<LintedCommand, String> {
     let own: Vec<crate::name::Name> = all.iter().copied().filter(|&n| !lint_in_place || !e.declared_async(n)).collect();
     let waited = kernel_ready && !all.is_empty() && e.m.kernel.is_some();
@@ -4259,11 +4250,7 @@ pub(super) fn lint_command_sync(
         e.clear_linted_trees();
         return Ok(LintedCommand { linted: Err(x), waited, later, later_packed });
     }
-    let linted = match input {
-        LintInput::Editor => e.lean_meta_frontend_linters_with_trees(top_ref),
-        LintInput::Prepared(prepared) => e.run_prepared_frontend_linters_sync(prepared).map(|()| Vec::new()),
-        LintInput::Build => e.lean_meta_frontend_linters_for_driver(top_ref),
-    };
+    let linted = e.lint_frontend(input);
     e.clear_linted_trees();
     Ok(LintedCommand { linted, waited, later, later_packed })
 }
@@ -4272,7 +4259,7 @@ pub(super) fn lint_command_sync(
 /// checked the command's declarations, and the refusals of those it checked asynchronously, which the caller reports
 /// after the command's task logs (`report_kernel_refusals_in_command`) unless already packed into `snapshot_tasks`.
 pub(super) struct LintedCommand {
-    pub(super) linted: crate::meta::R<Vec<crate::elab::info_tree::LeanTree>>,
+    pub(super) linted: crate::meta::R<Option<crate::elab::lean_meta::CommandInfo>>,
     pub(super) waited: bool,
     pub(super) later: Vec<crate::kernel::worker::Refusal>,
     pub(super) later_packed: bool,

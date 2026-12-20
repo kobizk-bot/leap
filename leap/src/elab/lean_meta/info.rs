@@ -233,11 +233,6 @@ impl FrozenContexts {
     }
 }
 
-/// The Lean trees `ts`, as an array.
-pub(super) fn tree_array(ts: &[LeanTree]) -> Obj<lean_rt::view::Array<lean_rt::views::InfoTree>> {
-    Obj::array_of(ts.iter().map(|t| t.0.clone()))
-}
-
 /// `o` as a value of type `T`, which its outermost object is checked to be.
 fn typed<T: lean_rt::verified::Shape>(o: Obj) -> R<Obj<T>> {
     o.borrow().downcast::<T>().map(|t| t.to_owned()).map_err(lean_rt::interp::Trap)
@@ -1854,6 +1849,15 @@ pub(super) fn convert_lazy<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &Info
 }
 
 fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, lazy: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>) -> R<Vec<LeanTree>> {
+    // Already frozen trees have their own context. They need no conversion
+    // environment, metavariable projection or declaration walk.
+    if ts.iter().all(|t| matches!(t, Tree::Frozen(_))) {
+        rt.host.info_epoch += 1;
+        return Ok(ts.iter().map(|t| match t {
+            Tree::Frozen(t) => t.clone(),
+            _ => unreachable!(),
+        }).collect());
+    }
     let mark = rt.elab().m.import_work_begin();
     let empty = empty_mctx_obj(rt)?;
     let shell = Shell::of(empty.borrow().erase());
@@ -1915,12 +1919,17 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
 }
 
 /// The trees `ts` with the holes `lazy` names filled by its trees (`InfoState.substituteLazy`).
-pub(super) fn substitute_lazy(ts: Vec<LeanTree>, lazy: &[(Obj<lean::Name>, Obj<lean::InfoTree>)]) -> Vec<LeanTree> {
+pub(super) fn substitute_lazy(
+    ts: Ref<'_, Array<lean::InfoTree>>,
+    lazy: Ref<'_, Array<Prod<lean::Name, lean::InfoTree>>>,
+) -> Obj<Array<lean::InfoTree>> {
     if lazy.is_empty() {
-        return ts;
+        return ts.to_owned();
     }
-    let map: NameMap<Obj<lean::InfoTree>> = lazy.iter().map(|(id, t)| (NameKey::from_owned(id.clone()), t.clone())).collect();
-    ts.into_iter().map(|t| LeanTree(substitute_info_tree(t.0.borrow(), &map))).collect()
+    let map: NameMap<_> = lazy.iter().map(|entry| {
+        (NameKey::from_owned(entry.fst().to_owned()), entry.snd().to_owned())
+    }).collect();
+    Obj::array_of(ts.iter().map(|t| substitute_info_tree(t, &map)))
 }
 
 /// `Lean.Elab.InfoTree.substitute` over a Rust map, sharing unchanged subtrees by pointer identity.
@@ -2690,8 +2699,13 @@ mod tests {
         substitute_converted(&mut out, Some(&mut lazy_bodies), &map);
 
         assert!(obj_eq(lazy_bodies[0].1.borrow().erase(), leaf.borrow().erase()));
-        let expanded = substitute_lazy(out.into_iter().map(LeanTree).collect(), &lazy_bodies);
-        assert!(obj_eq(expanded[0].0.borrow().erase(), leaf.borrow().erase()));
+        let trees = Obj::array_of(out.into_iter());
+        let empty = Obj::array_of(std::iter::empty());
+        assert!(substitute_lazy(trees.borrow(), empty.borrow()).borrow().same(trees.borrow()));
+        let lazy = Obj::array_of(lazy_bodies.into_iter().map(|(id, t)| Obj::pair(id, t)));
+        let expanded = substitute_lazy(trees.borrow(), lazy.borrow());
+        assert!(expanded.borrow().get(0).unwrap().same(leaf.borrow()));
+        assert!(matches!(trees.borrow().get(0).unwrap().view(), lean::InfoTreeView::Hole(_)));
     }
 
     fn obj_eq(a: Ref, b: Ref) -> bool {

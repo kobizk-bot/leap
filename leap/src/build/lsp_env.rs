@@ -113,12 +113,18 @@ struct CommandSnapshot {
     consts_len: usize,
     /// Diagnostics emitted by this command (or header diagnostics for snapshot 0).
     diagnostics: Vec<LeanDiagnostic>,
-    /// Frozen `LeapServer.SnapInput` (`stx`, `endPos`, `env`, `infoTrees`) for interactive queries.
-    snap_input: Option<lean_rt::obj::Obj>,
+    /// The command's frozen input, shared by interactive queries and reference scans.
+    snap_input: Option<lean_meta::EditorInput>,
     /// Cached `(Lsp.ModuleRefs × Server.Decls)` extracted from `snap_input` for incremental `collect_module_refs`.
     cached_refs: Option<lean_rt::obj::Obj>,
     /// Cached `Widget.InteractiveDiagnostic` objects for this command (preserves RPC identity across edits below).
     interactive_diags: Vec<lean_rt::obj::Obj>,
+}
+
+impl CommandSnapshot {
+    fn input(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) -> Option<lean_rt::obj::Obj> {
+        self.snap_input.as_mut()?.read(e, self.raw_end).ok()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -1286,11 +1292,8 @@ impl LspSession {
         let lean_file_map = cx.e.lean_meta_lsp_mk_file_map(text).ok();
         let header_stx = header.to_syntax();
         let header_trees = build_header_info_trees(&mut cx.e, &header_stx);
-        let header_snap_input = (|| {
-            let stx_obj = cx.e.lean_meta_lsp_syntax_to_lean(&header_stx).ok()?;
-            let env_obj = cx.e.lean_meta_lsp_env_snapshot().ok()?;
-            cx.e.lean_meta_lsp_mk_snap_input(stx_obj.borrow(), header_end, env_obj.borrow(), &header_trees).ok()
-        })();
+        let header_snap_input = cx.e.unlinted_info(&header_stx, &header_trees)
+            .and_then(|info| cx.e.editor_input(info));
         let header_interactive_diags = lean_file_map
             .as_ref()
             .map(|fm| {
@@ -1919,7 +1922,7 @@ impl LspSession {
                 && self.cx.e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
 
             let t_cmd_elab0 = log_startup.then(std::time::Instant::now);
-            let mut cmd_info_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
+            let mut cmd_info = None;
             // Whether the command's linters had the kernel check its declarations: the kernel moved on.
             let mut lint_checked = false;
             let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
@@ -2002,9 +2005,12 @@ impl LspSession {
                         && self.cx.e.m.kernel.is_some();
                     let mut deferred = false;
                     if can_defer {
-                        match self.cx.e.capture_pending_lint(&top_ref, all.clone()) {
-                            Ok(Some((lint, trees))) => {
-                                cmd_info_trees = trees;
+                        let pending = self.cx.e.command_info(&top_ref).and_then(|info| {
+                            info.map(|info| self.cx.e.capture_pending_lint(&top_ref, all.clone(), info)).transpose()
+                        });
+                        match pending {
+                            Ok(Some(lint)) => {
+                                cmd_info = Some(lint.info.clone());
                                 captured_lint = Some(lint);
                                 deferred = true;
                             }
@@ -2033,13 +2039,13 @@ impl LspSession {
                         }
                         let mut later = Vec::new();
                         let mut later_packed = false;
-                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, &top_ref, &all, &mut self.consts, lint_in_place, kernel_ready, super::driver::LintInput::Editor) {
+                        match super::driver::lint_command_sync(&mut self.cx.e, &self.cx.unloaded, &mut stages, lean_meta::LintInput::Recorded(&top_ref), &all, &mut self.consts, lint_in_place, kernel_ready) {
                             Ok(l) => {
                                 lint_checked = l.waited;
                                 later = l.later;
                                 later_packed = l.later_packed;
                                 match l.linted {
-                                    Ok(trees) => cmd_info_trees = trees,
+                                    Ok(info) => cmd_info = info,
                                     Err(x) => {
                                         let _ = self.cx.e.with_ref(&top_ref, |e| e.log_command_exception(x));
                                     }
@@ -2181,19 +2187,9 @@ impl LspSession {
                 t_kern_ns += t0.elapsed().as_nanos();
             }
             let t_cmd_snap0 = log_startup.then(std::time::Instant::now);
-            let snap_input = (|| {
-                let stx_obj = self.cx.e.lean_meta_lsp_syntax_to_lean(&top_ref).ok()?;
-                let env_obj = self.cx.e.lean_meta_lsp_env_snapshot().ok()?;
-                self.cx
-                    .e
-                    .lean_meta_lsp_mk_snap_input(
-                        stx_obj.borrow(),
-                        cmd_raw_end,
-                        env_obj.borrow(),
-                        &cmd_info_trees,
-                    )
-                    .ok()
-            })();
+            let snap_input = cmd_info
+                .or_else(|| self.cx.e.unlinted_info(&top_ref, &[]))
+                .and_then(|info| self.cx.e.editor_input(info));
             let interactive_diags = self
                 .lean_file_map
                 .as_ref()
@@ -2327,10 +2323,10 @@ impl LspSession {
         let fm = self.lean_file_map.clone().ok_or_else(|| "fileMap unavailable".to_owned())?;
         let header = self
             .snapshots
-            .first()
-            .and_then(|s| s.snap_input.clone())
+            .first_mut()
+            .and_then(|s| s.input(&mut self.cx.e))
             .ok_or_else(|| "header snapshot unavailable".to_owned())?;
-        let snaps: Vec<lean_rt::obj::Obj> = self.snapshots.iter().skip(1).filter_map(|s| s.snap_input.clone()).collect();
+        let snaps: Vec<lean_rt::obj::Obj> = self.snapshots.iter_mut().skip(1).filter_map(|s| s.input(&mut self.cx.e)).collect();
         let diags: Vec<lean_rt::obj::Obj> = self.snapshots.iter().flat_map(|s| s.interactive_diags.iter().cloned()).collect();
         let sticky: Vec<lean_rt::obj::Obj> = self
             .sticky_messages
@@ -2403,15 +2399,15 @@ impl LspSession {
         let fm = self.lean_file_map.clone().ok_or_else(|| "fileMap unavailable".to_owned())?;
         let header = self
             .snapshots
-            .first()
-            .and_then(|s| s.snap_input.clone())
+            .first_mut()
+            .and_then(|s| s.input(&mut self.cx.e))
             .ok_or_else(|| "header snapshot unavailable".to_owned())?;
         for i in 0..self.snapshots.len() {
             if is_cancelled() {
                 return Ok(None);
             }
             if self.snapshots[i].cached_refs.is_none()
-                && let Some(snap) = self.snapshots[i].snap_input.clone()
+                && let Some(snap) = self.snapshots[i].input(&mut self.cx.e)
             {
                 let refs = self.cx.e.lean_meta_lsp_collect_snap_refs(fm.borrow(), snap.borrow())?;
                 self.snapshots[i].cached_refs = Some(refs);
@@ -2477,7 +2473,7 @@ fn collect_import_nodes(
 fn build_header_info_trees(
     e: &mut crate::elab::Elab<crate::meta::Meta>,
     header_stx: &crate::syntax::Syntax,
-) -> Vec<crate::elab::info_tree::LeanTree> {
+) -> Vec<crate::elab::info_tree::Tree> {
     use crate::elab::info_tree::{Context, Elaborator, Info, Tree};
     let import_kind = e.m.n("Lean.Parser.Module.import");
     let mut imports = Vec::new();
@@ -2502,11 +2498,7 @@ fn build_header_info_trees(
             children,
         )),
     );
-    let empty_holes = crate::elab::info_tree::InfoAssignment::default();
-    match e.lean_meta_info_trees(&[root], &empty_holes) {
-        Some(Ok(trees)) => trees,
-        _ => Vec::new(),
-    }
+    vec![root]
 }
 
 fn messages_to_interactive_diags(
