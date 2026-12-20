@@ -639,7 +639,6 @@ type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 /// Identity of the lazily built extension states visible in an environment: changes whenever any
 /// extension state is lazily materialized, updated by records or scopes, mutated in its version
 /// overlay, or swapped by realization.
-#[derive(Clone)]
 pub(super) struct BuiltStateStamp {
     base: ExtensionStates,
     version: ExtensionStates,
@@ -4648,14 +4647,13 @@ pub(super) fn simp_decl_cache_begin<C: Core>(
         .compiler_entries
         .simp_env_cache_matches(env_key)
         .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
-    if !decl_hit || !env_hit {
+    if !decl_hit {
         let stamp = try_built_state_stamp(rt, checked_env.get());
-        if !decl_hit {
-            rt.host.exts.compiler_entries.simp_decl_cache_reset(decl_key, stamp.clone());
-        }
-        if !env_hit {
-            rt.host.exts.compiler_entries.simp_env_cache_reset(env_key, stamp);
-        }
+        rt.host.exts.compiler_entries.simp_decl_cache_reset(decl_key, stamp);
+    }
+    if !env_hit {
+        let stamp = try_built_state_stamp(rt, checked_env.get());
+        rt.host.exts.compiler_entries.simp_env_cache_reset(env_key, stamp);
     }
     Ok(())
 }
