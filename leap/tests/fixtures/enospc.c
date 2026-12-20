@@ -13,6 +13,13 @@
 static int full(const char *path) {
     const char *target = getenv("FULL_PATH");
     if (!target) return 0;
+    if (strcmp(target, "lose-worker") == 0) {
+        if (strstr(path, ".tmp/kernel.image")) {
+            int fd = open(getenv("IMAGE_ATTEMPTS"), O_CREAT | O_EXCL | O_WRONLY, 0600);
+            if (fd >= 0) _exit(42);
+        }
+        return 0;
+    }
     if (strncmp(target, "kernel", 6) != 0) {
         if (!strstr(path, target)) return 0;
     } else if (strstr(path, "/lanes/kernel-") && strstr(path, ".tmp.")) {

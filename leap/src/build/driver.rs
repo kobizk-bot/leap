@@ -3080,9 +3080,15 @@ fn write_dependency_image(
     base: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     manifest_meta: Option<DepManifestMeta>,
 ) -> std::io::Result<()> {
-    let mut kernel = crate::kernel::worker::BuildKernel::start().map_err(std::io::Error::other)?;
-    let recorded_order = kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base)
-        .map_err(std::io::Error::other)?;
+    use crate::kernel::worker::{BootstrapImageError, BuildKernel};
+    let mut kernel = BuildKernel::start()
+        .unwrap_or_else(|e| panic!("a kernel worker for the dependencies' kernel image: {e}"));
+    let recorded_order = match kernel.write_bootstrap_image(&staging.join("kernel.image"), sections, base) {
+        Ok(order) => order,
+        Err(BootstrapImageError::Write(e)) => return Err(std::io::Error::other(e)),
+        // Recovery recognises the kernel loss in the worker's panic and restarts it.
+        Err(BootstrapImageError::Kernel(e)) => panic!("writing the dependencies' kernel image: {e}"),
+    };
     write_snapshot_file(staging.join(KERNEL_SECTIONS_FILE), encode_kernel_sections_pairs(&recorded_order))?;
     if let Some((dep_count, entries)) = manifest_meta
         && recorded_order.len() >= dep_count && !output::skip_cache_writes()

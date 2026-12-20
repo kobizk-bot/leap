@@ -2353,7 +2353,10 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
         cmd.arg0("leap").args(["-j", "3", "build", "--offline"]).current_dir(dir)
             .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
             .env("LEAP_BUILD_LANES", "2").env("LEAP_NO_INSTR", "1");
-        if target.starts_with(".tmp/") {
+        if target == "lose-worker" {
+            cmd.arg("+Example.A");
+        }
+        if target.starts_with(".tmp/") || target == "lose-worker" {
             // Require a fresh bootstrap image even when the toolchain bundles a complete one.
             cmd.env("LEAP_BUILD_CACHE", &snapshots);
         }
@@ -2368,6 +2371,11 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     };
     let source = dir.join("Example/A.lean");
     std::fs::write(&source, "def a := 0\n#check a\n").unwrap();
+    // A worker that dies before reporting the result must still be replayed in a single-module build.
+    let replay = run("lose-worker", 0);
+    assert!(attempts.exists(), "{replay}");
+    std::fs::remove_file(&attempts).unwrap();
+    std::fs::remove_dir_all(&snapshots).unwrap();
     run("", 0);
     for (i, (target, code, diagnostic)) in [
         (".tmp/kernel.image", 1, "error: prepare dependency kernel image"),
