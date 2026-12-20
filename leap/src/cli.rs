@@ -6667,8 +6667,8 @@ impl Workspace {
             for (d, ..) in &direct {
                 if toolchain.contains(d) {
                     if d.starts_with("LeapMeta") { refuse(&m.name, format!("it imports {d}, which is the producer's own")); }
-                } else if let Some(c) = closures.get(d) {
-                    closure.insert(*d);
+                } else if let Some((&k, c)) = closures.get_key_value::<str>(d) {
+                    closure.insert(k);
                     closure.extend(c.iter().copied());
                 } else {
                     refuse(&m.name, format!("it imports {d}, which is not before it in the set"));
