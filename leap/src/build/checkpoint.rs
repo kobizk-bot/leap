@@ -1,5 +1,6 @@
 //! Immutable module results shared by the workers of a dependency build: each published module's status row, which
 //! names a built module's artifact in the store `artifacts/`.
+use super::output::{self, Required};
 use super::cache::KernelImageKeys;
 use super::module_data::ModuleData;
 use super::driver::Cx;
@@ -99,10 +100,17 @@ impl Stripe {
 
     /// Claim module `k` for lane `lane`: false when another lane has.
     fn claim_for(&self, k: usize, lane: usize) -> bool {
-        match fs::OpenOptions::new().write(true).create_new(true).open(self.dir.join(format!("claim-{k}"))) {
-            Ok(mut f) => { std::io::Write::write_all(&mut f, lane.to_string().as_bytes()).expect("write module claim"); true }
+        let path = self.dir.join(format!("claim-{k}"));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut f) => {
+                if let Err(e) = std::io::Write::write_all(&mut f, lane.to_string().as_bytes()) {
+                    let _ = fs::remove_file(&path);
+                    output::fatal(format_args!("write module claim {}", path.display()), e);
+                }
+                true
+            }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => false,
-            Err(err) => panic!("claim module {k}: {err}"),
+            Err(err) => output::fatal(format_args!("create module claim {}", path.display()), err),
         }
     }
 
@@ -111,7 +119,7 @@ impl Stripe {
         match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
             Ok(()) => {}
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(err) => panic!("unclaim module {k}: {err}"),
+            Err(err) => output::fatal(format_args!("unclaim module {k}"), err),
         }
     }
 
@@ -124,7 +132,7 @@ impl Stripe {
 
     /// Mark this lane gone, which wakes the others.
     fn mark_gone(&self) {
-        fs::write(self.dir.join(format!("gone-{}", self.index)), "").expect("mark a lane gone");
+        fs::write(self.dir.join(format!("gone-{}", self.index)), "").required("mark a lane gone");
     }
 
     /// This lane ended for good, as its supervisor saw: publish `failed`, the status row of the module it ended in
@@ -651,7 +659,7 @@ fn install_prefetched_artifact_timed(
             }
         }
         let new_hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &new_manifest, &sections)
-            .unwrap_or_else(|e| panic!("{module}: storing repacked artifact: {e}"));
+            .unwrap_or_else(|e| output::fatal(format_args!("store repacked artifact for {module}"), e));
         let new_artifact = Artifact::open(&cx.artifacts.dir, &new_hash)
             .unwrap_or_else(|e| panic!("{module}: opening repacked artifact: {e}"));
         let (new_const_off, new_const_len, _) = new_artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -1153,8 +1161,8 @@ impl Stripe {
             return;
         }
         let tmp = dir.join(format!(".status.{}.tmp", std::process::id()));
-        fs::write(&tmp, format!("{row}\n")).expect("write replacement checkpoint status");
-        fs::rename(&tmp, dir.join("status.json")).expect("replace checkpoint status");
+        fs::write(&tmp, format!("{row}\n")).required("write replacement checkpoint status");
+        fs::rename(&tmp, dir.join("status.json")).required("replace checkpoint status");
     }
 
     pub(super) fn index(&self) -> usize { self.index }
@@ -1632,9 +1640,9 @@ impl<'a> Zygote<'a> {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
-        let trace = crate::instr::enabled().then(|| fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace"));
+        let trace = crate::instr::enabled().then(|| fs::File::create(lanes.root.join("zygote.jsonl")).required("the zygote's trace"));
         let progress = fs::File::options().create(true).write(true).append(true)
-            .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
+            .open(cx.out.join("progress.jsonl")).required("the build's progress stream");
         let n = layout.names.len();
         let needs_verify: Vec<bool> = (0..n).map(|k| lane.is_published(k)).collect();
         // Register kernel section digests of checkpoints already present on disk before any lane forks.
@@ -2366,7 +2374,7 @@ impl<'a> Zygote<'a> {
             buf.push(b'\n');
         }
         if !buf.is_empty() {
-            std::io::Write::write_all(&mut self.progress, &buf).expect("write progress");
+            std::io::Write::write_all(&mut self.progress, &buf).required("write progress");
             let _ = std::io::Write::flush(&mut self.progress);
         }
     }
@@ -2531,7 +2539,7 @@ impl<'a> Zygote<'a> {
             let m = &layout.names[k];
             if !hit.entry.messages.is_empty() {
                 let file = out.join(format!("{m}.messages"));
-                fs::write(&file, &hit.entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+                super::driver::write_messages(&file, &hit.entry.messages);
             }
             let mut row = serde_json::json!({
                 "module": m,
@@ -3131,7 +3139,7 @@ impl<'a> Zygote<'a> {
                             }
                         }
                         crate::artifact::store_refs(&self.cx.artifacts.dir, &header, &new_manifest, &sections)
-                            .unwrap_or_else(|e| panic!("{m}: storing repacked artifact: {e}"))
+                            .unwrap_or_else(|e| output::fatal(format_args!("store repacked artifact for {m}"), e))
                     };
                     let new_artifact = Artifact::open(&self.cx.artifacts.dir, &new_hash)
                         .unwrap_or_else(|e| panic!("{m}: opening repacked artifact: {e}"));
@@ -3164,7 +3172,7 @@ impl<'a> Zygote<'a> {
                                     let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                                         "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                                         "after": [format!("{m}/write")], "resource": "zygote"});
-                                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                                 }
                                 installed_elab = true;
                                 self.installed_count += 1;
@@ -3344,7 +3352,7 @@ impl<'a> Zygote<'a> {
                         let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                             "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                             "after": [format!("{m}/write")], "resource": "zygote"});
-                        std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                        std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                     }
                     *installed_elab = true;
                     self.installed_count += 1;
@@ -3454,7 +3462,7 @@ impl<'a> Zygote<'a> {
                                     let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                                         "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                                         "after": [format!("{m}/write")], "resource": "zygote"});
-                                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                                 }
                                 *installed_elab = true;
                                 self.installed_count += 1;
@@ -3497,7 +3505,7 @@ impl<'a> Zygote<'a> {
                         let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                             "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                             "after": [format!("{m}/write")], "resource": "zygote"});
-                        std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                        std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                     }
                     *installed_elab = true;
                     self.installed_count += 1;
@@ -3871,6 +3879,7 @@ impl<'a> Zygote<'a> {
                 let _ = fs::remove_file(pending.image.with_extension("tmp"));
                 let _ = fs::remove_file(&pending.image);
             } else if err_path.exists() {
+                output::check();
                 let pending = self.pending_kernel_restage.take().unwrap();
                 let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
                 let _ = fs::remove_file(&err_path);
@@ -3919,7 +3928,7 @@ impl<'a> Zygote<'a> {
                                 let unit = serde_json::json!({"unit": format!("kernel-restage-{}", pending.number), "module": null, "stage": "restore",
                                     "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
                                     "after": [], "resource": "zygote"});
-                                std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                                std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                             }
                             eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", pending.number, pending.replayed_bytes >> 20);
                         }
@@ -3945,7 +3954,7 @@ impl<'a> Zygote<'a> {
                     let unit = serde_json::json!({"unit": format!("simp-restage-{}", pending.number), "module": null, "stage": "restore",
                         "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
                         "after": [], "resource": "zygote"});
-                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                 }
                 eprintln!("simp restage {}: flushed {} added simp theorems to flat file", pending.number, pending.flushed);
             } else {
@@ -3972,7 +3981,7 @@ impl<'a> Zygote<'a> {
                     let unit = serde_json::json!({"unit": format!("inst-restage-{}", pending.number), "module": null, "stage": "restore",
                         "instructions": crate::instr::count_with_workers() - pending.start.0, "cycles": crate::instr::cycles_with_workers() - pending.start.1,
                         "after": [], "resource": "zygote"});
-                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                 }
                 eprintln!("inst restage {}: flushed {} overlay instance-trie nodes to flat file", pending.number, pending.flushed);
             } else {
@@ -4015,7 +4024,7 @@ impl<'a> Zygote<'a> {
                     let unit = serde_json::json!({"unit": format!("inst-restage-{}", self.inst_restages), "module": null, "stage": "restore",
                         "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                         "after": [], "resource": "zygote"});
-                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                    std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
                 }
                 eprintln!("inst restage {}: flushed {} overlay instance-trie nodes to flat file", self.inst_restages, flushed);
                 true
@@ -4050,6 +4059,8 @@ impl<'a> Zygote<'a> {
                 crate::build::recovery::yield_to_zygote();
                 let code = match self.cx.e.m.info.write_restage_simp(&path) {
                     Ok(_) => 0,
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) =>
+                        output::fatal(format_args!("write simp restage {}", path.display()), e),
                     Err(e) => { eprintln!("simp restage {number} helper failed: {e}"); 1 }
                 };
                 leap_sys::process::exit_now(code);
@@ -4083,6 +4094,8 @@ impl<'a> Zygote<'a> {
                 crate::build::recovery::yield_to_zygote();
                 let code = match self.cx.e.m.info.write_restage_inst(&path) {
                     Ok(_) => 0,
+                    Err(e) if matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) =>
+                        output::fatal(format_args!("write inst restage {}", path.display()), e),
                     Err(e) => { eprintln!("inst restage {number} helper failed: {e}"); 1 }
                 };
                 leap_sys::process::exit_now(code);
@@ -4182,7 +4195,7 @@ impl<'a> Zygote<'a> {
                 let unit = serde_json::json!({"unit": format!("learned-{}", self.learned.len()), "module": null, "stage": "restore",
                     "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                     "after": modules.iter().map(|m| format!("{m}/write")).collect::<Vec<_>>(), "resource": "zygote"});
-                std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                std::io::Write::write_all(trace, format!("{unit}\n").as_bytes()).required("write the zygote's trace");
             }
             eprintln!("[learned] {} modules' processes: {added} declarations, {prepared} functions prepared, {resolved} slots resolved, {tables_added} tables initialized", modules.len());
         }
@@ -4602,6 +4615,7 @@ impl<'a> Zygote<'a> {
 
     fn finish_pending_cached_kernel_restage(&mut self, label: &str) {
         while let Some(pending) = &self.pending_kernel_restage {
+            output::check();
             let err_path = pending.image.with_extension("err");
             let alive = self.cx.e.m.kernel.as_mut()
                 .is_some_and(|k| k.worker_pid() == Some(pending.worker_pid) && k.alive());
@@ -4900,6 +4914,7 @@ impl<'a> Zygote<'a> {
     /// that lower the threshold fork importers from the restaged worker.
     fn wait_pending_kernel_restage(&mut self) {
         while let Some(pending) = &self.pending_kernel_restage {
+            output::check();
             let err_path = pending.image.with_extension("err");
             let alive = self.cx.e.m.kernel.as_mut()
                 .is_some_and(|k| k.worker_pid() == Some(pending.worker_pid) && k.alive());
@@ -5227,9 +5242,12 @@ fn stage_publish(dir: &Path, k: usize, row: &Value) -> PathBuf {
     static STAGED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let staging = dir.join(format!(".{k}.{}.{n}", std::process::id()));
-    if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
-    fs::create_dir(&staging).expect("stage module checkpoint");
-    fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
+    if staging.exists() { fs::remove_dir_all(&staging).required("discard an incomplete checkpoint"); }
+    fs::create_dir(&staging).unwrap_or_else(|e| output::fatal(format_args!("stage module checkpoint {}", staging.display()), e));
+    if let Err(e) = fs::write(staging.join("status.json"), format!("{row}\n")) {
+        let _ = fs::remove_dir_all(&staging);
+        output::fatal(format_args!("write checkpoint status {}", staging.display()), e);
+    }
     staging
 }
 
@@ -5238,9 +5256,9 @@ fn commit_staged_publish(dir: &Path, k: usize, staging: &Path) {
     match fs::rename(staging, dir.join(k.to_string())) {
         Ok(()) => {}
         Err(e) if matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists) => {
-            fs::remove_dir_all(staging).expect("drop a checkpoint published already");
+            fs::remove_dir_all(staging).required("drop a checkpoint published already");
         }
-        Err(e) => panic!("publish module checkpoint: {e}"),
+        Err(e) => output::fatal(format_args!("publish module checkpoint {k}"), e),
     }
 }
 
@@ -7765,9 +7783,9 @@ mod tests {
 /// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
 pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
     if report.is_empty() { return; }
-    fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    fs::create_dir_all(dir).required("create parser report directory");
     let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
-    fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).required("write parser report");
 }
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):

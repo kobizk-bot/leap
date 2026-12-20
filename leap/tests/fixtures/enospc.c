@@ -1,0 +1,39 @@
+// Loaded only by a disposable fixture build. Fail writes to the selected output and count the attempted
+// kernel images, including ones whose .err file cannot be written.
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static int full(const char *path) {
+    const char *target = getenv("FULL_PATH");
+    if (!target || !strstr(path, target)) return 0;
+    if (strstr(path, "/lanes/kernel-") && strstr(path, ".tmp.")) {
+        int fd = open(getenv("IMAGE_ATTEMPTS"), O_CREAT | O_WRONLY | O_APPEND, 0600);
+        syscall(SYS_write, fd, path, strlen(path) + 1);
+        close(fd);
+    }
+    errno = ENOSPC;
+    return 1;
+}
+
+ssize_t write(int fd, const void *buf, size_t count) {
+    char link[64], path[4096];
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, path, sizeof path - 1);
+    if (n > 0) {
+        path[n] = 0;
+        if (full(path)) return -1;
+    }
+    return syscall(SYS_write, fd, buf, count);
+}
+
+int mkdir(const char *path, mode_t mode) {
+    if (full(path)) return -1;
+    return syscall(SYS_mkdir, path, mode);
+}

@@ -277,7 +277,7 @@ impl UserCache {
     pub(super) fn open_in(root: PathBuf, base: Option<PathBuf>) -> UserCache {
         let (store, index, modules, stamps_dir) = (root.join("artifacts"), root.join("index"), root.join("modules"), root.join("file-stamps"));
         for dir in [&store, &index, &modules] {
-            std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+            std::fs::create_dir_all(dir).unwrap_or_else(|e| super::output::fatal(format_args!("create cache {}", dir.display()), e));
         }
         // A run that caches in its workspace finds entries in the read-only home cache alone, and keeps no file stamps:
         // what it records lands in its own cache, which the project could have written, and is never looked up.
@@ -1303,15 +1303,17 @@ impl UserCache {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&mark) {
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => panic!("{}: {e}", mark.display()),
+            Err(e) => super::output::fatal(format_args!("write cache {}", mark.display()), e),
         }
     }
 
     fn write_index(&self, key: &Hash, entry: &serde_json::Value) {
         let path = self.index.join(crate::artifact::hex(key));
         let staging = path.with_extension(format!("{}.tmp", std::process::id()));
-        std::fs::write(&staging, entry.to_string()).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-        std::fs::rename(&staging, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if let Err(e) = std::fs::write(&staging, entry.to_string()).and_then(|()| std::fs::rename(&staging, &path)) {
+            let _ = std::fs::remove_file(&staging);
+            super::output::fatal(format_args!("write cache index {}", path.display()), e);
+        }
     }
 }
 
@@ -1543,16 +1545,16 @@ fn link(from: &Path, to: &Path) {
         return;
     }
     let dir = to.parent().expect("a store's directory");
-    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| super::output::fatal(format_args!("write cache {}", dir.display()), e));
     match std::fs::hard_link(from, to) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {
             let staging = to.with_extension(format!("{}.tmp", std::process::id()));
-            std::fs::copy(from, &staging).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
-            std::fs::rename(&staging, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+            std::fs::copy(from, &staging).unwrap_or_else(|e| super::output::fatal(format_args!("write cache {}", staging.display()), e));
+            std::fs::rename(&staging, to).unwrap_or_else(|e| super::output::fatal(format_args!("write cache {}", to.display()), e));
         }
-        Err(e) => panic!("{}: {e}", to.display()),
+        Err(e) => super::output::fatal(format_args!("write cache {}", to.display()), e),
     }
 }
 
@@ -1566,7 +1568,7 @@ fn replace(from: &Path, to: &Path) {
         std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => std::fs::copy(from, &staging).map(|_| ()),
         _ => Err(e),
     });
-    made.and_then(|()| std::fs::rename(&staging, to)).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+    made.and_then(|()| std::fs::rename(&staging, to)).unwrap_or_else(|e| super::output::fatal(format_args!("write cache {}", to.display()), e));
 }
 
 #[cfg(test)]

@@ -2330,3 +2330,58 @@ fn kernel_preserves_unexposed_mutual_definitions() {
         assert!(!axioms.contains(&serde_json::json!([member])), "{member} exported as an axiom");
     }
 }
+
+/// A warm build cannot rely on its own output files to tell the caller it ran out of space.
+#[test]
+fn disk_full_ends_the_build_without_replaying_modules_or_restaging_again() {
+    use std::os::unix::process::CommandExt;
+
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("enospc.so");
+    let attempts = dir.join("attempts");
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "tests/fixtures/enospc.c", "-o"]).arg(&shim).output().unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    std::fs::write(dir.join("lean-toolchain"), include_str!("../../lean-meta/lean-toolchain")).unwrap();
+    std::fs::write(dir.join("lakefile.toml"), "name = \"Example\"\ndefaultTargets = [\"Example\"]\n[[lean_lib]]\nname = \"Example\"\n").unwrap();
+    std::fs::create_dir(dir.join("Example")).unwrap();
+    std::fs::write(dir.join("Example.lean"), "import Example.B\n").unwrap();
+    std::fs::write(dir.join("Example/B.lean"), "import Example.A\ndef b := a\n").unwrap();
+    let run = |target: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.arg0("leap").args(["-j", "3", "build", "--offline"]).current_dir(dir)
+            .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
+            .env("LEAP_BUILD_LANES", "2").env("LEAP_NO_INSTR", "1");
+        if !target.is_empty() {
+            cmd.env("LD_PRELOAD", &shim).env("FULL_PATH", target).env("IMAGE_ATTEMPTS", &attempts);
+        }
+        if target == "/lanes/kernel-" { cmd.env("LEAP_KERNEL_RESTAGE_BYTES", "1"); }
+        let output = run_fixture_command(&mut cmd);
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert_eq!(output.status.code(), Some(i32::from(!target.is_empty())), "{target}: {text}");
+        text
+    };
+    let source = dir.join("Example/A.lean");
+    std::fs::write(&source, "def a := 0\n#check a\n").unwrap();
+    run("");
+    for (i, (target, operation)) in [
+        ("/lanes/kernel-", "write kernel image"),
+        ("/claim-", "write module claim"),
+        ("/checkpoints/.", "stage module checkpoint"),
+        (".messages", "write module messages"),
+        ("/artifacts/.module-", "store artifact"),
+    ].into_iter().enumerate() {
+        std::fs::write(&source, format!("def a := {}\n#check a\n", i + 1)).unwrap();
+        let text = run(target);
+        let errors: Vec<_> = text.lines().filter(|l| l.starts_with("error:")).collect();
+        assert_eq!(errors.len(), 1, "{text}");
+        assert!(errors[0].contains(operation) && errors[0].contains("No space left on device"), "{text}");
+        assert!(!text.contains("panicked") && !text.contains("✖"), "{text}");
+    }
+    // A buffered writer may flush on drop. Every failed write must be for the very same staged image.
+    let paths = std::fs::read_to_string(&attempts).unwrap();
+    let mut images = paths.split_terminator('\0');
+    let first = images.next().unwrap();
+    assert!(images.all(|image| image == first), "{paths:?}");
+    run("");
+}
