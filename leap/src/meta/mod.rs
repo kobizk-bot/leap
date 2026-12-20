@@ -1864,6 +1864,7 @@ pub struct Meta {
     /// ahead of the hidden stock constants of the same names until `reset`.
     pub aux: aux::AuxDecls,
     pub caches: Box<inst::Caches>,
+    trie_visibility: Box<discr::TrieVisibility>,
     pub hb: Heartbeats,
     pub synth: Box<synth::State>,
     pub(crate) trace_journal: trace::Journal,
@@ -2208,6 +2209,7 @@ impl Meta {
             hidden_instances: Default::default(),
             aux: aux::AuxDecls::default(),
             caches: Default::default(),
+            trie_visibility: Default::default(),
             hb: Heartbeats::default(),
             synth: Default::default(),
             trace_journal: Default::default(),

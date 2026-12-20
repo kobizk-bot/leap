@@ -231,32 +231,47 @@ fn read_fd(fd: i32) -> u64 {
 mod tests {
     use super::*;
 
+    use std::fs::File;
+    use std::io::Read;
+
+    /// Kernel perf read format: count, time enabled and time running.
+    fn read_counter(mut file: &File) -> [u64; 3] {
+        let mut buf = [0u8; 24];
+        file.read_exact(&mut buf).unwrap();
+        std::array::from_fn(|i| u64::from_ne_bytes(buf[8 * i..8 * i + 8].try_into().unwrap()))
+    }
+
     #[test]
     fn process_tree_counts_a_child_after_exec() {
         let tree = ProcessTree::start();
         let Some(start) = tree.count() else { return };
-        let parent = raw();
+        let Some(fd) = open(Scope::Thread) else { return };
+        let thread = File::from(fd);
+        let parent = read_fd(thread.as_raw_fd());
         let status = std::process::Command::new("/bin/sh")
             .args(["-c", "i=0; while [ \"$i\" -lt 10000 ]; do i=$((i + 1)); done"])
             .status().unwrap();
         assert!(status.success());
-        assert!(tree.count().unwrap() - start > raw() - parent + 100_000);
+        let own = read_fd(thread.as_raw_fd()) - parent;
+        let total = tree.count().unwrap() - start;
+        // Only these two counters matter. Other tests can set the global multiplexed flag.
+        let tree_sample = read_counter(&File::from(tree.0.unwrap()));
+        let thread_sample = read_counter(&thread);
+        if tree_sample[2] < tree_sample[1] || thread_sample[2] < thread_sample[1] {
+            eprintln!("time-shared counters: tree {tree_sample:?}, thread {thread_sample:?}");
+            return;
+        }
+        assert!(total > own + 100_000, "{total} vs {own}, tree {tree_sample:?}, thread {thread_sample:?}");
     }
 
     #[test]
     fn counter_reads_match_libc_across_scheduling() {
-        use std::io::Read;
         let Some(fd) = open(Scope::Thread) else { return };
-        let mut file = std::fs::File::from(fd);
-        let read_counter = |f: &mut std::fs::File| -> [u64; 3] {
-            let mut buf = [0u8; 24];
-            f.read_exact(&mut buf).unwrap();
-            std::array::from_fn(|i| u64::from_ne_bytes(buf[8 * i..8 * i + 8].try_into().unwrap()))
-        };
+        let file = File::from(fd);
         for i in 0..1000 {
-            let before = read_counter(&mut file);
+            let before = read_counter(&file);
             let current = read_fd(file.as_raw_fd());
-            let after = read_counter(&mut file);
+            let after = read_counter(&file);
             assert!(before[0] <= current && current <= after[0], "{before:?} <= {current} <= {after:?}");
             if i % 10 == 0 { std::thread::yield_now(); }
         }
