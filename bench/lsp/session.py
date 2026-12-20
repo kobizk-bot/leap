@@ -59,7 +59,7 @@ def observe(client: LspClient, uri: str, version: int, text: str) -> dict:
     }
 
 
-def exercise(client: LspClient, work: Path) -> int:
+def exercise(client: LspClient, work: Path) -> tuple[int, int]:
     fixture = work / 'Fixture.lean'
     dep = work / 'Fixture/Dep.lean'
     uri = fixture.as_uri()
@@ -101,7 +101,7 @@ def exercise(client: LspClient, work: Path) -> int:
     client.did_close(uri)
     if client.shutdown_and_exit():
         raise RuntimeError('server exited with an error')
-    return len(texts)
+    return len(texts), len(observed)
 
 
 def session(work: Path, stderr: Path) -> str | None:
@@ -109,7 +109,7 @@ def session(work: Path, stderr: Path) -> str | None:
                        env={'LEAP_LSP_STATS': '1'}, timeout=240)
     client.start()
     try:
-        last_edit = exercise(client, work)
+        last_edit, fresh_count = exercise(client, work)
     except (RuntimeError, AssertionError, BrokenPipeError, TimeoutError) as e:
         return str(e)
     finally:
@@ -118,10 +118,12 @@ def session(work: Path, stderr: Path) -> str | None:
 
     pattern = r'leap-lsp-stats: uri=\S+/Fixture\.lean version=(\d+) reused=(\d+) elaborated=(\d+)'
     stats = [(int(v), int(r), int(n)) for v, r, n in re.findall(pattern, stderr.read_text())]
-    if not any(1 < v <= last_edit and r and n for v, r, n in stats):
-        return f'no edit reused a command and elaborated a suffix: {stats}'
-    if not any(v > last_edit and not r and n for v, r, n in stats):
-        return f'no clean elaboration of a changed document: {stats}'
+    if sorted(v for v, _, _ in stats) != list(range(1, last_edit + fresh_count + 1)):
+        return f'expected one elaboration for every document version, got {stats}'
+    for version, reused, elaborated in stats:
+        editing = 1 < version <= last_edit
+        if not elaborated or bool(reused) != editing:
+            return f'unexpected command reuse for version {version} in {stats}'
     return None
 
 

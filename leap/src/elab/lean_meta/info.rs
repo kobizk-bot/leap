@@ -1932,24 +1932,45 @@ pub(super) fn substitute_lazy(
     Obj::array_of(ts.iter().map(|t| substitute_info_tree(t, &map)))
 }
 
-/// `Lean.Elab.InfoTree.substitute` over a Rust map, sharing unchanged subtrees by pointer identity.
+/// Substitute the postponed terms resolved by the native elaborator.
 fn substitute_info_tree(t: Ref<'_, lean::InfoTree>, map: &NameMap<Obj<lean::InfoTree>>) -> Obj<lean::InfoTree> {
+    substitute_using(t, &|id| map.get(&NameRef(id)).map(Obj::borrow))
+}
+
+/// `Lean.Elab.InfoTree.substitute`. Only paths to assigned holes change.
+/// In particular, a proof tree with no pending work stays shared between
+/// the elaborator, every linter and the document.
+fn substitute_using<'a>(
+    t: Ref<'_, lean::InfoTree>,
+    lookup: &impl Fn(Ref<'_, lean::MVarId>) -> Option<Ref<'a, lean::InfoTree>>,
+) -> Obj<lean::InfoTree> {
     use lean::InfoTreeView as V;
     match t.view() {
         V::Context(c) => {
-            let sub = substitute_info_tree(c.t(), map);
+            let sub = substitute_using(c.t(), lookup);
             if sub.borrow().same(c.t()) { t.to_owned() } else { Obj::<lean::InfoTree>::context(c.i().to_owned(), sub) }
         }
         V::Node(n) => {
             let Ok(cs) = state::pa_map_ref(n.children(), &mut |ch| -> Result<_, std::convert::Infallible> {
-                Ok(substitute_info_tree(ch, map))
+                Ok(substitute_using(ch, lookup))
             });
             if cs.borrow().same(n.children()) { t.to_owned() } else { Obj::<lean::InfoTree>::node(n.i().to_owned(), cs) }
         }
-        V::Hole(h) => match map.get(&NameRef(h.mvar_id())) {
-            Some(rep) => substitute_info_tree(rep.borrow(), map),
+        V::Hole(h) => match lookup(h.mvar_id()) {
+            Some(rep) => substitute_using(rep, lookup),
             None => t.to_owned(),
         },
+    }
+}
+
+lean_rt::prim! {
+    /// `InfoState.substituteLazy` applies the assignments to every root, even
+    /// when the command produced no holes. An empty map needs no tree walk.
+    fn substitute[C: Core](_rt: H<C>) for lean_rt::overrides::InfoTreeSubstitute => (tree, assignment) -> Obj<lean::InfoTree> {
+        if super::phm::phm_empty(assignment) {
+            return Ok(tree);
+        }
+        Ok(substitute_using(tree.borrow(), &|id| super::phm::id_value(assignment, id)))
     }
 }
 
@@ -2524,6 +2545,7 @@ pub(super) fn is_fvar_only_mvar(k: Ref<'_, lean_rt::views::Name>) -> bool {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
+    rt.over_sig(substitute::<C>());
     rt.over_sig(freeze_expr::<C>());
     rt.over_sig(instantiate_in_context::<C>());
     rt.over_sig(freeze_fvar::<C>());
@@ -2706,6 +2728,31 @@ mod tests {
         let expanded = substitute_lazy(trees.borrow(), lazy.borrow());
         assert!(expanded.borrow().get(0).unwrap().same(leaf.borrow()));
         assert!(matches!(trees.borrow().get(0).unwrap().view(), lean::InfoTreeView::Hole(_)));
+    }
+
+    #[test]
+    fn substituting_a_proof_shares_unaffected_children() {
+        let id = Obj::<lean::Name>::of_str("proof");
+        let later = Obj::<lean::Name>::of_str("postponed");
+        let info = Obj::<lean::Info>::of_field_redecl_info(Obj::<lean::Syntax>::missing());
+        let leaf = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(Vec::new()));
+        let mut children = vec![leaf.clone(); 70];
+        children[33] = Obj::<lean::InfoTree>::hole(id.clone());
+        let source = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(children));
+        let answer = Obj::<lean::InfoTree>::node(info.clone(), state::pa_from_vec(vec![leaf.clone()]));
+        let empty = Obj::<lean::PhmNode<_, _>>::entries(Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<_, _, _>>::null())));
+        let partly = state::mvar_phm_insert(empty, later.clone(), answer.clone());
+        let same = substitute_using(source.borrow(), &|n| super::super::phm::id_value(partly.borrow(), n));
+        assert!(same.borrow().same(source.borrow()));
+        let all = state::mvar_phm_insert(partly, id, Obj::<lean::InfoTree>::hole(later));
+        let expanded = substitute_using(source.borrow(), &|n| super::super::phm::id_value(all.borrow(), n));
+        let lean::InfoTreeView::Node(node) = expanded.borrow().view() else { panic!() };
+        let mut children = Vec::new();
+        state::pa_elems(node.children(), &mut children);
+        assert_eq!(children.len(), 70);
+        for (index, child) in children.into_iter().enumerate() {
+            assert!(child.same(if index == 33 { answer.borrow() } else { leaf.borrow() }));
+        }
     }
 
     fn obj_eq(a: Ref, b: Ref) -> bool {

@@ -7461,11 +7461,13 @@ impl<C: Core> Elab<C> {
         ts: &[crate::elab::info_tree::Tree],
     ) -> Option<CommandInfo> {
         let mut meta = Meta::enter(self)?;
-        let trees = info::convert(&mut meta.rt, ts, &Default::default()).ok()?;
+        let trees = if ts.is_empty() { Vec::new() } else {
+            info::convert(&mut meta.rt, ts, &Default::default()).ok()?
+        };
         Some(CommandInfo {
             stx: syntax::to_lean_cached(&mut meta.rt.host, stx),
             trees: Obj::array_of(trees.into_iter().map(|t| t.0)),
-            lazy: Obj::array_of(std::iter::empty()),
+            lazy: Obj::empty(),
         })
     }
 
