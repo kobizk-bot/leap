@@ -1112,7 +1112,7 @@ mod tests {
         let rec_branch = Obj::<IrFnBody>::vdecl(
             Obj::<Nat>::small(3),
             Obj::<IrType>::object(),
-            Obj::<IrExpr>::lit(Obj::<IrLitVal>::num(Obj::<Nat>::small(1))),
+            Obj::<IrExpr>::lit(Obj::<IrLitVal>::num_(Obj::<Nat>::small(1))),
             Obj::<IrFnBody>::vdecl(
                 Obj::<Nat>::small(4),
                 Obj::<IrType>::object(),
@@ -1133,7 +1133,7 @@ mod tests {
         let body = Obj::<IrFnBody>::vdecl(
             Obj::<Nat>::small(1),
             Obj::<IrType>::object(),
-            Obj::<IrExpr>::lit(Obj::<IrLitVal>::num(Obj::<Nat>::small(0))),
+            Obj::<IrExpr>::lit(Obj::<IrLitVal>::num_(Obj::<Nat>::small(0))),
             Obj::<IrFnBody>::vdecl(
                 Obj::<Nat>::small(2),
                 Obj::<IrType>::uint8(),
@@ -1166,7 +1166,7 @@ mod tests {
 
         let f = rt.fun_id_of(exp_name.borrow());
         let out = rt.call_values(f, vec![lean_rt::typed::Value::Obj(Obj::<Nat>::of_u64(250_000).erase())]).unwrap();
-        assert_eq!(out.borrow().small(), Some(0));
+        assert_eq!(out.borrow().downcast::<Nat>().unwrap().small(), Some(0));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
