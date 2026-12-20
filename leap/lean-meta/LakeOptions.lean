@@ -94,7 +94,9 @@ unsafe def loadStandaloneWorkspace (installPath pkgDir relCfg optsJson : String)
         IO.FS.writeFile (dir / "has-messages") ""
     return (ws?, log)
   let some ws := ws? | throw <| IO.userError s!"could not load standalone Lake package {pkgDir}: {log}"
-  return ws
+  -- Match the enclosing non-bootstrap workspace root's `computeLakeCache` (`wsDir/.lake/cache` when `lakeCache?` is none).
+  let lakeCache : Cache := ws.lakeEnv.lakeCache?.getD ⟨cfg.wsDir / defaultLakeDir / "cache"⟩
+  return { ws with lakeCache }
 
 /-- Load the workspace for a user-facing command, printing Lake's configuration diagnostics.
 Internal queries such as `options` return only their machine-readable output. -/

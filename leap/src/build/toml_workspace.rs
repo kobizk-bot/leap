@@ -1796,6 +1796,22 @@ fn resolve_config_file(obs: &mut super::plan_cache::ObservedRecorder, pkg_dir: &
     canonicalize_observed(obs, &toml_path).map(ConfigFile::Toml)
 }
 
+/// Whether a dependency `lakefile.lean` avoids workspace/root-sensitive APIs that behave
+/// differently when loaded as a standalone 1-package root workspace.
+fn lean_lakefile_standalone_safe(text: &str) -> bool {
+    const WORKSPACE_TOKENS: &[&str] = &[
+        "getRootPackage",
+        "getWorkspace",
+        "findPackage",
+        "Workspace",
+        "isRoot",
+        "wsIdx",
+        ".scope",
+        ".remoteUrl",
+    ];
+    !WORKSPACE_TOKENS.iter().any(|tok| text.contains(tok))
+}
+
 fn load_pkg_config(
     obs: &mut super::plan_cache::ObservedRecorder,
     toolchain_key: &str,
@@ -1816,15 +1832,7 @@ fn load_pkg_config(
             let mut parsed = lookup_lean_pkg_config(obs, toolchain_key, pkg_dir.clone(), &bytes, lake_opts, ws_idx, assigned_name)?;
             if ws_idx > 0 {
                 let text = std::str::from_utf8(&bytes).unwrap_or("");
-                const WORKSPACE_TOKENS: &[&str] = &[
-                    "getRootPackage",
-                    "getWorkspace",
-                    "findPackage",
-                    "Workspace",
-                    ".scope",
-                    ".remoteUrl",
-                ];
-                parsed.standalone_safe = !WORKSPACE_TOKENS.iter().any(|tok| text.contains(tok));
+                parsed.standalone_safe = lean_lakefile_standalone_safe(text);
             }
             (path, parsed)
         }
@@ -2328,6 +2336,9 @@ pub fn resolve_workspace(
     let mut packages_meta: Vec<PkgMeta> = Vec::with_capacity(pkgs.len());
     let mut libs_meta: Vec<LibMeta> = Vec::new();
     let mut exes_meta: Vec<ExeMeta> = Vec::new();
+    let root_bootstrap = pkgs[0].bootstrap;
+    let root_enable_artifact_cache = pkgs[0].enable_artifact_cache;
+    let root_restore_all_artifacts = pkgs[0].restore_all_artifacts;
 
     for pkg in &pkgs {
         let pkg_id = pkg.id();
@@ -2337,7 +2348,15 @@ pub fn resolve_workspace(
         let pkg_dir_str = pkg.dir.to_string_lossy().into_owned();
         let pkg_src_dir = pkg.full_src_dir();
 
-        let standalone = (pkg.deps.is_empty() && pkg.orig_name == pkg.base_name && !pkg.bootstrap && pkg.standalone_safe).then(|| {
+        let root_cache_settings_match = !root_bootstrap
+            && pkg.enable_artifact_cache == root_enable_artifact_cache
+            && pkg.restore_all_artifacts == root_restore_all_artifacts;
+        let standalone = (pkg.deps.is_empty()
+            && pkg.orig_name == pkg.base_name
+            && !pkg.bootstrap
+            && root_cache_settings_match
+            && pkg.standalone_safe)
+            .then(|| {
             crate::build::plan::StandaloneNativePkg {
                 dir: pkg.dir.clone(),
                 rel_config_file: pkg.rel_config_file.clone(),
@@ -2871,5 +2890,57 @@ root = "MyLib.Main"
         assert!(!orig_cached.exists(), "read + non-dir lstat observation must decline package-config caching");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn standalone_eligibility_rejects_root_sensitive_tokens_and_cache_mismatch() {
+        assert!(lean_lakefile_standalone_safe("import Lake\nopen Lake DSL\npackage p\n"));
+        for tok in ["getRootPackage", "getWorkspace", "findPackage", "Workspace", "isRoot", "wsIdx", ".scope", ".remoteUrl"] {
+            let src = format!("import Lake\npackage p\n-- {tok}\n");
+            assert!(!lean_lakefile_standalone_safe(&src), "expected {tok} to disqualify standalone");
+        }
+
+        let dir = std::env::temp_dir().join(format!("leap-standalone-cache-mismatch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dep = dir.join("dep");
+        std::fs::create_dir_all(&dep).unwrap();
+        std::fs::write(
+            dir.join("lakefile.toml"),
+            "name = \"root\"\nenableArtifactCache = true\ndefaultTargets = [\"Root\"]\n[[require]]\nname = \"dep\"\npath = \"dep\"\n[[lean_lib]]\nname = \"Root\"\n",
+        ).unwrap();
+        std::fs::write(
+            dir.join("lake-manifest.json"),
+            "{\"version\":\"1.3.0\",\"packagesDir\":\".lake/packages\",\"packages\":[{\"type\":\"path\",\"scope\":\"\",\"name\":\"dep\",\"manifestFile\":\"lake-manifest.json\",\"inherited\":false,\"dir\":\"dep\",\"copy\":false,\"configFile\":\"lakefile.toml\"}],\"name\":\"root\",\"lakeDir\":\".lake\",\"fixedToolchain\":false}\n",
+        ).unwrap();
+        std::fs::write(
+            dep.join("lakefile.toml"),
+            "name = \"dep\"\ndefaultTargets = [\"Dep\"]\n[[lean_lib]]\nname = \"Dep\"\n",
+        ).unwrap();
+        let prefix = dir.join("tc");
+        std::fs::create_dir_all(&prefix).unwrap();
+        let res = resolve_workspace(&dir, &prefix, "leap-test", "tc", None, &[]);
+        let NativeTomlResult::Resolved { catalog, .. } = res else {
+            panic!("expected native TOML resolution");
+        };
+        let dep_meta = catalog.packages.iter().find(|p| p.base_name == "dep").unwrap();
+        assert!(
+            dep_meta.standalone.is_none(),
+            "dep must not be standalone when consumer root sets enableArtifactCache differently"
+        );
+
+        // Once both set the same enableArtifactCache, dep is eligible.
+        std::fs::write(
+            dep.join("lakefile.toml"),
+            "name = \"dep\"\nenableArtifactCache = true\ndefaultTargets = [\"Dep\"]\n[[lean_lib]]\nname = \"Dep\"\n",
+        ).unwrap();
+        let NativeTomlResult::Resolved { catalog: catalog2, .. } =
+            resolve_workspace(&dir, &prefix, "leap-test", "tc", None, &[])
+        else {
+            panic!("expected native TOML resolution");
+        };
+        let dep_meta2 = catalog2.packages.iter().find(|p| p.base_name == "dep").unwrap();
+        assert!(dep_meta2.standalone.is_some(), "matching cache settings should allow standalone");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

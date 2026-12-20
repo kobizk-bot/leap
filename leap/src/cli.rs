@@ -5399,8 +5399,7 @@ impl Workspace {
         if missing.is_empty() || cached_only {
             return Some(found);
         }
-        let standalone = Self::single_standalone_pkg(&missing);
-        let entry = Self::native_check_entry_for(&self.state, &res, &leap, &self.dir, &self.prefix, standalone);
+        let mut standalone = Self::single_standalone_pkg(&missing);
         let missing_lines: Vec<String> = missing.iter().map(|n| format!("{} {}", n.package, n.library)).collect();
         let tag = unique_suffix();
         let list = self.state.join(format!("natives-check-list-{tag}.txt"));
@@ -5423,42 +5422,54 @@ impl Workspace {
         let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
         let sep_abs = std::path::absolute(&sep).unwrap_or_else(|_| sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
-        let mut run_env = given.to_vec();
-        run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
-        run_env.push(("LEAP_OBSERVED_AFTER_RENAME", ready_abs.display().to_string()));
-        run_env.push(("LEAP_OBSERVED_AFTER_SEP", sep_abs.display().to_string()));
-        run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
-        let args: Vec<String> = if let Some(pkg) = standalone {
-            let pkg_cfg_dir = self.standalone_lake_config_dir(pkg);
-            if pkg.rel_config_file.ends_with(".lean") {
-                self.seed_standalone_lake_config(&githash, &pkg.dir.join(&pkg.rel_config_file), &pkg.lake_opts, &pkg_cfg_dir);
+        let mut base_env = given.to_vec();
+        base_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
+        base_env.push(("LEAP_OBSERVED_AFTER_RENAME", ready_abs.display().to_string()));
+        base_env.push(("LEAP_OBSERVED_AFTER_SEP", sep_abs.display().to_string()));
+        base_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        let (code, observed) = loop {
+            for f in [&out, &out_tmp, &ready, &ready_tmp, &sep, &sep_tmp, &after_obs_path] {
+                let _ = std::fs::remove_file(f);
             }
-            run_env.push(("LEAP_LAKE_CONFIG_TO", pkg_cfg_dir.display().to_string()));
-            let opts_json = serde_json::to_string(&pkg.lake_opts).ok()?;
-            vec![
-                String::from("pkg-natives-check"),
-                pkg.dir.display().to_string(),
-                pkg.rel_config_file.clone(),
-                opts_json,
-                list.display().to_string(),
-                out.display().to_string(),
-                self.prefix.display().to_string(),
-                self.state.display().to_string(),
-            ]
-        } else {
-            self.seed_lake_configs(&githash);
-            vec![
-                String::from("natives-check"),
-                list.display().to_string(),
-                out.display().to_string(),
-                self.prefix.display().to_string(),
-                self.state.display().to_string(),
-            ]
+            let mut run_env = base_env.clone();
+            let args: Vec<String> = if let Some(pkg) = standalone {
+                let pkg_cfg_dir = self.standalone_lake_config_dir(pkg);
+                if pkg.rel_config_file.ends_with(".lean") {
+                    self.seed_standalone_lake_config(&githash, &pkg.dir.join(&pkg.rel_config_file), &pkg.lake_opts, &pkg_cfg_dir);
+                }
+                run_env.push(("LEAP_LAKE_CONFIG_TO", pkg_cfg_dir.display().to_string()));
+                let opts_json = serde_json::to_string(&pkg.lake_opts).ok()?;
+                vec![
+                    String::from("pkg-natives-check"),
+                    pkg.dir.display().to_string(),
+                    pkg.rel_config_file.clone(),
+                    opts_json,
+                    list.display().to_string(),
+                    out.display().to_string(),
+                    self.prefix.display().to_string(),
+                    self.state.display().to_string(),
+                ]
+            } else {
+                self.seed_lake_configs(&githash);
+                vec![
+                    String::from("natives-check"),
+                    list.display().to_string(),
+                    out.display().to_string(),
+                    self.prefix.display().to_string(),
+                    self.state.display().to_string(),
+                ]
+            };
+            let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
+            if code != 0 && standalone.is_some() {
+                standalone = None;
+                continue;
+            }
+            break (code, observed);
         };
-        let (code, observed, _) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
         if code != 0 {
             return (!found.is_empty()).then_some(found);
         }
+        let entry = Self::native_check_entry_for(&self.state, &res, &leap, &self.dir, &self.prefix, standalone);
         let bytes = std::fs::read(&out).ok()?;
         let fresh_rows: Vec<CheckedNative> = serde_json::from_slice(&bytes).ok()?;
         if let Some(mut ws_obs) = observed
@@ -5752,52 +5763,77 @@ impl Workspace {
         let _ = std::fs::remove_file(&built);
         let res = resolver(&self.base);
         let githash = resolver_githash(&res);
-        let standalone = Self::single_standalone_pkg(targets);
+        let mut standalone = Self::single_standalone_pkg(targets);
         let ready_abs = std::path::absolute(&ready).unwrap_or_else(|_| ready.clone());
         let built_abs = std::path::absolute(&built).unwrap_or_else(|_| built.clone());
         let check_sep_abs = std::path::absolute(&check_sep).unwrap_or_else(|_| check_sep.clone());
         let after_obs_abs = std::path::absolute(&after_obs_path).unwrap_or_else(|_| after_obs_path.clone());
         let nc_given = self.native_check_given(&res);
-        let mut run_env = nc_given.to_vec();
-        run_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
-        run_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
-        run_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
-        run_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        let mut base_env = nc_given.to_vec();
+        base_env.push(("LEAP_OBSERVED_UNTIL", ready_abs.display().to_string()));
+        base_env.push(("LEAP_OBSERVED_AFTER_RENAME", built_abs.display().to_string()));
+        base_env.push(("LEAP_OBSERVED_AFTER_SEP", check_sep_abs.display().to_string()));
+        base_env.push(("LEAP_OBSERVED_AFTER_OUT", after_obs_abs.display().to_string()));
+        let env_start = PathBuf::from(format!("{}.env-start", built.display()));
+        let env_start_tmp = PathBuf::from(format!("{}.env-start.tmp", built.display()));
         let env_start_abs = PathBuf::from(format!("{}.env-start", built_abs.display()));
-        run_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
-        run_env.push(("LEAP_NATIVES_CHILD_PATH", search));
-        run_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
-        run_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
-        let mut standalone_cfg_dir: Option<PathBuf> = None;
-        let args: Vec<String> = if let Some(pkg) = standalone {
-            let pkg_cfg_dir = self.standalone_lake_config_dir(pkg);
-            if pkg.rel_config_file.ends_with(".lean") {
-                self.seed_standalone_lake_config(&githash, &pkg.dir.join(&pkg.rel_config_file), &pkg.lake_opts, &pkg_cfg_dir);
+        base_env.push(("LEAP_NATIVES_CHILD_ENV_START", env_start_abs.display().to_string()));
+        base_env.push(("LEAP_NATIVES_CHILD_PATH", search));
+        base_env.push(("LEAP_NATIVES_CHILD_NO_CACHE", "1".into()));
+        base_env.push(("LEAP_NATIVES_CHILD_TOOLCHAIN", self.base.display().to_string()));
+        let (code, observed, output, standalone_cfg_dir) = loop {
+            for f in [
+                &built,
+                &built_tmp,
+                &env_start,
+                &env_start_tmp,
+                &ready,
+                &ready_tmp,
+                &check_out,
+                &check_tmp,
+                &check_sep,
+                &check_sep_tmp,
+                &after_obs_path,
+            ] {
+                let _ = std::fs::remove_file(f);
             }
-            run_env.push(("LEAP_LAKE_CONFIG_TO", pkg_cfg_dir.display().to_string()));
-            standalone_cfg_dir = Some(pkg_cfg_dir);
-            let opts_json = serde_json::to_string(&pkg.lake_opts).expect("serialize standalone lakeOpts");
-            vec![
-                String::from("pkg-natives"),
-                pkg.dir.display().to_string(),
-                pkg.rel_config_file.clone(),
-                opts_json,
-                list.display().to_string(),
-                built.display().to_string(),
-                self.prefix.display().to_string(),
-                sysroot.display().to_string(),
-            ]
-        } else {
-            self.seed_lake_configs(&githash);
-            vec![
-                String::from("natives"),
-                list.display().to_string(),
-                built.display().to_string(),
-                self.prefix.display().to_string(),
-                sysroot.display().to_string(),
-            ]
+            let mut run_env = base_env.clone();
+            let mut standalone_cfg_dir: Option<PathBuf> = None;
+            let args: Vec<String> = if let Some(pkg) = standalone {
+                let pkg_cfg_dir = self.standalone_lake_config_dir(pkg);
+                if pkg.rel_config_file.ends_with(".lean") {
+                    self.seed_standalone_lake_config(&githash, &pkg.dir.join(&pkg.rel_config_file), &pkg.lake_opts, &pkg_cfg_dir);
+                }
+                run_env.push(("LEAP_LAKE_CONFIG_TO", pkg_cfg_dir.display().to_string()));
+                standalone_cfg_dir = Some(pkg_cfg_dir);
+                let opts_json = serde_json::to_string(&pkg.lake_opts).expect("serialize standalone lakeOpts");
+                vec![
+                    String::from("pkg-natives"),
+                    pkg.dir.display().to_string(),
+                    pkg.rel_config_file.clone(),
+                    opts_json,
+                    list.display().to_string(),
+                    built.display().to_string(),
+                    self.prefix.display().to_string(),
+                    sysroot.display().to_string(),
+                ]
+            } else {
+                self.seed_lake_configs(&githash);
+                vec![
+                    String::from("natives"),
+                    list.display().to_string(),
+                    built.display().to_string(),
+                    self.prefix.display().to_string(),
+                    sysroot.display().to_string(),
+                ]
+            };
+            let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
+            if code != 0 && standalone.is_some() {
+                standalone = None;
+                continue;
+            }
+            break (code, observed, output, standalone_cfg_dir);
         };
-        let (code, observed, output) = run_resolver(&res, &args, &leap, &self.dir, &run_env);
         drop(_built_env_start_guard);
         drop(_built_env_start_tmp_guard);
         if code == 0 {
