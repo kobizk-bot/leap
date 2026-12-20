@@ -358,3 +358,18 @@ fn extra_mod_uses_of_a_restored_tactic_frame() {
     }).collect();
     assert!(!uses.iter().any(|m| m == "Init.Data.List.Basic" || m == "Init.Omega"), "unexpected discarded extraModUses: {uses:?}");
 }
+
+/// A pending checked branch contributes its dependencies before a simp run on the main branch.
+/// A second run in the original environment records the first run's accumulated statistics.
+#[test]
+fn simp_records_dependencies_in_the_callers_checked_environment() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_checked_mod_uses.lean"))]);
+}
+
+/// Lean records two dependencies before handing control to native simp. Check the exported
+/// sequence, since a local read in the command can see the right order even if export does not.
+#[test]
+fn simp_dependencies_follow_the_callers_entries_at_export() {
+    let uses = exported_mod_uses(include_str!("../fixtures/simp_mod_use_order.lean"));
+    assert_eq!(&uses[..3], ["Lean.Elab.Tactic.Simp", "Lean.Meta.Tactic.Simp.Rewrite", "Init.Core"]);
+}

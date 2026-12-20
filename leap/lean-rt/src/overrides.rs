@@ -6288,3 +6288,42 @@ impl Signature for InfoTreeSubstitute {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace : String → String`
+pub enum GuardReveal {}
+
+impl ParamAt<0> for GuardReveal { type T = Str; }
+impl Signature for GuardReveal {
+    const NAME: &'static str = "Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker : String → String`
+pub enum GuardRemove {}
+
+impl ParamAt<0> for GuardRemove { type T = Str; }
+impl Signature for GuardRemove {
+    const NAME: &'static str = "Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply : Lean.Elab.Tactic.GuardMsgs.WhitespaceMode → String → String`
+pub enum GuardWhitespace {}
+
+impl ParamAt<1> for GuardWhitespace { type T = Str; }
+impl Signature for GuardWhitespace {
+    const NAME: &'static str = "Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply";
+    const SIG: &'static Sig = &Sig { params: &[<u8 as Param>::PASS, <Obj<Str> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (u8, Obj<Str>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+

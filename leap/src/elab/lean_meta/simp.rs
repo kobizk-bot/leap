@@ -1529,6 +1529,12 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
                 RecordedKind::Full(rec) => lean_rt::calls::simp_state_with(rt, args.s.clone(), rec.used.borrow(), rec.used_counts.borrow(), rec.tried_counts.borrow(),
                     rec.congr_counts.borrow(), rec.bad_keys.borrow(), rec.steps)?,
             };
+            // `mainCore` records the accumulated state in the caller's environment. Its local and
+            // checked updates must follow earlier writes even when the checked task is pending.
+            let uses = lean_rt::calls::record_simp_uses(rt, state.borrow(), refs.ctx, refs.sref, refs.cctx, refs.csref, Erased)?;
+            if let Err(ex) = uses.into_result() {
+                return Ok(MainOut::error(ex));
+            }
             // The run's caches are the returned state's, kept here under its identity (a reference-counted state's
             // address is its own while held): its Lean `cache`, `dsimpCache` and `congrCache` stay as the run was
             // handed them. Persistent values belong to their image and are not keys.
@@ -1713,10 +1719,7 @@ fn native_simp<C: Core>(rt: &mut Rt<H<C>>, m: &mut Mapped, senv: &Rc<SimpEnv>, e
     m.ctx.lean_env = Some(LeanEnv { run: senv.clone(), initial_locals: m.ctx.local.len() });
     let e = to_expr(&mut rt.host, e.erase())
         .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
-    let r = rt.elab().simp_catching_runtime(&mut m.ctx, e)?;
-    // `mainCore`'s `recordSimpUses`.
-    rt.elab().record_simp_uses(&m.ctx)?;
-    Ok(r)
+    rt.elab().simp_catching_runtime(&mut m.ctx, e)
 }
 
 /// A `Simp.Result`.

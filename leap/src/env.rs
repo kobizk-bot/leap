@@ -372,6 +372,8 @@ const TCACHE_PROBE_SMALL: usize = 8;
 /// fill to high load instead of ballooning on collision clusters.
 const TCACHE_PROBE_LARGE: usize = 32;
 const TCACHE_LARGE_SHIFT: u32 = 64 - 16;
+const TCACHE_PROBE_HUGE: usize = 64;
+const TCACHE_HUGE_SHIFT: u32 = 64 - 18;
 
 impl TCache {
     fn new() -> Box<TCache> {
@@ -406,7 +408,13 @@ impl TCache {
     /// [`TCache::get`] past a first slot that holds another key, within the probe's reach, where `put` places keys.
     #[inline]
     fn probe_limit(&self) -> usize {
-        if self.shift <= TCACHE_LARGE_SHIFT { TCACHE_PROBE_LARGE } else { TCACHE_PROBE_SMALL }
+        if self.shift <= TCACHE_HUGE_SHIFT {
+            TCACHE_PROBE_HUGE
+        } else if self.shift <= TCACHE_LARGE_SHIFT {
+            TCACHE_PROBE_LARGE
+        } else {
+            TCACHE_PROBE_SMALL
+        }
     }
     #[inline(never)]
     fn get_after(&self, mut i: usize, key: u64) -> Option<Expr> {
