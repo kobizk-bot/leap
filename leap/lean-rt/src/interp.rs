@@ -820,7 +820,7 @@ impl<H: Host> Functions<H> {
             combined.into_boxed_slice()
         };
         let shared_heads = fns.iter().enumerate().filter(|(_, fun)| fun.head.as_ref().is_some_and(Head::needs_sharing)).map(|(id, _)| id as u32).collect();
-        self.changed.clear();
+        self.changed = FxHashMap::default();
         self.changed_bits = vec![0u64; fns.len().div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions { storage: ImportedStorage::Eager(fns), shared_heads });
     }
@@ -830,8 +830,8 @@ impl<H: Host> Functions<H> {
         let n = src.len();
         let nchunks = n.div_ceil(FN_CHUNK);
         let chunks = (0..nchunks).map(|_| std::sync::OnceLock::new()).collect();
-        self.added.clear();
-        self.changed.clear();
+        self.added = Vec::new();
+        self.changed = FxHashMap::default();
         self.changed_bits = vec![0u64; n.div_ceil(64)].into_boxed_slice();
         self.imported = std::sync::Arc::new(ImportedFunctions {
             storage: ImportedStorage::Mapped {
