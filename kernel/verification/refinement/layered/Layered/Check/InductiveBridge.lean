@@ -1624,51 +1624,79 @@ theorem cleanTerm_of_exprDenotes_free {W : World} {L : LogicalWorld}
 
 /-! #### CleanVal Monotonicity, Masking Invariants, Outer Padding, and `repC_maskVal_iff` -/
 
-mutual
-theorem cleanHead_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
-    (hsub : ∀ i, F₁ i → F₂ i) : ∀ {h : CHead}, CleanHead W S_new F₁ h → CleanHead W S_new F₂ h
-  | .rigid _ _, h => cleanVal_mono_free hsub h
-  | .loc _ _ _ _, ⟨h1, h2, h3⟩ =>
-      ⟨hsub _ h1, cleanVal_mono_free hsub h2, fun e he => (h3 e he).mono_free hsub⟩
-  | .const _ _ _, h => h
-  | .proj _ _ _, ⟨h1, h2⟩ => ⟨h1, cleanVal_mono_free hsub h2⟩
-  | .stuck _, h => cleanVal_mono_free hsub h
-  | .letVal _ _, ⟨hv, hty⟩ => ⟨cleanVal_mono_free hsub hv, cleanVal_mono_free hsub hty⟩
-termination_by h => sizeOf h
+private theorem cleanSpine_mono_step {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop} {n : Nat}
+    (ih : ∀ {v : CVal}, sizeOf v ≤ n → CleanVal W S_new F₁ v → CleanVal W S_new F₂ v) :
+    ∀ {xs : List CVal}, sizeOf xs ≤ n → CleanSpine W S_new F₁ xs → CleanSpine W S_new F₂ xs
+  | [], _, _ => trivial
+  | x :: xs, hle, ⟨h1, h2⟩ =>
+      ⟨ih (by simp [sizeOf] at hle ⊢; omega) h1,
+       cleanSpine_mono_step ih (by simp [sizeOf] at hle ⊢; omega) h2⟩
+
+private theorem cleanCellsFor_mono_step {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    {P : Nat → Prop} {n : Nat}
+    (ih : ∀ {v : CVal}, sizeOf v ≤ n → CleanVal W S_new F₁ v → CleanVal W S_new F₂ v) :
+    ∀ {k : Nat} (cs : List (Option CVal)), sizeOf cs ≤ n →
+      CleanCellsFor W S_new F₁ P k cs → CleanCellsFor W S_new F₂ P k cs
+  | _, [], _, _ => trivial
+  | _, none :: cs, hle, h =>
+      cleanCellsFor_mono_step ih cs (by simp [sizeOf] at hle ⊢; omega) h
+  | _, some x :: cs, hle, ⟨h1, h2⟩ =>
+      ⟨fun hp => ih (by simp [sizeOf] at hle ⊢; omega) (h1 hp),
+       cleanCellsFor_mono_step ih cs (by simp [sizeOf] at hle ⊢; omega) h2⟩
+
+private theorem cleanHead_mono_step {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop} {n : Nat}
+    (hsub : ∀ i, F₁ i → F₂ i)
+    (ih : ∀ {v : CVal}, sizeOf v ≤ n → CleanVal W S_new F₁ v → CleanVal W S_new F₂ v) :
+    ∀ {h : CHead}, sizeOf h ≤ n → CleanHead W S_new F₁ h → CleanHead W S_new F₂ h
+  | .rigid _ _, hle, h => ih (by simp [sizeOf] at hle ⊢; omega) h
+  | .loc _ _ _ _, hle, ⟨h1, h2, h3⟩ =>
+      ⟨hsub _ h1, ih (by simp [sizeOf] at hle ⊢; omega) h2, fun e he => (h3 e he).mono_free hsub⟩
+  | .const _ _ _, _, h => h
+  | .proj _ _ _, hle, ⟨h1, h2⟩ => ⟨h1, ih (by simp [sizeOf] at hle ⊢; omega) h2⟩
+  | .stuck _, hle, h => ih (by simp [sizeOf] at hle ⊢; omega) h
+  | .letVal _ _, hle, ⟨hv, hty⟩ =>
+      ⟨ih (by simp [sizeOf] at hle ⊢; omega) hv, ih (by simp [sizeOf] at hle ⊢; omega) hty⟩
+
+private theorem cleanVal_mono_free_aux {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    (hsub : ∀ i, F₁ i → F₂ i) :
+    ∀ (n : Nat) {v : CVal}, sizeOf v ≤ n → CleanVal W S_new F₁ v → CleanVal W S_new F₂ v
+  | 0, v, hle, _ => by cases v <;> simp [sizeOf] at hle
+  | n + 1, .neutral _ _, hle, ⟨h1, h2⟩ =>
+      ⟨cleanHead_mono_step hsub (cleanVal_mono_free_aux hsub n) (by simp [sizeOf] at hle ⊢; omega) h1,
+       cleanSpine_mono_step (cleanVal_mono_free_aux hsub n) (by simp [sizeOf] at hle ⊢; omega) h2⟩
+  | n + 1, .lam _ (.mk _ cs) _, hle, ⟨h1, h2, h3, h4⟩ =>
+      ⟨h1.mono_free hsub, h2.mono_free hsub,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h3,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h4⟩
+  | n + 1, .pi _ (.mk _ cs) _, hle, ⟨h1, h2, h3, h4⟩ =>
+      ⟨h1.mono_free hsub, h2.mono_free hsub,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h3,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h4⟩
+  | n + 1, .lamType _ (.mk _ cs) _, hle, ⟨h1, h2, h3⟩ =>
+      ⟨cleanVal_mono_free_aux hsub n (by simp [sizeOf] at hle ⊢; omega) h1,
+       h2.mono_free hsub,
+       cleanCellsFor_mono_step (cleanVal_mono_free_aux hsub n) cs (by simp [sizeOf] at hle ⊢; omega) h3⟩
+  | _ + 1, .sort _, _, _ => trivial
+  | _ + 1, .nat _, _, _ => trivial
+  | _ + 1, .str _, _, h => h
+  | _ + 1, .unused, _, _ => trivial
 
 theorem cleanVal_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
-    (hsub : ∀ i, F₁ i → F₂ i) : ∀ {v : CVal}, CleanVal W S_new F₁ v → CleanVal W S_new F₂ v
-  | .neutral _ _, ⟨h1, h2⟩ => ⟨cleanHead_mono_free hsub h1, cleanSpine_mono_free hsub h2⟩
-  | .lam _ (.mk _ cs) _, ⟨h1, h2, h3, h4⟩ =>
-      ⟨h1.mono_free hsub, h2.mono_free hsub,
-       cleanCellsFor_mono_free hsub cs h3, cleanCellsFor_mono_free hsub cs h4⟩
-  | .pi _ (.mk _ cs) _, ⟨h1, h2, h3, h4⟩ =>
-      ⟨h1.mono_free hsub, h2.mono_free hsub,
-       cleanCellsFor_mono_free hsub cs h3, cleanCellsFor_mono_free hsub cs h4⟩
-  | .lamType _ (.mk _ cs) _, ⟨h1, h2, h3⟩ =>
-      ⟨cleanVal_mono_free hsub h1, h2.mono_free hsub, cleanCellsFor_mono_free hsub cs h3⟩
-  | .sort _, _ => trivial
-  | .nat _, _ => trivial
-  | .str _, h => h
-  | .unused, _ => trivial
-termination_by v => sizeOf v
+    (hsub : ∀ i, F₁ i → F₂ i) {v : CVal} (hv : CleanVal W S_new F₁ v) : CleanVal W S_new F₂ v :=
+  cleanVal_mono_free_aux hsub (sizeOf v) (Nat.le_refl _) hv
+
+theorem cleanHead_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
+    (hsub : ∀ i, F₁ i → F₂ i) {h : CHead} (hh : CleanHead W S_new F₁ h) : CleanHead W S_new F₂ h :=
+  cleanHead_mono_step hsub (fun _ hv => cleanVal_mono_free hsub hv) (Nat.le_refl _) hh
 
 theorem cleanSpine_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
-    (hsub : ∀ i, F₁ i → F₂ i) : ∀ {xs : List CVal}, CleanSpine W S_new F₁ xs → CleanSpine W S_new F₂ xs
-  | [], _ => trivial
-  | _ :: _, ⟨h1, h2⟩ => ⟨cleanVal_mono_free hsub h1, cleanSpine_mono_free hsub h2⟩
-termination_by xs => sizeOf xs
+    (hsub : ∀ i, F₁ i → F₂ i) {xs : List CVal} (hxs : CleanSpine W S_new F₁ xs) : CleanSpine W S_new F₂ xs :=
+  cleanSpine_mono_step (fun _ hv => cleanVal_mono_free hsub hv) (Nat.le_refl _) hxs
 
 theorem cleanCellsFor_mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
-    (hsub : ∀ i, F₁ i → F₂ i) {P : Nat → Prop} :
-    ∀ {k : Nat} (cs : List (Option CVal)),
-      CleanCellsFor W S_new F₁ P k cs → CleanCellsFor W S_new F₂ P k cs
-  | _, [], _ => trivial
-  | _, none :: cs, h => cleanCellsFor_mono_free hsub cs h
-  | _, some _ :: cs, ⟨h1, h2⟩ =>
-      ⟨fun hp => cleanVal_mono_free hsub (h1 hp), cleanCellsFor_mono_free hsub cs h2⟩
-termination_by _ cs => sizeOf cs
-end
+    (hsub : ∀ i, F₁ i → F₂ i) {P : Nat → Prop} {k : Nat} (cs : List (Option CVal))
+    (hcs : CleanCellsFor W S_new F₁ P k cs) : CleanCellsFor W S_new F₂ P k cs :=
+  cleanCellsFor_mono_step (fun _ hv => cleanVal_mono_free hsub hv) cs (Nat.le_refl _) hcs
 
 mutual
 theorem maskHead_below {W : World} {S_new : U32 → Bool} {F_ok : Nat → Prop} {k : Nat} :
