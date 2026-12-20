@@ -232,6 +232,12 @@ private theorem cHeadRep_sameHead_defeq {W : World} {g : GenContextC} {K : Std.U
       subst hsh
       exact cHeadRep_unique_defeq hL hΓ hr1 hr2 h1 h2
     | _ => cases hsh
+  | letVal v₁ ty₁ =>
+    cases hy with
+    | letVal v₂ ty₂ =>
+      obtain ⟨rfl, rfl⟩ := hsh
+      exact cHeadRep_unique_defeq hL hΓ hr1 hr2 h1 h2
+    | _ => cases hsh
 
 private theorem hfree_of_sound {ζ : Sigs} {E : Env ζ} {ℓ n k₁ k₂ : Nat}
     {Γ : Metalean.Ctx ζ ℓ 0 n} {γ : Nat → Option (Expr ζ ℓ n)}
