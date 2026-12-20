@@ -873,6 +873,7 @@ theorem tagRel_noNat_iff {W : World} {S_drop : U32 → Bool} {F_ok : Nat → Pro
   | const _ _ => exact Iff.rfl
   | proj _ ih => exact and_congr_right fun _ => ih
   | stuck _ ih => exact ih
+  | letVal _ _ ih1 ih2 => exact and_congr ih1 ih2
   | nil => exact Iff.rfl
   | cons _ _ ih1 ih2 => exact and_congr ih1 ih2
   | env _ ih => exact ih

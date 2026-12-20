@@ -1157,13 +1157,13 @@ private theorem quote_head_let (fs : Proof.Quote.Functions)
   have hbx : xv.Below en.d.val := by cases hbh with | letVal hx _ => exact hx
   obtain ⟨vs, hsph, _⟩ := SpineHandles.of_reads hspr
   obtain ⟨hGv, husable, hheadCh⟩ := hinv.neuOrigin v (.Let val0 ty0) sp vs hsv hsph
-  have ha' : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ ∧
-      (LocalOrigin.joinList (vs.map G.handles.val)).Allows Δ := by
-    rw [hGv] at ha
-    exact ⟨LocalOrigin.join_allows_left ha, LocalOrigin.join_allows_right ha⟩
-  have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ ha'.1
+  have hheadA : (headOrigin G (EngineRd en) (.Let val0 ty0)).Allows Δ := by
+    rw [hGv] at ha; exact LocalOrigin.join_allows_left ha
+  have hvalA : (G.handles.val val0).Allows Δ := hheadCh.1 Δ hheadA
   have hvsA : ∀ u ∈ vs, (G.handles.val u).Allows Δ := fun u hu => husable u hu Δ ha
-  have hj := LocalOrigin.join_allows hvalA ha'.2
+  have hj : ((G.handles.val val0).join (LocalOrigin.joinList (vs.map G.handles.val))).Allows Δ :=
+    (LocalOrigin.joinList_allows_refines hvalA (fun o' ho' => by
+      obtain ⟨u, hu, rfl⟩ := List.mem_map.mp ho'; exact hvsA u hu)).1
   obtain ⟨G1, hp1e, hout⟩ := engine_apply_spine_sound (worldIn A en) hinv hxv hspr hsph hbx hbel hvalA hvsA hap
   have hp1 := ReadbackPostIn.of_engine ho hp1e
   cases r1 with

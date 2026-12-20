@@ -1543,7 +1543,7 @@ theorem derives_inferFull_app_inv {W : World} {Δ : Ctx} {σ : CEnv} {e f a : St
 /-- Inversion of `.infer .full σ e τ` on a `Let` node (`W.node e = some (.Let t v b)`). -/
 theorem derives_inferFull_let_inv {W : World} {Δ : Ctx} {σ : CEnv} {e t v b : Std.U32} {τ : CVal}
     (h : Derives W Δ (.infer .full σ e τ)) (hnd : W.node e = some (.Let t v b)) :
-    ∃ σ' tt u vt tv (wrapped : Bool) x,
+    ∃ σ' tt u vt tv wrapped x,
       Agree W e σ' σ ∧ σ'.Restricts σ ∧
       Derives W Δ (.infer .full σ' t tt) ∧ Derives W Δ (.whnf tt (.sort u)) ∧
       Derives W Δ (.infer .full σ' v vt) ∧ Derives W Δ (.eval σ' t tv) ∧
