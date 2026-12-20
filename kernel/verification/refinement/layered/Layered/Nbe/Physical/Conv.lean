@@ -608,8 +608,16 @@ private noncomputable def convColdTail (fs : Proof.Core.Functions) (self : nbe.E
           match v3 with
           | nbe.Val.Lam _ _ _ =>
             let (r1, self2) ← Proof.Core.conv_eta fs self1 y x
-            let r2 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            Result.ok (Sum.inr (r2, self2))
+            match r1 with
+            | core.result.Result.Ok val1 =>
+              if val1 = true then
+                Result.ok (Sum.inr (core.result.Result.Ok (nbe.Step.Done true), self2))
+              else
+                let (r2, self3) ← Proof.Core.conv_structure_eta fs self2 y x
+                let r3 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r2 ()
+                Result.ok (Sum.inr (r3, self3))
+            | core.result.Result.Err e1 =>
+              Result.ok (Sum.inr (core.result.Result.Err e1, self2))
           | nbe.Val.Nat _ =>
             let (r1, self2) ← nbe.Engine.nat_constructor self1 y
             match r1 with
@@ -637,8 +645,16 @@ private noncomputable def convColdTail (fs : Proof.Core.Functions) (self : nbe.E
           match v3 with
           | nbe.Val.Neutral _ _ =>
             let (r1, self2) ← Proof.Core.conv_eta fs self1 x y
-            let r2 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            Result.ok (Sum.inr (r2, self2))
+            match r1 with
+            | core.result.Result.Ok val1 =>
+              if val1 = true then
+                Result.ok (Sum.inr (core.result.Result.Ok (nbe.Step.Done true), self2))
+              else
+                let (r2, self3) ← Proof.Core.conv_structure_eta fs self2 x y
+                let r3 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r2 ()
+                Result.ok (Sum.inr (r3, self3))
+            | core.result.Result.Err e1 =>
+              Result.ok (Sum.inr (core.result.Result.Err e1, self2))
           | nbe.Val.Lam _ _ _ =>
             let (r1, self2) ← Proof.Core.conv_lambdas fs self1 x y
             let r2 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()

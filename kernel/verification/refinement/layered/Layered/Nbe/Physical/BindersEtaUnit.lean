@@ -1619,6 +1619,7 @@ private theorem apply_neutral_rigid_inv_be {W : World} {Δ : Ctx} {h : CHead} {a
     r = .neutral h (args ++ [.neutral (.rigid k D) []]) := by
   cases hd with
   | neutralApp _ => rfl
+  | stuckApp hs => exact hs.elim
 
 private theorem Evidence.exists_derives_be {W : World} {T : LocalTable} {origin : LocalOrigin} {f : Form}
     {Δ : Ctx} (h : Evidence W T origin f) (hΔ : origin.Allows Δ) : ∃ Δ', Derives W Δ' f :=
