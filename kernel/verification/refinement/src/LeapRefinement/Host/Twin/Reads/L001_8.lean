@@ -3,12 +3,19 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L001_8
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L000_12
+public import LeapRefinement.Host.Twin.Reads.L000_1
+public import LeapRefinement.Host.Twin.Reads.L000_10
+public import LeapRefinement.Host.Twin.Reads.L000_7
+public import LeapRefinement.Host.Twin.Reads.L000_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.snapshot.thaw.Frozen.renew_pages
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.snapshot.thaw.Frozen.shared_page_bytes
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.synthetic.known.closure.Insts.CoreOpsFunctionFnMutTupleShared1StrOptionU32.call_mut
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.synthetic.require.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.level
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.level_allowed
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_8 Kernel.term.Universes.positive

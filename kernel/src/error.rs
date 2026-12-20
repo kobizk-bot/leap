@@ -190,7 +190,7 @@ pub(crate) enum Presentation {
 }
 struct Storage {
     terms: Terms,
-    names: Vec<Arc<str>>,
+    names: FxHashMap<Name, Arc<str>>,
     exception: KernelException,
     legacy_nodes: FxHashMap<Expr, Node>,
     provisional_constants: Vec<Signature>,
@@ -258,6 +258,7 @@ impl Diagnostic {
             index += 1;
         }
         let mut legacy_nodes = FxHashMap::default();
+        let mut names = FxHashMap::default();
         if let Presentation::Application {
             app,
             arg,
@@ -273,6 +274,12 @@ impl Diagnostic {
                 }
                 let node = terms.unpack(e);
                 match node {
+                    Node::Const(n, _) => {
+                        // Guard bounds so `attach` never fails on an out-of-range name handle.
+                        if !names.contains_key(&n) && (n as usize) < env.names().len() {
+                            names.insert(n, Arc::clone(env.names().get_uncached(n as usize).as_ref()));
+                        }
+                    }
                     Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
                         todo.push(a);
                         todo.push(b);
@@ -282,7 +289,13 @@ impl Diagnostic {
                         todo.push(b);
                         todo.push(c);
                     }
-                    Node::Proj(_, _, a) => todo.push(a),
+                    Node::Proj(n, _, a) => {
+                        // Guard bounds so `attach` never fails on an out-of-range name handle.
+                        if !names.contains_key(&n) && (n as usize) < env.names().len() {
+                            names.insert(n, Arc::clone(env.names().get_uncached(n as usize).as_ref()));
+                        }
+                        todo.push(a);
+                    }
                     _ => {}
                 }
                 legacy_nodes.insert(e, node);
@@ -290,7 +303,7 @@ impl Diagnostic {
         }
         self.0.storage = Some(Storage {
             terms: importer.target,
-            names: (0..env.names().len()).map(|i| env.names()[i].clone()).collect(),
+            names,
             exception,
             legacy_nodes,
             provisional_constants,
@@ -325,12 +338,12 @@ impl Error {
     }
     fn diagnostic(&self) -> &Diagnostic {
         match self {
-            Self::Invalid(d) | Self::Unsupported(d) => d,
+            Self::Invalid(d) | Self::Unsupported(d) | Self::Internal(d) => d,
         }
     }
     pub(crate) fn diagnostic_mut(&mut self) -> &mut Diagnostic {
         match self {
-            Self::Invalid(d) | Self::Unsupported(d) => d,
+            Self::Invalid(d) | Self::Unsupported(d) | Self::Internal(d) => d,
         }
     }
     #[cold]
@@ -439,12 +452,12 @@ impl Storage {
             Node::Bound(i) => format!("b{i}"),
             Node::Free(i) => format!("x{i}"),
             Node::Sort(l) => format!("Sort({l})"),
-            Node::Const(n, _) => self.names[*n as usize].to_string(),
+            Node::Const(n, _) => self.names[n].to_string(),
             Node::App(a, b) => format!("({} {})", sub(*a), sub(*b)),
             Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
             Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
             Node::Let(a, b, c) => format!("(let {} := {}; {})", sub(*a), sub(*b), sub(*c)),
-            Node::Proj(n, i, a) => format!("{}.{}({})", self.names[*n as usize], i, sub(*a)),
+            Node::Proj(n, i, a) => format!("{}.{}({})", self.names[n], i, sub(*a)),
             Node::Nat(n) => n.to_string(),
             Node::Str(s) => format!("{s:?}"),
         }

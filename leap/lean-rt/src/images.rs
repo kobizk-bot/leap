@@ -185,14 +185,27 @@ impl Images {
             size: 0,
             fingerprint: fp,
         };
+        let specs: Vec<_> = specs.iter().map(|&(name, ir_fp, olean2_fp)| (name, dummy(ir_fp), olean2_fp)).collect();
+        Self::from_test_ir_regions(&specs)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_test_ir_regions(specs: &[(&str, Region, [u8; 32])]) -> Self {
+        let dummy = |fp: [u8; 32]| Region {
+            base: 0,
+            begin: 0,
+            root: std::ptr::null_mut(),
+            size: 0,
+            fingerprint: fp,
+        };
         let modules = specs
             .iter()
-            .map(|&(name, ir_fp, olean2_fp)| {
+            .map(|&(name, ir, olean2_fp)| {
                 let olean = OnceLock::new();
                 let _ = olean.set([dummy([0; 32]), dummy([0; 32]), dummy(olean2_fp)]);
                 Module {
                     name: Obj::<crate::views::Name>::of_str(name).persist(),
-                    ir: dummy(ir_fp),
+                    ir,
                     ir_sig: None,
                     olean,
                     cold: None,

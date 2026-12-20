@@ -145,8 +145,8 @@ theorem mutual_roots_loop {inp : parse.Input} (hnt : NameTablesOK inp.env) (hwf 
       have hvw : self.views = inp.views := by rw [hself]
       have hntS : NameTablesOK self.env := he ▸ hnt
       have hwfS : TermStoreWF self.t.scope := ht ▸ hwf
-      obtain ⟨⟨sp1, rfl⟩, hc1, hr1, hl1⟩ := uninterp_ok hntS (fun h' nm m => he ▸ hsp h' nm m) hu1
-      obtain ⟨⟨sp2, rfl⟩, hc2, hr2, hl2⟩ := uninterp_ok (self := { self with string_package := sp1 }) hntS hc1 hu2
+      obtain ⟨⟨sp1, rfl⟩, hc1, hr1, hl1⟩ := uninterp_ok hntS hwfS (fun h' nm m => he ▸ hsp h' nm m) hu1
+      obtain ⟨⟨sp2, rfl⟩, hc2, hr2, hl2⟩ := uninterp_ok (self := { self with string_package := sp1 }) hntS hwfS hc1 hu2
       have ht' := validate_flagged_terms (hfl _ hpd) hv
       subst ht'
       obtain ⟨hroots, selfE, hscE, hspE, iter2, hi2, hl2'⟩ := ih _ _ _ h
@@ -301,8 +301,8 @@ theorem mutual_definition_block_facts {inp out : parse.Input} {defs : alloc.vec.
   obtain ⟨hroots, hspOut⟩ := mutual_definitions_roots hnt hok.terms.store hlit.cached hfl hmd
   obtain ⟨selfE, ⟨sp, cx, gen, hselfE⟩, hout, hE2, -, -, hmap, hkeys, -, hold⟩ :=
     mutual_definitions_ok hok henv (fun q hq => by
-      obtain ⟨m, -, -, -, -, hk, -, -, hv, x, hx⟩ := hmem q hq
-      exact ⟨⟨m.hints, by rw [hk, hv]⟩, henv.namesWF.some_lt hx⟩) hmd
+      obtain ⟨m, -, -, -, -, hk, -, -, hv, hlt⟩ := hmem q hq
+      exact ⟨⟨m.hints, by rw [hk, hv]⟩, hlt⟩) hmd
   subst hselfE
   have ht : out.t = inp.t := by rw [hout]
   have hdeps : out.recording_deps = inp.recording_deps ∧ out.stream_memo = inp.stream_memo ∧

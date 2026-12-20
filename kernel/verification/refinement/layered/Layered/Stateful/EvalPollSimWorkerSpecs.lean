@@ -7063,9 +7063,10 @@ private theorem Worker.Engine.eval_lam_args_loop0 (own : Option InputId) (t : te
   case neg =>
     obtain ⟨ret, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg more).symm.trans step)
     exact stop (Result.ok_injective ret).symm legal
-  obtain ⟨_, _, step⟩ := bind_lift_ok ((evalWith_dite_pos more).symm.trans step)
+  obtain ⟨vw, hvw, step⟩ := bind_lift_ok ((evalWith_dite_pos more).symm.trans step)
   obtain ⟨_, _, packed, step⟩ := bind_body_ok step
   obtain ⟨_, cut⟩ := body_prefix _ _ packed
+  have legal0 := legal
   have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨_, _, step⟩ := bind_lift_ok step
   obtain ⟨done, _, step⟩ := bind_lift_ok step
@@ -7102,21 +7103,27 @@ private theorem Worker.Engine.eval_lam_args_loop0 (own : Option InputId) (t : te
   obtain ⟨⟨_, _⟩, scan, roll⟩ := bind_eq_ok roll
   cases Result.ok_injective roll
   have fixed := (WF.nbe.Engine.eval_lam_args_loop0_loop0.teuc_wf t ev c
-      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ post.1.2 envOK ctxOK
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ post.1.2 envOK ctxOK
     ready.2.1.2.1 ready.2.1.2.2.1 scan).1
   have tail := recur ⟨trivial, fixed, ready.2.2⟩
   refine ⟨?_, ?_, ?_⟩
   · intro t ht h
+    have hv := nbe.Engine.view.phys_kept t en vw hvw ht h
+    have hsrc := Leap.Host.Transfer.nbe.View.impl.packed_src
+      (hv.1 ▸ ht.store.terms.store.packed) legal0 packed
     exact tail.2.1 t ht (nbe.Engine.eval_lam_args_loop0_loop0.phys_kept t
-      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ scan ht
-      (post.2.1 t ht h).2 h.2.2.2.1 h.2.2.2.2.1).1
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ scan ht
+      (post.2.1 t ht h).2 (view_packed_fact t hsrc hv ht).2 h.2.2.2.1 h.2.2.2.2.1).1
   · intro ctx ht hk h he
+    have hv := nbe.Engine.view.names_kept ctx en vw hvw ht hk h
+    have hsrc := Leap.Host.Transfer.nbe.View.impl.packed_src
+      (hv.1 ▸ ht.store.terms.store.packed) legal0 packed
     exact tail.2.2.1 ctx ht hk (nbe.Engine.eval_lam_args_loop0_loop0.names_kept ctx
-      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ scan ht hk
-      (post.2.2.1 ctx ht hk h).2 he h.2.2.1 h.2.2.2.1 h.2.1).1 he
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ scan ht hk
+      (post.2.2.1 ctx ht hk h).2 (view_names_packed_fact ctx hsrc hv ht) he h.2.2.1 h.2.2.2.1 h.2.1).1 he
   intro k h he hc
   exact tail.2.2.2 k (nbe.Engine.eval_lam_args_loop0_loop0.key_kept k
-      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ scan
+      _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ scan
     (post.2.2.2 k h).2 he hc (congrArg Prod.fst h) (congrArg (fun x => x.2.2.1) h)).1 he hc
 
 private theorem Worker.Engine.eval_compound (own : Option InputId) (t : term.Terms) (ev : env.Environment)

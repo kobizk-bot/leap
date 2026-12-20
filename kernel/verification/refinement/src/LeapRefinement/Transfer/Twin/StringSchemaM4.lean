@@ -276,15 +276,15 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_7_closure_src
     (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
     (args : ArenaWF t.scope.level_args)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L005_4
       t e expected ()).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L005_4
         t e expected ()).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.constant nbe.string_schema.matches_schema.closure_7.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool
       t e expected () = ok out := by
   let test := nbe.string_schema.matches_schema.closure_7.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L004_4 t e expected ())
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L005_4.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i3588453733.LeapRefinement.Host.Twin.Bodies.L005_4 t e expected ())
     to schemaConstantLiftBody t e expected test
   exact schema_constant_lift_src packed extra args legal run
 
@@ -310,15 +310,15 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_8_closure_src
     (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
     (args : ArenaWF t.scope.level_args)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L005_4
       t e expected ()).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L005_4
         t e expected ()).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.constant nbe.string_schema.matches_schema.closure_8.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool
       t e expected () = ok out := by
   let test := nbe.string_schema.matches_schema.closure_8.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L004_4 t e expected ())
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L005_4.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1685335279.LeapRefinement.Host.Twin.Bodies.L005_4 t e expected ())
     to schemaConstantLiftBody t e expected test
   exact schema_constant_lift_src packed extra args legal run
 
@@ -344,15 +344,15 @@ theorem nbe.string_schema.Syntax.constant.matches_schema_closure_9_closure_src
     (packed : ArenaWF t.scope.packed) (extra : ArenaWF t.scope.extra)
     (args : ArenaWF t.scope.level_args)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L005_4
       t e expected ()).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L005_4
         t e expected ()).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.constant nbe.string_schema.matches_schema.closure_9.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool
       t e expected () = ok out := by
   let test := nbe.string_schema.matches_schema.closure_9.closure.Insts.CoreOpsFunctionFnOnceTupleShared0SliceU32Bool.call_once ()
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L004_4 t e expected ())
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L005_4.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.constant.i1325717566.LeapRefinement.Host.Twin.Bodies.L005_4 t e expected ())
     to schemaConstantLiftBody t e expected test
   exact schema_constant_lift_src packed extra args legal run
 
@@ -519,9 +519,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_10_closure_matches_sc
     (bsLevels : ArenaWF bs.u.levels)
     (blWF : ArenaWF bl.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L006_2
       t e ((ds, dl), du) ((bs, bl), bu)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L006_2
         t e ((ds, dl), du) ((bs, bl), bu)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -529,8 +529,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_10_closure_matches_sc
       t e ((ds, dl), du) ((bs, bl), bu) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, dl), du)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, bl), bu)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L005_2 t e ((ds, dl), du) ((bs, bl), bu))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L006_2.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i261694505.LeapRefinement.Host.Twin.Bodies.L006_2 t e ((ds, dl), du) ((bs, bl), bu))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -574,9 +574,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_11_closure_matches_sc
     (bsArgs : ArenaWF bs.scope.level_args)
     (blWF : ArenaWF bl.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L008_1
       t e ((ds, dl), du) ((bs, listDecl, bl), bu)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L008_1
         t e ((ds, dl), du) ((bs, listDecl, bl), bu)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -584,8 +584,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_11_closure_matches_sc
       t e ((ds, dl), du) ((bs, listDecl, bl), bu) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, dl), du)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, listDecl, bl), bu)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L007_1 t e ((ds, dl), du) ((bs, listDecl, bl), bu))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1687637030.LeapRefinement.Host.Twin.Bodies.L008_1 t e ((ds, dl), du) ((bs, listDecl, bl), bu))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -632,9 +632,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
     (bsArgs : ArenaWF bs.scope.level_args)
     (blWF : ArenaWF bl.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L007_2
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L008_1
       t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L007_2
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L008_1
         t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -642,8 +642,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
       t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, domainDecl, dl), du)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((bs, bodyDecl, bl), bu)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L007_2.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L007_2 t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1673805297.LeapRefinement.Host.Twin.Bodies.L008_1 t e ((ds, domainDecl, dl), du) ((bs, bodyDecl, bl), bu))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -686,9 +686,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
     (lsArgs : ArenaWF ls.scope.level_args)
     (llWF : ArenaWF ll.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L008_1
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L009_0
       t e ds (bs, (ls, listDecl, ll), u)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L008_1
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L009_0
         t e ds (bs, (ls, listDecl, ll), u)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -696,8 +696,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_1_closure_
       t e ds (bs, (ls, listDecl, ll), u) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ds
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, (ls, listDecl, ll), u)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L008_1.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L008_1 t e ds (bs, (ls, listDecl, ll), u))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1703960780.LeapRefinement.Host.Twin.Bodies.L009_0 t e ds (bs, (ls, listDecl, ll), u))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -742,9 +742,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_matches_sc
     (lsArgs : ArenaWF ls.scope.level_args)
     (llWF : ArenaWF ll.u.levels)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L010_0
       t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L010_0
         t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -752,8 +752,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_12_closure_matches_sc
       t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once ((ds, dl), du)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, (ls, listDecl, ll), bu)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L009_0 t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L010_0.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i371800572.LeapRefinement.Host.Twin.Bodies.L010_0 t e ((ds, dl), du) (bs, (ls, listDecl, ll), bu))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -798,9 +798,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_8_matches_schema_clos
     (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
     (bsArgs : ArenaWF bs.scope.level_args)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L011_0
       t e (ds, domainDecl) (bs, bodyDecl)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L011_0
         t e (ds, domainDecl) (bs, bodyDecl)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -808,8 +808,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_8_matches_schema_clos
       t e (ds, domainDecl) (bs, bodyDecl) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_8.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (ds, domainDecl)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_9.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, bodyDecl)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L010_0 t e (ds, domainDecl) (bs, bodyDecl))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L011_0.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1499751440.LeapRefinement.Host.Twin.Bodies.L011_0 t e (ds, domainDecl) (bs, bodyDecl))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -833,9 +833,9 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_6_matches_schema_clos
     (bsPacked : ArenaWF bs.scope.packed) (bsExtra : ArenaWF bs.scope.extra)
     (bsArgs : ArenaWF bs.scope.level_args)
     (legal : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0
+    (run : (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L011_0
       t e (ds, listDecl, charDecl) (bs, stringDecl)).eval
-      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0
+      (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L011_0
         t e (ds, listDecl, charDecl) (bs, stringDecl)).entry q = ok (out, rest)) :
     nbe.string_schema.Syntax.pi
       nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool
@@ -843,8 +843,8 @@ theorem nbe.string_schema.Syntax.pi.matches_schema_closure_6_matches_schema_clos
       t e (ds, listDecl, charDecl) (bs, stringDecl) = ok out := by
   let domain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (ds, listDecl, charDecl)
   let codomain := Twin.Body.Kernel.nbe.string_schema.matches_schema.closure_7.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (bs, stringDecl)
-  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0.eq_body
-    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L010_0 t e (ds, listDecl, charDecl) (bs, stringDecl))
+  schema_body Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L011_0.eq_body
+    (Twin.Body.Kernel.nbe.string_schema.Syntax.pi.i1991755084.LeapRefinement.Host.Twin.Bodies.L011_0 t e (ds, listDecl, charDecl) (bs, stringDecl))
     to schemaPiBody t e domain codomain
   refine schema_pi_src packed extra ?_ ?_ legal run
   · intro domainExpr q rest out legal run
@@ -1016,13 +1016,13 @@ theorem nbe.Known.resolved_string_literal_support_src {s : parse.Input}
     (closures : ∀ current, s.views.current = some current →
       FlatBaseOK GetKind.VecU64.kind.record s.views.closures)
     (legal : AllReplies (LegalReply pureSessionProgram.closures o) q)
-    (run : (Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L013_0 s).eval
-      (Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L013_0 s).entry q =
+    (run : (Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L014_0 s).eval
+      (Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L014_0 s).entry q =
         ok (out, rest)) :
     nbe.Known.resolved
       parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32 s =
         ok out := by
-  rw [Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L013_0.eq_body] at run
+  rw [Twin.Body.Kernel.nbe.Known.resolved.i881570441.LeapRefinement.Host.Twin.Bodies.L014_0.eq_body] at run
   rw [nbe.Known.resolved.eq_def]
   simp only [parse.Input.string_literal_support.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call.eq_def]
   iterate 14

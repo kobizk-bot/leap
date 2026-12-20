@@ -3219,8 +3219,8 @@ private theorem diagnosticAttachStoragePhys {t : term.Terms} {ev : env.Environme
   obtain ⟨⟨finished, _, _⟩, hfinish, h⟩ := bind_eq_ok h
   have finishedOK := diagnostic_attach_loop0_ok ht hn _ _ _ _ hfinish imported
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨⟨_, _⟩, _, h⟩ := bind_eq_ok h
-  iterate 4 obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨_, _, _⟩, _, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   intro st hs
   cases Option.some.inj hs
@@ -4159,7 +4159,7 @@ theorem error_import_phys_frame {t t' : term.Terms}
     TermsPhysOK t' ∧ TermNamesIn t' names ∧ TermsPrefix t t' := by
   unfold error.ErrorDiagnostic.import at hcall
   cases err with
-  | Invalid d | Unsupported d =>
+  | Invalid d | Unsupported d | Internal d =>
     simp only [error.ErrorDiagnostic.diagnostic_mut, bind_ok] at hcall
     simp only [ErrorPhysOK, errorStorage] at herr
     conv at hcall => lhs; whnf

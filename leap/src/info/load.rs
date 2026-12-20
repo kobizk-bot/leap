@@ -496,6 +496,9 @@ impl Info {
             Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
             Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone()), ()); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
+            Record::MethodSpecs { name, class, private_specs } => {
+                self.method_specs.insert(*name, super::MethodSpecsAttr { class: *class, private_specs: *private_specs });
+            }
             Record::Tag(tag, name) => {
                 let name = *name;
                 match tag {
@@ -1254,6 +1257,7 @@ impl Clone for Info {
             backward_defeq: self.backward_defeq.clone(),
             wf_rec: self.wf_rec.clone(),
             partial_fixpoint: self.partial_fixpoint.clone(),
+            method_specs: self.method_specs.clone(),
             // The memo of module views belongs to the run, not to a saved environment.
             views: Default::default(),
             in_lane: self.in_lane,

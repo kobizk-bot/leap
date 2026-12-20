@@ -56,11 +56,11 @@ theorem levelMap_insert_flatP {m m' : LevelMap} {key : level_ast.Univ} {value : 
 /-- `storage.Map.remove` on the level interner map preserves `.flat` without `FlatBaseOK`. -/
 theorem levelMap_remove_flatP {m m' : LevelMap} {key : level_ast.Univ} {removed : Bool}
     {q rest : Cursor pureSignature}
-    (run : (Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12 m key).eval
-      (Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12 m key).entry q =
+    (run : (Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_10 m key).eval
+      (Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_10 m key).entry q =
         .ok ((removed, m'), rest)) :
     m'.flat = m.flat := by
-  rw [Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_12.eq_body] at run
+  rw [Twin.Body.Kernel.storage.Map.remove.i3869475355.LeapRefinement.Host.Twin.Bodies.L000_10.eq_body] at run
   obtain ⟨step, choose, run⟩ := body_bind_lift_ok run
   cases step with
   | inr out =>
@@ -110,12 +110,12 @@ without requiring `LevelMapBaseOK`. -/
 theorem levelInterner_insert_frameP {self out : LevelInterner} {key : level_ast.Univ} {value : U32}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
+    (run : (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_10
         self key value).eval
-      (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
+      (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_10
         self key value).entry q = .ok (out, rest)) :
     out.base.flat = self.base.flat ∧ out.leases = self.leases ∧ out.private = self.private := by
-  unfold Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 at run
+  unfold Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_10 at run
   by_cases hp : self.private = true
   · replace run := (body_dite_pos hp).symm.trans run
     obtain ⟨fin, _⟩ := body_lift_ok run
@@ -156,12 +156,12 @@ without requiring `LevelMapBaseOK`. -/
 theorem levelInterner_remove_frameP {self out : LevelInterner} {key : level_ast.Univ} {removed : Bool}
     {o : Option InputId} {q rest : Cursor pureSignature}
     (legal : AllReplies (LegalReply pureClosures o) q)
-    (run : (Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12
+    (run : (Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_10
         self key).eval
-      (Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12
+      (Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_10
         self key).entry q = .ok ((removed, out), rest)) :
     out.base.flat = self.base.flat ∧ out.leases = self.leases ∧ out.private = self.private := by
-  rw [Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_12.eq_body] at run
+  rw [Twin.Body.Kernel.verified_interner.Interner.remove.i704839353.LeapRefinement.Host.Twin.Bodies.L000_10.eq_body] at run
   obtain ⟨⟨old, _⟩, _, run⟩ := body_bind_lift_ok run
   by_cases wasLocal : core.option.Option.is_some old = true
   · replace run := (body_dite_pos wasLocal).symm.trans run
@@ -238,7 +238,7 @@ theorem verified_level_store_intern_frameP {source source' : verified_arena.Aren
         if len > a_4 then Body.lift (Result.ok (none, source, hints))
         else Body.bind (Body.lift (lift (UScalar.cast UScalarTy.U32 len))) fun a_5 =>
           Body.bind (Body.lift (verified_arena.Arena.push source node)) fun a_6 =>
-            Body.bind (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12
+            Body.bind (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_10
               hints node a_5) fun a_7 =>
               Body.lift (Result.ok (some a_5, a_6, a_7))
     have pushBranch : ∀ {q₁ : Cursor pureSignature}

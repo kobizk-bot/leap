@@ -66,6 +66,7 @@ pub(super) struct Installed {
 }
 
 impl crate::storage::PageRecord for (u32, Arc<Installed>) {
+    const PAGE: usize = 64;
     fn decode(_: &crate::flat::Image, _: usize) -> Self {
         unreachable!("imageless base has no packed pages")
     }

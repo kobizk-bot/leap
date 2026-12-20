@@ -524,7 +524,12 @@ impl LspBase {
     pub(crate) fn load(spec: BaseSpec, on_progress: &mut dyn FnMut(&str)) -> Result<Self, (usize, String)> {
         let BaseSpec { set_dir, base: of, base_key: spec_key, mut roots, build_modules, natives, precompiled } = spec;
         let set_reader_lease = super::deps::acquire_reader_lease(&set_dir);
-        let (base, _) = base_set(DependencySet::load(&set_dir), &of);
+        let set = DependencySet::load(&set_dir);
+        // A set that changed since the specification, shorter than its base, is not split at the old length.
+        if matches!(of, BaseOf::Layer(n) if n > set.modules.len()) {
+            return Err((0, format!("{}: the dependency set changed while the file opened", set_dir.display())));
+        }
+        let (base, _) = base_set(set, &of);
         if base.key() != spec_key {
             return Err((0, format!("{}: the dependency set changed while the file opened", set_dir.display())));
         }

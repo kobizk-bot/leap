@@ -1374,13 +1374,27 @@ pub(super) fn lctx_empty_obj() -> Obj<lean::LocalContext> {
 pub(super) fn lctx_add_decl(
     lctx: Obj<lean::LocalContext>, fvar_id: Obj<lean::FVarId>, decl: Obj<lean::LocalDecl>,
 ) -> Obj<lean::LocalContext> {
+    let slot = Obj::some(decl.clone());
+    lctx_push_slot(lctx, fvar_id, decl, slot)
+}
+
+/// Extend a second branch with the same declaration and array slot as the first.
+pub(super) fn lctx_reuse_slot(lctx: Obj<lean::LocalContext>, slot: Obj<Opt<lean::LocalDecl>>) -> Obj<lean::LocalContext> {
+    let decl = slot.borrow().get().expect("a converted declaration").to_owned();
+    let id = decl_parts(decl.borrow()).id.to_owned();
+    lctx_push_slot(lctx, id, decl, slot)
+}
+
+fn lctx_push_slot(
+    lctx: Obj<lean::LocalContext>, fvar_id: Obj<lean::FVarId>, decl: Obj<lean::LocalDecl>, slot: Obj<Opt<lean::LocalDecl>>,
+) -> Obj<lean::LocalContext> {
     let hash = lean_rt::name::mix_hash(0, fvar_id.borrow().hash());
     let mut lctx = lctx.into_mut();
     lctx.update_fvar_id_to_decl(|map| {
-        let Ok(map) = super::phm::phm_insert(&mut FVarKeys, map, hash, 1, fvar_id, decl.clone());
+        let Ok(map) = super::phm::phm_insert(&mut FVarKeys, map, hash, 1, fvar_id, decl);
         map
     });
-    lctx.update_decls(|decls| pa_push(decls, Obj::some(decl)));
+    lctx.update_decls(|decls| pa_push(decls, slot));
     lctx.into_obj()
 }
 
@@ -1415,7 +1429,7 @@ pub(super) fn pa_elems<'a, T>(pa: Ref<'a, PersistentArray<T>>, out: &mut Vec<Ref
 }
 
 /// The last element of a `PersistentArray`.
-fn pa_last<T>(pa: Ref<'_, PersistentArray<T>>) -> Option<Ref<'_, T>> {
+pub(super) fn pa_last<T>(pa: Ref<'_, PersistentArray<T>>) -> Option<Ref<'_, T>> {
     if let Some(x) = pa.tail().iter().next_back() {
         return Some(x);
     }

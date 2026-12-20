@@ -1985,7 +1985,7 @@ pub struct Meta {
     /// Delta kernel sections after the session's frozen snapshot that a forked lane replays on connect.
     pub(crate) kernel_lane_extra: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// Workspace kernel sections (`>= dep_end`) deferred from the zygote's kernel worker until `0..dep_end` is captured.
-    pub(crate) kernel_deferred: Vec<(u32, crate::kernel::worker::SectionAt, bool)>,
+    pub(crate) kernel_deferred: std::collections::VecDeque<(u32, crate::kernel::worker::SectionAt, bool)>,
     /// Dependency module indices whose kernel section was already preinstalled into the zygote's kernel worker.
     pub(crate) kernel_preinstalled: rustc_hash::FxHashSet<u32>,
     /// Workspace module indices preinstalled from a cached workspace-prefix kernel image.
@@ -2287,7 +2287,7 @@ impl Meta {
             kernel_pending: Default::default(),
             kernel_replayed: Vec::new(),
             kernel_lane_extra: Vec::new(),
-            kernel_deferred: Vec::new(),
+            kernel_deferred: std::collections::VecDeque::new(),
             kernel_preinstalled: Default::default(),
             ws_kernel_preinstalled: Default::default(),
             overlay_entries: Vec::new(),

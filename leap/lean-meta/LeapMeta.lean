@@ -3051,12 +3051,15 @@ def sparseCasesOnInfoExtName : Name :=
 def specCacheExtName : Name :=
   Name.mkNum `_private.Lean.Compiler.LCNF.Specialize 0 ++ `Lean.Compiler.LCNF.Specialize.specCacheExt
 
+/-- The name of Lean's private `methodSpecsAttr` (in `Lean.Meta.MethodSpecs`). -/
+def methodSpecsExtName : Name := Name.mkNum `_private.Lean.Meta.MethodSpecs 0 ++ `Lean.methodSpecsAttr
+
 /-- The extensions whose module states take the current module's records (`env::catch_up`) and whose entries the
 module exports from them. -/
 def decodedExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ (← grindExtensions).map (·.2.ext.name) ++
     (← Simp.simprocExtensionMapRef.get).toArray.map (·.2.ext.name) ++
-    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, reducibilityCoreExt.name,
+    #[grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, methodSpecsExtName, reducibilityCoreExt.name,
       reducibilityExtraExt.ext.name, Ext.extExtension.ext.name, structureExtName, projectionFnInfoExt.name, auxParentProjInfoExt.name,
       Meta.Match.Extension.extension.name, auxRecExt.name, noConfusionExt.name, sparseCasesOnExtName,
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, Meta.completionBlackListExt.name,
@@ -3413,6 +3416,10 @@ unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask :
   let info : FunIndInfo := ⟨funName, n, levelMask, ← IO.ofExcept (params.mapM funIndParamOfString)⟩
   return #[recordEntry funIndInfoExt.name (n, info)]
 
+/-- `@[method_specs]` attribute data for an instance (`Lean.Meta.MethodSpecs`). -/
+unsafe def methodSpecsEntries (n cls : Name) (privateSpecs : Bool) : IO (Array RecordEntry) :=
+  return #[recordEntry methodSpecsExtName (n, ({ clsName := cls, privateSpecs } : MethodSpecsAttrData))]
+
 /-- The registered fields and direct parents of a structure, in constructor and extends order. -/
 unsafe def structureEntries (n : Name) (fieldNames names projFns subobjects : Array Name)
     (binderInfos : Array String) (parentNames : Array Name) (parentSubobjects : Array Bool)
@@ -3495,7 +3502,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
       reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, metaExtName,
+      namespacesExtName, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, methodSpecsExtName, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       sparseCasesOnInfoExtName,
@@ -3772,6 +3779,15 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     for (n, info) in (funIndInfoExt.getState env).toList do
       unless (old.find? n).map funIndInfoRecord == some (funIndInfoRecord info) do
         out := out.push (funIndInfoRecord info, #[recordEntry funIndInfoExt.name (n, info)])
+  if changed.contains methodSpecsExtName then
+    let some e := (← persistentEnvExtensionsRef.get).find? (·.name == methodSpecsExtName)
+      | throw <| IO.userError s!"no extension {methodSpecsExtName}"
+    let e : PersistentEnvExtension (Name × MethodSpecsAttrData) (Name × MethodSpecsAttrData) (List Name × NameMap MethodSpecsAttrData) := unsafeCast e
+    let old := (e.getState env₀).2
+    for (n, info) in (e.getState env).2.toList do
+      unless (old.find? n).map (fun d => (d.clsName, d.privateSpecs)) == some (info.clsName, info.privateSpecs) do
+        out := out.push (record [("methodSpecs", nameToJson n), ("class", nameToJson info.clsName), ("privateSpecs", toJson info.privateSpecs)],
+          #[recordEntry methodSpecsExtName (n, info)])
   if changed.contains defeqAttr.ext.name then
     let old := defeqAttr.ext.getState env₀
     for n in (defeqAttr.ext.getState env).toList do
@@ -5793,6 +5809,8 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
       | .target => "target"
     emit [("funIndInfo", nameToJson n), ("funName", nameToJson info.funName),
       ("levelMask", toJson info.levelMask), ("params", toJson params)]
+  for (n, info) in stockEntries (Name × MethodSpecsAttrData) d methodSpecsExtName do
+    emit [("methodSpecs", nameToJson n), ("class", nameToJson info.clsName), ("privateSpecs", toJson info.privateSpecs)]
   for e in scopedIn (Name × Array DiscrTree.Key) Rfl.reflExt.ext.name do
     let (scope, (decl, keys)) := scopeOf e
     emit [("refl", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]

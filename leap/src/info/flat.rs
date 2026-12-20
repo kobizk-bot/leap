@@ -383,6 +383,7 @@ struct InfoTail {
     monotone_lemmas: im::Vector<(Name, Vec<Key>, u32)>,
     unification_hints: UnificationHints,
     congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
+    method_specs: SharedMap<Name, super::MethodSpecsAttr>,
 }
 
 #[inline(always)]
@@ -2824,6 +2825,7 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
             monotone_lemmas: info.monotone_lemmas.clone(),
             unification_hints: info.unification_hints.clone(),
             congr_thms: info.congr_thms.clone(),
+            method_specs: info.method_specs.clone(),
         };
         let tail_bytes = bincode::serialize(&tail).map_err(std::io::Error::other)?;
         drop(tail);
@@ -3442,6 +3444,7 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_conten
         backward_defeq: InfoNameSet::from_mapped(flat.clone(), SET_BACKWARD_DEFEQ),
         wf_rec: InfoNameSet::from_mapped(flat.clone(), SET_WF_REC),
         partial_fixpoint: InfoNameSet::from_mapped(flat.clone(), SET_PARTIAL_FIXPOINT),
+        method_specs: tail.method_specs,
         views: super::Views::from_flat(flat, inst_indexed).into(),
         in_lane: false,
     })
@@ -3527,6 +3530,9 @@ mod tests {
         };
         info.apply_record(&mut names, &rec_i0, 1, None, false);
         info.apply_record(&mut names, &rec_i1, 2, None, false);
+        info.apply_record(&mut names, &crate::record::Record::MethodSpecs {
+            name: inst0, class: Name(100), private_specs: true,
+        }, 1, None, false);
 
         info.added.push((1, Added::Red(Name(300), Red::Reducible)));
         info.added.push((2, Added::Red(Name(300), Red::Irreducible)));
@@ -3602,6 +3608,10 @@ mod tests {
         assert_eq!(r1.aux_parent_projections.get(&Name(117)), Some((3, true)));
         assert_eq!(r1.no_index_keys.get(&(Name(118), true)).unwrap(), vec![vec![Key::Const(Name(119), 1), Key::Star]]);
         assert!(r1.no_index_keys.get(&(Name(118), false)).is_none());
+        assert_eq!(
+            r1.method_specs.get(&inst0).copied(),
+            Some(crate::info::MethodSpecsAttr { class: Name(100), private_specs: true })
+        );
 
         // Verify instances, RedIndex, and NamespaceIndex.
         assert_eq!(r1.instances.len(), 2);

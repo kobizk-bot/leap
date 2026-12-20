@@ -74,8 +74,9 @@ def keyHash : KeyView Nat → Nat
 def slot (hash len : Nat) : Nat := (hash * 0x9e3779b97f4a7c15 % 2 ^ 64 / 2 ^ 32) % len
 
 /-- The probe of hash table `table` for a key of hash `hash`, over the entries `entry` (record
-`id` of a sequence of `len`), comparing keys by `same`: at most `remaining` slots from `s`. -/
-def probe {K : Type} (b : ByteArray) (d : Directory) (table : Nat) (entry : Nat → Option K)
+`id` of a sequence of `len` with `pageLen` records per page), comparing keys by `same`: at most
+`remaining` slots from `s`. -/
+def probe {K : Type} (pageLen : Nat) (b : ByteArray) (d : Directory) (table : Nat) (entry : Nat → Option K)
     (len hash : Nat) (same : K → Bool) : (remaining s : Nat) → Readback Nat
   | 0, _ => .absent
   | remaining + 1, s =>
@@ -87,28 +88,28 @@ def probe {K : Type} (b : ByteArray) (d : Directory) (table : Nat) (entry : Nat 
         if e % 2 ^ 32 = 0 then .nonreturn
         else
           let id := e % 2 ^ 32 - 1
-          match pageGet entry len id with
+          match pageGet pageLen entry len id with
           | none => .nonreturn
           | some k =>
             if same k then .present id
-            else probe b d table entry len hash same remaining ((s + 1) % d.countOf table)
-      else probe b d table entry len hash same remaining ((s + 1) % d.countOf table)
+            else probe pageLen b d table entry len hash same remaining ((s + 1) % d.countOf table)
+      else probe pageLen b d table entry len hash same remaining ((s + 1) % d.countOf table)
 
 /-- The handle of a key in a hash table of the image, found by probing from its slot. -/
-def hashLookup {K : Type} (b : ByteArray) (d : Directory) (table : Nat) (entry : Nat → Option K)
+def hashLookup {K : Type} (pageLen : Nat) (b : ByteArray) (d : Directory) (table : Nat) (entry : Nat → Option K)
     (len hash : Nat) (same : K → Bool) : Readback Nat :=
-  probe b d table entry len hash same (d.countOf table) (slot hash (d.countOf table))
+  probe pageLen b d table entry len hash same (d.countOf table) (slot hash (d.countOf table))
 
 /-- The level handle of `u` (`LEVEL_TABLE` over `LEVELS`). -/
 def lookupLevel (b : ByteArray) (d : Directory) (u : LevelView Nat) : Readback Nat :=
-  hashLookup b d LEVEL_TABLE (decodeLevel b d) (d.countOf LEVELS) (levelHash u) (· = u)
+  hashLookup 64 b d LEVEL_TABLE (decodeLevel b d) (d.countOf LEVELS) (levelHash u) (· = u)
 
 /-- The name handle of key `k` (`NAME_TABLE` over `NAMES`). -/
 def lookupName (b : ByteArray) (d : Directory) (k : KeyView Nat) : Readback Nat :=
-  hashLookup b d NAME_TABLE (decodeName b d) (d.countOf NAMES) (keyHash k) (· = k)
+  hashLookup 8 b d NAME_TABLE (decodeName b d) (d.countOf NAMES) (keyHash k) (· = k)
 
 /-- The name handle of a display string (`DISPLAY_TABLE` over `NAMES`). -/
 def lookupDisplay (b : ByteArray) (d : Directory) (s : String) : Readback Nat :=
-  hashLookup b d DISPLAY_TABLE (decodeDisplay b d) (d.countOf NAMES) (strHash s) (· = s)
+  hashLookup 64 b d DISPLAY_TABLE (decodeDisplay b d) (d.countOf NAMES) (strHash s) (· = s)
 
 end Leap.Image

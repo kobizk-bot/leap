@@ -1162,3 +1162,107 @@ fn anonymous_async_read_checks_generation_before_accessing_external_states() {
         });
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        super::super::set_imports(&["Init".into()]);
+        let mut st = Store::empty();
+        let owner = st.names.of("RollbackTest.f");
+        let key = st.names.of("RollbackTest.f.splitter");
+        let prop = st.prop();
+        let mut env = Env::new(vec![]);
+        env.push(Const { name: owner, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        let mut elab = Elab::new(crate::meta::Meta::new(st, env, Info::default()));
+        elab.in_file = true;
+        elab.enable_realizations(owner);
+        elab.aux_name_idx = 1;
+        let mut meta = super::super::Meta::enter(&mut elab).expect("meta layer");
+        let rt = &mut meta.rt;
+        let module = rt.elab().module;
+        let env0 = environment(rt, module).unwrap().ref_handle().to_owned();
+        let core_ref = super::super::metam::testing::core_state(rt, env0.clone());
+        let saved_core = rt.host.replace_core_state(Some(core_ref.clone()));
+
+        // First realization adds `key` at epoch E1 and bumps `aux_name_idx` from 1 -> 2.
+        rt.elab().realize_const(owner, key, |me| {
+            let ty = me.m.st().prop();
+            let c = Const { name: key, lparams: vec![], ty, kind: crate::env::Kind::Thm { value: ty.into(), all: crate::env::Block::Alone }, unsafe_: false };
+            me.add_realized_const(owner, c)
+        }).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 2);
+        assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+
+        // Calling again without rollback does not advance `aux_name_idx` or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("on-branch realization must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 2);
+
+        // Roll back `Core.State.env` to `env0` (as `SavedState.restore` does inside `try`), hiding `key`
+        // in Lean's environment while `hidden_constants` keeps it visible in `self.m`.
+        update_state_environment(rt, core_ref.borrow(), |_, _| env0.clone()).unwrap();
+        assert!(core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+        assert!(!rt.elab().contains_on_branch(key));
+
+        // Second realization after rollback must replay `key` into `core_ref` AND advance `aux_name_idx` (2 -> 3)
+        // without re-running the realization closure.
+        rt.elab().realize_const(owner, key, |_| panic!("rolled-back realization replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 3);
+        assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
+        assert!(rt.elab().contains_on_branch(key));
+        assert_eq!(rt.elab().memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
+
+        // A repeat at the new epoch does not advance again or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("post-replay realization must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 3);
+
+        rt.host.replace_core_state(saved_core);
+
+        // Now simulate the Lean frame finishing with its environment rolled back to `env0`:
+        // `finish_environment` restores `exts.current_epoch` to `epoch0` and holds `key` off the
+        // native branch while `CORE_STATE_ACTIVE` is false.
+        let env0_state = State::of(env0.borrow());
+        let epoch0 = super::Env::of(env0.borrow()).unwrap().epoch();
+        super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
+        assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(!rt.elab().contains_on_branch(key));
+        assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| !rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
+
+        // Speculative native replay rolled back by `restore_env` must keep `key` held off-branch.
+        let saved_native = rt.elab().save_env();
+        rt.elab().realize_const(owner, key, |_| panic!("speculative held replay must not re-run closure")).unwrap();
+        assert!(rt.elab().contains_on_branch(key));
+        rt.elab().restore_env(&saved_native);
+        assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(!rt.elab().contains_on_branch(key));
+        // Reset `aux_name_idx` back to 3 and roll back `exts.current_epoch` to `epoch0` before the kept replay.
+        rt.elab().aux_name_idx = 3;
+        super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
+
+        // A subsequent native `realize_const` (with `CORE_STATE_ACTIVE == false`) must replay `key`
+        // into `exts.current_epoch`, restore it onto `branch_realized`, and advance `aux_name_idx` (3 -> 4)
+        // without re-running the realization closure.
+        rt.elab().realize_const(owner, key, |_| panic!("held native replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+        assert!(rt.elab().contains_on_branch(key));
+        assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
+
+        // Repeating in native mode does not advance again or re-run the closure.
+        rt.elab().realize_const(owner, key, |_| panic!("post-native-replay must not re-run closure")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+
+        // Two-declaration parity check: even when a held entry was empty (no constants re-added to
+        // `effects.consts`), `take_effects` drops held entries that were replayed onto `branch_realized`.
+        // A second declaration (after `branch_realized` clears) must see `key` on-branch and not bump `aux_name_idx`.
+        rt.elab().effects.consts.retain(|c| c.name != key);
+        rt.elab().command.held_realizations.insert(key, Default::default());
+        let _ = rt.elab().take_effects();
+        assert!(!rt.elab().command.held_realizations.contains_key(&key));
+        rt.elab().branch_realized.clear();
+        assert!(rt.elab().contains_on_branch(key));
+        rt.elab().realize_const(owner, key, |_| panic!("second declaration must not re-run or replay")).unwrap();
+        assert_eq!(rt.elab().aux_name_idx, 4);
+
+        drop(meta);
+    }).unwrap().join().unwrap();
+}

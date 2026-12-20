@@ -40,8 +40,9 @@ pub struct Root {
     pub expose_all: bool,
     /// Imported module indices whose unexposed definitions this root exposes (`import all`).
     pub expose_private_of: Vec<u32>,
-    /// The imported sections of the root's import closure, each with the partial axioms its module sees.
-    pub sections: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)>,
+    /// The imported sections of the root's import closure, each with the partial axioms its module sees and
+    /// whether it came from the shared user cache.
+    pub sections: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// The environment's length when the root was made: the root's own constants are at and after it.
     pub own_from: usize,
 }
@@ -173,12 +174,12 @@ pub(super) struct Tables {
 pub(super) type TablesKey = (usize, u64, bool, u64, usize);
 
 impl Meta {
-    fn kernel_imported_sections(&self) -> Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt)> {
+    fn kernel_imported_sections(&self) -> Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)> {
         let modules = self.modules.as_ref().expect("the build's modules");
         let sources = &self.root_kernels.sources;
-        sources.imported.iter().map(|(module, at)| {
+        sources.imported.iter().map(|(module, at, from_user_cache)| {
             let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
-            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone(), *from_user_cache)
         }).collect()
     }
 
@@ -196,7 +197,7 @@ impl Meta {
         let lost = |e: &String| e.starts_with(LOST_IDLE) || e.starts_with(LOST_IN_REQUEST);
         // A lane's kernel is its session, whose loss ends the lane's process: its zygote builds its module again.
         if crate::build::recovery::in_lane() { return Some(f(self.kernel.as_mut()?)); }
-        if !self.kernel.as_mut()?.alive() { self.revive_kernel("found ended"); }
+        if let Some(why) = self.kernel.as_mut()?.loss_reason() { self.revive_kernel(&why); }
         Some(match f(self.kernel.as_mut()?) {
             Err(e) if lost(&e) => {
                 self.revive_kernel(&e);
@@ -211,12 +212,12 @@ impl Meta {
         let deferred: rustc_hash::FxHashSet<u32> = self.kernel_deferred.iter().map(|&(index, _, _)| index).collect();
         let imported: Vec<_> = self.kernel_imported_sections()
             .into_iter()
-            .filter(|(m, _)| !deferred.contains(&m.index))
+            .filter(|(m, _, _)| !deferred.contains(&m.index))
             .collect();
         let new = crate::kernel::worker::BuildKernel::from_sources(&self.root_kernels.sources, imported.clone())
             .unwrap_or_else(|e| panic!("restarting the build's kernel: {e}"));
         self.kernel.as_mut().expect("the build's kernel").replace_lost(new);
-        self.kernel_replayed = imported.into_iter().map(|(m, at)| (m.index, at, false)).collect();
+        self.kernel_replayed = imported.into_iter().map(|(m, at, from_user_cache)| (m.index, at, from_user_cache)).collect();
     }
 
     pub fn environment_checkpoint(&self) -> Checkpoint {

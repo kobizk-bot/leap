@@ -10,7 +10,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.builtins.ctors_match_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.declaration.Input.valid_name
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.declaration.identical.Equal.level_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.declaration.identical.Input.identical_block_loop0_loop1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
@@ -20,4 +19,5 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.env.Environm
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.env.Environment.freeze_tables
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.env.Environment.get_opt
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.env.Environment.has_root_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_0 Kernel.env.Environment.name_key
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_0

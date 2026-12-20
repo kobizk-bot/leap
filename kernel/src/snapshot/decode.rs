@@ -6,10 +6,11 @@ use crate::scope_backend::{
 };
 
 /// Page-cache record decoding for each base `from_image` constructs: `T` decodes records of its section with `decode`
-/// and charges their footprint.
+/// in pages of `PAGE` records and charges their footprint.
 macro_rules! page_records {
-    ($($t:ty = $decode:ident;)*) => {$(
+    ($($t:ty = ($page:expr, $decode:ident);)*) => {$(
         impl PageRecord for $t {
+            const PAGE: usize = $page;
             fn decode(image: &Image, i: usize) -> Self {
                 $decode(image, i)
             }
@@ -20,19 +21,19 @@ macro_rules! page_records {
     )*};
 }
 page_records! {
-    PackedNode = decode_packed_node;
-    [u32; 2] = decode_extra;
-    u32 = decode_level_arg;
-    u64 = decode_wide_mask;
-    Arc<BigUint> = decode_nat;
-    Arc<String> = decode_str;
-    Univ = decode_level;
-    (Univ, u32) = decode_level_entry;
-    Arc<str> = decode_display;
-    NameKey = decode_name;
-    (Arc<str>, u32) = decode_display_entry;
-    (NameKey, u32) = decode_name_entry;
-    (u32, Arc<Decl>) = decode_decl_entry;
+    PackedNode = (64, decode_packed_node);
+    [u32; 2] = (64, decode_extra);
+    u32 = (64, decode_level_arg);
+    u64 = (64, decode_wide_mask);
+    Arc<BigUint> = (64, decode_nat);
+    Arc<String> = (8, decode_str);
+    Univ = (64, decode_level);
+    (Univ, u32) = (64, decode_level_entry);
+    Arc<str> = (8, decode_display);
+    NameKey = (8, decode_name);
+    (Arc<str>, u32) = (64, decode_display_entry);
+    (NameKey, u32) = (8, decode_name_entry);
+    (u32, Arc<Decl>) = (4, decode_decl_entry);
 }
 
 fn record(image: &Image, section: usize, width: usize, i: usize) -> &[u32] {
@@ -49,6 +50,7 @@ fn bytes(image: &Image, lo: u32, hi: u32, len: u32) -> &[u8] {
 fn words(image: &Image, offset: u32, len: u32) -> &[u32] {
     &image.u32s(WORDS)[offset as usize..offset as usize + len as usize]
 }
+#[inline]
 pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
     let r = record(image, PACKED_NODES, 4, i);
     let node = PackedNode::from_raw_words([r[0], r[1], r[2], r[3]])
@@ -109,15 +111,18 @@ pub(super) fn decode_packed_node(image: &Image, i: usize) -> PackedNode {
     node
 }
 
+#[inline(always)]
 pub(super) fn decode_extra(image: &Image, i: usize) -> [u32; 2] {
     let r = record(image, EXTRA, 2, i);
     [r[0], r[1]]
 }
 
+#[inline(always)]
 pub(super) fn decode_level_arg(image: &Image, i: usize) -> u32 {
     image.u32s(LEVEL_ARGS)[i]
 }
 
+#[inline(always)]
 pub(super) fn decode_wide_mask(image: &Image, i: usize) -> u64 {
     image.u64s(WIDE_MASKS)[i]
 }

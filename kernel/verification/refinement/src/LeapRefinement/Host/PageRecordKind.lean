@@ -52,6 +52,28 @@ abbrev PageRecordKind.Elem : PageRecordKind → Type
   | .Univ => level_ast.Univ
   | .PackedNode => scope_backend.PackedNode
 
+def PageRecordKind.pageLen : PageRecordKind → Nat
+  | .ArrayU322 => ArrayU322.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairArcStrU32 => PairArcStrU32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairNameKeyU32 => PairNameKeyU32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairU32ArcDecl => PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairU32ArcInstalled => PairU32ArcInstalled.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairU32ArcStr => PairU32ArcStr.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairU32U32 => PairU32U32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairU32VecU32 => PairU32VecU32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PairUnivU32 => PairUnivU32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .U32 => U32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .U64 => U64.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .ArcBigUint => alloc.sync.ArcBigUint.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .ArcStr => alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .ArcString => alloc.sync.ArcString.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .VecU32 => alloc.vec.VecU32.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .VecU64 => alloc.vec.VecU64.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .OptionArcStr => core.option.OptionArcStr.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .NameKey => env.NameKey.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .Univ => level_ast.Univ.Insts.Leap_kernelStoragePageRecord.PAGE.val
+  | .PackedNode => scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord.PAGE.val
+
 def PageRecordKind.record : (k : PageRecordKind) → storage.PageRecord k.Elem
   | .ArrayU322 => ArrayU322.Insts.Leap_kernelStoragePageRecord
   | .PairArcStrU32 => PairArcStrU32.Insts.Leap_kernelStoragePageRecord

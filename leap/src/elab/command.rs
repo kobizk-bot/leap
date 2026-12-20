@@ -2799,7 +2799,7 @@ impl<C: Core> Elab<C> {
                 return err(format!("Cannot add attribute `[{name}]`: This attribute can only be added when declaring a `def`"));
             }
             "init" | "builtin_init" => return self.apply_init_attr(decl, inst, &name),
-            "method_specs" => return self.method_specs_attr(decl),
+            "method_specs" => return self.method_specs_attr(decl, inst),
             "reducible" => (crate::info::Red::Reducible, "reducible"),
             "irreducible" => (crate::info::Red::Irreducible, "irreducible"),
             "semireducible" => (crate::info::Red::Semireducible, "semireducible"),
@@ -3297,7 +3297,9 @@ impl<C: Core> Elab<C> {
         }
         // The held realizations a request replayed into the module's environment are exported now.
         if !self.command.held_realizations.is_empty() {
-            self.command.held_realizations.retain(|n, _| !effects.consts.iter().any(|c| c.name == *n));
+            self.command.held_realizations.retain(|n, _| {
+                !effects.consts.iter().any(|c| c.name == *n) && !self.branch_realized.contains(n)
+            });
         }
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.command.branch_only_realized.is_empty() {

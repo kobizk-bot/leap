@@ -1513,13 +1513,13 @@ theorem go_view_names {names : verified_arena.Arena (alloc.sync.Arc Str)} {t : t
   simp only [lift, bind_ok] at h
   obtain ⟨pn, hpn, h⟩ := bind_eq_ok h
   have hcellp : arenaCell t.scope.packed e.val = some pn := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hpn
+    have := hok.terms.store.packed.arenaCell_of_packed_uncached hpn
     rwa [cast_usize_val] at this
   have hlt : e.val < termLen t.scope := hok.terms.store.packed.some_lt hcellp
   obtain ⟨n, hcell⟩ : ∃ n, termCell t.scope e.val = some n := by
     obtain ⟨raw, hraw⟩ := hok.terms.decodes e hlt
     cases hraw <;> exact ⟨_, ‹termCell t.scope e.val = some _›⟩
-  have hv := view_node_cell h0 hcell
+  have hv := view_node_cell hok.terms.store.packed hok.terms.store.extra h0 hcell
   cases nv <;> simp only at hv ⊢
   case «Const» c empty =>
     obtain ⟨p, ls, us, -, -, -, hn', -⟩ := hv
@@ -1841,9 +1841,9 @@ theorem terms_freeze_phys_frame {t t' : term.Terms}
         omega,
       fun h0 => (h0 htail1).elim⟩
   have hc1 : HintChainsOK { t.scope with free_bounds := fb, free_tail := ft, free_tail_base := ftb } :=
-    ht.store.hints.of_arenas_extend ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl
+    ht.store.hints.of_arenas_extend ht.store.terms.store hw1 ⟨.refl _, .refl _, .refl _, .refl _, .refl _, .refl _⟩ le_rfl rfl rfl
   have hcF : HintChainsOK { t.scope with packed := a, extra := a1, level_args := a2, wide_masks := a3, nats := a4, strs := a5, free_bounds := a6, free_tail := ft, free_tail_base := ftb, hints := th } :=
-    hc1.of_freeze
+    hc1.of_freeze hw1 (hTS.wf hw1)
       ⟨fun i x hx => by rw [hTS.packed.cell]; exact hx,
        fun i x hx => by rw [hTS.extra.cell]; exact hx,
        fun i x hx => by rw [hTS.level_args.cell]; exact hx,
@@ -1928,7 +1928,7 @@ theorem terms_fork_leased_phys_frame {t fork owner : term.Terms} {lease : term.T
     have := arena_len_of_bounded (hP.2.wf hwf0.packed).bounded hi
     have h2 := hP.2.len
     simp only [termLen]; omega
-  obtain ⟨hcF, hcO⟩ := hch.of_fork_leased
+  obtain ⟨hcF, hcO⟩ := hch.of_fork_leased hwf0 (hTC.wf hwf0) (hTO.wf hwf0)
     ⟨fun k x hx => by rw [hTC.packed.cell]; exact hx,
      fun k x hx => by rw [hTC.extra.cell]; exact hx,
      fun k x hx => by rw [hTC.level_args.cell]; exact hx,
@@ -2000,7 +2000,7 @@ theorem terms_retire_phys_frame {t t' : term.Terms} {lease : term.TermsLease}
       by have h1 := (arena_retire_same ha).len; have h2 := ht.store.terms.freeBounds.baseLen; simp only [termLen, sRet] at h2 ⊢; omega,
       ht.store.terms.freeBounds.baseBelowTail⟩
   have hcR : HintChainsOK sRet :=
-    ht.store.hints.of_retire
+    ht.store.hints.of_retire ht.store.terms.store (hS.wf ht.store.terms.store)
       ⟨fun k x hx => by rw [hS.packed.cell]; exact hx,
        fun k x hx => by rw [hS.extra.cell]; exact hx,
        fun k x hx => by rw [hS.level_args.cell]; exact hx,

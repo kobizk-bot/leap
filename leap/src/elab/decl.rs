@@ -665,12 +665,27 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
-    /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
-    /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
-    /// one. What it logs is reported in a snapshot task of the command's (`realizeAndReport`).
-    pub(in crate::elab) fn realize_const<T>(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let fresh = self.realizes(key);
+    /// Lean's `realizeConst` keyed on `key`: if `key` is already on this branch (`!realizes`), returns without running
+    /// `realize` (recording any memoized realization as replayed and restoring held entries); if `key` is off-branch or
+    /// hidden in a rolled-back Lean `Core.State` but already memoized, replays the memoized realization and advances
+    /// `aux_name_idx` without re-running `realize`; otherwise runs `realize` on a branch (`wrapAsyncAsSnapshot`) with
+    /// its own declaration name generator under `key`, re-privatized under this module when private
+    /// (`withDeclNameForAuxNaming`) and the context's options, advancing the caller's generator index by one. What it
+    /// logs is reported in a snapshot task of the command's (`realizeAndReport`).
+    pub(in crate::elab) fn realize_const(&mut self, owner: Name, key: Name, realize: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
+        if !self.realizes(key) {
+            if let Some(made) = self.memoized_realization(key).map(|r| r.consts.clone()) {
+                self.replayed.extend(made.iter().copied());
+                for &n in made.iter() {
+                    self.restore_held_realization(n);
+                }
+            }
+            return Ok(());
+        }
+        if self.m.find(key).is_some() && self.memoized_realization(key).is_some() {
+            self.replay_found_realization(key);
+            return Ok(());
+        }
         // A realization starts outside the enclosing equation generator's local override.
         let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
@@ -714,7 +729,7 @@ impl<C: Core> Elab<C> {
         if imported_owner {
             self.realization_local_consts = prev_local;
         }
-        if fresh && r.is_ok()
+        if r.is_ok()
             && let Err(x) = self.commit_realization_aux(&start)
         {
             r = Err(x);
@@ -722,7 +737,7 @@ impl<C: Core> Elab<C> {
         self.branch_realized = saved_branch;
         self.realization_matcher_skip = prev_mskip;
         self.realization_aux_lemma_skip = prev_askip;
-        let fresh_made = if fresh && r.is_ok() {
+        let fresh_made = if r.is_ok() {
             self.memoize_realization(key, start, None);
             let made = self.command.realized_by[&key].consts.clone();
             for &n in made.iter() { self.note_realization_owner(n, owner); }
@@ -731,23 +746,12 @@ impl<C: Core> Elab<C> {
         } else {
             None
         };
-        let replayed = if fresh { None } else { self.command.realized_by.get(&key).map(|r| r.consts.clone()) };
-        if let Some(made) = &replayed {
-            self.replayed.extend(made.iter().copied());
-        }
         self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.m.leave_view(view);
         self.set_exporting(exporting);
-        if fresh {
-            self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
-            self.aux_name_idx += 1;
-        }
-        // The memoized realization replayed here: one a branch the environment left made is the module's again,
-        // whether a Lean caller or the native elaborator asked.
-        for &n in replayed.iter().flat_map(|made| made.iter()) {
-            self.restore_held_realization(n);
-        }
+        self.merge_realized(key, fresh_made.as_deref().unwrap_or_default());
+        self.aux_name_idx += 1;
         r
     }
 
@@ -3161,7 +3165,7 @@ fn auto_bound_suffix_ok(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::{Const, Env, Kind, Store};
+    use crate::env::{Block, Const, Env, Kind, Store};
     use crate::expr::BI;
     use crate::info::Info;
     use crate::meta::Meta;
@@ -3226,5 +3230,55 @@ mod tests {
         let expected = el.m.st().instantiate1(body_fresh, h_fresh);
         let prop = el.m.st().prop();
         assert!(!el.m.is_def_eq(expected, prop).unwrap(), "expected outOfScopeFVar when assigning ?ret' h' := Prop");
+    }
+
+    #[test]
+    fn realize_const_replay_preserves_memo_and_advances_aux_name_idx() {
+        let mut st = Store::empty();
+        let owner = st.names.of("M.f");
+        let key = st.names.of("M.f.splitter");
+        let prop = st.prop();
+        let mut env = Env::new(vec![]);
+        env.push(Const { name: owner, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        let mut e = Elab::new(Meta::new(st, env, Default::default()));
+        e.in_file = true;
+        e.enable_realizations(owner);
+        e.async_branch = true;
+        e.async_proof = true;
+        e.aux_name_idx = 1;
+
+        // First realization creates `key`, memoizes it, and advances `aux_name_idx` from 1 -> 2.
+        e.realize_const(owner, key, |me| {
+            let ty = me.m.st().prop();
+            let c = Const { name: key, lparams: vec![], ty, kind: Kind::Thm { value: ty.into(), all: Block::Alone }, unsafe_: false };
+            me.add_realized_const(owner, c)
+        }).unwrap();
+        assert_eq!(e.aux_name_idx, 2);
+        assert_eq!(e.memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
+
+        // Simulate switching to another branch where `key` is still in `m` (async-realized off-branch).
+        e.branch_realized.clear();
+        assert!(e.m.find(key).is_some());
+        assert!(!e.contains_on_branch(key));
+
+        // Replaying via `realize_const` must advance `aux_name_idx` (2 -> 3), preserve `realized_by[key]`,
+        // skip re-executing the closure, and not advance again once `key` is on-branch.
+        e.realize_const(owner, key, |_| panic!("memoized realization replay must not re-run closure")).unwrap();
+        assert_eq!(e.aux_name_idx, 3);
+        assert_eq!(e.memoized_realization(key).map(|r| r.consts.as_ref()), Some(&[key][..]));
+        assert!(e.contains_on_branch(key));
+
+        e.realize_const(owner, key, |_| panic!("on-branch realization must not re-run closure")).unwrap();
+        assert_eq!(e.aux_name_idx, 3);
+
+        // Speculative `save_env`/`restore_env` (e.g. `realize_eqn_types` via `without_modifying_env`)
+        // must not leak replayed realizations into `self.replayed`.
+        e.replayed.clear();
+        let saved = e.save_env();
+        e.branch_realized.clear();
+        e.realize_const(owner, key, |_| panic!("speculative replay must not re-run closure")).unwrap();
+        assert_eq!(e.replayed, vec![key]);
+        e.restore_env(&saved);
+        assert!(e.replayed.is_empty());
     }
 }

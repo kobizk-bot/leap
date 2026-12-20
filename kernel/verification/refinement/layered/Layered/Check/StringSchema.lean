@@ -23,6 +23,7 @@ variable {t : term.Terms}
 
 /-- A `Const` view names the packed node it decoded. -/
 theorem const_view_node {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
+    (hp : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = .ok (.Const nm empty)) :
     ∃ p, arenaCell s.packed e.val = some p ∧ p.kind = .Const ∧ p.a = nm ∧
       (empty = true → p.b = 0#u32) := by
@@ -33,7 +34,7 @@ theorem const_view_node {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
   cases kind : p.kind <;> simp only [kind] at h
   case Const =>
     obtain ⟨rfl, he⟩ := scope_backend.NodeView.Const.inj (Result.ok_injective h)
-    exact ⟨p, by simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) read,
+    exact ⟨p, by simpa only [cast_usize_val] using hp.arenaCell_of_packed_uncached read,
       kind, rfl, fun yes => of_decide_eq_true (he.trans yes)⟩
   all_goals
     unwind h
@@ -41,9 +42,10 @@ theorem const_view_node {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
 
 /-- A `Const` view with no universe arguments names a constant cell with none. -/
 theorem const_view_empty {s : scope_backend.Storage} {e nm : U32}
+    (hp : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = .ok (.Const nm true)) :
     termCell s e.val = some (.Const nm none) := by
-  obtain ⟨p, read, kind, hn, empty⟩ := const_view_node h
+  obtain ⟨p, read, kind, hn, empty⟩ := const_view_node hp h
   simp only [termCell_eq, read, Option.bind_some, packedTerm, kind, hn, constLevels, empty rfl,
     ↓reduceIte, universeArgsOfList]
   rfl
@@ -54,12 +56,12 @@ theorem const_view_args {s : scope_backend.Storage} {e nm : U32} {empty : Bool}
     (wf : TermStoreWF s) (h : scope_backend.Storage.view_node s e = .ok (.Const nm empty))
     (read : scope_backend.Storage.const_universe_args s e = .ok us) :
     ∃ args, termCell s e.val = some (.Const nm args) ∧ UniverseArgs.toList args = us.data.val := by
-  obtain ⟨p, hp, kind, hn, _⟩ := const_view_node h
+  obtain ⟨p, hp, kind, hn, _⟩ := const_view_node wf.packed h
   unfold scope_backend.Storage.const_universe_args at read
   simp only [lift, bind_ok] at read
   obtain ⟨q, hq, read⟩ := bind_eq_ok read
   have cell : arenaCell s.packed e.val = some q := by
-    simpa only [cast_usize_val] using arenaCell_of_index (a := s.packed) hq
+    simpa only [cast_usize_val] using wf.packed.arenaCell_of_packed_uncached hq
   rw [hp] at cell
   cases cell
   have decode := const_universe_args_of_ok wf.level_args wf.levelArgsBound read
@@ -92,6 +94,7 @@ private theorem syn_level {l : U32} {u : level_ast.Univ}
 
 theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool}
+    (hwf : TermStoreWF t.scope)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.pi I1 I2 t e a b = Result.ok true) :
     ∃ x y, termCell t.scope e.val = some (.Pi x y) ∧ I1.call_once a x = Result.ok true ∧
       I2.call_once b y = Result.ok true := by
@@ -102,7 +105,7 @@ theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
   obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
   cases nv with
   | Pi x y =>
-    have hc : termCell t.scope e.val = some (.Pi x y) := by simpa using view_node_spec hnv
+    have hc : termCell t.scope e.val = some (.Pi x y) := by simpa using view_node_spec hwf.packed hwf.extra hnv
     obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
     cases b1
     · simp at h
@@ -114,6 +117,7 @@ theorem syn_pi {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
 
 theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
     {I2 : core.ops.function.FnOnce T2 U32 Bool}
+    (hwf : TermStoreWF t.scope)
     {e : U32} {a : T1} {b : T2} (h : nbe.string_schema.Syntax.app I1 I2 t e a b = Result.ok true) :
     ∃ x y, termCell t.scope e.val = some (.App x y) ∧ I1.call_once a x = Result.ok true ∧
       I2.call_once b y = Result.ok true := by
@@ -124,7 +128,7 @@ theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
   obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
   cases nv with
   | App x y =>
-    have hc : termCell t.scope e.val = some (.App x y) := by simpa using view_node_spec hnv
+    have hc : termCell t.scope e.val = some (.App x y) := by simpa using view_node_spec hwf.packed hwf.extra hnv
     obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
     cases b1
     · simp at h
@@ -134,7 +138,7 @@ theorem syn_app {T1 T2 : Type} {I1 : core.ops.function.FnOnce T1 U32 Bool}
       · exact ⟨x, y, hc, hb1, hb2⟩
   | _ => cases Result.ok_injective h
 
-theorem syn_bound {e i : U32}
+theorem syn_bound (hp : ArenaWF t.scope.packed) {e i : U32}
     (h : nbe.string_schema.Syntax.bound t e i = Result.ok true) :
     termCell t.scope e.val = some (.Bound i) := by
   unfold nbe.string_schema.Syntax.bound at h
@@ -144,7 +148,7 @@ theorem syn_bound {e i : U32}
   obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
   cases nv with
   | Bound j =>
-    have hc : termCell t.scope e.val = some (.Bound j) := by simpa using view_node_scalar_cell hnv
+    have hc : termCell t.scope e.val = some (.Bound j) := by simpa using view_node_scalar_cell hp hnv
     dsimp only at h
     by_cases hij : i = j
     · rw [hc, hij]
@@ -171,7 +175,7 @@ theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bo
       · rw [hmv] at hnv
         simp only [hmv, ↓reduceIte] at h
         obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
-        refine ⟨none, sl, const_view_empty hnv, ?_, h⟩
+        refine ⟨none, sl, const_view_empty hwf.packed hnv, ?_, h⟩
         cases Result.ok_injective hsl
         rfl
       · simp only [hmv, ↓reduceIte] at h; cases Result.ok_injective h
@@ -196,7 +200,7 @@ theorem syn_constant {T1 : Type} {I : core.ops.function.FnOnce T1 (Slice U32) Bo
   | _ => cases Result.ok_injective h
 
 theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
-    {e : U32} {f : T1}
+    (hp : ArenaWF t.scope.packed) {e : U32} {f : T1}
     (h : nbe.string_schema.Syntax.sort I t e f = Result.ok true) :
     ∃ l, termCell t.scope e.val = some (.«Sort» l) ∧ I.call_once f l = Result.ok true := by
   unfold nbe.string_schema.Syntax.sort at h
@@ -206,7 +210,7 @@ theorem syn_sort {T1 : Type} {I : core.ops.function.FnOnce T1 U32 Bool}
   obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
   cases nv with
   | «Sort» l =>
-    have hc : termCell t.scope e.val = some (.«Sort» l) := by simpa using view_node_scalar_cell hnv
+    have hc : termCell t.scope e.val = some (.«Sort» l) := by simpa using view_node_scalar_cell hp hnv
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
     cases b
     · simp at h
@@ -275,11 +279,10 @@ section
 variable (hn : TermStoreWF t.scope)
 include hn
 
-omit hn in
 theorem c5_ok {e u : U32}
     (h : closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call (t, t) (e, u) = Result.ok true) : DomRaw t e u := by
   delta closure_5.Insts.CoreOpsFunctionFnPairU32U32Bool.call at h
-  obtain ⟨l, hle, h⟩ := syn_sort h
+  obtain ⟨l, hle, h⟩ := syn_sort hn.packed h
   simp only [closure_5.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
   obtain ⟨a, hla, h⟩ := syn_succ h
   simp only [closure_5.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once, lift,
@@ -298,7 +301,7 @@ theorem c3_ok {d : env.Decl} {e u i : U32}
     (h : closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call (t, d, t) (e, u, i) = Result.ok true) :
     ListTyRaw t d.name e u i := by
   delta closure_3.Insts.CoreOpsFunctionFnTupleU32U32U32Bool.call at h
-  obtain ⟨f, a, he, hf, ha⟩ := syn_app h
+  obtain ⟨f, a, he, hf, ha⟩ := syn_app hn h
   simp only [closure_3.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
   simp only [closure_3.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   obtain ⟨ls, sl, hfc, hsl, hf⟩ := syn_constant hn hf
@@ -314,7 +317,7 @@ theorem c3_ok {d : env.Decl} {e u i : U32}
       dsimp only at hf
       by_cases hp : p = u
       · subst hp
-        exact ⟨f, a, ls, x, he, hfc, slice_one hsl h1 hx, hc, syn_bound ha⟩
+        exact ⟨f, a, ls, x, he, hfc, slice_one hsl h1 hx, hc, syn_bound hn.packed ha⟩
       · simp only [hp, ↓reduceIte] at hf; cases Result.ok_injective hf
     | _ => cases Result.ok_injective hf
   · cases Result.ok_injective hf
@@ -380,7 +383,6 @@ section
 variable (hn : TermStoreWF t.scope)
 include hn
 
-omit hn in
 theorem c_typeOne {d : env.Decl}
     (h : closure_2.Insts.CoreOpsFunctionFnTupleShared3DeclBool.call ((), t) d = Result.ok true) :
     d.params.val = [] ∧ ∃ l a, termCell t.scope d.ty.val = some (.«Sort» l) ∧
@@ -390,7 +392,7 @@ theorem c_typeOne {d : env.Decl}
   cases b
   · simp at h
   · simp only [↓reduceIte] at h
-    obtain ⟨l, hle, h⟩ := syn_sort h
+    obtain ⟨l, hle, h⟩ := syn_sort hn.packed h
     simp only [closure_2.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
     obtain ⟨a, hla, h⟩ := syn_succ h
     simp only [closure_2.closure.closure'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at h
@@ -402,7 +404,7 @@ theorem c_ofListDom {d d1 : env.Decl} {e : U32}
       termCell t.scope f.val = some (.Const d.name ls) ∧ UniverseArgs.toList ls = [l0] ∧
       arenaCell t.u.levels l0.val = some .Zero ∧ ConstMonoRaw t d1.name ch := by
   delta closure_6.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
-  obtain ⟨f, ch, he, hf, hc⟩ := syn_app h
+  obtain ⟨f, ch, he, hf, hc⟩ := syn_app hn h
   simp only [closure_6.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hf
   simp only [closure_6.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hc
   obtain ⟨ls, sl, hfc, hsl, hf⟩ := syn_constant hn hf
@@ -436,24 +438,23 @@ theorem c_constMono9 {d : env.Decl} {e : U32}
   obtain ⟨ls, sl, hc, hsl, h⟩ := syn_constant hn h
   exact ⟨ls, hc, c_empty hsl h⟩
 
-omit hn in
 theorem c_listSig {d : env.Decl} {u : U32}
     (h : closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t)) u = Result.ok true) :
     ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ DomRaw t b u := by
   delta closure_10.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
-  obtain ⟨a, b, hd, ha, hb⟩ := syn_pi h
+  obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
   simp only [closure_10.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   simp only [closure_10.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb
-  exact ⟨a, b, hd, c5_ok ha, c5_ok hb⟩
+  exact ⟨a, b, hd, c5_ok hn ha, c5_ok hn hb⟩
 
 theorem c_nilSig {d d1 : env.Decl} {u : U32}
     (h : closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
     ∃ a b, termCell t.scope d.ty.val = some (.Pi a b) ∧ DomRaw t a u ∧ ListTyRaw t d1.name b u 0#u32 := by
   delta closure_11.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
-  obtain ⟨a, b, hd, ha, hb⟩ := syn_pi h
+  obtain ⟨a, b, hd, ha, hb⟩ := syn_pi hn h
   simp only [closure_11.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha
   simp only [closure_11.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb
-  exact ⟨a, b, hd, c5_ok ha, c3_ok hn hb⟩
+  exact ⟨a, b, hd, c5_ok hn ha, c3_ok hn hb⟩
 
 theorem c_consSig {d d1 : env.Decl} {u : U32}
     (h : closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once (t, d, (t, t), (t, d1, t)) u = Result.ok true) :
@@ -462,16 +463,16 @@ theorem c_consSig {d d1 : env.Decl} {u : U32}
       termCell t.scope b2.val = some (.Pi a3 b3) ∧ ListTyRaw t d1.name a3 u 1#u32 ∧
       ListTyRaw t d1.name b3 u 2#u32 := by
   delta closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once at h
-  obtain ⟨a1, b1, hd, ha1, hb1⟩ := syn_pi h
+  obtain ⟨a1, b1, hd, ha1, hb1⟩ := syn_pi hn h
   simp only [closure_12.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha1
   simp only [closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb1
-  obtain ⟨a2, b2, hb1c, ha2, hb2⟩ := syn_pi hb1
+  obtain ⟨a2, b2, hb1c, ha2, hb2⟩ := syn_pi hn hb1
   simp only [closure_12.closure_1.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha2
   simp only [closure_12.closure_1.closure_1'.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb2
-  obtain ⟨a3, b3, hb2c, ha3, hb3⟩ := syn_pi hb2
+  obtain ⟨a3, b3, hb2c, ha3, hb3⟩ := syn_pi hn hb2
   simp only [closure_12.closure_1.closure_1'.closure.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at ha3
   simp only [closure_12.closure_1.closure_1'.closure_1''.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once] at hb3
-  exact ⟨a1, b1, a2, b2, a3, b3, hd, c5_ok ha1, hb1c, syn_bound ha2, hb2c,
+  exact ⟨a1, b1, a2, b2, a3, b3, hd, c5_ok hn ha1, hb1c, syn_bound hn.packed ha2, hb2c,
     c3_ok hn ha3, c3_ok hn hb3⟩
 
 end
@@ -620,20 +621,20 @@ theorem matches_schema_ok {bs : Array (Option env.Decl) 10#usize}
   cases b1
   · simp at hb2
   simp only [↓reduceIte] at hb2
-  obtain ⟨a, bb, hpi, ha, hbb⟩ := syn_pi hb2
+  obtain ⟨a, bb, hpi, ha, hbb⟩ := syn_pi hn hb2
   -- 5-7. `List`, `List.nil`, `List.cons`
   obtain ⟨u, rfl, hu⟩ := is_some_and_true hb6
   obtain ⟨u1, rfl, hu1⟩ := is_some_and_true hb7
   obtain ⟨u2, rfl, hu2⟩ := is_some_and_true hb8
   -- 4. `Char.ofNat`
-  obtain ⟨a', b', hpi', ha', hb'⟩ := syn_pi hb5
+  obtain ⟨a', b', hpi', ha', hb'⟩ := syn_pi hn hb5
   exact ⟨d0, d1, d2, d3, d4, d5, d6, d7, d8, d9, arr_idx h0, arr_idx h1, arr_idx h2, arr_idx h3,
     arr_idx h4, arr_idx h5, arr_idx h6, arr_idx h7, arr_idx h8, arr_idx h9, hSafe,
-    c_typeOne hb,
+    c_typeOne hn hb,
     ⟨c_mono hb1, a, bb, hpi, c_ofListDom hn ha, c_constMono7 hn hbb⟩,
-    c_typeOne hb3,
+    c_typeOne hn hb3,
     ⟨c_mono hb4, a', b', hpi', c_constMono8 hn ha', c_constMono9 hn hb'⟩,
-    ⟨u, c_poly ho, c_listSig hu⟩,
+    ⟨u, c_poly ho, c_listSig hn hu⟩,
     ⟨u1, c_poly ho1, c_nilSig hn hu1⟩,
     ⟨u2, c_poly ho2, c_consSig hn hu2⟩⟩
 
@@ -699,6 +700,7 @@ private theorem slot_row {k : Option U32} {d : env.Decl} (h : k.bind rows = some
   | some n => exact ⟨n, rfl, h⟩
 
 private theorem of_list_shape_lam {d : env.Decl}
+    (hn : TermStoreWF en.t.scope)
     (h : nbe.string_schema.of_list_shape en.t en.env d = Result.ok true) :
     ∃ value hints dom body, d.kind = .Definition value hints ∧
       termCell en.t.scope value.val = some (.Lam dom body) := by
@@ -714,7 +716,7 @@ private theorem of_list_shape_lam {d : env.Decl}
     cases nv with
     | Lam dom body =>
       have hc : termCell en.t.scope value.val = some (.Lam dom body) := by
-        simpa using view_node_spec hnv
+        simpa using view_node_spec hn.packed hn.extra hnv
       exact ⟨value, hints, dom, body, rfl, hc⟩
     | _ => cases Result.ok_injective h
   | _ => cases Result.ok_injective h
@@ -802,7 +804,7 @@ theorem stringSchemaSupported_of_check (h : EnvRows en.env rows)
     simp at this
     rw [← this]; exact i1
   subst hof
-  obtain ⟨value, hints, dom, body, hkind, hlam⟩ := of_list_shape_lam hs
+  obtain ⟨value, hints, dom, body, hkind, hlam⟩ := of_list_shape_lam hn hs
   have kn : W₀.known = en.known := hK
   refine ⟨fun e s he => ⟨⟨s, he⟩, nStr, nOfList, nChar, nOfNat, nList, nNil, nCons, nNat, nZero, nSucc,
     declInfo dStr, declInfo dOfList, declInfo dChar, declInfo dOfNat, declInfo dList, declInfo dNil,
