@@ -2341,7 +2341,7 @@ theorem Inv.of_nat_predecessor {W G Δ} {en en' : nbe.Engine} {vw : nbe.View}
                         rw [h1] at h0
                         exact hspIdx.trans (Option.some.inj h0).symm
                       subst hv3Eq
-                      have hne := (hinv.neuOrigin v _ sp [v3] hsv hspH).2 v3 List.mem_cons_self
+                      have hne := (hinv.neuOrigin v _ sp [v3] hsv hspH).2.1 v3 List.mem_cons_self
                       exact ⟨G, _, EnginePost.refl hinv, hu0, ⟨hkn.symm, rfl⟩,
                         fun k hk => CVal.Below.neutral_arg hk (i := 0) rfl, hne⟩
           | nat ht _ | sort ht _ | str ht | lam ht _ | pi ht _ | lamType ht _ _ | unused ht => rw [hsv] at ht; cases ht

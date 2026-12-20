@@ -736,7 +736,7 @@ private theorem iota_after_lit {W : World} {fs : Proof.Core.Functions} (ih : Cor
           | const hclvls =>
             rename_i cargs cus
             obtain ⟨cVs, hcVs, hforC⟩ := SpineHandles.of_reads hcspR
-            obtain ⟨_, hNeuCU⟩ := hp04.inv.neuOrigin major3 (.Const c clevels .Constructor) csp cVs hsv5 hcVs
+            obtain ⟨_, hNeuCU, _⟩ := hp04.inv.neuOrigin major3 (.Const c clevels .Constructor) csp cVs hsv5 hcVs
             obtain ⟨itR, hitR, h⟩ := bind_eq_ok h
             obtain ⟨⟨oRule, _⟩, hfind, h⟩ := bind_eq_ok h
             have hFindEq : oRule = rules.val.find? (·.ctor == c) := by
@@ -1808,7 +1808,7 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
               | const hmlvls =>
                 rename_i margs mus
                 obtain ⟨mVs, hmVs, hforM⟩ := SpineHandles.of_reads hmspR
-                obtain ⟨_, hNeuMU⟩ := hp1.inv.neuOrigin val (.Const mc mlevels .QuotMk) msp mVs hsv2 hmVs
+                obtain ⟨_, hNeuMU, _⟩ := hp1.inv.neuOrigin val (.Const mc mlevels .QuotMk) msp mVs hsv2 hmVs
                 obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
                 have hi1Val : i1.val = mVs.length := view_spine_len_spec hvw1 hmVs hi1
                 by_cases hne3 : (i1 != 3#u32) = true
@@ -2971,7 +2971,7 @@ private theorem iota_after_litP {W : World} {cl : PureClosures} {own : Option In
           | const hclvls =>
             rename_i cargs cus
             obtain ⟨cVs, hcVs, hforC⟩ := SpineHandles.of_reads hcspR
-            obtain ⟨_, hNeuCU⟩ := hp04.inv.neuOrigin major3 (.Const c clevels .Constructor) csp cVs hsv5 hcVs
+            obtain ⟨_, hNeuCU, _⟩ := hp04.inv.neuOrigin major3 (.Const c clevels .Constructor) csp cVs hsv5 hcVs
             obtain ⟨itR, hitR, h⟩ := bind_lift_ok h
             obtain ⟨⟨oRule, _⟩, hfind, h⟩ := bind_lift_ok h
             have hFindEq : oRule = rules.val.find? (·.ctor == c) := by
@@ -4554,7 +4554,7 @@ theorem quot_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : 
               | const hmlvls =>
                 rename_i margs mus
                 obtain ⟨mVs, hmVs, hforM⟩ := SpineHandles.of_reads hmspR
-                obtain ⟨_, hNeuMU⟩ := hp1.inv.neuOrigin val (.Const mc mlevels .QuotMk) msp mVs hsv2 hmVs
+                obtain ⟨_, hNeuMU, _⟩ := hp1.inv.neuOrigin val (.Const mc mlevels .QuotMk) msp mVs hsv2 hmVs
                 unfold QuotT.mk at h
                 obtain ⟨vw1a, hvw1a, h⟩ := bind_lift_ok h
                 have hvw1aEq : vw1a = vw1 := Result.ok_injective (hvw1a.symm.trans hvw1)

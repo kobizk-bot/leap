@@ -539,7 +539,7 @@ private theorem eval_app_neutral_finish {W G Δ} {en en' : nbe.Engine}
     (hpre : EvalAppNeutralPre W G Δ en env1 e args i hd sp σ ch base bvs s.val preVals)
     (hnas : nbe.Engine.neutral_apply_slice en hd sp s = ok (v, en')) :
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals (.Ok v) := by
-  obtain ⟨hinv, hrep, _hbel, hallow, _, _, hh, hspR, hbvs, hcls, hscBase, huHead, huBvs,
+  obtain ⟨hinv, hrep, _hbel, hallow, _, _, hh, hspR, hbvs, hcls, hscBase, hheadCh, huHead, huBvs,
     hpreFor, huPre, hscPre, hnaPre⟩ := hpre
   have hiEq : i.val = 0 := by
     have : ¬ (0 < i.val) := hi0
@@ -572,7 +572,7 @@ private theorem eval_app_neutral_finish {W G Δ} {en en' : nbe.Engine}
     rcases List.mem_append.mp hu with hub | hus
     · exact ((origin_mem_joinList_refines (List.mem_map_of_mem hub) hbvsA).trans hL.2.2).trans hAll.2.1
     · exact (origin_mem_joinList_refines (List.mem_map_of_mem hus) hpreA).trans hAll.2.2
-  obtain ⟨G', hp, hreadV, hGv⟩ := Inv.of_neutral_apply_slice hinv hh hspR hbvs hpreFor hcls hcompat hnas
+  obtain ⟨G', hp, hreadV, hGv⟩ := Inv.of_neutral_apply_slice hinv hh hspR hbvs hpreFor hcls hheadCh hcompat hnas
   have hevOrig' : evalOrigin W Δ G'.handles env1 e = evalOrigin W Δ G.handles env1 e := by
     unfold evalOrigin; rw [hp.ghost.envOrigin hrep]
   refine ⟨G', hp, [], _, hreadV, ?_, by rw [hGv]; exact hjoinRef, ?_, ?_⟩
@@ -604,7 +604,7 @@ private theorem evalAppNeutralPre_push {W G G1 Δ} {en self1 : nbe.Engine}
     (huVal : UsableBy (evalOrigin W Δ G.handles env1 i3) (G1.handles.val val)) :
     EvalAppNeutralPre W G1 Δ self1 env1 e args i2 hd sp σ ch base bvs
       (preVs ++ [val]) (preVals ++ [aVal]) := by
-  obtain ⟨hinv, hrep, hbel, hallow, hiLe, hfreeArgs, hh, hspR, hbvs, hcls, hscBase, huHead, huBvs,
+  obtain ⟨hinv, hrep, hbel, hallow, hiLe, hfreeArgs, hh, hspR, hbvs, hcls, hscBase, hheadCh, huHead, huBvs,
     hpreFor, huPre, hscPre, hnaPre⟩ := hpre
   have henv1Orig : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin hrep
   have hevOrigEq : evalOrigin W Δ G1.handles env1 e = evalOrigin W Δ G.handles env1 e := by
@@ -617,12 +617,14 @@ private theorem evalAppNeutralPre_push {W G G1 Δ} {en self1 : nbe.Engine}
   have huValE : UsableBy (evalOrigin W Δ G1.handles env1 e) (G1.handles.val val) := by
     rw [hevOrigEq]; exact huVal.trans hrefI3
   refine ⟨hp1.inv, hrep.mono hp1.ext, hp1.sameD.symm ▸ hbel, henv1Orig.symm ▸ hallow, by omega, ?_,
-    hh.mono hp1.ext, hspR.mono hp1.ext, hbvs.mono hp1.ext, hcls, hscBase, ?_, ?_,
+    hh.mono hp1.ext, hspR.mono hp1.ext, hbvs.mono hp1.ext, hcls, hscBase, ?_, ?_, ?_,
     ?_, ?_, ?_, ?_⟩
   · intro a ha hfa
     apply hfreeArgs a _ hfa
     rw [← List.mem_reverse, ← hi2Val, take_succ_reverse hgetArg]
     exact List.mem_cons_of_mem _ (List.mem_reverse.mpr ha)
+  · rw [headOrigin_mono hp1.ext hp1.ghost hinv.localHead.head_isSome hh]
+    exact headChildrenUsable_mono hp1.ghost hh hheadCh
   · rw [hevOrigEq, headOrigin_mono hp1.ext hp1.ghost hinv.localHead.head_isSome hh]
     exact huHead
   · intro u hu
@@ -947,7 +949,7 @@ private theorem eval_app_loop_inner1_finish {W G Δ} {en e2 : nbe.Engine} {m : U
       EvalAppNeutralPost W G Δ en e2 env1 e args i σ ch base [] r0) :
     ∃ G', EvalAppResOk W G G' Δ en e2 env1 e args i σ (.neutral ch base) r0 := by
   obtain ⟨bvs, hbvs, _⟩ := SpineHandles.of_reads hspR
-  have ⟨_, hargUs⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
+  have ⟨_, hargUs, hheadCh⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
   have hheadUs : UsableBy (evalOrigin W Δ G.handles env1 e) (headOrigin G (EngineRd en) hd) :=
     (hinv.neuOrigin.head_usable hsv hbvs).trans huF
   have hbvsUs : ∀ u ∈ bvs, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u) :=
@@ -959,7 +961,7 @@ private theorem eval_app_loop_inner1_finish {W G Δ} {en e2 : nbe.Engine} {m : U
     rw [hnil]
     exact ⟨hinv, hrep, hbel, hallow, hi, hfreeArgs, hh, hspR, hbvs,
       (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh'),
-      hscF, hheadUs, hbvsUs, .nil, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm),
+      hscF, hheadCh, hheadUs, hbvsUs, .nil, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm),
       (fun _ => hnaAll)⟩
   obtain ⟨G', hp, hres⟩ := hrun hki16 hpre
   refine ⟨G', hp, ?_⟩
@@ -988,7 +990,7 @@ private theorem eval_app_loop_inner2_finish {W G Δ} {en e2 : nbe.Engine}
       EvalAppNeutralPost W G Δ en e2 env1 e args i σ ch base [] r0) :
     ∃ G', EvalAppResOk W G G' Δ en e2 env1 e args i σ (.neutral ch base) r0 := by
   obtain ⟨bvs, hbvs, _⟩ := SpineHandles.of_reads hspR
-  have ⟨_, hargUs⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
+  have ⟨_, hargUs, hheadCh⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
   have hheadUs : UsableBy (evalOrigin W Δ G.handles env1 e) (headOrigin G (EngineRd en) hd) :=
     (hinv.neuOrigin.head_usable hsv hbvs).trans huF
   have hbvsUs : ∀ u ∈ bvs, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u) :=
@@ -999,7 +1001,7 @@ private theorem eval_app_loop_inner2_finish {W G Δ} {en e2 : nbe.Engine}
     rw [hnil]
     exact ⟨hinv, hrep, hbel, hallow, hi, hfreeArgs, hh, hspR, hbvs,
       (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh'),
-      hscF, hheadUs, hbvsUs, .nil, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm),
+      hscF, hheadCh, hheadUs, hbvsUs, .nil, (fun _ hm => nomatch hm), (fun _ hm => nomatch hm),
       (fun _ => hnaAll)⟩
   obtain ⟨G', hp, hres⟩ := hrun hpre
   refine ⟨G', hp, ?_⟩

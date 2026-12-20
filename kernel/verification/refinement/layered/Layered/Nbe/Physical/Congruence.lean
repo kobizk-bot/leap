@@ -135,7 +135,7 @@ private theorem neu_spine_info_cg {W G Δ en x hx sp ch xs}
   | neutral hsv' _ hsp =>
     rw [hsv] at hsv'; cases hsv'
     obtain ⟨vs, hvsH, hfor⟩ := SpineHandles.of_reads hsp
-    obtain ⟨_, huVs⟩ := hinv.neuOrigin x hx sp vs hsv hvsH
+    obtain ⟨_, huVs, _⟩ := hinv.neuOrigin x hx sp vs hsv hvsH
     refine ⟨vs, hvsH, hfor, huVs, fun k hbel => ?_⟩
     cases hbel with
     | neutral _ hargs => exact hargs

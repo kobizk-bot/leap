@@ -107,7 +107,7 @@ private theorem neu_spine_info_sg {W G Δ en x hx sp ch xs}
   | neutral hsv' _ hsp =>
     rw [hsv] at hsv'; cases hsv'
     obtain ⟨vs, hvsH, hfor⟩ := SpineHandles.of_reads hsp
-    obtain ⟨_, huVs⟩ := hinv.neuOrigin x hx sp vs hsv hvsH
+    obtain ⟨_, huVs, _⟩ := hinv.neuOrigin x hx sp vs hsv hvsH
     refine ⟨vs, hvsH, hfor, huVs, fun k hbel => ?_⟩
     cases hbel with
     | neutral _ hargs => exact hargs
@@ -662,7 +662,7 @@ theorem static_proof_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨_, _, h⟩ := bind_eq_ok h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G1, hp1, fun _ hf => by cases hf⟩
-    | Local _ | Proj _ _ _ | Stuck _ =>
+    | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩
   | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | «Sort» _ | Nat _ | Str _ | Unused =>
@@ -1065,7 +1065,7 @@ theorem conv_spines_step {W : World} {fs : Proof.Core.Functions}
             rcases hbit with hp | ha
             · exact ⟨n, us, cls, rfl, .inl (hsigPost.1 j hj hp)⟩
             · exact ⟨n, us, cls, rfl, .inr (hsigPost.2 j hj ha)⟩
-        | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+        | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
           cases Result.ok_injective hs2
           exact ⟨fun _ _ hc => by
               cases hc
@@ -1475,7 +1475,7 @@ theorem probe_spines_step {W : World} {fs : Proof.Core.Functions}
               rcases hbit with hp | ha
               · exact ⟨n, us, cls, rfl, .inl (hsigPost.1 j hj hp)⟩
               · exact ⟨n, us, cls, rfl, .inr (hsigPost.2 j hj ha)⟩
-          | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+          | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
             cases Result.ok_injective hs2
             exact ⟨fun _ _ hc => by
                 cases hc
@@ -2055,7 +2055,7 @@ theorem static_proof_stepP {W : World} {cl : PureClosures} {own : Option InputId
           obtain ⟨_, _, h'⟩ := bind_eq_ok h'
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
           exact ⟨G1, hp1, fun _ hf => by cases hf⟩
-    | Local _ | Proj _ _ _ | Stuck _ =>
+    | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
       obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
       exact ⟨G, EnginePost.refl hinv, fun _ hf => by cases hf⟩
@@ -2567,7 +2567,7 @@ theorem conv_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId}
             rcases hbit with hp | ha
             · exact ⟨n, us, cls, rfl, .inl (hsigPost.1 j hj hp)⟩
             · exact ⟨n, us, cls, rfl, .inr (hsigPost.2 j hj ha)⟩
-        | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+        | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
           obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
           cases Result.ok_injective hs2'
           exact ⟨hqs2Eq ▸ hleg, fun _ _ hc => by
@@ -3040,7 +3040,7 @@ theorem probe_spines_stepP {W : World} {cl : PureClosures} {own : Option InputId
               rcases hbit with hp | ha
               · exact ⟨n, us, cls, rfl, .inl (hsigPost.1 j hj hp)⟩
               · exact ⟨n, us, cls, rfl, .inr (hsigPost.2 j hj ha)⟩
-          | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+          | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
             obtain ⟨hs2', hqs2Eq⟩ := MBody.evalWith_lift_ok hs2
             cases Result.ok_injective hs2'
             exact ⟨hqs2Eq ▸ hleg, fun _ _ hc => by

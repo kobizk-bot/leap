@@ -382,7 +382,7 @@ theorem spine_args_pre {G G1 : Ghost} {Δ : Ctx} {en e : nbe.Engine} {v : nbe.V}
   | @spine _ node vs _ hnd hvlen hlen hargs hreads =>
     have hns : s1 = node := Option.some.inj (hs1.symm.trans (hp.ext.spines _ _ hnd))
     subst hns
-    obtain ⟨_, husable⟩ := hinv.neuOrigin v hd sp vs hsv ⟨s1, hnd, hvlen, hargs⟩
+    obtain ⟨_, husable, _⟩ := hinv.neuOrigin v hd sp vs hsv ⟨s1, hnd, hvlen, hargs⟩
     intro j hj
     have hjv : j < vs.length := by rw [hvlen]; exact hj
     refine ⟨vs[j], es[j]'(hlen ▸ hjv), hp.ext.spine_args _ _ (hargs j hjv), (hreads j hjv).mono hp.ext,
@@ -604,7 +604,7 @@ theorem spine_args_preIn {A : Bool} {W : World} {G G1 : Ghost} {Δ : Ctx} {en e 
   | @spine _ node vs _ hnd hvlen hlen hargs hreads =>
     have hns : s1 = node := Option.some.inj (hs1.symm.trans (hp.ext.spines _ _ hnd))
     subst hns
-    obtain ⟨_, husable⟩ := hinv.neuOrigin v hd sp vs hsv ⟨s1, hnd, hvlen, hargs⟩
+    obtain ⟨_, husable, _⟩ := hinv.neuOrigin v hd sp vs hsv ⟨s1, hnd, hvlen, hargs⟩
     intro j hj
     have hjv : j < vs.length := by rw [hvlen]; exact hj
     refine ⟨vs[j], es[j]'(hlen ▸ hjv), hp.ext.spine_args _ _ (hargs j hjv), (hreads j hjv).mono hp.ext,

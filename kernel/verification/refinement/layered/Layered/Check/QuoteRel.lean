@@ -915,7 +915,7 @@ private theorem quoteRel_neutral_step (fs : Proof.Quote.Functions) (hc : QuoteRe
       | @spine _ node vs _ hnd hvlen hlen hargs hreads =>
         have hns : s1 = node := Option.some.inj (hs1'.symm.trans (hp1.ext.spines _ _ hnd))
         subst hns
-        obtain ⟨_, husable⟩ := hinv.neuOrigin v hd sp vs hsv ⟨s1, hnd, hvlen, hargs⟩
+        obtain ⟨_, husable, _⟩ := hinv.neuOrigin v hd sp vs hsv ⟨s1, hnd, hvlen, hargs⟩
         intro j hj
         have hjv : j < vs.length := by rw [hvlen]; exact hj
         exact ⟨vs[j], es[j]'(hlen ▸ hjv), hp1.ext.spine_args _ _ (hargs j hjv), (hreads j hjv).mono hp1.ext,

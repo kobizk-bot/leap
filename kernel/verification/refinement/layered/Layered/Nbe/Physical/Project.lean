@@ -204,7 +204,7 @@ private theorem try_project_stage2 {W : World} {fs : Proof.Core.Functions}
     | @neutral _ _ _ _ args hv hh hspR =>
       rw [hsv] at hv; cases hv
       obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
-      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2
+      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2.1
       have h_prev := h; clear h
       obtain ⟨s3, hs3, h⟩ := bind_eq_ok h_prev; clear h_prev
       have hs3Cases :
@@ -886,7 +886,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
     | @neutral _ _ _ _ args hv hh hspR =>
       rw [hsv] at hv; cases hv
       obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
-      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2
+      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2.1
       have run_prev := run; clear run
       obtain ⟨s3, q3, hs3, run⟩ := MBody.evalWith_bind_ok run_prev; clear run_prev
       have hq3 : AllReplies (LegalReply cl own) q3 := by

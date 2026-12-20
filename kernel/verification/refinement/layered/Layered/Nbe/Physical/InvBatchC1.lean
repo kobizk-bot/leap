@@ -2474,9 +2474,9 @@ theorem finish_increment_pending_loop_spec {W Δ add one vOne origRoot aOrig}
       have hsvApp0 : (EngineRd en).slotVal application = some (.Neutral (.Const add ls .Definition) sp) := by
         simp [Rd.slotVal, hgetApp0, hslApp0]
       have huAppCur : UsableBy (G.handles.val application) (G.handles.val curRoot) :=
-        (hinv.neuOrigin application (.Const add ls .Definition) sp [curRoot, one] hsvApp0 hsp).2 curRoot (by simp)
+        (hinv.neuOrigin application (.Const add ls .Definition) sp [curRoot, one] hsvApp0 hsp).2.1 curRoot (by simp)
       have huAppOne : UsableBy (G.handles.val application) (G.handles.val one) :=
-        (hinv.neuOrigin application (.Const add ls .Definition) sp [curRoot, one] hsvApp0 hsp).2 one (by simp)
+        (hinv.neuOrigin application (.Const add ls .Definition) sp [curRoot, one] hsvApp0 hsp).2.1 one (by simp)
       have hstepApp : Evidence W G1.locals (G1.handles.val application)
           (.step (.neutral (.const add us .Definition) [aCur, vOne]) (.nat bu.val)) := by
         rw [hp1.ghost.valOrigin hAppR]
