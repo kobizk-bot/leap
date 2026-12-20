@@ -26,7 +26,7 @@ pub(in crate::elab::lean_meta) fn instantiate_frozen_level_compress<C: Core>(
         if let Some(value) = cache.get(&u.addr()) { return Ok(value.clone()); }
         let (imax, lhs, rhs) = match u.view(rt)? {
             LevelView::Mvar(v) => {
-                let id = v.field0(rt)?;
+                let id = inspect_level_id(rt, v)?;
                 let value = match crate::elab::lean_meta::phm::id_value(mctx.l_assignment(), id) {
                     Some(level) => {
                         let new = visit(rt, mctx, level, cache, compress)?;
