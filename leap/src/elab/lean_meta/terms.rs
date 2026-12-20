@@ -2631,17 +2631,42 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 /// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
+/// Compressed assignments collected while instantiating metavariables against a Lean `MetavarContext`.
+#[derive(Default)]
+pub(super) struct Compressed {
+    pub(super) exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
+    pub(super) levels: Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+}
+
+impl Compressed {
+    pub(super) fn is_empty(&self) -> bool {
+        self.exprs.is_empty() && self.levels.is_empty()
+    }
+}
+
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    instantiate_assignments::<C, false>(rt, mctx, e)
+    instantiate_assignments::<C, false>(rt, mctx, e, None)
+}
+
+pub(super) fn instantiate_mvars_in_compress<C: Core>(
+    rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E, out: &mut Compressed,
+) -> R<Obj<lean::Expr>> {
+    instantiate_assignments::<C, false>(rt, mctx, e, Some(out))
 }
 
 /// Read a materialized context directly. Its names and bindings describe the saved state even if
 /// a later engine operation has translated some of the same names into native metavariables.
 pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
-    instantiate_assignments::<C, true>(rt, mctx, e)
+    instantiate_assignments::<C, true>(rt, mctx, e, None)
 }
 
-pub(super) use levels::instantiate_frozen_level;
+pub(super) fn instantiate_frozen_mvars_compress<C: Core>(
+    rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E, out: &mut Compressed,
+) -> R<Obj<lean::Expr>> {
+    instantiate_assignments::<C, true>(rt, mctx, e, Some(out))
+}
+
+pub(super) use levels::{instantiate_frozen_level, instantiate_frozen_level_compress};
 
 /// What one instantiation has made of the terms it instantiated (Lean's `instantiateMVars` cache): by each term's
 /// address, the term itself (held, so that the address stays its own) and its instantiation; and of each delayed
@@ -2652,6 +2677,8 @@ pub(super) use levels::instantiate_frozen_level;
 pub(super) struct Instantiated {
     terms: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
     pending: FxHashMap<usize, (Obj<lean::DelayedMetavarAssignment>, Obj<lean::Expr>, Option<Obj<lean::Expr>>)>,
+    collect_compression: bool,
+    compressed: Compressed,
 }
 
 impl Instantiated {
@@ -2660,7 +2687,9 @@ impl Instantiated {
     }
 }
 
-fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
+fn instantiate_assignments<C: Core, const FROZEN: bool>(
+    rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E, out: Option<&mut Compressed>,
+) -> R<Obj<lean::Expr>> {
     let flags = expr_flags(rt, e)?;
     if (flags >> 41) & 3 == 0 {
         return Ok(e.to_owned());
@@ -2670,10 +2699,15 @@ fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx:
         if expr_flags(rt, e2.borrow())? & (1 << 41) == 0 {
             return Ok(e2);
         }
-        let mut done = Instantiated::default();
-        return inst_assign_go::<C, false>(rt, mctx, e2.borrow(), &mut done, false, true);
+        let mut done = Instantiated { collect_compression: out.is_some(), ..Default::default() };
+        let res = inst_assign_go::<C, false>(rt, mctx, e2.borrow(), &mut done, false, true)?;
+        if let Some(out) = out {
+            out.exprs.extend(done.compressed.exprs);
+            out.levels.extend(done.compressed.levels);
+        }
+        return Ok(res);
     }
-    if let Some(mut done) = rt.host.frozen_mctxs.take_inst_cache(mctx) {
+    if out.is_none() && let Some(mut done) = rt.host.frozen_mctxs.take_inst_cache(mctx) {
         if let Some((_, r)) = done.terms.get(&e.addr()) {
             let r = r.clone();
             rt.host.frozen_mctxs.put_inst_cache(mctx, done);
@@ -2683,8 +2717,13 @@ fn instantiate_assignments<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx:
         rt.host.frozen_mctxs.put_inst_cache(mctx, done);
         return res;
     }
-    let mut done = Instantiated::default();
-    inst_assign_go::<C, true>(rt, mctx, e, &mut done, false, true)
+    let mut done = Instantiated { collect_compression: out.is_some(), ..Default::default() };
+    let res = inst_assign_go::<C, true>(rt, mctx, e, &mut done, false, true)?;
+    if let Some(out) = out {
+        out.exprs.extend(done.compressed.exprs);
+        out.levels.extend(done.compressed.levels);
+    }
+    Ok(res)
 }
 
 fn instantiate_assignments_in<C: Core, const FROZEN: bool>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E, done: &mut Instantiated) -> R<Obj<lean::Expr>> {
@@ -2719,8 +2758,11 @@ fn try_subst_mvar_head<C: Core, const FROZEN: bool>(
     let Some(h) = head_mvar(rt, m)? else { return Ok(None) };
     let ExprView::Mvar(v) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
     let name = v.mvar_id(rt)?;
-    if let Some(value) = super::phm::id_value(mctx.e_assignment(), name) {
-        let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, value, done)?;
+    if let Some(orig) = super::phm::id_value(mctx.e_assignment(), name) {
+        let value = instantiate_assignments_in::<C, FROZEN>(rt, mctx, orig, done)?;
+        if done.collect_compression && !value.borrow().same(orig) {
+            done.compressed.exprs.push((name.to_owned(), value.clone()));
+        }
         if h.same(m) {
             return Ok(Some(value));
         }
@@ -2797,14 +2839,16 @@ fn inst_assign_go<C: Core, const FROZEN: bool>(
     let r = match m.view(rt)? {
             ExprView::Sort(v) if level_mvars => {
                 let old = v.u(rt)?;
-                let level = instantiate_frozen_level(rt, mctx, old)?;
+                let comp = done.collect_compression.then_some(&mut done.compressed.levels);
+                let level = instantiate_frozen_level_compress(rt, mctx, old, comp)?;
                 if level.borrow().same(old) { m.to_owned() } else { constructors::mk_sort(rt, level)? }
             }
             ExprView::Const(v) if level_mvars => {
                 let mut changed = false;
                 let mut levels = Vec::new();
                 for old in v.us(rt)?.iter() {
-                    let level = instantiate_frozen_level(rt, mctx, old)?;
+                    let comp = done.collect_compression.then_some(&mut done.compressed.levels);
+                    let level = instantiate_frozen_level_compress(rt, mctx, old, comp)?;
                     changed |= !level.borrow().same(old);
                     levels.push(level);
                 }

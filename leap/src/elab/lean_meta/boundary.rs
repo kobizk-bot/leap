@@ -1938,10 +1938,12 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
     if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
         return Ok(Obj::pair(mctx.to_owned(), e.to_owned()));
     }
-    let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
-        terms::instantiate_frozen_mvars(rt, mctx, e)?
+    let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
+        (mctx.to_owned(), terms::instantiate_frozen_mvars(rt, mctx, e)?)
     } else {
         state::sync(rt, mctx)?;
+        let trail_before = rt.elab().m.trail_len();
+        let mut comp = terms::Compressed::default();
         // Once Lean code assigned values of its own, a term Lean code made takes the assignments of Lean's context
         // first: a value Lean code assigned is that very term wherever it is substituted, as Lean's
         // `instantiateMVars` gives it (grind's pointer-keyed tables rely on it). What is left is the engine's to
@@ -1951,14 +1953,14 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
         let mut lean_first = None;
         if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
             // Lean's context's assignments alone, as a materialized context is read.
-            let lean = terms::instantiate_frozen_mvars(rt, mctx, term.borrow())?;
+            let lean = terms::instantiate_frozen_mvars_compress(rt, mctx, term.borrow(), &mut comp)?;
             if !lean.borrow().same(term.borrow()) {
-                lean_first = Some(terms::instantiate_mvars_in(rt, mctx, lean.borrow())?);
+                lean_first = Some(terms::instantiate_mvars_in_compress(rt, mctx, lean.borrow(), &mut comp)?);
             } else {
                 term = lean;
             }
         }
-        match lean_first {
+        let h = match lean_first {
             Some(h) => h,
             None => match handles::known_expr(&mut rt.host, term.borrow().erase())? {
                 Some(x) => {
@@ -1969,11 +1971,17 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
                         terms::lean_term(rt, r)?
                     }
                 }
-                None => terms::instantiate_mvars_in(rt, mctx, term.borrow())?,
+                None => terms::instantiate_mvars_in_compress(rt, mctx, term.borrow(), &mut comp)?,
             },
-        }
+        };
+        let out_mctx = if !comp.is_empty() || rt.elab().m.trail_len() > trail_before {
+            state::record_compression(rt, mctx.to_owned(), trail_before, comp)?
+        } else {
+            mctx.to_owned()
+        };
+        (out_mctx, h)
     };
-    Ok(Obj::pair(mctx.to_owned(), h))
+    Ok(Obj::pair(out_mctx, h))
 }
 
 /// `instantiateLevelMVarsImp mctx l`: `(mctx, l')`.
@@ -1984,15 +1992,22 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
     if data & (1 << 32) == 0 {
         return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
     }
-    let h = if rt.host.frozen_mctxs.is_frozen(mctx) {
-        terms::instantiate_frozen_level(rt, mctx, l)?
+    let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
+        (mctx.to_owned(), terms::instantiate_frozen_level(rt, mctx, l)?)
     } else {
         state::sync(rt, mctx)?;
+        let trail_before = rt.elab().m.trail_len();
         let x = to_level(&mut rt.host, u)?;
         let r = rt.elab().m.instantiate_level(x);
-        level(&mut rt.host, r)
+        let h = level(&mut rt.host, r);
+        let out_mctx = if rt.elab().m.trail_len() > trail_before {
+            state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+        } else {
+            mctx.to_owned()
+        };
+        (out_mctx, h)
     };
-    Ok(Obj::pair(mctx.to_owned(), h))
+    Ok(Obj::pair(out_mctx, h))
 }
 
 // Term primitives (all arguments borrowed).
