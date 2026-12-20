@@ -1304,6 +1304,8 @@ mod tests {
                     toolchain,
                     imports: dep_imports,
                     partial_axioms: &[],
+                    expose_all: true,
+                    expose_private_of: &[],
                 };
                 producer.import_module_artifact(&dep_mod, dep_bytes, *dep_hash).unwrap();
             }
@@ -1319,6 +1321,8 @@ mod tests {
                 toolchain,
                 imports: &imports,
                 partial_axioms: &[],
+                expose_all: true,
+                expose_private_of: &[],
             };
             let cp = producer.begin_module_artifact(&module).unwrap();
             let prop = producer.t.node(Node::Sort(0));
