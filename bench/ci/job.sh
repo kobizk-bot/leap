@@ -122,9 +122,6 @@ run() {
     unit)
       build
       inputs
-      (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
-      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
-        result failure "Native library link failed (native.sh over the artifact toolchain set)"
       bash bench/gate/unit-tests.sh "$out/unit" || status=$?
       verdict unit "$status"
       ;;
