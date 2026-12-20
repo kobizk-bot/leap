@@ -112,7 +112,7 @@ impl Renames {
         let len = rest.len() + 1;
         self.0 = Some(std::rc::Rc::new(Rename { name, prev, next, level, len, rest }));
     }
-    fn same(&self, other: &Self) -> bool {
+    pub(super) fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (Some(a), Some(b)) => std::rc::Rc::ptr_eq(a, b),
             (a, b) => a.is_none() && b.is_none(),
@@ -333,6 +333,8 @@ pub struct Handles {
     alts_reset_gen: u64,
     /// Changes whenever `fvar_of` is mutated, unique among all handles' (`next_alts_generation`).
     fvar_map_gen: u64,
+    /// Changes whenever metavariable bindings are swapped, exchanged across tasks, or cleared.
+    context_swap_gen: u64,
     pub mvar_name: FxHashMap<u32, NameKey>,
     metavariable_names: MetavariableNames,
     /// Lean can declare a metavariable name after a term has already mentioned it. External handles for terms of
@@ -403,10 +405,13 @@ impl Handles {
     pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
         self.applications.clear();
         other.applications.clear();
+        self.context_swap_gen = next_alts_generation();
+        other.context_swap_gen = next_alts_generation();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_rev, conv_held, conv_volatile, conv_fvar, conv_fvar_alt, conv_mixed, conv_collected, alpha_shared, mvar_name, lmvar_name, metavariable_names, named_levels,
             rebound_names, level_seen, scoped_aliases);
     }
+    pub(super) fn context_swap_gen(&self) -> u64 { self.context_swap_gen }
     pub(super) fn advance_named_levels(&mut self) -> usize {
         self.level_seen = None;
         self.named_levels.advance()
@@ -451,6 +456,7 @@ impl Handles {
         self.rebind_to(&task.history);
         task.history = history;
         std::mem::swap(&mut self.named_levels, &mut task.levels);
+        self.context_swap_gen = next_alts_generation();
         // Scoped aliases depend on the task's synchronized context and named levels, and converted terms on both.
         self.level_seen = None;
         self.invalidate_aliases();
@@ -580,6 +586,7 @@ impl Handles {
         self.alts_generation = g;
         self.alts_reset_gen = g;
         self.fvar_map_gen = next_alts_generation();
+        self.context_swap_gen = next_alts_generation();
         crate::shared::clear_map(&mut self.mvar_name);
         crate::shared::clear_name_map(&mut self.metavariable_names.exprs);
         self.rebound_names = false;
@@ -621,6 +628,7 @@ impl Handles {
         let old = self.fvar_of.insert(id, x);
         if old != Some(x) {
             self.fvar_map_gen = next_alts_generation();
+            self.context_swap_gen = next_alts_generation();
             if old.is_some() {
                 if is_alt {
                     self.release_fvar_alt_conversions();

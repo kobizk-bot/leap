@@ -137,10 +137,28 @@ pub(super) fn pointer_insert<V>(map: Obj<PointerMap<V>>, key: Obj<lean::Expr>, v
 /// The key of `set` alpha-equivalent to `e`, optionally treating Lean's dummy key as absent.
 fn shared_key<'a, C: Core>(rt: &mut Rt<H<C>>, set: Ref<'a, AlphaSet>, hash: u64, e: E, skip_dummy: bool) -> R<Option<E<'a>>> {
     let Some((key, _)) = super::queries::alpha_find(rt, set, hash, e)? else { return Ok(None); };
-    if !skip_dummy || !matches!(key.view(rt)?, ExprView::Const(_)) { return Ok(Some(key)); }
-    let f = fns(rt).sharing.dummy;
-    let dummy = rt.call_fn(f, ())?;
-    Ok((!key.same(dummy.borrow())).then_some(key))
+    if !skip_dummy {
+        return Ok(Some(key));
+    }
+    let is_const = if !key.is_external() {
+        key.erase().obj_tag() == CONST
+    } else if let Some((k, _)) = key.erase().external_word() && k & 0xff == super::super::handles::K_EXPR {
+        super::super::handles::handle_tag(k) == CONST
+    } else {
+        matches!(key.view(rt)?, ExprView::Const(_))
+    };
+    if !is_const {
+        return Ok(Some(key));
+    }
+    let dummy = match rt.host.alpha_share_dummy.as_ref() {
+        Some(d) => d.borrow(),
+        None => {
+            let f = fns(rt).sharing.dummy;
+            let d = rt.call_fn(f, ())?;
+            rt.host.alpha_share_dummy.insert(d).borrow()
+        }
+    };
+    Ok((!key.same(dummy)).then_some(key))
 }
 
 #[inline]

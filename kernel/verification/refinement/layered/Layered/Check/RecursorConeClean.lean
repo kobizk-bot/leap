@@ -1472,7 +1472,7 @@ private theorem binder_locals_loop_cone {rows : U32 → Option env.Decl} {K : U3
           rw [Layered.Nbe.vec_push hpush]
           refine ((hopen.grow (hq1.xN.trans hq2'.xN) (hq1.trans hq2').locals).push hvx ?_).grow hq3.xN ⟨[], by simp⟩
           intro p hp
-          obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
           have := hv.lt_len; have := hq1.locals_le; rw [hxlen']; omega
         have hpiF := hRSw.of_raw hrbd
         have hpiC := hRCw.of_raw hrbd
@@ -1703,7 +1703,7 @@ private theorem index_locals_loop_cone {rows : U32 → Option env.Decl} {K : U32
           rw [Layered.Nbe.vec_push hpush]
           refine ((hopen.grow (hq1.xN.trans hq2'.xN) (hq1.trans hq2').locals).push hvx ?_).grow hq3.xN ⟨[], by simp⟩
           intro p hp
-          obtain ⟨v, hv⟩ := forall₂_mem_right hopen.1 hp
+          obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hopen.1 _ hp
           have := hv.lt_len; have := hq1.locals_le; rw [hxlen']; omega
         have hra1F : ∀ i, FreeIn i ra1 → F i.val := fun i hi => hpiF i (.inl (freeIn_unannotates hUn hi))
         have hra1C : ∀ cn, LeafIn cn ra1 → AllowedLeaf (engineWorld ck.en) K AllowNat AllowStr cn :=
@@ -1792,7 +1792,7 @@ private theorem motive_info_cone {rows : U32 → Option env.Decl} {G : Ghost} {�
         ∀ cn, ConstIn cn q.2 → K cn) := by
   have hPlt : ∀ j, addQs (fun _ => False) pqs j → j < ck.en.locals.val.length := fun j hj => by
     obtain ⟨q, hq, rfl⟩ := hj.resolve_left id
-    obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+    obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hps _ hq
     exact hv.lt_len
   unfold inductive.motive_info at h
   obtain ⟨⟨r, ck1⟩, hip, h⟩ := bind_eq_ok h
@@ -1863,7 +1863,7 @@ private theorem motive_info_cone {rows : U32 → Option env.Decl} {G : Ghost} {�
             hpsK.imp (fun _ _ hv => hv.grow hqC.xN ⟨[], by simp⟩)
           have hnonP : params.val ≠ [] → ck2.en.locals.val ≠ [] := fun hne hnil => by
             obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne
-            obtain ⟨q, hq⟩ := forall₂_mem_left hpsK (by rw [hp]; exact List.mem_cons_self)
+            obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hpsK (by rw [hp]; exact List.mem_cons_self)
             have := hq.lt_len; rw [hnil] at this; simp at this
           obtain ⟨hqA1, hrA1⟩ := apps_post (en := { ck2.en with t := t }) hqC.inv hqC.outer
             hnonP hrC (varOK_args hpsC) hit
@@ -1872,7 +1872,7 @@ private theorem motive_info_cone {rows : U32 → Option env.Decl} {G : Ghost} {�
           have hnonI : (alloc.vec.Vec.deref val1).val ≠ [] → ck2.en.locals.val ≠ [] := fun hne hnil => by
             have hne' : val1.val ≠ [] := by simpa [alloc.vec.Vec.deref] using hne
             obtain ⟨p, ps', hp⟩ := List.exists_cons_of_ne_nil hne'
-            obtain ⟨q, hq⟩ := forall₂_mem_left hrunI1.1 (by rw [hp]; exact List.mem_cons_self)
+            obtain ⟨q, _, hq⟩ := List.Forall₂.mem_left hrunI1.1 (by rw [hp]; exact List.mem_cons_self)
             have := hq.lt_len; rw [hnil] at this; simp at this
           obtain ⟨hqA2, hrA2⟩ := apps_post (en := { ck2.en with t := t1 }) hqA1.inv hqA1.outer hnonI hrA1
             (ras := qsI.map fun q => RawTerm.free q.1)
@@ -1904,7 +1904,7 @@ private theorem motive_info_cone {rows : U32 → Option env.Decl} {G : Ghost} {�
             have hpw : (qsI.map fun q : U32 × RawTerm => q.1.val).Pairwise (· < ·) := List.pairwise_map.mpr hrunI.2
             have hb := pairwise_lt_length_le (N := xM.val) hpw (fun n hn => by
               obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hn
-              obtain ⟨v, hv⟩ := forall₂_mem_right hrunI.1 hq
+              obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunI.1 _ hq
               rw [hxM']; exact hv.lt_len)
             simp only [List.length_map] at hb
             exact Nat.lt_of_le_of_lt hb xM.hBounds
@@ -1968,7 +1968,7 @@ private theorem motive_infos_loop_cone {rows : U32 → Option env.Decl} {K : U32
       obtain ⟨infos1, hpush, h⟩ := bind_eq_ok h
       have hPlt : ∀ j, addQs (fun _ => False) pqs j → j < ck.en.locals.val.length := fun j hj => by
         obtain ⟨q, hq, rfl⟩ := hj.resolve_left id
-        obtain ⟨v, hv⟩ := forall₂_mem_right hps hq
+        obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hps _ hq
         exact hv.lt_len
       have hCW1 := hCW.of_quotePost ho hq1
       obtain ⟨G', rest, hqR, hinfR, hRestC⟩ := ih _ _ _ _ h infos' ck' rfl G1 Δ hq1.inv hq1.outer
@@ -2270,7 +2270,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
   have hdp : (alloc.vec.Vec.deref params).val = params.val := by simp [alloc.vec.Vec.deref]
   -- Motive infos: both `ok` and `cone`
   obtain ⟨G2, qsM, hq2, hgI2, hst2, hcertsM, hrunM, hfrM, -⟩ := motive_infos_ok hmi hq1.inv hq1.outer htys1
-    (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, hv⟩ := forall₂_mem_right hrunP.1 hq; exact hv.lt_len)
+    (by rw [hdp]; exact hrunP.1) (fun q hq => by obtain ⟨v, _, hv⟩ := List.Forall₂.mem_right hrunP.1 _ hq; exact hv.lt_len)
     hLP (fun i hi => (hclsT i hi).mono hq1.xN fun _ h0 => h0) hgI1
   have hCW1 := hCW.of_quotePost ho hq01c
   have hmiUn : ∃ iter, sliceRest iter = inds.val ∧
@@ -2317,7 +2317,7 @@ private theorem recursor_declarations_cone_core {rows : U32 → Option env.Decl}
       have : inds.val = [] := List.eq_nil_of_length_eq_zero (by simpa using hIlen.symm)
       rw [this] at hi0v; simp at hi0v
     | cons iq _ => exact ⟨iq, List.mem_cons_self⟩
-  obtain ⟨info0, hI0⟩ := forall₂_mem_right hIs hiq0
+  obtain ⟨info0, _, hI0⟩ := List.Forall₂.mem_right hIs _ hiq0
   have hvmo0 : VarOK ck2.en.t.scope ck2.en.locals info0.motive iq0.2.2 := hI0.2.2.2
   have hne2 : ck2.en.locals.val ≠ [] := by
     intro hnil; have := hvmo0.lt_len; rw [hnil] at this; simp at this

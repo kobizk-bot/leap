@@ -243,6 +243,11 @@ pub fn kill_force(pid: i32, group: bool, force: bool) -> Result<(), i32> {
     kill_signal(pid, group, if force { libc::SIGKILL } else { libc::SIGTERM })
 }
 
+/// `SIGTERM` to process `pid`, which ends it the way it handles that: `errno` when that fails.
+pub fn terminate(pid: i32) -> Result<(), i32> {
+    kill_signal(pid, false, libc::SIGTERM)
+}
+
 /// End child `pid` and reap it.
 pub fn kill_and_reap(pid: i32) {
     let _ = kill(pid, false);

@@ -266,6 +266,16 @@ impl Artifacts {
         bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, placed, modules, 0)
     }
 
+    pub(super) fn bootstrap_sections_prefix(
+        &self,
+        placed: &[SectionAt],
+        modules: &crate::modules::Modules,
+        partial_axioms_len: usize,
+    ) -> BootstrapSections {
+        let end = partial_axioms_len.min(self.partial_axioms.len());
+        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms[..end], placed, modules, 0)
+    }
+
     fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>) -> NativeModule<A> {
         let imports = self.direct[k].iter().map(|&(j, _)| {
             (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))

@@ -27,6 +27,8 @@ pub(crate) struct Learning {
     decls: Vec<(u32, usize)>,
     /// The slots resolved before the fork: those after are its own ([`Rt::learned_slots`]).
     pub(crate) slots_at_fork: usize,
+    /// The native module tables initialized before the fork: those after are its own ([`Rt::learned_tables`]).
+    pub(crate) tables_at_fork: usize,
     /// The native modules loaded before the fork: only descriptors in this prefix are inherited.
     pub(crate) modules_at_fork: usize,
 }
@@ -57,6 +59,7 @@ impl<H: Host> Rt<H> {
         self.inherit_names();
         self.learning = Some(Box::new(Learning {
             slots_at_fork: self.resolved_count(),
+            tables_at_fork: self.initialized_tables_count(),
             modules_at_fork: self.loaded_modules_count(),
             ..Learning::default()
         }));

@@ -25,7 +25,7 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backen
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.Storage.try_push_inline
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.Storage.unpack
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.scope_backend.StorageView.view_node
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.snapshot.encode.new_hint_entries
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.snapshot.encode.order_hint_bucket
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.term.Terms.new
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_7 Kernel.term.Terms.param_levels
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L004_7

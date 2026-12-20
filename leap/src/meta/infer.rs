@@ -381,6 +381,181 @@ impl Meta {
         })
     }
 
+    /// Collect which arguments in a slice of length `n` are referenced by loose `BVar`s in `ft`
+    /// (`#0` corresponds to index `n - 1`).
+    fn mark_used_bvars(&self, ft: Expr, n: usize, used: &mut [bool]) {
+        if n == 0 || self.st.ex.closed(ft) {
+            return;
+        }
+        let n32 = n as u32;
+        let mut stack: SmallVec<[(Expr, u32); 16]> = smallvec::smallvec![(ft, 0)];
+        let mut seen: rustc_hash::FxHashSet<(Expr, u32)> = rustc_hash::FxHashSet::default();
+        while let Some((e, off)) = stack.pop() {
+            if self.st.ex.lbr(e) <= off {
+                continue;
+            }
+            if let E::BVar(idx) = self.st.get(e) {
+                if idx >= off && idx < off + n32 {
+                    used[(n32 - 1 - (idx - off)) as usize] = true;
+                }
+                continue;
+            }
+            if !seen.insert((e, off)) {
+                continue;
+            }
+            match self.st.get(e) {
+                E::App(f, a) => {
+                    stack.push((f, off));
+                    stack.push((a, off));
+                }
+                E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
+                    stack.push((t, off));
+                    stack.push((b, off + 1));
+                }
+                E::Let(_, t, v, b, _) => {
+                    stack.push((t, off));
+                    stack.push((v, off));
+                    stack.push((b, off + 1));
+                }
+                E::Proj(_, _, x) | E::MData(_, x) => stack.push((x, off)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Infer the type of `instantiate_rev(body, xs)` when `body` is an application, instantiating
+    /// only the arguments actually referenced by the head's dependent `Pi` codomain (or needed for
+    /// an error message). Non-dependent arguments (such as a continuation in `Bind.bind`) are never
+    /// instantiated or traversed.
+    fn infer_app_inst(&mut self, body: Expr, xs: &[Expr]) -> R<Expr> {
+        let (raw_f, raw_args) = self.st.app_args(body);
+        let f = self.st.instantiate_rev(raw_f, xs);
+        let mut ps: SmallVec<[Name; 8]> = SmallVec::new();
+        let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
+        let mut ft = if let E::Const(c, us) = self.st.get(f) {
+            if let Some(&cached) = self.syntactic.const_type.get(&(c, us)) {
+                cached
+            } else if let Some(ci) = self.find(c) {
+                let raw_ty = ci.ty;
+                if ci.lparams.is_empty() {
+                    raw_ty
+                } else {
+                    let lv_list = self.st.lv.list_get(us);
+                    if ci.lparams.len() == lv_list.len() {
+                        ps.extend_from_slice(&ci.lparams);
+                        usv.extend_from_slice(lv_list);
+                        raw_ty
+                    } else {
+                        self.infer(f)?
+                    }
+                }
+            } else {
+                self.infer(f)?
+            }
+        } else {
+            self.infer(f)?
+        };
+        let placeholder = self.st.sort(Level(0));
+        let mut inst_args: SmallVec<[Option<Expr>; 8]> = smallvec::smallvec![None; raw_args.len()];
+        let mut used: SmallVec<[bool; 8]> = SmallVec::new();
+        let mut slice: SmallVec<[Expr; 8]> = SmallVec::new();
+        let mut j = 0;
+        for i in 0..raw_args.len() {
+            match self.st.get(ft) {
+                E::Pi(_, _, _, b) => ft = b,
+                _ => {
+                    let n = i - j;
+                    let t = if n == 0 || self.st.ex.closed(ft) {
+                        if ps.is_empty() {
+                            ft
+                        } else {
+                            let t = self.st.instantiate_lparams(ft, &ps, &usv);
+                            ps.clear();
+                            usv.clear();
+                            t
+                        }
+                    } else {
+                        used.clear();
+                        used.resize(n, false);
+                        self.mark_used_bvars(ft, n, &mut used);
+                        slice.clear();
+                        for k in 0..n {
+                            let v = if used[k] {
+                                match inst_args[j + k] {
+                                    Some(a) => a,
+                                    None => {
+                                        let a = self.st.instantiate_rev(raw_args[j + k], xs);
+                                        inst_args[j + k] = Some(a);
+                                        a
+                                    }
+                                }
+                            } else {
+                                placeholder
+                            };
+                            slice.push(v);
+                        }
+                        if ps.is_empty() {
+                            self.instantiate_beta_rev(ft, &slice)
+                        } else {
+                            let t = self.instantiate_beta_rev_lparams(ft, &slice, &ps, &usv);
+                            ps.clear();
+                            usv.clear();
+                            t
+                        }
+                    };
+                    let t = self.whnf(t)?;
+                    match self.st.get(t) {
+                        E::Pi(_, _, _, b) => {
+                            j = i;
+                            ft = b;
+                        }
+                        _ => {
+                            let mut err_args: SmallVec<[Expr; 8]> = SmallVec::with_capacity(i + 1);
+                            for k in 0..=i {
+                                let a = match inst_args[k] {
+                                    Some(a) => a,
+                                    None => self.st.instantiate_rev(raw_args[k], xs),
+                                };
+                                err_args.push(a);
+                            }
+                            let fa = self.st.apps(f, &err_args);
+                            let text = super::msg_data::MsgData::Text("function expected".into());
+                            return Err(Ex::error(self.message_from_parts(vec![text, super::msg_data::MsgData::Indent(fa)])));
+                        }
+                    }
+                }
+            }
+        }
+        let n = raw_args.len() - j;
+        if n == 0 || self.st.ex.closed(ft) {
+            return Ok(if ps.is_empty() { ft } else { self.st.instantiate_lparams(ft, &ps, &usv) });
+        }
+        used.clear();
+        used.resize(n, false);
+        self.mark_used_bvars(ft, n, &mut used);
+        slice.clear();
+        for k in 0..n {
+            let v = if used[k] {
+                match inst_args[j + k] {
+                    Some(a) => a,
+                    None => {
+                        let a = self.st.instantiate_rev(raw_args[j + k], xs);
+                        inst_args[j + k] = Some(a);
+                        a
+                    }
+                }
+            } else {
+                placeholder
+            };
+            slice.push(v);
+        }
+        Ok(if ps.is_empty() {
+            self.instantiate_beta_rev(ft, &slice)
+        } else {
+            self.instantiate_beta_rev_lparams(ft, &slice, &ps, &usv)
+        })
+    }
+
     pub(crate) fn infer_pi(&mut self, e: Expr) -> R<Expr> {
         let saved = self.lctx;
         let r = (|| {
@@ -451,8 +626,15 @@ impl Meta {
                     _ => break,
                 }
             }
-            let t = self.st.instantiate_rev(body, &xs);
-            let ty = self.infer(t)?;
+            let ty = if !xs.is_empty() && matches!(self.st.get(body), E::App(..)) {
+                self.with_inc_rec_depth(|me| {
+                    me.sync_reducibility();
+                    me.with_infer_type_config(|m| m.infer_app_inst(body, &xs))
+                })?
+            } else {
+                let t = self.st.instantiate_rev(body, &xs);
+                self.infer(t)?
+            };
             if ids.is_empty() {
                 return Ok(ty);
             }
@@ -1255,5 +1437,63 @@ mod lazy_let_tests {
                 assert!(m.caches.infer_fvar.is_empty());
             });
         });
+    }
+
+    #[test]
+    fn infer_lambda_app_skips_nondependent_arg_instantiation() {
+        let mut m = meta_with_nat();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let p_n = m.n("P");
+        let p = m.st.cnst(p_n, &[]);
+        let k_n = m.n("K");
+        let d_n = m.n("D");
+        let x_n = m.n("x");
+        let y_n = m.n("y");
+        let b0 = m.st.bvar(0);
+        let b1 = m.st.bvar(1);
+        let pi_y_nat = m.st.pi(y_n, BI::Default, nat, nat);
+        let k_ty = m.st.pi(x_n, BI::Default, nat, pi_y_nat);
+        m.env.push(Const { name: k_n, lparams: vec![], ty: k_ty, kind: Kind::Axiom, unsafe_: false });
+        let p_b1 = m.st.app(p, b1);
+        let pi_y_pb1 = m.st.pi(y_n, BI::Default, nat, p_b1);
+        let d_ty = m.st.pi(x_n, BI::Default, nat, pi_y_pb1);
+        m.env.push(Const { name: d_n, lparams: vec![], ty: d_ty, kind: Kind::Axiom, unsafe_: false });
+
+        let k = m.st.cnst(k_n, &[]);
+        let d = m.st.cnst(d_n, &[]);
+        let mut big = b0;
+        for _ in 0..64 {
+            big = m.st.apps(k, &[big, b0]);
+        }
+        let body_k = m.st.apps(k, &[b0, big]);
+        let lam_k = m.st.lam(x_n, BI::Default, nat, body_k);
+        let nodes_before = m.st.ex.len();
+        let ty_k = m.infer(lam_k).unwrap();
+        let nodes_after = m.st.ex.len();
+        let exp_k = m.st.pi(x_n, BI::Default, nat, nat);
+        assert_eq!(ty_k, exp_k);
+        assert!(nodes_after - nodes_before < 20, "unexpectedly instantiated non-dependent arg: delta={}", nodes_after - nodes_before);
+
+        let body_d = m.st.apps(d, &[b0, big]);
+        let lam_d = m.st.lam(x_n, BI::Default, nat, body_d);
+        let ty_d = m.infer(lam_d).unwrap();
+        let p_b0 = m.st.app(p, b0);
+        let exp_d = m.st.pi(x_n, BI::Default, nat, p_b0);
+        assert_eq!(ty_d, exp_d);
+
+        let app_bad = m.st.app(b0, b0);
+        let bad = m.st.lam(x_n, BI::Default, nat, app_bad);
+        assert!(m.infer(bad).is_err());
+
+        // Recursion-depth limit must still trigger on the infer_app_inst path (same as infer).
+        let saved_limit = m.opts.max_rec_depth;
+        m.caches.infer.clear();
+        m.opts.max_rec_depth = 1;
+        let err_app = m.infer(lam_k).unwrap_err();
+        assert!(err_app.catch_runtime().is_ok(), "infer_app_inst must enforce maxRecDepth");
+        let lam_b0 = m.st.lam(x_n, BI::Default, nat, b0);
+        let err_non_app = m.infer(lam_b0).unwrap_err();
+        assert!(err_non_app.catch_runtime().is_ok());
+        m.opts.max_rec_depth = saved_limit;
     }
 }

@@ -1944,35 +1944,16 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
         let mut comp = terms::Compressed::default();
-        // Once Lean code assigned values of its own, a term Lean code made takes the assignments of Lean's context
-        // first: a value Lean code assigned is that very term wherever it is substituted, as Lean's
-        // `instantiateMVars` gives it (grind's pointer-keyed tables rely on it). What is left is the engine's to
-        // instantiate when it knows the term, else Lean's context's (its delayed assignments over Lean code's own
-        // variables).
-        let mut term = e.to_owned();
-        let mut lean_first = None;
-        if rt.host.hs.lean_assigned_values && !term.borrow().is_external() {
-            // Lean's context's assignments alone, as a materialized context is read.
-            let lean = terms::instantiate_frozen_mvars_compress(rt, mctx, term.borrow(), &mut comp)?;
-            if !lean.borrow().same(term.borrow()) {
-                lean_first = Some(terms::instantiate_mvars_in_compress(rt, mctx, lean.borrow(), &mut comp)?);
-            } else {
-                term = lean;
-            }
-        }
-        let h = match lean_first {
-            Some(h) => h,
-            None => match handles::known_expr(&mut rt.host, term.borrow().erase())? {
+        let h = if e.is_external() {
+            match handles::known_expr(&mut rt.host, e.erase())? {
                 Some(x) => {
                     let r = rt.elab().m.instantiate_mvars(x);
-                    if r == x {
-                        term
-                    } else {
-                        terms::lean_term(rt, r)?
-                    }
+                    if r == x { e.to_owned() } else { terms::lean_term(rt, r)? }
                 }
-                None => terms::instantiate_mvars_in_compress(rt, mctx, term.borrow(), &mut comp)?,
-            },
+                None => terms::instantiate_live_mvars_compress(rt, mctx, e, &mut comp)?,
+            }
+        } else {
+            terms::instantiate_live_mvars_compress(rt, mctx, e, &mut comp)?
         };
         let out_mctx = if !comp.is_empty() || rt.elab().m.trail_len() > trail_before {
             state::record_compression(rt, mctx.to_owned(), trail_before, comp)?
