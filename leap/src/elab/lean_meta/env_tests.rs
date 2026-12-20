@@ -10,6 +10,23 @@ use crate::modules::Exported;
 use lean_rt::typed::Value;
 
 #[test]
+fn found_allocates_on_insert_and_clones_keep_their_own_names() {
+    let a = Obj::<lean_rt::views::Name>::of_str("found");
+    let b = Obj::<lean_rt::views::Name>::of_str("found");
+    let mut found = Found::default();
+    assert!(!found.contains(a.borrow().erase()));
+    assert!(found.0.is_none());
+    found.insert(a.borrow().erase());
+    let saved = found.clone();
+    assert!(saved.contains(b.borrow().erase()));
+    found.clear();
+    assert!(!found.contains(a.borrow().erase()));
+    assert!(saved.contains(a.borrow().erase()));
+    drop(a);
+    assert!(saved.contains(b.borrow().erase()));
+}
+
+#[test]
 fn sparse_image_entries_preserve_module_order_and_visibility() {
     let array = Some(Persistent::empty_array());
     let entries = [(0, [array, None]), (63, [None, array]), (64, [array; 2]), (202, [array, None])];

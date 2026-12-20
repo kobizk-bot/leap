@@ -4620,12 +4620,16 @@ impl ImportedConstsHandle {
 
 /// Names `contains` found: persistent ones by address, those Lean code built by their structure (retained), and the
 /// latest found objects by address in a direct-mapped table (Lean code asks for the same name objects again and again).
-#[derive(Default)]
-pub struct Found {
+/// Captured environments start with three empty caches. Allocate each on its first insertion.
+#[derive(Clone, Default)]
+pub struct Found(Option<Box<FoundNames>>);
+
+#[derive(Clone)]
+struct FoundNames {
     persistent: FxHashSet<usize>,
     /// Each name retained (8 B/bucket, keyed by `Name` hash/equality).
     built: hashbrown::HashTable<Obj<lean::Name>>,
-    recent: RecentNames,
+    recent: [std::cell::Cell<usize>; 256],
 }
 
 #[inline(always)]
@@ -4634,47 +4638,44 @@ fn name_ref_hash(k: NameRef<'_>) -> u64 {
     rustc_hash::FxBuildHasher.hash_one(k)
 }
 
-/// Addresses of found names, one per slot of their address bits: each a persistent name or one `built` retains.
-struct RecentNames(Box<[std::cell::Cell<usize>; 256]>);
-
-impl Default for RecentNames {
+impl Default for FoundNames {
     fn default() -> Self {
-        RecentNames(Box::new(std::array::from_fn(|_| std::cell::Cell::new(0))))
+        Self {
+            persistent: Default::default(),
+            built: Default::default(),
+            recent: std::array::from_fn(|_| std::cell::Cell::new(0)),
+        }
     }
 }
 
-impl RecentNames {
+impl FoundNames {
     #[inline]
     fn slot(&self, name: Ref<'_>) -> &std::cell::Cell<usize> {
-        &self.0[(name.addr() >> 4) & 255]
-    }
-    fn clear(&self) {
-        for c in self.0.iter() {
-            c.set(0);
-        }
+        &self.recent[(name.addr() >> 4) & 255]
     }
 }
 
 impl Found {
     pub(super) fn is_empty(&self) -> bool {
-        self.persistent.is_empty() && self.built.is_empty()
+        self.0.as_ref().is_none_or(|names| names.persistent.is_empty() && names.built.is_empty())
     }
     /// Whether `name` (borrowed) was found.
     #[inline(always)]
     pub(super) fn contains(&self, name: Ref<'_>) -> bool {
-        let slot = self.recent.slot(name);
+        let Some(names) = &self.0 else { return false };
+        let slot = names.slot(name);
         if slot.get() == name.addr() {
             return true;
         }
         if name.is_persistent() {
-            if self.persistent.contains(&name.addr()) {
+            if names.persistent.contains(&name.addr()) {
                 slot.set(name.addr());
                 return true;
             }
             return false;
         }
         let key = NameRef::from_any(name);
-        let Some(k) = self.built.find(name_ref_hash(key), |s| lean_rt::name::eq(s.borrow(), key.0)) else { return false; };
+        let Some(k) = names.built.find(name_ref_hash(key), |s| lean_rt::name::eq(s.borrow(), key.0)) else { return false; };
         // A built name equal to a retained one is another object: only the retained ones' addresses stay valid.
         if k.borrow().erase().same(name) {
             slot.set(name.addr());
@@ -4683,36 +4684,28 @@ impl Found {
     }
     /// Note `name` (borrowed) found.
     pub(super) fn insert(&mut self, name: Ref<'_>) {
+        let names = self.0.get_or_insert_default();
         if name.is_persistent() {
-            self.persistent.insert(name.addr());
-            self.recent.slot(name).set(name.addr());
+            names.persistent.insert(name.addr());
+            names.slot(name).set(name.addr());
         } else {
             let key = NameRef::from_any(name);
             let h = name_ref_hash(key);
-            if let hashbrown::hash_table::Entry::Vacant(e) = self.built.entry(
+            if let hashbrown::hash_table::Entry::Vacant(e) = names.built.entry(
                 h,
                 |s| lean_rt::name::eq(s.borrow(), key.0),
                 |s| name_ref_hash(NameRef(s.borrow())),
             ) {
                 e.insert(key.0.to_owned());
-                self.recent.slot(name).set(name.addr());
+                names.slot(name).set(name.addr());
             }
         }
     }
     pub fn clear(&mut self) {
-        self.persistent.clear();
-        self.recent.clear();
-        self.built.clear();
-    }
-}
-
-impl Clone for Found {
-    fn clone(&self) -> Self {
-        let recent = RecentNames::default();
-        for (a, b) in recent.0.iter().zip(self.recent.0.iter()) {
-            a.set(b.get());
-        }
-        Found { persistent: self.persistent.clone(), built: self.built.clone(), recent }
+        let Some(names) = &mut self.0 else { return };
+        names.persistent.clear();
+        for slot in &names.recent { slot.set(0); }
+        names.built.clear();
     }
 }
 
