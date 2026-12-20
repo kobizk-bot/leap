@@ -2331,6 +2331,51 @@ fn kernel_preserves_unexposed_mutual_definitions() {
     }
 }
 
+#[test]
+fn checker_thread_failure_is_an_internal_error() {
+    use std::os::unix::process::CommandExt;
+
+    let project = Project::temporary("Example");
+    let dir = &project.0;
+    let shim = dir.join("checker_failure.so");
+    let marker = dir.join("failed");
+    let cc = Command::new("cc").args(["-shared", "-fPIC", "tests/fixtures/checker_failure.c", "-ldl", "-pthread", "-o"])
+        .arg(&shim).output().unwrap();
+    assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));
+    std::fs::write(dir.join("lean-toolchain"), include_str!("../../lean-meta/lean-toolchain")).unwrap();
+    std::fs::write(dir.join("lakefile.toml"), "name = \"Example\"\ndefaultTargets = [\"Example\"]\n[[lean_lib]]\nname = \"Example\"\n").unwrap();
+    let source = dir.join("Example.lean");
+    let run = |inject: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.arg0("leap").args(["-j", "3", "build", "--offline", "--no-olean"]).current_dir(dir)
+            .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
+            .env("LEAP_BUILD_LANES", "2").env("LEAP_NO_INSTR", "1");
+        if inject {
+            cmd.env("LD_PRELOAD", &shim).env("CHECKER_FAILURE_MARKER", &marker);
+        }
+        let output = run_fixture_command(&mut cmd);
+        let text = format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert_eq!(output.status.code(), Some(i32::from(inject)), "{text}");
+        text
+    };
+    std::fs::write(&source, "def a := 0\n").unwrap();
+    run(false);
+    std::fs::write(&source, "def a := 1\n").unwrap();
+    let text = run(true);
+    assert!(marker.exists(), "{text}");
+    assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
+    assert!(text.contains("error: unexpected internal error: kernel: cannot create checker thread:"), "{text}");
+    assert!(!text.contains("(kernel)") && !text.contains("panicked") && !text.contains("✖"), "{text}");
+    run(false);
+
+    let mut cmd = Command::new("python3");
+    cmd.args(["-B", "tests/fixtures/checker_failure.py"]).arg(env!("CARGO_BIN_EXE_leap-elab")).arg(dir).arg(&shim).arg(&marker)
+        .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off").env("LEAP_NO_INSTR", "1")
+        .env_remove("LEAP_BUILD_ERROR_SOCKET").env_remove("LEAP_RUN_CACHE_DIR");
+    let output = run_fixture_command(&mut cmd);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 fn compile_enospc_shim(shim: &std::path::Path) {
     let cc = Command::new("cc").args(["-shared", "-fPIC", "tests/fixtures/enospc.c", "-o"]).arg(shim).output().unwrap();
     assert!(cc.status.success(), "{}", String::from_utf8_lossy(&cc.stderr));

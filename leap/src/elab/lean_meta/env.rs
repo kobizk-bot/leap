@@ -13061,6 +13061,7 @@ fn check_staged_add_decl<C: Core>(
         }).collect();
         let batch: Vec<_> = decls.iter().collect();
         if let Err(error) = elab.check_staged_aux(&batch, mutual, &limits) {
+            if let Some(reason) = elab.m.kernel_internal_failure() { return trap(reason); }
             let report = elab.m.take_kernel_report();
             StagedRefusal::Kernel(report, super::messages::ex_text(rt, &error))
         } else {
@@ -13084,6 +13085,7 @@ fn check_staged_add_decl<C: Core>(
     } else {
         elab.add_as_axiom_with(&names, at_type, |me, a| me.check_staged_aux(&[a], false, &limits))
     };
+    if let Some(reason) = elab.m.kernel_internal_failure() { return trap(reason); }
     let mut retained = None;
     if let Some(axiom) = axiom {
         let name = axiom.name;
@@ -13286,6 +13288,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
                 elab.m.submit_pending_kernel_declarations()?;
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
                 if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
+                    if elab.m.kernel_internal_failure().is_some() { return Err(e); }
                     let report = elab.m.take_kernel_report();
                     let exhausted = report.as_ref().is_some_and(crate::kernel::report::Report::exhausted);
                     let recovered = elab.publish_refused(decls, mutual, &limits, exhausted)?;
@@ -13302,6 +13305,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
             Ok(())
         })();
         elab.live_add_decl = prev_add_decl;
+        if let Some(reason) = elab.m.kernel_internal_failure() { return trap(reason); }
         if let Err(e) = result {
             let msg = super::messages::ex_text(rt, &e);
             if let Some((report, recovered)) = refused {
