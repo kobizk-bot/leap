@@ -26,6 +26,10 @@ pub(super) struct Artifacts {
     direct: Vec<Vec<(usize, DirectImport)>>,
     /// Each module's place in the canonical order of all modules.
     rank: Vec<usize>,
+    /// Inverse of `rank`: `by_rank[rank[k]] == k`, so iterating set bits of `closure_bits` yields canonical order.
+    by_rank: Vec<usize>,
+    /// Lazily memoized transitive import closures indexed by `rank[j]`, avoiding repeated `O(N log N)` DFS+sort.
+    closure_bits: std::cell::RefCell<Vec<Option<Box<[u64]>>>>,
     /// The artifact of each module of the build in the environment, and whether it is a stand-in.
     present: Vec<Option<(Hash, bool)>>,
     /// The hash of each installed module's kernel section.
@@ -68,6 +72,10 @@ impl Artifacts {
         })).collect()).collect();
         let rank = dense_canonical_rank(&layout.names, &direct);
         let n = layout.names.len();
+        let mut by_rank = vec![0usize; n];
+        for (k, &r) in rank.iter().enumerate() {
+            by_rank[r] = k;
+        }
         let dep_artifacts = set.modules[..layout.deps].iter().map(|m| (m.hash, m.header.origin == Origin::StandIn)).collect();
         let mut digests = vec![None; n];
         match dep_digests {
@@ -83,7 +91,8 @@ impl Artifacts {
             }
         }
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
-            dep_artifacts, direct, rank, present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
+            dep_artifacts, direct, rank, by_rank, closure_bits: std::cell::RefCell::new(vec![None; n]),
+            present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
             baseline_override: vec![false; n], partial_axioms, unexposed_defs }
     }
 
@@ -94,6 +103,8 @@ impl Artifacts {
         self.names = Vec::new();
         self.direct = Vec::new();
         self.rank = Vec::new();
+        self.by_rank = Vec::new();
+        *self.closure_bits.borrow_mut() = Vec::new();
         self.dep_artifacts = Vec::new();
     }
 
@@ -259,19 +270,86 @@ impl Artifacts {
         self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0
     }
 
+    /// Ensure `closure_bits[k]` (and every transitive import's bitset) is populated in topological order.
+    fn ensure_closure_bits(&self, root: usize) {
+        let mut cache = self.closure_bits.borrow_mut();
+        if cache[root].is_some() {
+            return;
+        }
+        let words = self.names.len().div_ceil(64);
+        let mut stack: Vec<(usize, bool)> = vec![(root, false)];
+        while let Some((u, expanded)) = stack.pop() {
+            if cache[u].is_some() {
+                continue;
+            }
+            if !expanded {
+                stack.push((u, true));
+                for &(j, _) in &self.direct[u] {
+                    if cache[j].is_none() {
+                        stack.push((j, false));
+                    }
+                }
+            } else {
+                let mut bits = vec![0u64; words].into_boxed_slice();
+                for &(j, _) in &self.direct[u] {
+                    let r = self.rank[j];
+                    bits[r >> 6] |= 1u64 << (r & 63);
+                    if let Some(child) = cache[j].as_deref() {
+                        for (dst, &src) in bits.iter_mut().zip(child.iter()) {
+                            *dst |= src;
+                        }
+                    }
+                }
+                cache[u] = Some(bits);
+            }
+        }
+    }
+
     /// Module `k`'s import closure, in canonical order.
     pub(super) fn closure(&self, k: usize) -> Vec<usize> {
-        let mut closure = Vec::new();
-        let mut seen = vec![false; self.names.len()];
-        let mut todo: Vec<usize> = self.direct[k].iter().map(|&(j, _)| j).collect();
-        while let Some(j) = todo.pop() {
-            if std::mem::replace(&mut seen[j], true) { continue; }
-            closure.push(j);
-            todo.extend(self.direct[j].iter().map(|&(i, _)| i));
+        self.ensure_closure_bits(k);
+        let cache = self.closure_bits.borrow();
+        let bits = cache[k].as_deref().expect("computed closure bits");
+        let count: usize = bits.iter().map(|w| w.count_ones() as usize).sum();
+        let mut closure = Vec::with_capacity(count);
+        for (wi, &word) in bits.iter().enumerate() {
+            let mut w = word;
+            let base = wi << 6;
+            while w != 0 {
+                let b = w.trailing_zeros() as usize;
+                closure.push(self.by_rank[base + b]);
+                w &= w - 1;
+            }
         }
-        // Restricting a topological order with lexical tie-breaking to an import closure preserves its order.
-        closure.sort_unstable_by_key(|&j| self.rank[j]);
         closure
+    }
+
+    /// Compare `artifact`'s manifest against module `k`'s expected environment manifest without allocating
+    /// `Vec<Import>` or `String` entries.
+    pub(super) fn manifest_matches(&self, k: usize, artifact: &crate::artifact::Artifact) -> Result<bool, String> {
+        self.ensure_closure_bits(k);
+        let cache = self.closure_bits.borrow();
+        let bits = cache[k].as_deref().expect("computed closure bits");
+        let expected = bits.iter().enumerate().flat_map(|(wi, &word)| {
+            let base = wi << 6;
+            let mut w = word;
+            std::iter::from_fn(move || {
+                if w == 0 {
+                    return None;
+                }
+                let b = w.trailing_zeros() as usize;
+                w &= w - 1;
+                Some(self.by_rank[base + b])
+            })
+        }).filter(|&j| j >= self.toolchain).map(|j| {
+            let (hash, stand_in) = if j < self.deps {
+                self.dep_artifacts[j]
+            } else {
+                self.present[j].unwrap_or_else(|| panic!("{} imports {}, which is not in the environment", self.names[k], self.names[j]))
+            };
+            (self.names[j].as_str(), hash, stand_in)
+        });
+        artifact.manifest_matches(expected)
     }
 
     /// The header of the artifact of module `k` of origin `origin`.
@@ -437,6 +515,9 @@ pub(crate) fn module_partial_axioms(all: &[(u32, WireName)], modules: &crate::mo
 fn seen_by_module(all: &[(u32, WireName)], modules: &crate::modules::Modules, k: u32) -> Vec<usize> {
     if all.is_empty() { return Vec::new(); }
     let current = modules.index(modules.name(k)).expect("known module");
+    // Legacy (`!is_module`) files see every transitive import with `ImportAccess::Legacy` (private bodies visible),
+    // so `view.contains(m) && !view.private(m)` is always false.
+    if !modules.is_module(current) { return Vec::new(); }
     seen(all, modules, &modules.visible(current)).collect()
 }
 
@@ -522,5 +603,60 @@ mod tests {
             expected[k] = i;
         }
         assert_eq!(dense_canonical_rank(&names, &direct), expected);
+    }
+
+    #[test]
+    fn bitset_closure_and_zero_copy_manifest_match_reference() {
+        let names: Vec<String> = ["Tc.Init", "Dep.Z", "Dep.A", "Ws.Mid", "Ws.Top"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let mk_imp = |j: usize| (j, DirectImport { module: names[j].clone(), public: true, all: false, meta: false });
+        let direct = vec![
+            vec![],
+            vec![mk_imp(0)],
+            vec![mk_imp(0)],
+            vec![mk_imp(1), mk_imp(2)],
+            vec![mk_imp(3), mk_imp(0)],
+        ];
+        let rank = dense_canonical_rank(&names, &direct);
+        let mut by_rank = vec![0usize; names.len()];
+        for (k, &r) in rank.iter().enumerate() {
+            by_rank[r] = k;
+        }
+        let dir = std::env::temp_dir().join(format!("leap-artifacts-manifest-match-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let artifacts = Artifacts {
+            dir: dir.clone(),
+            base: [0; 32],
+            names: names.clone(),
+            deps: 3,
+            dep_end: 3,
+            toolchain: 1,
+            dep_artifacts: vec![([0; 32], false), ([1; 32], false), ([2; 32], true)],
+            direct: direct.clone(),
+            rank,
+            by_rank,
+            closure_bits: std::cell::RefCell::new(vec![None; names.len()]),
+            present: vec![Some(([0; 32], false)), Some(([1; 32], false)), Some(([2; 32], true)), Some(([3; 32], false)), None],
+            kernel: vec![None; names.len()],
+            digests: vec![None; names.len()],
+            own_self_digests: vec![None; names.len()],
+            baseline_override: vec![false; names.len()],
+            partial_axioms: Vec::new(),
+            unexposed_defs: Default::default(),
+        };
+        assert_eq!(artifacts.closure(4), vec![0, 2, 1, 3]);
+        let expected = artifacts.manifest(4);
+        assert_eq!(expected.len(), 3);
+        let h = crate::artifact::store(&dir, &artifacts.header(4, Origin::Built), &expected, &[(crate::artifact::Section::Records, b"")]).unwrap();
+        let a = crate::artifact::Artifact::open(&dir, &h).unwrap();
+        assert!(artifacts.manifest_matches(4, &a).unwrap());
+        let mut wrong = expected.clone();
+        wrong[0].hash = [9; 32];
+        let h_wrong = crate::artifact::store(&dir, &artifacts.header(4, Origin::Built), &wrong, &[(crate::artifact::Section::Records, b"")]).unwrap();
+        let a_wrong = crate::artifact::Artifact::open(&dir, &h_wrong).unwrap();
+        assert!(!artifacts.manifest_matches(4, &a_wrong).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
