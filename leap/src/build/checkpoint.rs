@@ -4134,6 +4134,7 @@ impl<'a> Zygote<'a> {
         let path = self.root.join(format!("simp-{number}.bin"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         self.cx.e.m.info.begin_async_restage_simp();
+        super::startup_files::assert_no_background_prefetch("simp-restage");
         match leap_sys::process::fork_child_pidfd("simp-restage") {
             Ok(None) => {
                 crate::kernel::worker::allocator_after_fork();
@@ -4167,6 +4168,7 @@ impl<'a> Zygote<'a> {
         let path = self.root.join(format!("inst-{number}.bin"));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
         self.cx.e.m.info.begin_async_restage_inst();
+        super::startup_files::assert_no_background_prefetch("inst-restage");
         match leap_sys::process::fork_child_pidfd("inst-restage") {
             Ok(None) => {
                 crate::kernel::worker::allocator_after_fork();
@@ -6778,16 +6780,26 @@ pub(super) fn find_ws_kernel(
         base_artifacts,
         selected_by_name,
         min_matches,
+        None,
     )
 }
 
-/// [`find_ws_kernel`] for a dependency set's kernel image over the toolchain.
+/// The dependency sets whose derived files a get took ([`super::dependency_cache::DownloadedSet`]), read once the
+/// candidate images are leased: an image a reader sees was published after the record of any downloaded set it was made
+/// over.
+pub(super) type DownloadedSets<'a> = &'a dyn Fn() -> Result<Vec<super::dependency_cache::DownloadedSet>, String>;
+
+/// [`find_ws_kernel`] for a dependency set's kernel image over the toolchain, of those whose sets start with a set of
+/// `downloaded` only one the workspace may take ([`authorizes`]); none when they do not read. A workspace image needs no
+/// such check: its key binds its whole base set, which holds a module of each package whose derived files it was made
+/// over.
 pub(super) fn find_dep_kernel(
     cache_source: &Path,
     dep_sections: &[(u32, crate::artifact::Hash)],
     base_artifacts: &crate::artifact::Hash,
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
+    downloaded: DownloadedSets,
 ) -> Option<PreselectedWsKernel> {
     find_covering_kernel_in(
         &super::cache::cache_root(cache_source),
@@ -6796,6 +6808,7 @@ pub(super) fn find_dep_kernel(
         base_artifacts,
         selected_by_name,
         min_matches,
+        Some(downloaded),
     )
 }
 
@@ -6806,10 +6819,12 @@ fn find_covering_kernel_in(
     base_artifacts: &crate::artifact::Hash,
     selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
     min_matches: usize,
+    downloaded: Option<DownloadedSets>,
 ) -> Option<PreselectedWsKernel> {
     let rd = fs::read_dir(root).ok()?;
     let dep_hash = hash_dep_sections(dep_sections);
-    let mut best: Option<(usize, std::cmp::Reverse<usize>, std::time::SystemTime, PreselectedWsKernel)> = None;
+    // Each eligible image, leased, before the downloaded sets are read.
+    let mut candidates: Vec<((usize, std::cmp::Reverse<usize>, std::time::SystemTime), PreselectedWsKernel)> = Vec::new();
     for entry in rd.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
         let Some(key) = entry.file_name().to_str().filter(|n| keys.matches(n)).map(str::to_owned) else {
@@ -6849,18 +6864,37 @@ fn find_covering_kernel_in(
         }
         let mtime = lease_file.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH);
         let score = (matched, std::cmp::Reverse(manifest.modules.len()), mtime);
-        let replace = best.as_ref().is_none_or(|(bm, bl, bt, _)| score > (*bm, *bl, *bt));
-        if replace {
-            best = Some((matched, std::cmp::Reverse(manifest.modules.len()), mtime, PreselectedWsKernel {
-                cache_key: key,
-                dir,
-                lease_file,
-                sections,
-                manifest,
-            }));
-        }
+        candidates.push((score, PreselectedWsKernel { cache_key: key, dir, lease_file, sections, manifest }));
     }
-    best.map(|(_, _, _, pre)| pre)
+    if candidates.is_empty() { return None; }
+    let downloaded = match downloaded {
+        Some(read) => read().ok()?,
+        None => Vec::new(),
+    };
+    candidates.into_iter()
+        .filter(|(_, pre)| authorizes(&pre.manifest, selected_by_name, &downloaded))
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, pre)| pre)
+}
+
+/// Whether an image of the manifest `manifest` may serve a workspace that selects `selected_by_name`: for each set of
+/// `downloaded` its set starts with, the workspace selects a module of that set's top package with its artifact. An
+/// image made over a downloaded image or snapshot holds what the top package's build derived, as the downloaded image
+/// does; one made over none is the build's own.
+fn authorizes(
+    manifest: &WsKernelManifest,
+    selected_by_name: &rustc_hash::FxHashMap<&str, Option<crate::artifact::Hash>>,
+    downloaded: &[super::dependency_cache::DownloadedSet],
+) -> bool {
+    if downloaded.is_empty() { return true; }
+    // The manifest's modules are in slot order ([`validate_ws_manifest_against_sections`]).
+    let selected: rustc_hash::FxHashSet<crate::artifact::Hash> = manifest.modules.iter()
+        .filter(|m| selected_by_name.get(m.name.as_str()) == Some(&Some(m.artifact)))
+        .map(|m| m.artifact).collect();
+    downloaded.iter()
+        .filter(|set| set.toolchain_artifacts == manifest.base_artifacts && set.modules.len() <= manifest.modules.len()
+            && manifest.modules.iter().zip(&set.modules).all(|(m, a)| m.artifact == *a))
+        .all(|set| set.authority.iter().any(|a| selected.contains(a)))
 }
 
 /// Select the best cached workspace-prefix kernel image in `cache_source` for an LSP session with
@@ -7021,6 +7055,7 @@ mod tests {
 
     #[test]
     fn find_dep_kernel_projects_covering_superset_and_rejects_unbuilt_conflict() {
+        let none = || -> Result<Vec<super::super::dependency_cache::DownloadedSet>, String> { Ok(Vec::new()) };
         let dir = std::env::temp_dir().join(format!("leap-dep-kernel-proj-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -7060,25 +7095,87 @@ mod tests {
         wanted.insert("Mathlib.A", Some([0xa2u8; 32]));
         wanted.insert("Mathlib.C", Some([0xa4u8; 32]));
         wanted.insert("App.Main", None);
-        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2, &none).is_none());
         publish_kernel_image_file(&export_src, &key, &src_img, &all_sections, Some(&manifest)).unwrap();
-        let found = find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2)
+        let found = find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2, &none)
             .expect("covering dependency kernel image must match subset");
         // A toolchain with the same kernel sections but other artifacts (other module data or import flags) does not.
-        assert!(find_dep_kernel(&export_src, &tc_sections, &[0xeeu8; 32], &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &[0xeeu8; 32], &wanted, 2, &none).is_none());
         assert_eq!(found.cache_key, key);
         assert_eq!(found.manifest.modules.len(), 3);
 
         // Unbuilt module colliding with an image module name must disqualify the image.
         wanted.insert("Mathlib.B", None);
-        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2, &none).is_none());
 
         // Mismatched artifact hash must disqualify the image.
         wanted.remove("Mathlib.B");
         wanted.insert("Mathlib.A", Some([0xffu8; 32]));
-        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2).is_none());
+        assert!(find_dep_kernel(&export_src, &tc_sections, &tc_key, &wanted, 2, &none).is_none());
 
         let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// An image of a set that starts with one whose derived files a get took from Dep's manifest, the downloaded image or
+    /// one made over it with another module, serves a projection only to a workspace that selects a module of Dep's; an
+    /// image of a set that does not start with it serves any workspace.
+    #[test]
+    fn a_downloaded_dep_kernel_projects_for_its_package_alone() {
+        let none = || -> Result<Vec<super::super::dependency_cache::DownloadedSet>, String> { Ok(Vec::new()) };
+        let dir = std::env::temp_dir().join(format!("leap-dep-kernel-authority-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let src_img = dir.join("image");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&src_img, b"fake-kernel-image").unwrap();
+        let tc_sections = vec![(0u32, [0x01u8; 32])];
+        let tc_key = super::super::deps::DependencySet::key_of(&[[0x0au8; 32]]);
+        // The modules: Base (0xa1), Dep (0xa2) and Z (0xa3), at the slots after the toolchain's.
+        let modules = [("Base", 0xa1u8, 0x22u8), ("Dep", 0xa2, 0x33), ("Z", 0xa3, 0x44)];
+        // A cache holding an image of the first `n` modules alone.
+        let cache = |name: &str, n: usize| {
+            let export_src = dir.join(name).join("export");
+            fs::create_dir_all(&export_src).unwrap();
+            let _ = fs::remove_dir_all(super::super::cache::cache_root(&export_src));
+            let sections: Vec<_> = tc_sections.iter().copied().chain((0..n).map(|k| (k as u32 + 1, [modules[k].2; 32]))).collect();
+            let manifest = build_dep_kernel_manifest(1, &tc_sections, &tc_key,
+                (0..n).map(|k| (k as u32 + 1, modules[k].0.to_string(), [modules[k].1; 32], [modules[k].2; 32])));
+            let key = KernelImageKeys::dependencies().key(&[n as u8; 32]);
+            publish_kernel_image_file(&export_src, &key, &src_img, &sections, Some(&manifest)).unwrap();
+            export_src
+        };
+        let wanted = |names: &[usize]| -> rustc_hash::FxHashMap<&'static str, Option<crate::artifact::Hash>> {
+            names.iter().map(|&k| (modules[k].0, Some([modules[k].1; 32]))).collect()
+        };
+        let downloaded = [super::super::dependency_cache::DownloadedSet {
+            toolchain_artifacts: tc_key, modules: vec![[0xa1; 32], [0xa2; 32]], authority: vec![[0xa2; 32]],
+        }];
+        let read = || Ok(downloaded.to_vec());
+        let found = |src: &Path, names: &[usize]| find_dep_kernel(src, &tc_sections, &tc_key, &wanted(names), names.len(), &read).is_some();
+        let downloaded_image = cache("downloaded", 2);
+        let extended = cache("extended", 3);
+        for (name, src) in [("downloaded", &downloaded_image), ("extended", &extended)] {
+            assert!(find_dep_kernel(&src, &tc_sections, &tc_key, &wanted(&[0]), 1, &none).is_some(), "{name}: an image made here serves any workspace");
+            assert!(!found(&src, &[0]), "{name}: Dep's image serves no workspace of Base alone");
+            assert!(found(&src, &[0, 1]), "{name}: Dep's image serves a workspace of Dep");
+        }
+        let base_only = cache("base", 1);
+        assert!(found(&base_only, &[0]), "an image of Base alone is the build's own");
+        let other_toolchain = || Ok(vec![super::super::dependency_cache::DownloadedSet { toolchain_artifacts: [0xee; 32], ..downloaded[0].clone() }]);
+        assert!(find_dep_kernel(&downloaded_image, &tc_sections, &tc_key, &wanted(&[0]), 1, &other_toolchain).is_some());
+        // The downloaded sets are read with the candidate leased: a set a get records while the reader scans, before it
+        // publishes its image, is one the reader reads.
+        let lease = super::super::cache::cache_root(&downloaded_image).join(format!("{}.lease", KernelImageKeys::dependencies().key(&[2; 32])));
+        let read_leased = || {
+            let held = matches!(fs::File::open(&lease).unwrap().try_lock(), Err(fs::TryLockError::WouldBlock));
+            assert!(held, "the candidate is leased while the downloaded sets are read");
+            Ok(downloaded.to_vec())
+        };
+        assert!(find_dep_kernel(&downloaded_image, &tc_sections, &tc_key, &wanted(&[0]), 1, &read_leased).is_none());
+        // Downloaded sets that do not read leave no image projectable.
+        let unreadable = || Err("unreadable".to_string());
+        assert!(find_dep_kernel(&base_only, &tc_sections, &tc_key, &wanted(&[0]), 1, &unreadable).is_none());
+        for src in [&downloaded_image, &extended, &base_only] { let _ = fs::remove_dir_all(super::super::cache::cache_root(src)); }
         let _ = fs::remove_dir_all(&dir);
     }
 

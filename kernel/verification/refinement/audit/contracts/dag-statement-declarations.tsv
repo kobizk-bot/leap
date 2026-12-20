@@ -4688,6 +4688,7 @@ Kernel.Types	constructor	Kernel.error.LocalDeclaration.mk	public
 Kernel.Types	constructor	Kernel.error.Presentation.Application	public
 Kernel.Types	constructor	Kernel.error.Presentation.Text	public
 Kernel.Types	constructor	Kernel.error.Storage.mk	public
+Kernel.Types	constructor	Kernel.error_ast.Error.Internal	public
 Kernel.Types	constructor	Kernel.error_ast.Error.Invalid	public
 Kernel.Types	constructor	Kernel.error_ast.Error.Unsupported	public
 Kernel.Types	constructor	Kernel.expr_ast.Node.App	public

@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(super) mod levels;
 pub(super) mod constructors;
 pub(super) mod queries;
-mod sharing;
+pub(super) mod sharing;
 mod normalize;
 pub(super) mod transform;
 mod classify;

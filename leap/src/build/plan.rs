@@ -219,6 +219,7 @@ impl Module {
 }
 
 const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0002";
+const RUN_PLAN_BIN_MAGIC: &[u8; 8] = b"LPRN0001";
 
 #[derive(Deserialize, Serialize)]
 struct StandaloneNativePkgBin {
@@ -433,6 +434,18 @@ impl Import {
     }
 }
 
+#[derive(Hash, PartialEq, Eq)]
+pub(crate) struct SettingsMemoKey<'a> {
+    raw_lean: bool,
+    precompile: bool,
+    sync_root: bool,
+    package: Option<&'a str>,
+    settings: &'a str,
+    weak_lean_args: &'a [String],
+    lean_args: &'a [String],
+    cli_defines: &'a [(String, String)],
+}
+
 impl Plan {
     /// Match each library in [`Plan::natives`] against `rows`, keeping only fresh rows whose `(package, library)`
     /// matches and whose linked `.so`, content hash, and input stamps still hold. Each returned [`NativeFile`] carries
@@ -619,6 +632,14 @@ impl Plan {
     /// reported in [`ResolvedNatives::unverified_modules`]. In normal mode (`!olean_only`), any missing or stale
     /// native mapping fails closed instead of silently dropping native files while leaving `precompile` enabled.
     pub fn resolve_natives_for_run(&self, path: &Path) -> ResolvedNatives {
+        self.resolve_natives_for_run_with(path, None)
+    }
+
+    pub fn resolve_natives_for_run_with(
+        &self,
+        path: &Path,
+        precomputed_fingerprints: Option<std::collections::HashMap<String, String>>,
+    ) -> ResolvedNatives {
         if self.natives.is_empty() {
             return ResolvedNatives::default();
         }
@@ -654,7 +675,8 @@ impl Plan {
                 missing.join(", ")
             );
         }
-        let fingerprints = self.native_fingerprints(&matched, &verified);
+        let fingerprints = precomputed_fingerprints
+            .unwrap_or_else(|| self.native_fingerprints(&matched, &verified));
         let files = matched
             .into_iter()
             .filter_map(|r| Some((r.modules, r.file?)))
@@ -664,11 +686,21 @@ impl Plan {
     }
 
     pub fn load(path: &Path) -> Plan {
+        Self::load_with_native_keys(path).0
+    }
+
+    /// Load a build plan file (per-invocation `LPRN0001` with optional precomputed native keys,
+    /// `LPBN0002` binary plan, or JSON plan).
+    pub fn load_with_native_keys(path: &Path) -> (Plan, Option<std::collections::HashMap<String, String>>) {
         let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        if let Some(plan) = Self::from_bin(&text) {
-            return plan;
+        if let Some(decoded) = Self::from_run_bin(&text) {
+            return decoded;
         }
-        serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
+        if let Some(plan) = Self::from_bin(&text) {
+            return (plan, None);
+        }
+        let plan = serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()));
+        (plan, None)
     }
 
     /// Encode this plan in a compact binary format (`LPBN0002`) for fast internal cache and daemon IPC reads.
@@ -681,6 +713,20 @@ impl Plan {
         out
     }
 
+    /// Encode a per-invocation run plan (`LPRN0001`), optionally carrying precomputed transitive native
+    /// fingerprints for the modules kept in a trimmed workspace run plan.
+    pub fn to_run_bin(&self, native_keys: Option<&std::collections::HashMap<String, String>>) -> Vec<u8> {
+        let bin = PlanBin::from_plan(self);
+        let keys: Option<Vec<(String, String)>> = native_keys.map(|m| {
+            m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+        });
+        let body = bincode::serialize(&(bin, keys)).expect("serialize binary run plan");
+        let mut out = Vec::with_capacity(RUN_PLAN_BIN_MAGIC.len() + body.len());
+        out.extend_from_slice(RUN_PLAN_BIN_MAGIC);
+        out.extend_from_slice(&body);
+        out
+    }
+
     /// Decode a plan previously encoded by [`Plan::to_bin`], returning `None` if `bytes` is not in that format.
     pub fn from_bin(bytes: &[u8]) -> Option<Plan> {
         let body = bytes.strip_prefix(PLAN_BIN_MAGIC)?;
@@ -688,12 +734,19 @@ impl Plan {
         bin.into_plan().ok()
     }
 
-    /// The modules of the workspace's other packages in canonical topological order, excluding any module with
-    /// ad-hoc CLI overrides (`rawLean` or `-D`) and anything transitively importing one, so overridden
-    /// targets under `.lake/packages` never enter or pollute the shared dependency set and sibling targets
-    /// sharing the same dependency closure produce identical `dependency-set.json` memos.
-    pub fn dependencies(&self) -> Vec<&Module> {
-        let deps: Vec<&Module> = if !self.modules.iter().any(|m| m.is_ad_hoc_override()) {
+    /// Decode a per-invocation run plan previously encoded by [`Plan::to_run_bin`].
+    pub fn from_run_bin(bytes: &[u8]) -> Option<(Plan, Option<std::collections::HashMap<String, String>>)> {
+        let body = bytes.strip_prefix(RUN_PLAN_BIN_MAGIC)?;
+        let (bin, keys): (PlanBin, Option<Vec<(String, String)>>) = bincode::deserialize(body).ok()?;
+        let plan = bin.into_plan().ok()?;
+        let native_keys = keys.map(|v| v.into_iter().collect());
+        Some((plan, native_keys))
+    }
+
+    /// The modules of the workspace's other packages in plan order (without canonical topological sorting),
+    /// excluding any module with ad-hoc CLI overrides (`rawLean` or `-D`) and anything transitively importing one.
+    pub(crate) fn dependencies_unordered(&self) -> Vec<&Module> {
+        if !self.modules.iter().any(|m| m.is_ad_hoc_override()) {
             self.modules.iter().filter(|m| m.package != self.root).collect()
         } else {
             let mut tainted: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
@@ -706,31 +759,55 @@ impl Plan {
                 .iter()
                 .filter(|m| m.package != self.root && !tainted.contains(m.name.as_str()))
                 .collect()
-        };
-        if deps.len() <= 1 {
-            return deps;
         }
-        let index: rustc_hash::FxHashMap<&str, usize> = deps
-            .iter()
-            .enumerate()
-            .map(|(k, m)| (m.name.as_str(), k))
-            .collect();
-        let ids: Vec<usize> = (0..deps.len()).collect();
-        let order = crate::artifact::canonical_order(
-            &ids,
-            &|k| deps[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
-            &|k| deps[k].name.clone(),
-        );
-        order.into_iter().map(|k| deps[k]).collect()
     }
 
-    /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
-    /// package, whether Lake precompiles it, and any `-D` defines extracted from `mod.weakLeanArgs ++ mod.leanArgs`
-    /// (`Lake/Build/Module.lean:1107`); in the heartbeat report's synchronous pass ([`synchronous`]) the root package's
-    /// with `Elab.async` false.
-    pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
-        let sync = synchronous_pass();
-        self.modules.iter().map(|m| {
+    /// The modules of the workspace's other packages in canonical topological order, excluding any module with
+    /// ad-hoc CLI overrides (`rawLean` or `-D`) and anything transitively importing one, so overridden
+    /// targets under `.lake/packages` never enter or pollute the shared dependency set and sibling targets
+    /// sharing the same dependency closure produce identical `dependency-set.json` memos.
+    pub fn dependencies(&self) -> Vec<&Module> {
+        canonical(self.dependencies_unordered())
+    }
+
+    /// The dependency modules `roots` and those they import, transitively, as [`Plan::dependencies`] has them, in its
+    /// order of those alone: the dependencies of a workspace whose own modules import `roots`. None when a root is not one
+    /// of the plan's dependency modules.
+    pub fn closure(&self, roots: &[String]) -> Option<Vec<&Module>> {
+        let deps = self.dependencies();
+        let by_name: rustc_hash::FxHashMap<&str, &Module> = deps.iter().map(|m| (m.name.as_str(), *m)).collect();
+        let mut todo = roots.iter().map(|r| by_name.get(r.as_str()).copied()).collect::<Option<Vec<_>>>()?;
+        let mut seen: rustc_hash::FxHashSet<&str> = rustc_hash::FxHashSet::default();
+        let mut closure = Vec::new();
+        while let Some(m) = todo.pop() {
+            if !seen.insert(m.name.as_str()) { continue; }
+            closure.push(m);
+            todo.extend(m.imports.iter().filter_map(|i| by_name.get(i.module.as_str()).copied()));
+        }
+        Some(canonical(closure))
+    }
+
+    /// Compute a single module's Lake settings JSON row (matching [`Self::settings`]), memoized by its
+    /// effective settings tuple in `memo` so workspaces with thousands of modules sharing package defaults
+    /// build each distinct JSON row once.
+    fn module_settings_raw<'a, 'b>(
+        &'a self,
+        m: &'a Module,
+        sync: bool,
+        memo: &'b mut rustc_hash::FxHashMap<SettingsMemoKey<'a>, Box<RawValue>>,
+    ) -> &'b RawValue {
+        let sync_root = sync && !m.raw_lean && m.package == self.root;
+        let key = SettingsMemoKey {
+            raw_lean: m.raw_lean,
+            precompile: m.precompile,
+            sync_root,
+            package: m.package.as_deref(),
+            settings: m.settings.get(),
+            weak_lean_args: m.weak_lean_args.as_slice(),
+            lean_args: m.lean_args.as_slice(),
+            cli_defines: m.cli_defines.as_slice(),
+        };
+        memo.entry(key).or_insert_with(|| {
             let row = if m.raw_lean {
                 let val = if m.cli_defines.is_empty() {
                     serde_json::json!({
@@ -763,7 +840,41 @@ impl Plan {
                 };
                 settings_row_json(&m.settings, m.package.as_deref(), m.precompile, defines)
             };
-            (m.name.clone(), if sync && !m.raw_lean && m.package == self.root { synchronous(Some(&row)) } else { row })
+            if sync_root { synchronous(Some(&row)) } else { row }
+        })
+    }
+
+    /// Visit each module in `modules` with its computed Lake settings JSON string without building a
+    /// per-module `HashMap<String, Box<RawValue>>`, memoizing identical settings tuples across modules.
+    pub(crate) fn for_each_settings<'a>(&'a self, modules: &[&'a Module], mut visit: impl FnMut(&'a Module, &str)) {
+        let sync = synchronous_pass();
+        let mut memo: rustc_hash::FxHashMap<SettingsMemoKey<'a>, Box<RawValue>> = Default::default();
+        for &m in modules {
+            let row = self.module_settings_raw(m, sync, &mut memo);
+            visit(m, row.get());
+        }
+    }
+
+    /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
+    /// package, whether Lake precompiles it, and any `-D` defines extracted from `mod.weakLeanArgs ++ mod.leanArgs`
+    /// (`Lake/Build/Module.lean:1107`); in the heartbeat report's synchronous pass ([`synchronous`]) the root package's
+    /// with `Elab.async` false.
+    pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {
+        self.settings_filtered(|_| true)
+    }
+
+    /// Like [`Plan::settings`], restricted to modules matching `keep` so builds with large
+    /// already-built dependency sets skip JSON-encoding settings for modules they will never build.
+    pub fn settings_for(&self, names: &rustc_hash::FxHashSet<&str>) -> std::collections::HashMap<String, Box<RawValue>> {
+        self.settings_filtered(|m| names.contains(m.name.as_str()))
+    }
+
+    fn settings_filtered(&self, mut keep: impl FnMut(&Module) -> bool) -> std::collections::HashMap<String, Box<RawValue>> {
+        let sync = synchronous_pass();
+        let mut memo: rustc_hash::FxHashMap<SettingsMemoKey<'_>, Box<RawValue>> = Default::default();
+        self.modules.iter().filter(|m| keep(m)).map(|m| {
+            let row = self.module_settings_raw(m, sync, &mut memo).to_owned();
+            (m.name.clone(), row)
         }).collect()
     }
 
@@ -2564,6 +2675,26 @@ pub fn resolve_targets_from_catalog(
     }
 }
 
+/// Dependency modules `deps` in canonical topological order ([`crate::artifact::canonical_order`]), of their imports among
+/// them and their names: the same order whatever order they come in.
+fn canonical(deps: Vec<&Module>) -> Vec<&Module> {
+    if deps.len() <= 1 {
+        return deps;
+    }
+    let index: rustc_hash::FxHashMap<&str, usize> = deps
+        .iter()
+        .enumerate()
+        .map(|(k, m)| (m.name.as_str(), k))
+        .collect();
+    let ids: Vec<usize> = (0..deps.len()).collect();
+    let order = crate::artifact::canonical_order(
+        &ids,
+        &|k| deps[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
+        &|k| deps[k].name.clone(),
+    );
+    order.into_iter().map(|k| deps[k]).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::parse_imports;
@@ -4217,5 +4348,103 @@ mod tests {
         assert_eq!(decoded.natives[0].standalone, None);
         assert_eq!(decoded.natives[1].standalone, Some(s_empty));
         assert_eq!(decoded.natives[2].standalone, Some(s_opts));
+    }
+
+    #[test]
+    fn run_plan_bin_preserves_precomputed_native_keys_and_settings_for_filters() {
+        use super::{Import, Module, NativeFile, Natives, Plan};
+        use serde_json::value::RawValue;
+        use std::path::PathBuf;
+
+        let raw = || RawValue::from_string("[]".into()).unwrap();
+        let dep_mod = Module {
+            name: "Dep.Native".into(),
+            file: PathBuf::from("/tmp/Dep/Native.lean"),
+            package: Some("dep".into()),
+            module: false,
+            imports: Vec::new(),
+            settings: raw(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let leaf_mod = Module {
+            name: "Ws.Leaf".into(),
+            file: PathBuf::from("/tmp/Ws/Leaf.lean"),
+            package: Some("ws".into()),
+            module: false,
+            imports: vec![Import { module: "Dep.Native".into(), import_all: false, is_exported: true, is_meta: false }],
+            settings: raw(),
+            precompile: false,
+            warnings: Vec::new(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let native_row = NativeFile {
+            package: "dep".into(),
+            library: "DepNative".into(),
+            modules: vec!["Dep.Native".into()],
+            file: None,
+            hash: String::new(),
+            inputs: Vec::new(),
+        };
+        let full = Plan {
+            root: Some("ws".into()),
+            targets: Vec::new(),
+            modules: vec![dep_mod, leaf_mod.clone()],
+            env: Vec::new(),
+            natives: vec![Natives {
+                package: "dep".into(),
+                library: "DepNative".into(),
+                modules: vec!["Dep.Native".into()],
+                standalone: None,
+            }],
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
+            native_files: Some(vec![native_row]),
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+        };
+        let full_resolved = full.resolve_natives_for_run(std::path::Path::new("/tmp/full.bin"));
+        assert!(full_resolved.fingerprints.contains_key("Ws.Leaf"));
+
+        // Trimmed run plan drops `Dep.Native` (already in build_base) but carries `Ws.Leaf`'s precomputed key.
+        let mut trimmed = full.clone();
+        trimmed.modules = vec![leaf_mod];
+        let kept_keys: std::collections::HashMap<String, String> = full_resolved
+            .fingerprints
+            .iter()
+            .filter(|(k, _)| k.as_str() == "Ws.Leaf")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let bytes = trimmed.to_run_bin(Some(&kept_keys));
+        let (decoded, pre) = Plan::from_run_bin(&bytes).expect("decode LPRN0001");
+        assert_eq!(decoded.modules.len(), 1);
+        let resolved = decoded.resolve_natives_for_run_with(std::path::Path::new("/tmp/trimmed.bin"), pre);
+        assert_eq!(resolved.fingerprints.get("Ws.Leaf"), full_resolved.fingerprints.get("Ws.Leaf"));
+
+        // `settings_for` includes only requested buildable modules.
+        let keep: rustc_hash::FxHashSet<&str> = ["Ws.Leaf"].into_iter().collect();
+        let filtered = full.settings_for(&keep);
+        assert_eq!(filtered.len(), 1);
+        assert!(filtered.contains_key("Ws.Leaf"));
+        assert!(!filtered.contains_key("Dep.Native"));
     }
 }

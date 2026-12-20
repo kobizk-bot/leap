@@ -35,6 +35,7 @@ Aeneas.Std.core.fmt.Formatter	Shared0T.Insts.CoreFmtDisplay.fmt	H	host-fmt-diagn
 Aeneas.Std.core.fmt.Formatter	Str.Insts.CoreFmtDisplay.fmt	H	host-fmt-diagnostic	M1_PUBLIC	-
 Aeneas.Std.core.fmt.Formatter	alloc.string.FromUtf8Error.Insts.CoreFmtDebug.fmt	H	host-fmt-diagnostic	M1_PUBLIC	-
 Aeneas.Std.core.fmt.Formatter	alloc.string.String.Insts.CoreFmtDebug.fmt	H	host-fmt-diagnostic	M1_M3_CALLBACKS	-
+Aeneas.Std.core.fmt.Formatter	alloc.string.String.Insts.CoreFmtDisplay.fmt	H	host-fmt-diagnostic	M1_PUBLIC	-
 Aeneas.Std.core.fmt.Formatter	alloc.sync.Arc.Insts.CoreFmtDisplay.fmt	H	host-fmt-diagnostic	M1_PUBLIC	-
 Aeneas.Std.core.fmt.Formatter	core.io.error.Error.Insts.CoreFmtDisplay.fmt	H	host-fmt-diagnostic	M1_PUBLIC	-
 Aeneas.Std.core.fmt.Formatter	core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt	H	host-fmt-diagnostic	M1_PUBLIC	-
@@ -733,6 +734,7 @@ alloc.fmt.format	Kernel.parse.Input.check_closed	H	host-fmt-diagnostic	M1_PUBLIC
 alloc.fmt.format	Kernel.parse.Input.check_uninterpreted_expr_loop0	H	host-fmt-diagnostic	M1_PUBLIC	-
 alloc.fmt.format	Kernel.parse.Input.check_uninterpreted_expr_loop0.monotonicity._proof_1	H	host-fmt-diagnostic	M1_PUBLIC	-
 alloc.fmt.format	Kernel.parse.Input.clique_complete	H	host-fmt-diagnostic	M1_PUBLIC	-
+alloc.fmt.format	Kernel.parse.Input.dispatch_batch	H	host-fmt-diagnostic	M1_PUBLIC	-
 alloc.fmt.format	Kernel.parse.Input.install	H	host-fmt-diagnostic	M1_PUBLIC	-
 alloc.fmt.format	Kernel.parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once	H	host-fmt-diagnostic	M1_PUBLIC	-
 alloc.fmt.format	Kernel.parse.Input.mutual_definitions_loop0	H	host-fmt-diagnostic	M1_PUBLIC	-
@@ -786,6 +788,7 @@ alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.native.spelling_
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.parse.views.Input.register_installed_loop1.monotonicity._proof_1	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreConvertFromShared0Str.from	Kernel.parse.views.Input.register_installed_loop1.mutual	D	linked-model-def	M1_PUBLIC	String.Internal.append,System.Platform.getNumBits
 alloc.string.String.Insts.CoreFmtDebug.fmt	Kernel.alloc.string.String.Insts.CoreFmtDebug	H	host-fmt-diagnostic	M1_M3_CALLBACKS	-
+alloc.string.String.Insts.CoreFmtDisplay.fmt	Kernel.alloc.string.String.Insts.CoreFmtDisplay	H	host-fmt-diagnostic	M1_PUBLIC	-
 alloc.string.String.Insts.CoreHashHash.hash	Kernel.alloc.string.String.Insts.CoreHashHash	D	linked-model-def	M1_PUBLIC	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.1727204241._hygCtx._hyg.2,Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.390856329._hygCtx._hyg.2,Str.Insts.CoreHashHash.hash,System.Platform.getNumBits
 alloc.string.String.Insts.CoreOpsDerefDerefStr.deref	Kernel.env.Environment.append_after	D	linked-model-def	M1_PUBLIC	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.1727204241._hygCtx._hyg.2,Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.390856329._hygCtx._hyg.2,System.Platform.getNumBits
 alloc.string.String.Insts.CoreOpsDerefDerefStr.deref	Kernel.inductive.Nested.auxiliary_name_loop.monotonicity._proof_1	D	linked-model-def	M1_PUBLIC	Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.1727204241._hygCtx._hyg.2,Aeneas.Std.wrapped._@.Aeneas.Std.Scalar.Core.390856329._hygCtx._hyg.2,System.Platform.getNumBits
@@ -1224,6 +1227,7 @@ core.hint.must_use	Kernel.parse.Input.check_closed	D	linked-model-def	M1_PUBLIC	
 core.hint.must_use	Kernel.parse.Input.check_uninterpreted_expr_loop0	D	linked-model-def	M1_PUBLIC	axiom-free
 core.hint.must_use	Kernel.parse.Input.check_uninterpreted_expr_loop0.monotonicity._proof_1	D	linked-model-def	M1_PUBLIC	axiom-free
 core.hint.must_use	Kernel.parse.Input.clique_complete	D	linked-model-def	M1_PUBLIC	axiom-free
+core.hint.must_use	Kernel.parse.Input.dispatch_batch	D	linked-model-def	M1_PUBLIC	axiom-free
 core.hint.must_use	Kernel.parse.Input.install	D	linked-model-def	M1_PUBLIC	axiom-free
 core.hint.must_use	Kernel.parse.Input.literal_dependencies.closure.Insts.CoreOpsFunctionFnOnceTupleString.call_once	D	linked-model-def	M1_PUBLIC	axiom-free
 core.hint.must_use	Kernel.parse.Input.mutual_definitions_loop0	D	linked-model-def	M1_PUBLIC	axiom-free

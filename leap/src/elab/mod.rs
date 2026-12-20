@@ -3313,32 +3313,33 @@ impl<C: Core> Elab<C> {
     /// Realized constant `n` is on the caller's branch, and its held entries are the module's again until a command
     /// exports them or leaves the environment again.
     pub(in crate::elab) fn restore_realization(&mut self, n: Name) {
+        let was_async = self.command.async_realized.contains(&n);
+        let is_held = self.command.held_realizations.contains_key(&n);
+        if let Some(held) = self.command.held_realizations.get(&n).cloned() {
+            if !self.effects.consts.iter().any(|c| c.name == n) {
+                // An earlier discarded command cannot put the realization on the main branch. If the first kept
+                // request is in a proof, a reserved name reaches the public view through `allRealizations`.
+                if self.async_proof
+                    && !was_async
+                    && let Some(c) = held.consts.first()
+                    && let Some(owner) = self.realization_owner(n, self.m.env().index_of(n))
+                    && self.reserved_name(n).is_some()
+                {
+                    let export = self.realized_export(owner.name, c, false);
+                    if self.m.adopt_const(c, export) {
+                        self.note_realized(n);
+                    }
+                }
+                self.effects.consts.extend(held.consts);
+            }
+            if !self.aux_decls.iter().any(|d| d.name == n) { self.aux_decls.extend(held.aux_decls); }
+            if !self.module_aux_lemmas.iter().any(|l| l.name == n) { self.module_aux_lemmas.extend(held.aux_lemmas); }
+            if !self.module_matchers.iter().any(|m| m.name == n) { self.module_matchers.extend(held.matchers); }
+        }
         // One an earlier declaration's asynchronous proof made, or a rolled-back Lean frame held, is this branch's now.
-        if (self.command.async_realized.contains(&n) || self.command.held_realizations.contains_key(&n))
-            && !self.branch_realized.contains(&n)
-        {
+        if (was_async || is_held) && !self.branch_realized.contains(&n) {
             self.note_realized(n);
         }
-        let Some(held) = self.command.held_realizations.get(&n).cloned() else { return };
-        if !self.effects.consts.iter().any(|c| c.name == n) {
-            // An earlier discarded command cannot put the realization on the main branch. If the first kept
-            // request is in a proof, a reserved name reaches the public view through `allRealizations`.
-            if self.async_proof
-                && !self.command.async_realized.contains(&n)
-                && let Some(c) = held.consts.first()
-                && let Some(owner) = self.realization_owner(n, self.m.env().index_of(n))
-                && self.reserved_name(n).is_some()
-            {
-                let export = self.realized_export(owner.name, c, false);
-                if self.m.adopt_const(c, export) {
-                    self.note_realized(n);
-                }
-            }
-            self.effects.consts.extend(held.consts);
-        }
-        if !self.aux_decls.iter().any(|d| d.name == n) { self.aux_decls.extend(held.aux_decls); }
-        if !self.module_aux_lemmas.iter().any(|l| l.name == n) { self.module_aux_lemmas.extend(held.aux_lemmas); }
-        if !self.module_matchers.iter().any(|m| m.name == n) { self.module_matchers.extend(held.matchers); }
     }
 }
 
