@@ -402,10 +402,14 @@ pub(super) struct LocalContextOverlay<const IMPURE: bool> {
     params: FVarMap<OverlayEntry<LcnfParam>>,
     lets: FVarMap<OverlayEntry<LcnfLetDecl>>,
     funs: FVarMap<OverlayEntry<LcnfFunDecl>>,
-    /// 2-bit monotonic Bloom filter over all FVarIds in `base_lctx.fun_decls` and `self.funs`.
-    fun_bloom: u64,
-    /// 2-bit monotonic Bloom filter over zero-arg FVar-alias LetDecls (`let x := y`) in `base_lctx.let_decls` and `self.lets`.
-    let_alias_bloom: u64,
+    /// Lazily-computed 2-bit monotonic Bloom filters over `base_lctx.{fun_decls, let_decls}`.
+    /// Only populated when `find_fun` / `find_fun_decl_prime*` is called so non-simp passes
+    /// (`lcnf_specialize`, `lcnf_to_lcnf`, `lcnf_mono`, `lcnf_impure`, `cse`) pay zero base scans.
+    base_blooms: std::cell::Cell<Option<(u64, u64)>>,
+    /// 2-bit monotonic Bloom filter over FVarIds inserted into `self.funs`.
+    overlay_fun_bloom: u64,
+    /// 2-bit monotonic Bloom filter over zero-arg FVar-alias LetDecls inserted into `self.lets`.
+    overlay_let_alias_bloom: u64,
     pub(super) name_x: Obj<Name>,
     pub(super) name_f: Obj<Name>,
     pub(super) name_y: Obj<Name>,
@@ -485,8 +489,9 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             params: FVarMap::new(),
             lets: FVarMap::new(),
             funs: FVarMap::new(),
-            fun_bloom: 0,
-            let_alias_bloom: 0,
+            base_blooms: std::cell::Cell::new(Some((0, 0))),
+            overlay_fun_bloom: 0,
+            overlay_let_alias_bloom: 0,
             name_x: Obj::<Name>::of_str("_x"),
             name_f: Obj::<Name>::of_str("_f"),
             name_y: Obj::<Name>::of_str("_y"),
@@ -508,7 +513,6 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         let (ngen_prefix, ngen_idx) = core_st.with_value(rt, |st| {
             Some((st.ngen().name_prefix().to_owned(), st.ngen().idx().to_machine::<u64>()?))
         })?;
-        let (fun_bloom, let_alias_bloom) = compute_base_blooms::<IMPURE>(base_lctx.borrow());
         Some(Self {
             base_lctx: Some(base_lctx),
             ngen_prefix,
@@ -519,8 +523,9 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             params: FVarMap::new(),
             lets: FVarMap::new(),
             funs: FVarMap::new(),
-            fun_bloom,
-            let_alias_bloom,
+            base_blooms: std::cell::Cell::new(None),
+            overlay_fun_bloom: 0,
+            overlay_let_alias_bloom: 0,
             name_x: Obj::<Name>::of_str("_x"),
             name_f: Obj::<Name>::of_str("_f"),
             name_y: Obj::<Name>::of_str("_y"),
@@ -545,15 +550,15 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         if !self.reload_ngen(rt, core_st) {
             return false;
         }
-        let (fun_bloom, let_alias_bloom) = compute_base_blooms::<IMPURE>(base_lctx.borrow());
         self.base_lctx = Some(base_lctx);
         self.next_idx = next_idx;
         self.next_idx_dirty = false;
         self.params.clear();
         self.lets.clear();
         self.funs.clear();
-        self.fun_bloom = fun_bloom;
-        self.let_alias_bloom = let_alias_bloom;
+        self.base_blooms.set(None);
+        self.overlay_fun_bloom = 0;
+        self.overlay_let_alias_bloom = 0;
         true
     }
 
@@ -610,6 +615,13 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             })?;
             self.base_lctx = new_lctx;
             self.next_idx_dirty = false;
+            if lctx_dirty {
+                if let Some((bf, bl)) = self.base_blooms.get() {
+                    self.base_blooms.set(Some((bf | self.overlay_fun_bloom, bl | self.overlay_let_alias_bloom)));
+                }
+                self.overlay_fun_bloom = 0;
+                self.overlay_let_alias_bloom = 0;
+            }
         } else if keep_snapshot {
             self.base_lctx = Some(c_st.with_value(rt, |st| st.lctx().to_owned()));
         }
@@ -801,9 +813,23 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     }
 
     #[inline]
+    fn blooms(&self) -> (u64, u64) {
+        let (bf, bl) = match self.base_blooms.get() {
+            Some(b) => b,
+            None => {
+                let b = compute_base_blooms::<IMPURE>(self.base());
+                self.base_blooms.set(Some(b));
+                b
+            }
+        };
+        (bf | self.overlay_fun_bloom, bl | self.overlay_let_alias_bloom)
+    }
+
+    #[inline]
     pub(super) fn find_fun(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfFunDecl>> {
+        let (fun_bloom, _) = self.blooms();
         let b = fvar_bloom_bit(fv);
-        if (self.fun_bloom & b) != b {
+        if (fun_bloom & b) != b {
             return None;
         }
         self.find_fun_raw(fv)
@@ -811,17 +837,18 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
 
     #[inline]
     fn find_fun_decl_prime_id<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Ref<'s, FVarId>> {
-        if self.fun_bloom == 0 {
+        let (fun_bloom, let_alias_bloom) = self.blooms();
+        if fun_bloom == 0 {
             return None;
         }
         loop {
             let b = fvar_bloom_bit(fv);
-            if (self.fun_bloom & b) == b
+            if (fun_bloom & b) == b
                 && let Some(fd) = self.find_fun_raw(fv)
             {
                 return Some(fd.fvar_id());
             }
-            if (self.let_alias_bloom & b) != b {
+            if (let_alias_bloom & b) != b {
                 return None;
             }
             if let Some(ld) = self.find_let(fv) {
@@ -837,17 +864,18 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     }
 
     fn find_fun_decl_prime<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Obj<LcnfFunDecl>> {
-        if self.fun_bloom == 0 {
+        let (fun_bloom, let_alias_bloom) = self.blooms();
+        if fun_bloom == 0 {
             return None;
         }
         loop {
             let b = fvar_bloom_bit(fv);
-            if (self.fun_bloom & b) == b
+            if (fun_bloom & b) == b
                 && let Some(fd) = self.find_fun_raw(fv)
             {
                 return Some(fd.to_owned());
             }
-            if (self.let_alias_bloom & b) != b {
+            if (let_alias_bloom & b) != b {
                 return None;
             }
             if let Some(ld) = self.find_let(fv) {
@@ -917,7 +945,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             if let LcnfLetValueView::Fvar(f) = dr.value().view()
                 && f.args().len() == 0
             {
-                self.let_alias_bloom |= fvar_bloom_bit(fvr);
+                self.overlay_let_alias_bloom |= fvar_bloom_bit(fvr);
             }
             fvr.to_owned()
         };
@@ -932,7 +960,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             if let LcnfLetValueView::Fvar(f) = dr.value().view()
                 && f.args().len() == 0
             {
-                self.let_alias_bloom |= fvar_bloom_bit(fvr);
+                self.overlay_let_alias_bloom |= fvar_bloom_bit(fvr);
             }
             fvr.to_owned()
         };
@@ -949,14 +977,14 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     #[inline]
     pub(super) fn add_fun_fresh(&mut self, d: Obj<LcnfFunDecl>) {
         let fv = d.borrow().fvar_id().to_owned();
-        self.fun_bloom |= fvar_bloom_bit(fv.borrow());
+        self.overlay_fun_bloom |= fvar_bloom_bit(fv.borrow());
         self.funs.insert(fv, OverlayEntry::Fresh(d));
     }
 
     #[inline]
     pub(super) fn add_fun_update(&mut self, d: Obj<LcnfFunDecl>) {
         let fv = d.borrow().fvar_id().to_owned();
-        self.fun_bloom |= fvar_bloom_bit(fv.borrow());
+        self.overlay_fun_bloom |= fvar_bloom_bit(fv.borrow());
         if let Some(entry) = self.funs.get_mut(fv.borrow()) {
             match entry {
                 OverlayEntry::Fresh(old) => *old = d,

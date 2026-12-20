@@ -626,6 +626,10 @@ const CONV_FVAR: u8 = 2;
 const CONV_FVAR_ALT: u8 = 4;
 
 impl Handles {
+    pub(super) fn fvar_alts_of(&self, id: Ref<'_, lean_rt::views::Name>) -> Option<&[u32]> {
+        self.fvar_alts.get(&NameRef(id)).map(Vec::as_slice)
+    }
+
     /// The engine's variable `x` for Lean's free variable ID `id` from now on. Converted terms that mention `id` stand
     /// for the variable it named before, so the conversions are released when that changes.
     pub fn map_fvar(&mut self, id: NameKey, x: u32) -> Option<u32> {
