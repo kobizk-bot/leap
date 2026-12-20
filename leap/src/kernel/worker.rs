@@ -7440,7 +7440,10 @@ mod tests {
         let one = st.lv.succ(crate::level::LevelStore::ZERO);
         let type0 = st.sort(one);
         bk.register_module(0, "Pipeline").unwrap();
-        bk.begin_module(NativeModule { index: 0, name: "Pipeline".into(), imports: vec![], partial_axioms: vec![] }).unwrap();
+        bk.begin_module(NativeModule {
+            index: 0, name: "Pipeline".into(), imports: vec![], partial_axioms: vec![], expose_all: true,
+            expose_private_of: Vec::new(), unexposed_defs: Default::default(),
+        }).unwrap();
         let mut decls = Vec::new();
         let mut checks = Vec::new();
         for i in 0..CHECK_WINDOW {
