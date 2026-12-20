@@ -8752,20 +8752,22 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         Default::default()
     };
     let use_spec = !prior_ws_hashes.is_empty();
+    if modules.len() >= 8 && cache.has_index_entries() {
+        cache.preload_stamps(&canon_ws);
+    }
     let phase1: Vec<(Option<(crate::artifact::Hash, PathBuf, PathBuf)>, Option<(crate::artifact::Hash, Option<crate::build::user_cache::CandidateEntry>)>)> =
         crate::build::par::map(&(0..modules.len()).collect::<Vec<_>>(), |&idx| {
             let m = modules[idx];
-            let Ok(source) = std::fs::read(&m.file) else {
-                return (None, None);
-            };
-            let mk = crate::build::user_cache::UserCache::module_key_with_natives(
+            let Some(mk) = cache.module_key_for_file(
+                &m.file,
                 &key,
                 &m.name,
-                &source,
                 settings[&m.name].get(),
                 native_keys.get(&m.name).map(String::as_str),
-            );
-            drop(source);
+                &canon_ws,
+            ) else {
+                return (None, None);
+            };
             let (norm_src, real_src) = &canon_paths[idx];
             let spec = if use_spec {
                 m.imports

@@ -109,6 +109,11 @@ impl Stamp {
         (self.len, self.modified, self.dev, self.ino)
     }
 
+    /// Reconstruct a [`Stamp`] from its raw persisted fields `(len, modified_ns, dev, ino)`.
+    pub(crate) fn from_parts(len: u64, modified: i64, dev: u64, ino: u64) -> Self {
+        Self { len, modified, dev, ino }
+    }
+
     /// Whether this stamp matches the recorded raw fields.
     pub(crate) fn matches(&self, len: u64, modified: i64, dev: u64, ino: u64) -> bool {
         self.len == len && self.modified == modified && self.dev == dev && self.ino == ino
