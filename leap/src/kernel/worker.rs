@@ -4042,7 +4042,6 @@ fn start_write_image(
     }
     let path_for_err = path.clone();
     let started = start_uncounted("kernel-restage".into(), Box::new(move || {
-        let tmp = path.with_extension("tmp");
         let input = leap_kernel::snapshot::thaw(&f, std::num::NonZeroUsize::MIN);
         // `write_bootstrap` streams the entire mapped base image sequentially; trim its already-read clean PTEs
         // periodically so the kernel worker's `RssFile` does not spike by the full image size while lanes run.
@@ -4061,9 +4060,9 @@ fn start_write_image(
                     }
                 })
             });
-            let res = leap_kernel::snapshot::write_bootstrap(&input, &tmp, &sections, crate::artifact::toolchain())
-                .map_err(|e| format!("{}: {e}", path.display()))
-                .and_then(|()| std::fs::rename(&tmp, &path).map_err(|e| format!("rename {}: {e}", path.display())));
+            // `write_bootstrap` already stages atomically into `<path>.<pid>.tmp` and renames into `path`.
+            let res = leap_kernel::snapshot::write_bootstrap(&input, &path, &sections, crate::artifact::toolchain())
+                .map_err(|e| format!("{}: {e}", path.display()));
             *done.0.lock().unwrap() = true;
             done.1.notify_all();
             if let Some(handle) = trimmer {
@@ -4077,7 +4076,6 @@ fn start_write_image(
             let _ = crate::expr::release_mmap_pages(&map);
         }
         if let Err(ref e) = res {
-            let _ = std::fs::remove_file(&tmp);
             let _ = std::fs::write(path.with_extension("err"), e);
         }
         {

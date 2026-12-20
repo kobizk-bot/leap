@@ -11,6 +11,7 @@
 - `leap cache get`, and a build that fetches the deferred parts of artifacts, hold about 120 MB less memory: the leap cache's archives and deferred packs are compressed in a zstd window of 8 MiB, at 2.8% more size for Mathlib's.
 - A first build over dependencies whose cache has no kernel image (`leap cache get` brought none) downloads the deferred parts it needs together, each deferred frame once, rather than one artifact at a time; `leap cache get --full` and `leap cache complete` download only the frames their artifacts need.
 - A mixed workspace that converted modules from stock `.olean` files (its own or dependencies) keeps using those still-valid conversions even after Leap-built versions enter `~/.cache/leap` from another workspace or `leap cache get`, avoiding mass downstream rebuilds until `--no-olean` is passed or the stock `.olean` changes.
+- Interrupted builds no longer strand abandoned kernel staging files under `~/.cache/leap/ws-kernels` or `.lake/leap/build-*`: workspace kernel staging now uses lock-protected staging directories without redundant outer `.tmp` copies, and subsequent builds safely reclaim abandoned staging files and build directories while preserving active writers and published images.
 
 ## 4.36-0.10
 
