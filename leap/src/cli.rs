@@ -7394,6 +7394,7 @@ fn run_build_streaming(
     check_received_signal();
     prepare_managed_child(build);
     let log_file = std::fs::File::create(log_path).unwrap_or_else(|e| fail(&format!("{}: {e}", log_path.display())));
+    let errors = crate::build::output::Errors::for_build(build).unwrap_or_else(|e| fail(&format!("open abstract Unix socket for build diagnostics: {e}")));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
         .stderr(log_file)
@@ -7460,6 +7461,7 @@ fn run_build_streaming(
     };
     guard.disarm();
     check_received_signal();
+    report_build_output(&errors);
     if progress_path.is_file() {
         drain_file(&progress_path, &mut progress_offset, &mut seen, &mut seen_modules, &mut failed);
     }
@@ -7470,6 +7472,13 @@ fn run_build_streaming(
         fail_with_log(&format!("the build ended with {status}"), log_path);
     }
     failed
+}
+
+fn report_build_output(errors: &crate::build::output::Errors) {
+    let Some(message) = errors.diagnostic() else { return };
+    if !message.starts_with(crate::build::output::WARNING) { fail(&message); }
+    clear_any_transient();
+    eprintln!("{message}");
 }
 
 fn finish_report(failed: &[String], cfg: BuildCfg) -> bool {
@@ -9193,6 +9202,7 @@ fn quiet_build_with_poll(
     for v in crate::build::recovery::LANE_VARIABLES { build.env_remove(v); }
     build.env("LEAP_BUILD_LANES", "1");
     let log_file = std::fs::File::create(log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
+    let errors = crate::build::output::Errors::for_build(build).unwrap_or_else(|e| fail(&format!("open abstract Unix socket for build diagnostics: {e}")));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
         .stderr(log_file)
@@ -9224,6 +9234,7 @@ fn quiet_build_with_poll(
     if let Some(f) = follow.as_mut() { f.pump(); }
     guard.disarm();
     check_received_signal();
+    report_build_output(&errors);
     exit_on_cache_failure(status, log);
     if !status.success() || !out.join("status.jsonl").is_file() {
         fail_with_log(&format!("the build ended with {status}"), log);

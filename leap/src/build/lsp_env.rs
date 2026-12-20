@@ -1360,7 +1360,9 @@ impl LspSession {
 
     /// Leave what the session's worker learned so far for its template ([`LspBase::absorb_learned`]).
     pub(crate) fn save_learned(&self) {
-        lean_meta::save_learned(&self.learned_dir, &std::process::id().to_string());
+        if let Err(e) = lean_meta::save_learned(&self.learned_dir, &std::process::id().to_string()) {
+            eprintln!("skip learned functions in {}: {e}", self.learned_dir.display());
+        }
     }
 
     /// Roll back all elaborator, parser, linter, and kernel state to `snapshots[keep]`.
