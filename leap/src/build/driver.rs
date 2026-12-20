@@ -3902,7 +3902,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             {
                 if lints.ensure_reader(e) {
                     e.command_reader = lints.lane.clone();
-                } else if lints.trace {
+                } else if lints.trace && lints.lane.is_none() {
                     flush_pending_lint!();
                     let reason = format!("command reader unavailable: {}",
                         lints.unavailable_reason.as_deref().unwrap_or("no reader runtime"));
