@@ -12,10 +12,9 @@ use lean_rt::typed::Erased;
 
 /// A Lean `Message`.
 type LeanMsg = lean::BaseMessage<lean::MessageData>;
-/// A frontend trace and its place among the command's messages.
-#[derive(Clone)]
+
+/// The frontend reports the completed tree between the command and its snapshot tasks.
 pub(in crate::elab) struct InfoReport {
-    at: usize,
     action: Obj,
     environment: Rc<LiveEnvironment>,
 }
@@ -634,25 +633,34 @@ pub(super) fn run_frame<C: Core, T>(
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
 }
 
+/// A snapshot or info printer can enter native callbacks under a saved environment.
+/// Restore the caller's visible layers and discard private declarations even on error.
+fn reporting_frame<C: Core, T>(
+    rt: &mut Rt<MetaHost<C>>, run: impl FnOnce(&mut Rt<MetaHost<C>>) -> RuntimeResult<T>,
+) -> RuntimeResult<T> {
+    let module = rt.elab().module;
+    let caller = env::environment(rt, module)?;
+    let before = rt.host.exts.newest_epoch();
+    let result = super::layers::in_lean_frame(rt, run);
+    forget_unseen(rt, before, caller.ref_handle()).map_err(Trap)?;
+    result
+}
+
 impl<C: Core> Elab<C> {
-    pub(in crate::elab) fn report_info_trees(&mut self, reports: &[InfoReport]) -> Result<(), String> {
+    pub(in crate::elab) fn report_info_tree(&mut self, report: &InfoReport) -> Result<Option<Rc<Message>>, String> {
         let mut meta = Meta::enter(self).ok_or("missing Lean runtime for info tree report")?;
-        let rt = &mut meta.rt;
-        let mut added = 0;
-        for report in reports {
-            let msg = super::with_diagnostic_run(rt, |rt| report.environment.with(rt, |rt| state::isolated(rt, |rt| {
-                let result: Obj = rt.apply_obj(report.action.clone(), [Obj::scalar(0)])?;
+        super::with_diagnostic_run(&mut meta.rt, |rt| {
+            // The linters' promises may have been unresolved when the command saved the
+            // action. Publish their results with the command's names before isolation.
+            let action = env::publish_value(rt, report.action.borrow())?;
+            reporting_frame(rt, |rt| report.environment.with(rt, |rt| state::isolated(rt, |rt| {
+                let result: Obj = rt.apply_obj(action, [Obj::scalar(0)])?;
                 let result = result.downcast::<lean_rt::view::Opt<LeanMsg>>().map_err(Trap)?;
                 let Some(message) = result.borrow().get() else { return Ok(None) };
                 let kept = env::publish_value(rt, message)?;
                 render(rt, kept.borrow(), &report.environment, false).map(Some)
-            }))).map_err(|Trap(t)| t)?;
-            if let Some(msg) = msg {
-                rt.elab().messages.insert_info(report.at + added, msg)?;
-                added += 1;
-            }
-        }
-        Ok(())
+            })))
+        }).map_err(|Trap(t)| t)
     }
 
     /// Lean's snapshot tasks `tasks` reported, each run to its end in the order logged: their trees' unreported
@@ -664,14 +672,7 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
         let rt = &mut meta.rt;
         let reported = (|| {
-            // SnapshotTree.runAndReport returns unreported messages. The Core environments used to produce them
-            // belong to the tasks, including when a native callback runs while forcing a snapshot.
-            let module = rt.elab().module;
-            let caller = env::environment(rt, module)?;
-            let before = rt.host.exts.newest_epoch();
-            let messages = super::layers::in_lean_frame(rt, |rt| lean_rt::calls::snapshot_messages(rt, tasks.0, Erased));
-            forget_unseen(rt, before, caller.ref_handle()).map_err(Trap)?;
-            let messages = messages?;
+            let messages = reporting_frame(rt, |rt| lean_rt::calls::snapshot_messages(rt, tasks.0, Erased))?;
             if messages.borrow().len() == 0 { return Ok(()); }
             let mut log = current(rt)?;
             for message in messages.borrow().iter() {
@@ -1057,12 +1058,9 @@ impl<C: Core> Elab<C> {
             drop(meta);
             return spliced.map_err(|Trap(t)| crate::meta::Ex::error(t));
         }
-        let orig = std::mem::take(&mut self.messages);
-        let orig_items: Vec<_> = orig.iter().cloned().collect();
+        let orig_items: Vec<_> = self.messages.iter().cloned().collect();
         let rep_count = orig_items.iter().take_while(|m| m.reported).count();
-        self.messages.snapshot_tasks = orig.snapshot_tasks;
-        self.messages.reported_errors = orig.reported_errors;
-        self.messages.suppressed_kernel_refusals = orig.suppressed_kernel_refusals;
+        self.messages.truncate(0);
         let mut cursor = 0usize;
         for (pos, log) in splices {
             let target = pos.clamp(rep_count, orig_items.len());
@@ -1506,14 +1504,13 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
-    /// `Leap.deferInfoReport (messages report) : BaseIO Unit`.
-    pub(super) fn defer_info_report_prim[C: Core](rt: MetaHost<C>) for lean_rt::overrides::LeapDeferInfoReport => (log, action, _w) -> Obj {
+    /// `Leap.deferInfoReport report : BaseIO Unit`.
+    pub(super) fn defer_info_report_prim[C: Core](rt: MetaHost<C>) for lean_rt::overrides::LeapDeferInfoReport => (action, _w) -> Obj {
         let report = InfoReport {
-            at: sequence::len(log)?,
             action: env::publish_value(rt, action.borrow())?,
             environment: logging_environment(rt),
         };
-        Rc::make_mut(rt.elab().messages.info_reports.get_or_insert_with(Default::default)).push(report);
+        rt.elab().messages.info_report = Some(Rc::new(report));
         Ok(Obj::scalar(0))
     }
 }

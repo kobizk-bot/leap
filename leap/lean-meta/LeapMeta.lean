@@ -191,8 +191,7 @@ def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s
 def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
 
 /-- Report the frontend's info tree when the command and its snapshot tasks have finished. -/
-@[extern "leap_defer_info_report"] opaque deferInfoReport (messages : @& MessageLog)
-    (report : BaseIO (Option Message)) : BaseIO Unit
+@[extern "leap_defer_info_report"] opaque deferInfoReport (report : BaseIO (Option Message)) : BaseIO Unit
 
 open Language in
 /-- The snapshot tasks of the command shared with the native elaborator (`logSnapshotTask`), as its message log is. -/
@@ -4905,7 +4904,7 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (
       let pos := (← getFileMap).toPosition (stx.getPos?.getD 0)
       let currNamespace ← getCurrNamespace
       let openDecls ← getOpenDecls
-      deferInfoReport (← get).messages do
+      deferInfoReport do
         let some tree := linted.substituteLazy.get.trees[0]? | return none
         let .ok msg ← tree.format.toBaseIO | return none
         let data := MessageData.tagged `trace <| .trace { cls := `Elab.info } .nil #[msg]

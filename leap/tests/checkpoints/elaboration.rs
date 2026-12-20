@@ -928,3 +928,23 @@ run_cmd do
     }
     assert!(messages.contains("checked both environments"), "{messages}");
 }
+
+/// The frontend reports the completed tree after the command's own messages and
+/// isolated output. An asynchronous linter contributes a tree and a later snapshot.
+#[test]
+fn frontend_info_report_preserves_linter_locals_and_message_order() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/frontend_info_report.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let mut reports = messages.split("command message").skip(1);
+    let asynchronous = reports.next().unwrap();
+    let synchronous = reports.next().unwrap();
+    assert!(reports.next().is_none(), "{messages}");
+    let ordered = |mut text: &str, parts: &[&str]| {
+        for part in parts {
+            text = text.split_once(part).unwrap_or_else(|| panic!("missing {part} in {text}")).1;
+        }
+    };
+    ordered(asynchronous, &["captured output", "[Elab.info]", "[Term] localIndex.succ : Nat", "linter message"]);
+    ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
+    assert!(!synchronous.contains("localIndex"), "{messages}");
+}

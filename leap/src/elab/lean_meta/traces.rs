@@ -232,9 +232,14 @@ pub(super) fn emit_meta<C: Core>(
     rt: &mut Rt<MetaHost<C>>, reference: Ref<'_, lean::Syntax>, events: Vec<crate::meta::trace::Event>,
 ) -> lean_rt::interp::R<()> {
     if events.is_empty() { return Ok(()); }
+    // Reconstruct diagnostic contexts without running a caller's unfolding
+    // predicate, which can re-enter MetaM and change the bindings being projected.
+    let suspended = rt.elab().m.suspend_can_unfold();
     let mut projection = super::state::TraceProjection::default();
     let entries = events.into_iter().map(|event| meta_entry(rt, reference, &mut projection, event))
-        .collect::<lean_rt::interp::R<Vec<_>>>()?;
+        .collect::<lean_rt::interp::R<Vec<_>>>();
+    rt.elab().m.resume_can_unfold(suspended);
+    let entries = entries?;
     if let Some(messages::Caller::Core(cell)) = rt.host.message_scope.clone() {
         let entries = Obj::array_of(entries.into_iter());
         cell.borrow()
