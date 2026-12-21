@@ -517,7 +517,7 @@ impl<H: Host> Rt<H> {
             resolved_slots: None,
             resolved_loaded: false,
         });
-        let mut added_ranges = false;
+        let mut new_ranges: Vec<(usize, usize)> = Vec::new();
         let mut decl_installed = 0usize;
         for (d, im, position) in found {
             if let Some(im) = im {
@@ -533,12 +533,13 @@ impl<H: Host> Rt<H> {
                         position,
                     });
                     if im.size > 0 && d.nfuns() > 0 {
+                        let end = im.begin.saturating_add(im.size);
                         st.image_ranges.push(ImageRange {
                             begin: im.begin,
-                            end: im.begin.saturating_add(im.size),
+                            end,
                             module: m_idx,
                         });
-                        added_ranges = true;
+                        new_ranges.push((im.begin, end));
                     }
                 }
                 loaded.functions += d.nfuns();
@@ -574,7 +575,7 @@ impl<H: Host> Rt<H> {
                 loaded.modules += 1;
             }
         }
-        if added_ranges {
+        if !new_ranges.is_empty() {
             let st = self.native.as_mut().unwrap();
             st.image_ranges.sort_unstable_by_key(|r| r.begin);
             for slot in st.range_cache.iter() {
@@ -583,6 +584,8 @@ impl<H: Host> Rt<H> {
             for slot in st.decl_cache.iter() {
                 slot.set(DeclCacheEntry::EMPTY);
             }
+            new_ranges.sort_unstable_by_key(|&(begin, _)| begin);
+            self.reset_ir_entries_in_ranges(&new_ranges);
         }
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if decl_installed > 0 {
