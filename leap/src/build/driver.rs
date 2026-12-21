@@ -7101,7 +7101,13 @@ mod tests {
             ns: &crate::parse::parsers::TopScope,
         };
         let mut src = crate::parse::parsers::Src::new(&mut tables, None);
-        let (mut fe, _) = crate::parse::module::Frontend::new(&loaded, &mut src, "import WsMod\n");
+        let mut fe = crate::parse::module::Frontend {
+            file: crate::parse::module::File::new(""),
+            scopes: Vec::new(),
+            delimits_local: Vec::new(),
+            imports: vec![crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }],
+            is_module: false,
+        };
         fe.start_once(&mut loaded, &mut src, &export);
         assert!(fe.scope().tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat global entries");
         assert!(!fe.scope().tokens.contains("my_scoped_tok"), "scoped token must remain inactive before open");
