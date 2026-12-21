@@ -1091,6 +1091,7 @@ impl Parsers {
         self.lane_modules = FxHashMap::default();
         self.memo = self.memo.fresh();
         self.g.retain_decl_infos();
+        self.g.shrink_to_fit();
     }
     fn bases_dependency(&self, module: &str) -> bool {
         self.dependencies.contains(module) || self.flat.as_ref().is_some_and(|f| f.ps_dep_contains(module))
