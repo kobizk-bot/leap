@@ -1,3 +1,4 @@
+import Model.ProofParts
 import Layered.Stateful.EvalPollSimArbitrary
 import Layered.Stateful.EngineKeyFrame
 import Layered.Stateful.EngineNamesCore
@@ -6514,7 +6515,8 @@ private theorem worker_probe_stop (x : In Engine.probe_spines_loop.index)
         trivial⟩,
     fun _ h _ _ _ _ => kept.2.2.trans h⟩
 
-private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+open scoped Model.ProofParts in
+start_proof Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.probe_spines_loop.index) :
     MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.probe_spines_loop.index x)
       (members Engine.probe_spines_loop.index x) := by
@@ -6555,6 +6557,9 @@ private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term
   have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok step
   simp only [core.mem.take, core.default.DefaultBool.default, bind_ok, Aeneas.Std.uncurry_apply_pair] at finish
+
+open scoped Model.ProofParts in
+finish_proof Worker.Engine.probe_spines_loop := by
   by_cases exhausted : first.aborted = true
   · erw [ite_eq_left exhausted] at finish
     cases Result.ok_injective finish
