@@ -910,9 +910,20 @@ fn suspend_live_scope<C: Core>(rt: &mut Rt<H<C>>) -> Option<Rc<Context>> {
     Some(ctx)
 }
 
+/// A saved environment can demand an interrupted proof or run a kernel
+/// operation. The module owns those completions, including their records
+/// and kernel receipts. Publish them before lending its store to the fork.
+fn before_fork<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+    if rt.host.exts.realizations.active == 0 {
+        super::super::proof_worker::Owners::submit_prefix(rt)?;
+    }
+    Ok(())
+}
+
 #[cold]
 #[inline(never)]
 fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
+    before_fork(rt)?;
     let suspended = suspend_live_scope(rt);
     let ctx = rt.host.exts.realizations.context(id);
     let (core, enabled, barriers, initial_view, initial_records) = {
@@ -1204,6 +1215,7 @@ pub(super) fn run_in_command_scope<C: Core>(
     if src_id == 0 || rt.host.exts.realizations.active == src_id {
         return super::super::state::isolated(rt, |rt| f(rt, command_state));
     }
+    before_fork(rt)?;
     let suspended = suspend_live_scope(rt);
     let src_ctx = rt.host.exts.realizations.context(src_id);
     let run_ctx = register_context(rt, |_slot| Context {

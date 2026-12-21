@@ -1023,3 +1023,46 @@ theorem consumer : checkStatement earlier := earlier
     assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
     assert!(log.contains("proof reader: completed="), "{log}");
 }
+
+/// A realization can read a proof from a declaration-time environment.
+/// Completing that proof belongs to the enclosing module, even when
+/// the first demand comes from the saved context.
+#[test]
+fn frozen_lookup_of_an_interrupted_proof() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+deriving instance TypeName for Nat
+initialize observations : IO.Ref Nat ← IO.mkRef 0
+
+elab "observeProof" : tactic => do
+  observations.modify (· + 1)
+
+elab "checkInContext " n:ident : term => do
+  let env ← (← getEnv).enableRealizationsForConst (← getOptions) n.getId
+  let checked ← withEnv env do
+    Meta.realizeValue n.getId (0 : Nat) do
+      let .thmInfo info ← getConstInfo n.getId | throwError "expected theorem"
+      if info.value.hasSorry then throwError "unresolved proof"
+      return (1 : Nat)
+  unless checked == 1 do throwError "missing result"
+  return mkConst ``True
+"#;
+    let use_proof = r#"import Aeneas
+open Lean
+
+theorem earlier : True := by
+  observeProof
+  trivial
+theorem consumer : checkInContext earlier := earlier
+
+run_cmd do
+  unless (← observations.get) == 1 do throwError "proof effect count"
+  unless (← getEnv).contains `earlier do throwError "lost proof"
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_proof)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
+    assert!(log.contains("resumed=1 ") || log.contains("resumed=2 "), "{log}");
+}
