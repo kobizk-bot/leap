@@ -2,15 +2,23 @@
 
 ## Unreleased
 
-- Warm single-file edits and targeted incremental `leap build` runs in large workspaces finish faster and use less memory by compiling imported `Lean.ParserDescr` entries lazily on first use, certifying initial scoped-import states, and deferring unopened scoped parser tables (#391).
-- A first build from `leap cache get` is faster for Mathlib (about 0.25 s, for 1 MB more to download): the dependency snapshot comes with its parser import plan, which the producer's build made. A parser import plan in the cache that does not read whole is made again rather than aborting the build.
-- A first build from `leap cache get` is faster for Mathlib again (about 0.3 s): the dependency snapshot comes with the visibility cache of its modules, which the producer's build made, instead of each first build making it.
-- Warm single-file edits and targeted `leap build` runs finish faster with lower startup and cache-prefix overhead, skipping the background memory sampler on non-profiled single-module builds and trimming dependency-set import cloning and hashing (#363).
-- Warm incremental and no-change `leap build` runs use less CPU across native declaration/slot dispatch, IR signature checks, string-table validation, workspace plan prefix matching, and dependency-snapshot writing (#357).
-- Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) now report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
+## 4.37-0.14
+
+- Support for Lean 4.37.0: elaborator, meta layer, runtime, verified kernel (including Lean 4.37 partial-application structure eta), Mathlib, and binary caches.
+- All caching, incremental-build, and compatibility improvements from 4.36-0.14:
+  - A first build from `leap cache get` is faster for Mathlib (removing 4.36-0.13's first-build slowdown): the dependency snapshot ships with both its module visibility cache and its parser import plan, rebuilt automatically if incomplete.
+  - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
+  - Warm single-file edits, targeted builds, and incremental builds finish faster and use less memory (#327, #341, #357, #363, #391, #396).
+  - Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
+  - Compatibility fixes matching stock Lean: `instantiateMVars` compression write-back, pass-1 delayed-assignment handling, and non-external subterm pointer identity; native simproc `MData` handling and `Lean.Internal.coeM` `resultIsOutParamSupport` gating; `extraModUses` ordering; realized-constant async kernel-check marker propagation; shadowed-declaration restoration between stock `.olean` conversions; and stdio flushing on fast worker exit.
+
+## 4.36-0.14
+
+- A first build from `leap cache get` is faster for Mathlib (about 0.55 s faster, removing 4.36-0.13's known first-build slowdown): the dependency snapshot now ships with both its module visibility cache and its parser import plan, rebuilt automatically if incomplete, over a rebuilt Lean 4.36 core.
 - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
-- Warm single-file and targeted incremental builds finish faster by reusing workspace-prefix sets from 16 cached modules, packing full dependency/workspace startup regions instead of stopping at a toolchain-only subpack, and exiting build workers without full thread-local teardown (#327).
-- Warm single-file and targeted incremental builds finish faster with lower startup and elaboration overhead across prepared-code loading, imported namespace state setup, and constant/initializer evaluation (#341).
+- Warm single-file edits and targeted incremental `leap build` runs in large workspaces finish faster and use less memory by compiling imported `Lean.ParserDescr` entries lazily on first use, certifying initial scoped-import states, and deferring unopened scoped parser tables (#391), sharing imported reducibility indices across cached module views (#396), and trimming startup, cache-prefix, dependency-snapshot, and elaboration overhead (#327, #341, #357, #363).
+- Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) now report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
+- Compatibility fixes matching stock Lean: `instantiateMVars` compression write-back, pass-1 delayed-assignment handling, and non-external subterm pointer identity (#370, #378, #387); native simproc `MData` handling and `Lean.Internal.coeM` `resultIsOutParamSupport` gating (#384); `extraModUses` ordering (#376); shadowed-declaration restoration between stock `.olean` conversions (#331); and stdio flushing on fast worker exit (#329).
 
 ## 4.36-0.13
 
