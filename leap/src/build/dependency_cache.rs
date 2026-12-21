@@ -246,7 +246,8 @@ pub(crate) enum Got {
 /// The server's manifest of `key` and its packs, each checked against its SHA-256, staged beside the user's cache `cache`
 /// (`~/.cache/leap`) for its admission ([`Staged`]), which writes each file beside its place and renames it into it, a
 /// file the cache already has kept. With `derived`, the workspace's dependency modules, also what the build derived from
-/// the dependency set ([`Manifest::derived`]): its kernel image, and its snapshot when the set's modules are those. Once admitted, `downloads/KEY` in the cache records it, and a later `get` of the key
+/// the dependency set ([`Manifest::derived`]): its kernel image, and its snapshot when the set's modules are those, which
+/// still download when this returns ([`DerivedFetch`]). Once admitted, `downloads/KEY` in the cache records it, and a later `get` of the key
 /// downloads nothing. A server without the manifest is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
 /// With `progress`, curl's progress bar on standard error when it is a terminal: for one of the downloads that run at
 /// once, whose bars would overwrite each other.
@@ -299,12 +300,57 @@ enum DerivedDownload {
     NotAsked,
     /// Asked for, and the manifest names none: its marker (`downloads/KEY.derived`) says so.
     Absent(PathBuf),
-    /// Asked for: what the manifest names, each pack staged (under `staging/image` and `staging/snapshot`, with its size),
-    /// not needed (the cache has it, or the snapshot is of another set than the workspace's), or failed; with the marker
-    /// its admission writes when each is in the cache or not named.
-    Staged(DerivedRefs, Option<Result<u64, String>>, Option<Result<u64, String>>, PathBuf),
+    /// Asked for: what the manifest names, its packs downloading ([`DerivedFetch`]), with the marker its admission writes
+    /// when each is in the cache or not named.
+    Staged(DerivedRefs, DerivedFetch, PathBuf),
     /// Why it could not be had, which leaves the package as it is and its marker unwritten, so that a later get asks again.
     Failed(String),
+}
+
+/// The packs of what the build derived from the dependency set, the image's and then the snapshot's, each staged under
+/// `staging/image` and `staging/snapshot` on a thread of their own while the package's artifacts are admitted: each one's
+/// size, or why it did not come, once it ends; none when it is not needed (the cache has it, or the snapshot is of
+/// another set than the workspace's). Dropping it waits for the thread, which writes under the staging directory.
+struct DerivedFetch {
+    image: Option<std::sync::mpsc::Receiver<Result<u64, String>>>,
+    snapshot: Option<std::sync::mpsc::Receiver<Result<u64, String>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl DerivedFetch {
+    /// The packs `image` and `snapshot` (their ids) of the manifest at `url`, on the server directory `server`, downloading
+    /// into `staging`, one after the other: one connection carries each whole.
+    fn start(server: &str, url: &str, staging: &Path, image: Option<String>, snapshot: Option<String>, progress: bool) -> Self {
+        let (image_sent, image_received) = image.as_ref().map(|_| std::sync::mpsc::channel()).unzip();
+        let (snapshot_sent, snapshot_received) = snapshot.as_ref().map(|_| std::sync::mpsc::channel()).unzip();
+        let (server, url, staging) = (server.to_string(), url.to_string(), staging.to_path_buf());
+        let thread = (image.is_some() || snapshot.is_some()).then(|| std::thread::spawn(move || {
+            let fetch = |id: &str, dir: &str, role: Role| -> Result<u64, String> {
+                if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
+                stream_pack(&format!("{server}/{}", pack_path(id)), id, &staging, &staging.join(dir), role, progress).map(|(_, b)| b)
+            };
+            for (id, sent, dir, role) in [(image, image_sent, "image", Role::Image), (snapshot, snapshot_sent, "snapshot", Role::Snapshot)] {
+                if let (Some(id), Some(sent)) = (id, sent) { let _ = sent.send(fetch(&id, dir, role)); }
+            }
+        }));
+        DerivedFetch { image: image_received, snapshot: snapshot_received, thread }
+    }
+
+    /// The image pack, once its download ended: none when it is not needed.
+    fn image(&mut self) -> Option<Result<u64, String>> {
+        self.image.take().map(|r| r.recv().unwrap_or_else(|_| Err("the kernel image: its download ended without it".into())))
+    }
+
+    /// The snapshot pack, once its download ended: none when it is not needed.
+    fn snapshot(&mut self) -> Option<Result<u64, String>> {
+        self.snapshot.take().map(|r| r.recv().unwrap_or_else(|_| Err("the snapshot: its download ended without it".into())))
+    }
+}
+
+impl Drop for DerivedFetch {
+    fn drop(&mut self) {
+        if let Some(thread) = self.thread.take() { let _ = thread.join(); }
+    }
 }
 
 impl Staged {
@@ -363,11 +409,11 @@ impl Staged {
     pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>,
         make_toolchain_image: impl FnOnce() -> Result<(), String>) -> Option<Result<u64, String>>
     {
-        let (refs, image, snapshot, marker) = match std::mem::replace(&mut self.derived, DerivedDownload::NotAsked) {
+        let (refs, mut fetch, marker) = match std::mem::replace(&mut self.derived, DerivedDownload::NotAsked) {
             DerivedDownload::NotAsked => return None,
             DerivedDownload::Absent(marker) => return write_marker(&self.staging, &marker, "null").err().map(Err),
             DerivedDownload::Failed(e) => return Some(Err(e)),
-            DerivedDownload::Staged(refs, image, snapshot, marker) => (refs, image, snapshot, marker),
+            DerivedDownload::Staged(refs, fetch, marker) => (refs, fetch, marker),
         };
         let set = match reconstruct(&refs) {
             Ok(set) => set,
@@ -380,7 +426,7 @@ impl Staged {
         let root = cache.join("snapshots");
         let mut bytes = 0;
         let mut failed = Vec::new();
-        if let Some(image) = image {
+        if let Some(image) = fetch.image() {
             match image.and_then(|b| install_image(&self.staging.join("image"), &set, &root, make_toolchain_image).map(|()| b)) {
                 Ok(b) => bytes += b,
                 Err(e) => failed.push(e),
@@ -388,7 +434,7 @@ impl Staged {
         }
         // A snapshot not staged is in the cache, or of another set than the workspace's: the marker names it, and a later
         // get of a workspace of its set, which finds it missing, takes it.
-        if let Some(snapshot) = snapshot {
+        if let Some(snapshot) = fetch.snapshot() {
             match snapshot.and_then(|b| install_snapshot(&self.staging.join("snapshot"), &set, &root).map(|()| b)) {
                 Ok(b) => bytes += b,
                 Err(e) => failed.push(e),
@@ -550,6 +596,8 @@ fn write_marker(staging: &Path, marker: &Path, text: &str) -> Result<(), String>
 
 impl Drop for Staged {
     fn drop(&mut self) {
+        // The derived packs' download, which writes under the staging directory, ends first.
+        self.derived = DerivedDownload::NotAsked;
         let _ = std::fs::remove_dir_all(&self.staging);
     }
 }
@@ -636,15 +684,11 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
                 None => DerivedDownload::Failed(format!("{url}: a dependency set not named by its key: {}", refs.set)),
                 Some(set) => {
                     let root = cache.join("snapshots");
-                    let fetch = |id: &String, dir: &str, role: Role| -> Result<u64, String> {
-                        if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
-                        stream_pack(&format!("{server}/{}", pack_path(id)), id, &staging, &staging.join(dir), role, progress).map(|(_, b)| b)
-                    };
-                    let image = refs.image.as_ref().filter(|_| !image_present(&root, &set)).map(|id| fetch(id, "image", Role::Image));
+                    let image = refs.image.clone().filter(|_| !image_present(&root, &set));
                     // The snapshot is of one set alone: taken only for a workspace whose dependency modules are the set's.
                     let applies = graph.is_closure_of(&refs.roots);
-                    let snapshot = refs.snapshot.as_ref().filter(|_| applies && !snapshot_present(&root, &set)).map(|id| fetch(id, "snapshot", Role::Snapshot));
-                    DerivedDownload::Staged(refs.clone(), image, snapshot, marker)
+                    let snapshot = refs.snapshot.clone().filter(|_| applies && !snapshot_present(&root, &set));
+                    DerivedDownload::Staged(refs.clone(), DerivedFetch::start(server, &url, &staging, image, snapshot, progress), marker)
                 }
             },
         };
