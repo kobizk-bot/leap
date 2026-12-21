@@ -1184,6 +1184,7 @@ mod tests {
                 }
             }
         }
+    }
 
     #[test]
     fn simp_entries_cache_upgrade_and_invalidation() {

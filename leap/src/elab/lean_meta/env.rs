@@ -10722,8 +10722,8 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: Ref<'_>) -> R<State> 
                 BuildIr::Exported => module_entries_fast(rt, *m, false, &name, is_cold, &mut ext_id),
                 BuildIr::Data => {
                     if name.as_ref() == "Lean.IR.declMapExt"
-                        && (rt.host.exts.module_ir_entries.get(m).is_some()
-                            || rt.host.exts.pending_module_ir.get(m).is_some())
+                        && (rt.host.exts.artifacts.module_ir_entries.get(m).is_some()
+                            || rt.host.exts.artifacts.pending_module_ir.get(m).is_some())
                     {
                         module_ir_entries_by_id(rt, *m, &name).unwrap_or_else(empty_array)
                     } else {
@@ -10947,8 +10947,8 @@ fn single_module_imported_entries<C: Core>(
                 Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
                 Some(BuildIr::Data) => {
                     if name.as_ref() == "Lean.IR.declMapExt"
-                        && (rt.host.exts.module_ir_entries.get(&m).is_some()
-                            || rt.host.exts.pending_module_ir.get(&m).is_some())
+                        && (rt.host.exts.artifacts.module_ir_entries.get(&m).is_some()
+                            || rt.host.exts.artifacts.pending_module_ir.get(&m).is_some())
                     {
                         module_ir_entries_by_id(rt, m, &name)
                     } else {
