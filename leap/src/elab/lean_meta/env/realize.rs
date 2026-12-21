@@ -1782,6 +1782,17 @@ mod tests {
                 }
                 assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
                 drop(ext);
+                // Unresolving a name in a saved message tries the same candidates
+                // repeatedly. Only a distinct query needs another context switch.
+                let absent = Obj::<lean::Name>::of_str("absentCandidate");
+                rt.host.formatting_message = true;
+                for (skip, entered) in [(true, 1), (true, 1), (false, 2), (false, 2)] {
+                    let env = super::Env::lean(frozen.borrow());
+                    assert_eq!(super::super::environment_contains(rt, env, absent.borrow().erase(), skip).unwrap(), 0);
+                    assert_eq!(rt.host.exts.realizations.next_invocation, invocation + entered);
+                }
+                rt.host.formatting_message = false;
+                rt.host.format_names = Default::default();
                 let auxiliary = super::super::super::syntax::lean_name_owned(&mut rt.host, auxiliary);
                 let auxiliary = auxiliary.borrow().erase();
                 let constant = lookup_constant(rt, super::Env::lean(frozen.borrow()), auxiliary).unwrap().unwrap();

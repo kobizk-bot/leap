@@ -319,6 +319,13 @@ impl<'a, 'b> Reader<'a, 'b> {
 }
 
 impl Record {
+    pub(crate) fn module_use(&self) -> Option<(Name, bool, bool)> {
+        match *self {
+            Self::ExtraModUse { module, exported, meta } => Some((module, exported, meta)),
+            _ => None,
+        }
+    }
+
     /// A declaration map or tag extension can see the same installation
     /// on multiple proof branches. Its module entry belongs at the first
     /// registration in source order.

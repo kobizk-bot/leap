@@ -402,6 +402,27 @@ struct Effects {
     main: usize,
 }
 
+/// Lean can add a dependency, run a native callback that adds another,
+/// then report its own entry when the callback returns. The journal
+/// records completion order. Preserve the checked extension's insertion
+/// order within the proof as well as between proof branches.
+fn proof_records(e: &mut Elab<Native>) -> Result<Vec<serde_json::Value>> {
+    let mut logged: Vec<_> = e.effects.entries.iter().filter_map(Record::module_use).collect();
+    let mut uses = Vec::new();
+    if logged.len() > 1 {
+        logged.reverse();
+        let checked = e.checked_module_uses(logged.len()).map_err(|ex| e.failure_text(ex))?;
+        if super::same_module_uses(&logged, &checked) { uses = checked; }
+    }
+    Ok(e.effects.entries.iter().map(|r| {
+        if let Record::ExtraModUse { .. } = r && let Some((module, exported, meta)) = uses.pop() {
+            Record::ExtraModUse { module, exported, meta }.to_json(&e.m.st.names)
+        } else {
+            r.to_json(&e.m.st.names)
+        }
+    }).collect())
+}
+
 impl Effects {
     fn capture(e: &mut Elab<Native>, main: usize, roots: &mut env::reader::Roots) -> Result<Self> {
         e.publish_pending_entries();
@@ -455,7 +476,7 @@ impl Effects {
                 inherited: pos.inherited_log.as_ref().map(|l| roots.add(l.0.borrow().erase())),
             })
         }).collect();
-        let records = e.effects.entries.iter().map(|r| r.to_json(&e.m.st.names)).collect();
+        let records = proof_records(e)?;
         let declarations = Arc::new(BranchDeclarations {
             terms: BranchTerms::relative(&e.m.st, &terms), entries, records, realizations: Arc::clone(&realized.packet),
         });

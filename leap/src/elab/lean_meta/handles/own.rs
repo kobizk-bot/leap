@@ -248,6 +248,7 @@ impl Published {
     }
 
     /// Returns `Some(true)` if immutable, `Some(false)` if mutable content was found, `None` if a cycle aborted the walk.
+    /// Callers must filter out scalars and mapped image objects before calling.
     fn immutable_fresh_rec(
         &mut self,
         o: Ref<'_>,
@@ -256,7 +257,7 @@ impl Published {
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.is_scalar() || images.contains(o.addr()) { return Some(true); }
+        debug_assert!(!o.is_scalar() && !images.contains(o.addr()));
         let fields = match o.graph_node() {
             lean_rt::obj::GraphNode::Compound(fields) => {
                 if fields.is_empty() { return Some(true); }
