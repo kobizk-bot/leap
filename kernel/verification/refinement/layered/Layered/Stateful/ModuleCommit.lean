@@ -102,7 +102,7 @@ private theorem dispatch_loop_1_root_view_local {iter : core.ops.range.Range Usi
     {work : parse.Input.dispatch_batch.closure_1} {dispatched : alloc.vec.Vec parse.Dispatched}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1
       iter s work dispatched) used rest (r, s')) :
     s'.root_view = s.root_view := by
   let spec := fun (_ : Unit)
@@ -110,7 +110,7 @@ private theorem dispatch_loop_1_root_view_local {iter : core.ops.range.Range Usi
       (_ : Cursor pureSignature) (out : core.result.Result (alloc.vec.Vec parse.Dispatched) String × parse.Input)
       (_ : Cursor pureSignature) =>
     out.2.root_view = args.2.1.root_view
-  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1.eq_body] at hrun
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, work, dispatched) (used ++ rest) (r, s') rest hrun
   intro _ ⟨it, inp, wk, disp⟩ calls ih start out tail run
   dsimp only [spec] at run ⊢
@@ -149,7 +149,7 @@ private theorem dispatch_loop_3_root_view_local {iter : core.ops.range.Range Usi
     {work : parse.Input.dispatch_batch.closure_3} {dispatched : alloc.vec.Vec parse.Dispatched}
     {r : core.result.Result (alloc.vec.Vec parse.Dispatched) String}
     {used rest : Cursor pureSignature}
-    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
+    (hrun : BodyRun (Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1
       iter s work dispatched) used rest (r, s')) :
     s'.root_view = s.root_view := by
   let spec := fun (_ : Unit)
@@ -157,7 +157,7 @@ private theorem dispatch_loop_3_root_view_local {iter : core.ops.range.Range Usi
       (_ : Cursor pureSignature) (out : core.result.Result (alloc.vec.Vec parse.Dispatched) String × parse.Input)
       (_ : Cursor pureSignature) =>
     out.2.root_view = args.2.1.root_view
-  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hrun
+  rw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1.eq_body] at hrun
   refine Body.mutual_spec (spec := spec) _ ?_ () (iter, s, work, dispatched) (used ++ rest) (r, s') rest hrun
   intro _ ⟨it, inp, wk, disp⟩ calls ih start out tail run
   dsimp only [spec] at run ⊢
@@ -226,7 +226,7 @@ private theorem dispatch_batch_body_root_view_local {s s' : parse.Input}
     · obtain ⟨⟨d1, s2⟩, hd1, hret⟩ := BodyRun.bind_lift hdisp
       obtain ⟨h2, _⟩ := Prod.mk.inj (Result.ok_injective hret)
       rw [← h2]
-      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hd1
+      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_1.eq_body] at hd1
       exact (dispatch_loop_1_root_view_local hd1).trans rfl
     · obtain ⟨_, _, hdisp⟩ := BodyRun.lift_bind hdisp
       obtain ⟨_, _, _, rfl, _, hdisp⟩ := BodyRun.bind hdisp
@@ -234,7 +234,7 @@ private theorem dispatch_batch_body_root_view_local {s s' : parse.Input}
       obtain ⟨⟨d1, s2⟩, hd1, hret⟩ := BodyRun.bind_lift hdisp
       obtain ⟨h2, _⟩ := Prod.mk.inj (Result.ok_injective hret)
       rw [← h2]
-      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hd1
+      erw [Leap.Host.Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_1.eq_body] at hd1
       exact (dispatch_loop_3_root_view_local hd1).trans rfl
   obtain ⟨hfin, -⟩ := BodyRun.lift hfin
   cases disp with

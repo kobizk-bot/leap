@@ -1,3 +1,4 @@
+import Layered.Nbe.Physical.ChainReplay
 import Layered.Stateful.EvalPollSimWF
 import LeapRefinement.Host.Twin.Bodies.L014_0
 import LeapRefinement.Host.Twin.Bodies.L015_0
@@ -23,6 +24,27 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Host.Transfer
 open Leap.Statement Leap.EndStatement Leap.Refinement.Terms
 open Layered.Stateful.EvalPollSim Layered.Stateful.EvalPollSim.Ext
 open Layered.Stateful.EvalPollSim.Pure Layered.Stateful.EvalPollSim.WF
+
+namespace Layered.Stateful.EvalPollSim.Ext
+open Layered.Nbe.Physical Layered.Stateful.EvalPollSim.WF
+
+theorem congruent_chain_src {en : nbe.Engine} {x y : nbe.V} {own : Option InputId}
+    {q rest : Cursor pureSignature} {r : Bool × nbe.Engine}
+    (hwf : EvalTransferWF en) (hq : AllReplies (LegalReply pureClosures own) q)
+    (h : (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = Result.ok (r, rest)) :
+    nbe.Engine.congruent_chain en x y = Result.ok r :=
+by
+  refine ChainReplay.congruent_chain_src ?_ (by intros; exact absent_arguments_src (by assumption) (by assumption) (by assumption)) ?_ hwf hq h
+  · intro e x y own q rest b e' wf legal run
+    have src := same_head_src wf legal run
+    have ff := WF.nbe.Engine.same_head.teuc_wf _ _ _ e x y _ (teuc_of_evalTransferWF e wf) src
+    exact ⟨src, evalTransferWF_of_teuc (WF.EvalTransferWF.toStatic wf) ff.2⟩
+  · intro e x y b e' wf src
+    have ff := WF.nbe.Engine.absent_pair.teuc_wf _ _ _ e x y _ (teuc_of_evalTransferWF e wf) src
+    exact evalTransferWF_of_teuc (WF.EvalTransferWF.toStatic wf) ff.2
+
+end Layered.Stateful.EvalPollSim.Ext
 
 namespace Layered.Stateful.EvalPollSim.Mutual
 
@@ -497,6 +519,20 @@ theorem nbe.Engine.same_head.ext_sim
   have hsrc := same_head_src (evalTransferWF_of_teuc hst he) hleg run
   exact ⟨Pure.nbe.Engine.same_head.tok_ok tok₀ en x y r hsrc,
     WF.nbe.Engine.same_head.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc⟩
+
+theorem nbe.Engine.congruent_chain.ext_sim
+    (hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
+    {en : nbe.Engine} {x y : nbe.V} {r : Bool × nbe.Engine}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (_ : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = Result.ok (r, rest)) :
+    nbe.Engine.congruent_chain (HasWithToken.setTok tok₀ en) x y = Result.ok (HasWithToken.setTok tok₀ r) ∧
+      TEUCFrame.holds t₀ env₀ ctx₀ r := by
+  have hsrc := congruent_chain_src (evalTransferWF_of_teuc hst he) hleg run
+  exact ⟨Pure.nbe.Engine.congruent_chain.tok_ok tok₀ en x y r hsrc,
+    WF.nbe.Engine.congruent_chain.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc⟩
 
 theorem nbe.Engine.string_parts.ext_sim
     (hst : StaticTransferWF t₀ env₀) (tok₀ : limits.CancelToken)
