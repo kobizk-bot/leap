@@ -1818,7 +1818,7 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
-        self.consts.clear();
+        crate::shared::clear_map(&mut self.consts);
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| v.ref_handle().is_shared() && !v.ref_handle().is_persistent());
         self.collect_realizations();
