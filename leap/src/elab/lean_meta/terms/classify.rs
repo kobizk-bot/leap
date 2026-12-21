@@ -325,14 +325,14 @@ impl<'a> MetaSession<'a> {
         }
     }
 
-    pub(super) fn enter<C: Core>(&mut self, rt: &mut Rt<H<C>>) -> R<bool> {
-        if self.entered.is_some() {
-            return Ok(true);
-        }
-        if !self.mrefs.native_with_rec_depth(rt) {
+    fn enter<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E) -> R<bool> {
+        // The traversal can mix terms that use different inference caches.
+        if super::super::boundary::native_infer_view(rt, e, self.mrefs)?.is_none() {
             return Ok(false);
         }
-        self.entered = Some(self.mrefs.enter(rt)?);
+        if self.entered.is_none() {
+            self.entered = Some(self.mrefs.enter(rt)?);
+        }
         Ok(true)
     }
 
@@ -994,7 +994,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
     } else {
         usize::MAX
     };
-    if matches!(tag, APP | LAM | FORALL | LET | MDATA | PROJ) && session.enter(rt)? {
+    if matches!(tag, APP | LAM | FORALL | LET | MDATA | PROJ) && session.enter(rt, e)? {
         return match grind_proof_entered(rt, e, proof_known)? {
             GrindEnteredOut::No => Ok(MarkClassification::No),
             GrindEnteredOut::Proof(ty) => {
@@ -1040,7 +1040,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
                 return Ok(MarkClassification::Decidable(p));
             }
         }
-        if session.enter(rt)? {
+        if session.enter(rt, ty.borrow())? {
             return match grind_classify_type_entered(rt, ty.borrow())? {
                 GrindEnteredOut::No => Ok(MarkClassification::No),
                 GrindEnteredOut::Proof(_) => {

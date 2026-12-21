@@ -144,13 +144,7 @@ pub(in crate::elab::lean_meta) fn instantiate_native_expr<C: Core>(
         if !ready {
             match node {
                 Node::BVar(i) => {
-                    let k = (i - s1) as usize;
-                    let o = if k < n {
-                        let v = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { v.to_owned() } else { lift(rt, v, 0, off)? }
-                    } else {
-                        mk_bvar(rt, i as usize - n)?
-                    };
+                    let o = instantiate_bvar(rt, i, s1, off, subst, rev)?;
                     cache.insert(key, o);
                 }
                 Node::App(f, a) => {

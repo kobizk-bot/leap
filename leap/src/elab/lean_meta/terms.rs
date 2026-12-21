@@ -1163,7 +1163,22 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
     enum Work<'a, 'b> {
         Pair(E<'a>, E<'b>, bool),
         AppSpine(E<'a>, E<'b>),
+        Fields(E<'a>, E<'b>),
         MData(Ref<'a, lean::KVMap>, Ref<'b, lean::KVMap>),
+    }
+    // A non-application shared head is free. An application in the function
+    // spine still consumes a step, even when both pointers are identical.
+    #[inline]
+    fn push_spine<'a, 'b, C: Core>(
+        rt: &mut Rt<H<C>>,
+        todo: &mut smallvec::SmallVec<[Work<'a, 'b>; 16]>,
+        a: E<'a>,
+        b: E<'b>,
+    ) -> R<()> {
+        if !a.same(b) || a.is_external() || matches!(a.view(rt)?, ExprView::App(_)) {
+            todo.push(Work::AppSpine(a, b));
+        }
+        Ok(())
     }
     let mut todo: smallvec::SmallVec<[Work<'a, 'b>; 16]> = smallvec::smallvec![Work::Pair(a, b, true)];
     let mut seen: Option<FxHashSet<(usize, usize)>> = None;
@@ -1231,11 +1246,29 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                     if !consume_n(&mut remaining, 1) {
                         return Ok(2);
                     }
-                    todo.push(Work::AppSpine(xa.fn_(rt)?, xb.fn_(rt)?));
+                    let (fa, fb) = (xa.fn_(rt)?, xb.fn_(rt)?);
+                    push_spine(rt, &mut todo, fa, fb)?;
                     todo.push(Work::Pair(xa.arg(rt)?, xb.arg(rt)?, false));
                 } else {
                     todo.push(Work::Pair(ca, cb, false));
                 }
+                continue;
+            }
+            // Lean checks these fields after the children. An exhausted
+            // comparison of a child must win over a mismatch here.
+            Work::Fields(a, b) => {
+                let equal = match (a.view(rt)?, b.view(rt)?) {
+                    (ExprView::Lam(x), ExprView::Lam(y)) =>
+                        name_eq(x.binder_name(rt)?, y.binder_name(rt)?) && x.binder_info(rt)? == y.binder_info(rt)?,
+                    (ExprView::ForallE(x), ExprView::ForallE(y)) =>
+                        name_eq(x.binder_name(rt)?, y.binder_name(rt)?) && x.binder_info(rt)? == y.binder_info(rt)?,
+                    (ExprView::LetE(x), ExprView::LetE(y)) =>
+                        x.nondep(rt)? == y.nondep(rt)? && (!binders || name_eq(x.decl_name(rt)?, y.decl_name(rt)?)),
+                    (ExprView::Proj(x), ExprView::Proj(y)) =>
+                        name_eq(x.type_name(rt)?, y.type_name(rt)?) && x.idx(rt)?.eq(y.idx(rt)?),
+                    _ => unreachable!("fields scheduled for matching expression constructors"),
+                };
+                if !equal { return Ok(0); }
                 continue;
             }
             Work::MData(mut ia, mut ib) => {
@@ -1368,7 +1401,10 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
             }
             _ => {}
         }
-        if !root && ra.is_shared() && rb.is_shared() {
+        if std::mem::discriminant(&va) != std::mem::discriminant(&vb) { return Ok(0); }
+        // A descendant cannot revisit its ancestor in the expression DAG.
+        // Without any pending siblings or previous pairs, no cache is needed.
+        if !root && (!todo.is_empty() || seen.is_some()) && ra.is_shared() && rb.is_shared() {
             let set = seen.get_or_insert_with(FxHashSet::default);
             if !set.insert((ra.addr(), rb.addr())) {
                 continue;
@@ -1388,37 +1424,26 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 }
             }
             (ExprView::App(x), ExprView::App(y)) => {
-                todo.push(Work::AppSpine(x.fn_(rt)?, y.fn_(rt)?));
+                let (fa, fb) = (x.fn_(rt)?, y.fn_(rt)?);
+                push_spine(rt, &mut todo, fa, fb)?;
                 todo.push(Work::Pair(x.arg(rt)?, y.arg(rt)?, false));
             }
             (ExprView::Lam(x), ExprView::Lam(y)) => {
-                if binders && (x.binder_info(rt)? != y.binder_info(rt)?
-                    || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
-                {
-                    return Ok(0);
-                }
+                if binders { todo.push(Work::Fields(a, b)); }
                 let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
                 if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::ForallE(x), ExprView::ForallE(y)) => {
-                if binders && (x.binder_info(rt)? != y.binder_info(rt)?
-                    || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
-                {
-                    return Ok(0);
-                }
+                if binders { todo.push(Work::Fields(a, b)); }
                 let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
                 if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::LetE(x), ExprView::LetE(y)) => {
-                if x.nondep(rt)? != y.nondep(rt)?
-                    || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?))
-                {
-                    return Ok(0);
-                }
+                todo.push(Work::Fields(a, b));
                 let (ta, tb) = (x.type_(rt)?, y.type_(rt)?);
                 let (va, vb) = (x.value(rt)?, y.value(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
@@ -1432,9 +1457,7 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
             }
             (ExprView::Proj(x), ExprView::Proj(y)) => {
-                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
-                    return Ok(0);
-                }
+                todo.push(Work::Fields(a, b));
                 let (ba, bb) = (x.struct_(rt)?, y.struct_(rt)?);
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
             }
@@ -4123,6 +4146,19 @@ fn expr_lbr<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u32> {
     }
 }
 
+/// Instantiate index `i` at or above the first substituted variable `s1`,
+/// lifting the argument over the `off` binders crossed during traversal.
+#[inline]
+pub(super) fn instantiate_bvar<C: Core>(rt: &mut Rt<H<C>>, i: u32, s1: u32, off: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
+    let k = (i - s1) as usize;
+    let n = subst.len();
+    if k >= n {
+        return mk_bvar(rt, i as usize - n);
+    }
+    let v = subst[if rev { n - 1 - k } else { k }];
+    if off == 0 { Ok(v.to_owned()) } else { lift(rt, v, 0, off) }
+}
+
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
 pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
@@ -4148,14 +4184,7 @@ fn instantiate_go<C: Core>(
         match e.view(rt)? {
             ExprView::Bvar(v) => {
                 if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                    let n = subst.len();
-                    let k = (i - s1) as usize;
-                    return Ok(Some(if k < n {
-                        let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                    } else {
-                        mk_bvar(rt, i as usize - n)?
-                    }));
+                    return Ok(Some(instantiate_bvar(rt, i, s1, off, subst, rev)?));
                 }
                 return Ok(None);
             }
@@ -4256,14 +4285,7 @@ fn instantiate_go<C: Core>(
     let r = match e.view(rt)? {
         ExprView::Bvar(v) => {
             if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                let n = subst.len();
-                let k = (i - s1) as usize;
-                Some(if k < n {
-                    let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                    if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                } else {
-                    mk_bvar(rt, i as usize - n)?
-                })
+                Some(instantiate_bvar(rt, i, s1, off, subst, rev)?)
             } else {
                 return Ok(None);
             }
