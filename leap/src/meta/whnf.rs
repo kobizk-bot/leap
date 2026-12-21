@@ -2188,18 +2188,6 @@ impl Meta {
         Ok(v)
     }
 
-    /// Whether an in-flight `whnf` (or non-failing step) stopped early on a limit (`RecDepth`,
-    /// heartbeat timeout, deferred runtime exception, native stack limit, or LSP cancellation)
-    /// without raising `Err`, leaving results unreduced. Caches must not store entries computed
-    /// while aborted.
-    #[inline(always)]
-    pub(super) fn whnf_aborted(&self) -> bool {
-        self.hb.timeout.is_some()
-            || super::has_pending()
-            || crate::stack::exceeded()
-            || crate::lsp::is_cancelled()
-    }
-
     /// Lean's `checkSystem` where Lean calls it on every step (`evalTactic`'s "tactic execution"): whether the core
     /// heartbeat budget and the native recursion stack allow going on, checked now rather than every so many ticks.
     pub fn check_system(&mut self) -> bool {

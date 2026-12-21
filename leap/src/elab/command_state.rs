@@ -7,9 +7,6 @@ use super::{
 };
 use crate::{name::Name, shared::Shared, syntax::Syntax};
 
-/// Each extra module use in the current command and the proof that recorded it, or `None` on the main branch.
-pub(super) type PendingModUses = Option<LocalEntries<(ModUse, Option<Name>)>>;
-
 /// The lexical scope and declaration metadata left by a command. All growing collections
 /// are persistent or copy-on-write. A reader keeps this value as long as it needs the
 /// command's view, independently of term backtracking and of later command results.

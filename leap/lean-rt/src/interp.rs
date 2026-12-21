@@ -4233,6 +4233,7 @@ impl<H: Host> Rt<H> {
         #[cfg(not(feature = "rc-check"))]
         if !self.trace {
             if take {
+                self.check_shared_ref_write(r)?;
                 self.note_ref_before_write(r);
             }
             let value = r.read_ref_cell(take).into_raw();
@@ -5784,6 +5785,92 @@ mod tests {
                 drop((result, cell));
             }
         }
+    }
+
+    #[test]
+    fn inlined_ref_take_checks_shared_ref_write() {
+        let mk_take_fn = |rt: &mut Rt<TestHost>| {
+            let take = crate::prims::sys::ref_take::<TestHost>();
+            rt.prim("ST.Prim.Ref.take", take.imp, Own::Typed(take.sig));
+            let g = named(rt, "ST.Prim.Ref.take");
+            rt.fns[g as usize].head = Some(DeclHead::new(
+                rt.fns[g as usize].name(),
+                (0..4).map(|x| Param { x, borrow: true, ty: if x == 2 { Ty::Object } else { Ty::Erased } }).collect(),
+                Ty::Object,
+                None,
+            ).into());
+            let f = ir(rt, "take_reference", 1, vec![], vec![]);
+            let code = Code {
+                params: vec![0],
+                nvars: 2,
+                jps: vec![],
+                body: Block {
+                    instrs: vec![Instr::VDecl(1, Ty::Object, Expr::Fap(g, vec![Arg::Erased, Arg::Erased, Arg::Var(0), Arg::Erased]))],
+                    term: Box::new(Term::Ret(Arg::Var(1))),
+                },
+            };
+            let p = Box::leak(Box::new(flatten(f, code, &|g| rt.builtin(g))));
+            assert!(matches!(p.ops[0], Op::RefRead { take: true, .. }));
+            rt.fns[f as usize].code = Some(p);
+            rt.entry[f as usize] = Entry::Ir(p);
+            f
+        };
+
+        let value = Obj::string("shared cell value");
+        let value_addr = value.borrow().addr();
+        let cell = Obj::new_cell(value);
+        cell.mark_mt();
+        let mut cells = rustc_hash::FxHashSet::default();
+        cells.insert(cell.borrow().addr());
+        let state = SharedRefState::new(cells, 0);
+
+        let mut reader_rt = Rt::new(TestHost);
+        let reader_f = mk_take_fn(&mut reader_rt);
+        reader_rt.set_shared_refs(std::sync::Arc::clone(&state), SharedRefRole::Reader);
+        let reader_job = state.begin_job().unwrap();
+        assert!(reader_rt.call(reader_f, &[cell.borrow().addr() as u64]).is_err());
+        assert_eq!(cell.borrow().cell_value_addr(), value_addr);
+        reader_job.finish(false);
+        reader_rt.clear_shared_refs();
+
+        let mut owner_cells = rustc_hash::FxHashSet::default();
+        owner_cells.insert(cell.borrow().addr());
+        let state = SharedRefState::new(owner_cells, 0);
+        let mut owner = Rt::new(TestHost);
+        let owner_f = mk_take_fn(&mut owner);
+        owner.set_shared_refs(std::sync::Arc::clone(&state), SharedRefRole::Owner);
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let reader_state = std::sync::Arc::clone(&state);
+        let reader = std::thread::spawn(move || {
+            let job = reader_state.begin_job().unwrap();
+            ready_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            assert!(!reader_state.interrupted());
+            assert!(reader_state.begin_job().is_none());
+            job.finish(true);
+        });
+        ready_rx.recv().unwrap();
+        let release_state = std::sync::Arc::clone(&state);
+        let releaser = std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !release_state.paused() && std::time::Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+            let paused = release_state.paused();
+            release_tx.send(()).unwrap();
+            paused
+        });
+        let taken = obj_word(owner.call(owner_f, &[cell.borrow().addr() as u64]).unwrap());
+        assert!(releaser.join().unwrap(), "inlined ref take did not pause reader before writing");
+        reader.join().unwrap();
+        assert!(state.quiesced());
+        assert_eq!(taken.borrow().addr(), value_addr);
+        assert_eq!(cell.borrow().cell_value_addr(), 0);
+        let put = crate::prims::sys::ref_put::<TestHost>();
+        (put.imp)(&mut owner, &[0, 0, cell.borrow().addr() as u64, bx(41) as u64, 0]).unwrap();
+        owner.clear_shared_refs();
+        drop((taken, cell));
     }
 
     #[test]

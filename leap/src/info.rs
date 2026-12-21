@@ -298,15 +298,6 @@ impl Reducibility {
         if old != Some(value) { self.changed(); }
         old
     }
-    /// Insert `n -> value` only when the current visible status differs. Safe for temporary native
-    /// overlays (`enter_entries`) that never call `import_source` before restoring `self`.
-    pub fn insert_if_changed(&mut self, n: Name, value: Red) {
-        if self.get(&n).copied() == Some(value) {
-            return;
-        }
-        self.entries.insert(n, Some(value));
-        self.changed();
-    }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
         let old = self.get(n).copied();
         if self.imported.contains_key(n) { self.entries.insert(*n, None); }
