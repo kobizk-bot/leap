@@ -945,6 +945,20 @@ impl NameDelta {
         self.0.len()
     }
 
+    /// Whether [`Self::restore`] into `names` gives each entry the next id: every prefix earlier than its entry, no two
+    /// entries alike and none of a prefix `names` has already holding a name `names` has.
+    pub(crate) fn fits(&self, names: &Names) -> bool {
+        let first = names.len();
+        let mut seen = rustc_hash::FxHashSet::default();
+        self.prefixes_valid(first) && self.0.iter().all(|(prefix, part)| {
+            let key = (prefix.0, match part { Component::Str(s) => (0u8, s.as_str(), 0u64), Component::Num(k) => (1, "", *k) });
+            seen.insert(key) && ((prefix.0 as usize) >= first || match part {
+                Component::Str(s) => names.find_str(*prefix, s).is_none(),
+                Component::Num(k) => names.find(*prefix, Part::Num(*k)).is_none(),
+            })
+        })
+    }
+
     /// Validate that every entry's prefix lies strictly before its own original id (`orig_first + i`),
     /// so [`Self::remap_from`] cannot fail mid-interning.
     pub(crate) fn prefixes_valid(&self, orig_first: usize) -> bool {

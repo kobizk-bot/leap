@@ -225,7 +225,7 @@ mod tests {
         names.of("Snapshot.existing");
         let first = names.len();
         let source = concat!(
-            "{\"builtin\":{\"tokens\":[\"sample\"]}}\n",
+            "{\"builtin\":{\"tokens\":[\"sample\"],\"inits\":[],\"kinds\":[]}}\n",
             "{\"module\":[\"Dep\"],\"imports\":[],\"entries\":[{\"parser\":[\"Dep\",7,\"syntax\"],\"cat\":[\"term\"],\"prio\":42,\"scoped\":[\"Dep\"]}]}\n",
             "{\"module\":[\"Project\"],\"imports\":[{\"module\":[\"Dep\"],\"exported\":true}],\"entries\":[]}\n",
         );
