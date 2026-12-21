@@ -5,6 +5,7 @@ use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::{Info, UnificationHintScopes}, modules::ModuleSet, name::Name};
 
 pub(super) struct Parent {
+    independent_locals: bool,
     /// The import roots (`RootKernels::key`) of the caller's environment and of this one, when their kernels differ:
     /// the caller's kernel waits while this one's is `Meta::kernel`.
     kernels: Option<(Option<u32>, Option<u32>)>,
@@ -136,13 +137,15 @@ pub(crate) struct PublishedEnvironment {
 #[derive(Default)]
 pub(crate) struct EnvironmentReader {
     index: Option<crate::env::ConstantReader>,
+    buffers: Option<crate::env::ReaderBuffers>,
     memos: Option<super::RealizationMemos>,
 }
 
 impl EnvironmentReader {
     pub(crate) fn enter(&mut self, view: PublishedEnvironment) -> Meta {
         let constants = view.constants.branch(&mut self.index);
-        let mut inner = Meta::with_known_memos(view.store.branch(), constants, view.state.info.clone(),
+        let store = view.store.branch(self.buffers.take().unwrap_or_default());
+        let mut inner = Meta::with_known_memos(store, constants, view.state.info.clone(),
             view.known, self.memos.take(), false);
         inner.import_revision = view.import_revision;
         inner.data_names = view.data_names;
@@ -151,6 +154,7 @@ impl EnvironmentReader {
     }
 
     pub(crate) fn release(&mut self, inner: Meta) {
+        self.buffers = Some(inner.st.into_buffers());
         self.index = Some(inner.env.into_reader());
         self.memos = Some(super::RealizationMemos {
             imv_memo: inner.imv_memo,
@@ -537,7 +541,7 @@ impl Meta {
         let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.tables.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.tables.structural, env.structural.clone());
-        inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
+        inner.realization_parent = Some(Parent { independent_locals: false, kernels, walk, wf, structural });
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
@@ -547,7 +551,9 @@ impl Meta {
     pub fn restore_realization(&mut self, mut inner: Meta) {
         let origin = inner.origin();
         inner.go_to_trail(origin);
-        let Parent { kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        self.kernel_missed |= inner.kernel_missed;
+        let Parent { independent_locals, kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        if independent_locals { Self::swap_variables(self, &mut inner); }
         if let Some((from, to)) = kernels {
             let own = inner.kernel.take().expect("the realization's kernel");
             inner.root_kernels.waiting.insert(to, own);
@@ -580,14 +586,29 @@ impl Meta {
         }
     }
 
+    /// A realization can read its caller's variables. A proof task has
+    /// its own binders and assignments, indexed relative to its header.
+    /// Restore the caller's variables after unwinding the proof's trail.
+    pub(crate) fn independent_proof_locals(&mut self, outer: &mut Meta) {
+        let parent = self.realization_parent.as_mut().expect("a frozen proof scope");
+        assert!(!parent.independent_locals);
+        parent.independent_locals = true;
+        Self::swap_variables(self, outer);
+    }
+
+    fn swap_variables(a: &mut Meta, b: &mut Meta) {
+        macro_rules! swap { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
+        swap!(
+            fvars, ctx_nodes, mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
+            delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, compressed_from,
+        );
+    }
+
     fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
-        // Native variable IDs are unique within the shared term store. Each fresh context allocates after
-        // the existing IDs, while the Lean name maps determine which of them its context can reach.
+        Self::swap_variables(a, b);
         shared!(
-            st, env, kernel, root_kernels, fvars, ctx_nodes,
-            mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
-            delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, compressed_from,
+            st, env, kernel, root_kernels,
             realization_stores, realization_envs, realization_memos, membership_pool
         );
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
@@ -851,6 +872,27 @@ mod tests {
         let inner = m.fork_realization(&saved);
         assert!(inner.st.fvar_alias.is_empty());
         m.restore_realization(inner);
+    }
+
+    #[test]
+    fn a_resumed_proof_has_its_own_assignments() {
+        let mut outer = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let prop = outer.st.prop();
+        let n = outer.st.names.of("value");
+        let other = outer.st.cnst(n, &[]);
+        let original = outer.new_mvar(prop, super::super::MKind::Natural);
+        let crate::expr::E::MVar(id) = outer.st.get(original) else { panic!("expected mvar") };
+        outer.assign(id, prop);
+        let saved = outer.realization_environment(false);
+        let mut proof = outer.fork_realization(&saved);
+        proof.independent_proof_locals(&mut outer);
+        assert!(proof.mvars.is_empty());
+        let local = proof.new_mvar(prop, super::super::MKind::Natural);
+        assert_eq!(local, original);
+        proof.assign(id, other);
+        assert_eq!(proof.instantiate_mvars(local), other);
+        outer.restore_realization(proof);
+        assert_eq!(outer.instantiate_mvars(original), prop);
     }
 
     #[test]

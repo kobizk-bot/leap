@@ -1060,19 +1060,70 @@ impl Parsers {
         scope
     }
     /// Build one module's starting scope directly without retaining intermediate prefix layers,
-    /// cached scopes, or per-module entry vectors.
+    /// cached scopes, or per-module entry vectors. Consumes `self.builtin`'s non-kind tables so
+    /// single-module builds update `tokens` and `cats` exclusively without CoW cloning `self.builtin`,
+    /// keeping `self.builtin.kinds` intact for `record_used_syntax_kinds`.
     pub fn scope_once(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
         let order = export.parser_sources(imports, is_module);
-        let mut scope = self.builtin.clone();
-        let mut deferred: FxHashMap<Name, Vec<(Arc<str>, Entry)>> = FxHashMap::default();
+        let mut scope = Scope {
+            tokens: std::mem::take(&mut self.builtin.tokens),
+            cats: std::mem::take(&mut self.builtin.cats),
+            scoped: std::mem::take(&mut self.builtin.scoped),
+            deferred_scoped: std::mem::take(&mut self.builtin.deferred_scoped),
+            active: std::mem::take(&mut self.builtin.active),
+            kinds: self.builtin.kinds.clone(),
+        };
+        let mut deferred: FxHashMap<Name, Vec<super::engine::DeferredScoped>> = FxHashMap::default();
         for m in &order {
             self.apply_module_once_deferred(src, export, &mut scope, &mut deferred, m);
         }
-        for (ns, list) in deferred {
+        for (ns, mut list) in deferred {
+            if let Some(builtin_entries) = scope.scoped.remove(&ns) {
+                let mut combined = Vec::with_capacity(builtin_entries.len() + list.len());
+                combined.extend(builtin_entries.into_iter().map(super::engine::DeferredScoped::Decoded));
+                combined.append(&mut list);
+                list = combined;
+            }
             scope.deferred_scoped.insert(ns, Arc::new(list));
         }
         self.apply_upgraded_first(&mut scope);
         scope
+    }
+
+    /// Apply any `upgraded_first` entries learned since the parser entry was compiled and append to `out`.
+    pub(super) fn push_deferred_scoped(&self, mut x: Scoped, out: &mut im::Vector<Scoped>) {
+        let mut extra_tokens: smallvec::SmallVec<[super::tokens::TokenStr; 4]> = smallvec::SmallVec::new();
+        if !self.upgraded_first.is_empty()
+            && let Scoped::Parser { p, ref mut first, .. } = x
+        {
+            for (pid, up_first, up_tokens) in &self.upgraded_first {
+                if *pid == p {
+                    if !matches!(first, super::engine::First::Tokens(_) | super::engine::First::Opt(_))
+                        && matches!(up_first, super::engine::First::Tokens(_) | super::engine::First::Opt(_))
+                    {
+                        *first = up_first.clone();
+                    }
+                    for &tk in up_tokens {
+                        if !extra_tokens.contains(&tk) {
+                            extra_tokens.push(tk);
+                        }
+                    }
+                }
+            }
+        }
+        out.push_back(x);
+        for tk in extra_tokens {
+            if !out.iter().any(|entry| matches!(entry, Scoped::Token(t) if *t == tk)) {
+                out.push_back(Scoped::Token(tk));
+            }
+        }
+    }
+
+    /// Decode a deferred flat-backed scoped entry on namespace activation, applying any
+    /// `upgraded_first` entries learned since the flat base was saved.
+    pub(super) fn decode_deferred_flat(&self, e: super::flat_parsers::FlatScoped, out: &mut im::Vector<Scoped>) {
+        let x = self.flat.as_ref().expect("flat parser base").decode_scoped(e);
+        self.push_deferred_scoped(x, out);
     }
     /// Discard parser-prefix caches and eval memos unused once a single-module build's starting
     /// scope has been constructed. Keeps `builtin.kinds`, which command elaboration consults via
@@ -1089,6 +1140,7 @@ impl Parsers {
         self.lane_modules = FxHashMap::default();
         self.memo = self.memo.fresh();
         self.g.retain_decl_infos();
+        self.g.shrink_to_fit();
     }
     fn bases_dependency(&self, module: &str) -> bool {
         self.dependencies.contains(module) || self.flat.as_ref().is_some_and(|f| f.ps_dep_contains(module))
@@ -1246,7 +1298,7 @@ impl Parsers {
         src: &mut Src,
         export: &Export,
         scope: &mut Scope,
-        deferred: &mut FxHashMap<Name, Vec<(Arc<str>, Entry)>>,
+        deferred: &mut FxHashMap<Name, Vec<super::engine::DeferredScoped>>,
         module: &str,
     ) {
         if export.module_entries_empty(module) {
@@ -1256,7 +1308,7 @@ impl Parsers {
             for (ns, entry) in entries.iter() {
                 match ns {
                     None => scope.apply(entry),
-                    Some(ns) => scope.scoped.entry(*ns).or_default().push_back(entry.clone()),
+                    Some(ns) => deferred.entry(*ns).or_default().push(super::engine::DeferredScoped::Decoded(entry.clone())),
                 }
             }
             return;
@@ -1264,7 +1316,7 @@ impl Parsers {
         if let Some(flat) = &self.flat
             && let Some(entries) = flat.ps_module_slice(module)
         {
-            flat.apply_flat_module(entries, scope);
+            flat.apply_flat_module_once(entries, scope, deferred);
             return;
         }
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
@@ -1272,7 +1324,7 @@ impl Parsers {
         for (ns, e) in export.module_entries(module) {
             if let Some(ns) = ns {
                 let mname = mod_rc.get_or_insert_with(|| Arc::from(module)).clone();
-                deferred.entry(ns).or_default().push((mname, e.to_owned()));
+                deferred.entry(ns).or_default().push(super::engine::DeferredScoped::Raw(mname, e.to_owned()));
                 continue;
             }
             match self.read_view(src, &cats, e) {

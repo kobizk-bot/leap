@@ -235,7 +235,7 @@ pub(super) struct FlatModSlot {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct FlatScoped {
+pub struct FlatScoped {
     pub(super) scoped_ns: u32,
     pub(super) tag: u8,
     pub(super) flags: u8,
@@ -1159,6 +1159,61 @@ impl FlatParsers {
         false
     }
 
+    /// Apply a flat-backed module's global entries directly into `scope`, deferring scoped entries
+    /// until their namespace is activated in single-module builds.
+    pub(super) fn apply_flat_module_once(
+        &self,
+        entries: &[FlatScoped],
+        scope: &mut Scope,
+        deferred: &mut FxHashMap<Name, Vec<super::engine::DeferredScoped>>,
+    ) {
+        let ranges = self.str_ranges();
+        for &e in entries {
+            if e.scoped_ns == u32::MAX {
+                match e.tag {
+                    SCOPED_TOKEN => scope.tokens.insert(self.str_at(e.a, e.b)),
+                    SCOPED_KIND => {
+                        let k = Name(e.a);
+                        if !scope.kinds.contains(&k) {
+                            scope.kinds.insert(k);
+                        }
+                    }
+                    SCOPED_CATEGORY => {
+                        let cat = Name(e.a);
+                        let decl = Name(e.b);
+                        let antiquot = e.c;
+                        let behavior = behavior_from_u8(e.flags).expect("valid behavior");
+                        scope.cats.entry(cat).or_insert_with(|| {
+                            Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() }.into()
+                        });
+                    }
+                    SCOPED_PARSER => {
+                        let cat = Name(e.a);
+                        if let Some(ct) = scope.cats.get_mut(&cat) {
+                            let decl = Name(e.b);
+                            let p = e.c;
+                            let prio = e.d;
+                            let leading = e.flags & 1 != 0;
+                            let first_tag = e.flags >> 1;
+                            match first_tag {
+                                FIRST_TOKENS | FIRST_OPT => {
+                                    let tks = &ranges[e.e as usize..e.e as usize + e.f as usize];
+                                    ct.add_flat_tokens(decl, leading, p, prio, tks.iter().map(|r| self.str_at(r.off, r.len)));
+                                }
+                                _ => {
+                                    ct.add_unindexed(decl, leading, p, prio);
+                                }
+                            }
+                        }
+                    }
+                    _ => unreachable!("validated FlatScoped tag"),
+                }
+            } else {
+                deferred.entry(Name(e.scoped_ns)).or_default().push(super::engine::DeferredScoped::Flat(e));
+            }
+        }
+    }
+
     /// Apply a flat-backed module's entries directly into `scope`, avoiding `Rc<Vec<_>>` and `First::Tokens`
     /// allocations for global entries.
     pub(super) fn apply_flat_module(&self, entries: &[FlatScoped], scope: &mut Scope) {
@@ -1782,6 +1837,7 @@ pub(super) fn write_parsers_with(
     after_rename: impl FnOnce(),
 ) -> (FlatParsers, FxHashMap<Pid, u32>) {
     ps.g.retain_decl_infos();
+    ps.g.shrink_to_fit();
 
     let mut strs = StrPool::new();
     let mut str_ranges: Vec<FlatStr> = Vec::new();

@@ -483,8 +483,8 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path, make_toolchain_imag
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
 /// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone
-/// ([`super::driver::SNAPSHOT_FILES`]) and the visibility cache its producer's build added when it is of the set's
-/// modules and their imports, is
+/// ([`super::driver::SNAPSHOT_FILES`]), its producer's parser import plan ([`is_parser_cache`]) and the visibility cache its
+/// producer's build added when it is of the set's modules and their imports, is
 /// complete under that name, and is the snapshot of the set's modules as a build writes and loads one
 /// ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
@@ -503,6 +503,9 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {file} is not a file")); }
         if file != "snapshot.json" { files.push(file); }
     }
+    // The parser import plan the producer's build added after the seal, which a build here loads under the key it
+    // computes and makes again when it does not read.
+    files.retain(|f| !is_parser_cache(f));
     // The visibility cache the producer's build added after the seal, read as a build here reads it, of the set's
     // modules and their imports.
     if let Some(at) = files.iter().position(|f| f == crate::modules::VISIBILITY_CACHE) {
@@ -1044,8 +1047,9 @@ fn admit_entries(files: &[PathBuf], staging: &Path, cache: &Path) -> Result<(), 
 
 /// What a build derived from the dependency set `set` (its key) that the user's cache `cache` has complete, for a pack
 /// each: the kernel image's directory with its files ([`IMAGE_FILES`], under no name), and the dependency snapshot's
-/// sealed files relative to `cache`. The startup caches stay: they are keyed by this machine's files and its runtime
-/// images.
+/// sealed files relative to `cache` with the visibility cache and parser import plan a build added to it. The startup caches stay:
+/// the images' ones, keyed by the images' content, cost more to download than a first build takes to make them
+/// (Mathlib's: 47 MB compressed against 0.4 s), and the others are keyed by this machine's files.
 pub(crate) struct DerivedFiles {
     pub image: Option<(PathBuf, Vec<PathBuf>)>,
     pub snapshot: Option<Vec<PathBuf>>,
@@ -1066,13 +1070,28 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<DerivedFiles, St
     let snapshot_name = super::cache::dependency_set(set);
     let rel = Path::new("snapshots").join(&snapshot_name);
     let visibility = cache.join(&rel).join(crate::modules::VISIBILITY_CACHE).is_file();
+    let parsers: Vec<String> = match std::fs::read_dir(cache.join(&rel)) {
+        Ok(entries) => entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| is_parser_cache(n)).collect(),
+        Err(_) => Vec::new(),
+    };
     let snapshot = super::cache::sealed_files(&cache.join(&rel), &snapshot_name).map_err(|e| format!("{}: {e}", rel.display()))?
         .map(|mut files| {
             if visibility { files.push(crate::modules::VISIBILITY_CACHE.into()); }
+            files.extend(parsers);
             files.sort();
             files.into_iter().map(|f| rel.join(f)).collect()
         });
     Ok(DerivedFiles { image, snapshot })
+}
+
+/// Whether `name` is the parser cache a build adds to a dependency snapshot after its seal that travels with it: the
+/// parser import plan (`parser-plan-KEY.bin`), under a key of its inputs' contents and the set, which a build over the
+/// same set and binary computes alike on any machine, and which a build reading it checks whole before it interns its
+/// names, making it again when it does not read. The base parsers (`parsers-base-KEY.bin`) stay: a build reads them
+/// trusting them whole.
+fn is_parser_cache(name: &str) -> bool {
+    name.strip_prefix("parser-plan-").and_then(|rest| rest.strip_suffix(".bin"))
+        .is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// The manifest `manifest` of `key`, as `OUT/FORMAT/manifests/KEY.json.zst`: refused when `OUT` has one, a manifest of
@@ -1490,6 +1509,17 @@ pub(super) mod tests {
     /// A workspace of the fixture's set, `B` alone, and one of no dependency module.
     fn set_graph() -> DependencyGraph { DependencyGraph(vec![("B".into(), vec![])]) }
     fn other_graph() -> DependencyGraph { DependencyGraph(vec![]) }
+
+    /// The parser cache a snapshot ships is the import plan under a full key, and nothing else.
+    #[test]
+    fn parser_caches_are_named_by_their_keys() {
+        let key = "a".repeat(64);
+        assert!(is_parser_cache(&format!("parser-plan-{key}.bin")));
+        for name in [format!("parser-plan-{}.bin", &key[1..]), format!("parser-plan-{key}.bin.tmp"), format!("parsers-base-{key}.bin"),
+                     "parser-plan-.bin".to_string(), format!("parser-plan-{}.bin", "g".repeat(64)), "nodes.bin".to_string()] {
+            assert!(!is_parser_cache(&name), "{name}");
+        }
+    }
 
     /// A baseline key of fixed inputs: release/cache-key.py `--baseline` computes the same (deferred-tier.sh checks it).
     #[test]

@@ -11,7 +11,7 @@
 
 use crate::artifact::{DirectImport, Hash, Header};
 use crate::env::{Block, Const, Env, Hints, Kind, Store};
-use crate::expr::{E, Expr, KV, KVal, ProjIndex};
+use crate::expr::{E, Expr, KV, KVal, ProjIndex, VisitedExprs};
 use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::modules::Exported;
 use crate::name::{Name, Names, Part};
@@ -846,7 +846,7 @@ impl<'a> ConstHasher<'a> {
                 }
                 Kind::Thm { value, all } => {
                     h.update(&[2]);
-                    let vh = self.expr_hash(env.thm_value(self.st, value));
+                    let vh = self.expr_hash(env.thm_value(self.st, value).expect("completed theorem in artifact"));
                     h.update(&vh);
                     self.hash_block(&mut h, all);
                 }
@@ -1182,10 +1182,8 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     SelfDigests { pub_hash, meta_hash, all_hash, kernel_pub_hash }
 }
 
-fn collect_expr_consts(st: &Store, root: crate::expr::Expr, out: &mut FxHashSet<Name>) {
-    use crate::expr::E;
+fn collect_expr_consts(st: &Store, root: Expr, out: &mut FxHashSet<Name>, seen: &mut VisitedExprs) {
     let mut stack = vec![root];
-    let mut seen: FxHashSet<crate::expr::Expr> = FxHashSet::default();
     while let Some(e) = stack.pop() {
         if !seen.insert(e) {
             continue;
@@ -1239,14 +1237,16 @@ fn compute_kernel_pub_hash(
         }
     }
     let mut refs = FxHashSet::default();
+    // Every dependency discovered here goes into the same reachability closure.
+    let mut seen = VisitedExprs::default();
     while let Some(n) = queue.pop() {
         let Some(&c) = local_by_name.get(&n) else { continue };
         refs.clear();
-        collect_expr_consts(input.st, c.ty, &mut refs);
+        collect_expr_consts(input.st, c.ty, &mut refs, &mut seen);
         match &c.kind {
             Kind::Axiom | Kind::Quot(_) | Kind::Thm { .. } => {}
             Kind::Def { value, .. } | Kind::Opaque { value, .. } => {
-                collect_expr_consts(input.st, *value, &mut refs);
+                collect_expr_consts(input.st, *value, &mut refs, &mut seen);
             }
             Kind::Induct { all, ctors, .. } => {
                 for &x in all.iter().chain(ctors.iter()) {
@@ -1262,7 +1262,7 @@ fn compute_kernel_pub_hash(
                 }
                 for r in rules {
                     refs.insert(r.ctor);
-                    collect_expr_consts(input.st, r.rhs, &mut refs);
+                    collect_expr_consts(input.st, r.rhs, &mut refs, &mut seen);
                 }
             }
         }
@@ -1273,6 +1273,8 @@ fn compute_kernel_pub_hash(
         }
     }
 
+    drop(seen);
+
     // 2. For every reachable theorem, collect its transitive axiom/sorry footprint (across local constants and direct
     //    references to axioms in `input.env`).
     let mut axiom_memo: FxHashMap<Name, Vec<String>> = FxHashMap::default();
@@ -1281,6 +1283,8 @@ fn compute_kernel_pub_hash(
         if !kernel_needed.contains(&c.name) || !matches!(c.kind, Kind::Thm { .. }) {
             continue;
         }
+        // Expressions shared between proofs contribute to each theorem separately.
+        let mut seen = VisitedExprs::default();
         let mut seen_local: FxHashSet<Name> = FxHashSet::default();
         let mut work = vec![c.name];
         let mut found: FxHashSet<String> = FxHashSet::default();
@@ -1298,15 +1302,15 @@ fn compute_kernel_pub_hash(
                     continue;
                 }
                 refs.clear();
-                collect_expr_consts(input.st, lc.ty, &mut refs);
+                collect_expr_consts(input.st, lc.ty, &mut refs, &mut seen);
                 if let Some(val) = input.env.value(input.st, lc) {
-                    collect_expr_consts(input.st, val, &mut refs);
+                    collect_expr_consts(input.st, val, &mut refs, &mut seen);
                 }
                 for dep in refs.drain() {
                     if local_by_name.contains_key(&dep) {
                         work.push(dep);
                     } else if input.env.get(input.st, dep).is_some_and(|ec| matches!(ec.kind, Kind::Axiom))
-                        || input.st.names.display(dep) == "sorryAx"
+                        || (input.st.names.prefix(dep).is_anon() && input.st.names.last_str(dep) == Some("sorryAx"))
                     {
                         found.insert(crate::record::name_json(&input.st.names, dep).to_string());
                     }
@@ -1482,6 +1486,20 @@ mod tests {
         });
         assert_eq!(d1.pub_hash, d_sorry.pub_hash, "theorem proof edit to sorry preserves pub_hash");
         assert_ne!(d1.kernel_pub_hash, d_sorry.kernel_pub_hash, "introducing sorryAx in a public theorem must invalidate kernel_pub_hash");
+
+        // Reachability can share visits across roots. Each theorem needs its own
+        // footprint even when its proof is the very same expression as another's.
+        let other = Const { name: st.names.of("M.other"), ..pub_thm_sorry.clone() };
+        let vis_both = serde_json::json!({"module": true, "absent": [], "axioms": [["M", "t"], ["M", "other"]]});
+        let with_other = |theorem: &Const| compute_self_digests(&DigestInputs {
+            header: &header, st: &st, env: &env, consts: &[&other, theorem], records: &[], parser: &parser,
+            visibility: &vis_both, recursion: &serde_json::json!([]), partial_axioms: &[],
+            constants_bytes: b"two", records_bytes: b"", module_data_bytes: b"", regions: None,
+        });
+        let both = with_other(&pub_thm_sorry);
+        let one = with_other(&pub_thm_v1);
+        assert_eq!(both.pub_hash, one.pub_hash);
+        assert_ne!(both.kernel_pub_hash, one.kernel_pub_hash);
 
         // Changing a public def body MUST change pub_hash.
         let pub_def_v2 = Const {
@@ -1747,7 +1765,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");
