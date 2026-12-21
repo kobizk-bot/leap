@@ -290,11 +290,10 @@ impl Names {
     #[inline(always)]
     fn node(&self, n: Name) -> BNode {
         let i = n.0 as usize;
-        if i < self.first_name {
-            self.prefix.as_ref().unwrap().nodes.as_slice()[i]
-        } else {
-            self.nodes[i - self.first_name]
-        }
+        // An inherited ID wraps past the local slice. The same bounds
+        // check selects the table and validates the local index.
+        self.nodes.as_slice().get(i.wrapping_sub(self.first_name)).copied()
+            .unwrap_or_else(|| self.prefix.as_ref().unwrap().nodes.as_slice()[i])
     }
     /// Names interned beyond a published prefix are private to that read.
     #[inline]
@@ -528,11 +527,8 @@ impl Names {
     }
     pub fn num_parts(&self, n: Name) -> usize {
         let i = n.0 as usize;
-        if i < self.first_name {
-            self.prefix.as_ref().unwrap().depth.as_slice()[i] as usize
-        } else {
-            self.depth[i - self.first_name] as usize
-        }
+        self.depth.as_slice().get(i.wrapping_sub(self.first_name)).copied()
+            .unwrap_or_else(|| self.prefix.as_ref().unwrap().depth.as_slice()[i]) as usize
     }
     pub fn root(&self, mut n: Name) -> Name {
         while !n.is_anon() && !self.prefix(n).is_anon() {

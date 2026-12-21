@@ -2278,6 +2278,7 @@ struct Views {
     free_layers: Vec<usize>,
     base_sources: usize,
     bases: FxHashMap<u64, usize>,
+    last_base_key: Option<u64>,
     checkpoints: FxHashSet<u64>,
     readers: FxHashMap<u32, usize>,
     /// The materialized checkpoints of each distinct dependency import chain and its last reader.
@@ -2542,9 +2543,42 @@ impl Info {
         }
     }
 
-    /// Release cached multi-module import views once the sole module in a single-module build has entered its view.
+    /// Release cached multi-module import views once the sole module in a single-module build has entered its view,
+    /// while preserving the dependency view index (`base_flat`, `red`, `disk`, `disk_keys`, `base_sources`) and the
+    /// single deepest dependency-prefix layer already shared with `self` so later declaration-time views
+    /// (`clone_module_view` for `realization_environment(true)` or `import_root_environment`) stay O(1) and keep
+    /// using the shared `RedIndex` instead of flattening `Added::Red` into an `im::HashMap`.
     pub fn clear_views(&mut self) {
-        self.views = Default::default();
+        self.views.checkpoints.clear();
+        self.views.checkpoints.shrink_to_fit();
+        self.views.readers.clear();
+        self.views.readers.shrink_to_fit();
+        self.views.dependency_chains.clear();
+        self.views.dependency_chains.shrink_to_fit();
+        self.views.planned = false;
+        self.views.reader = 0;
+        self.views.project_views.clear();
+        self.views.project_views.shrink_to_fit();
+        self.views.project_tick = 0;
+        let retained = self.views.last_base_key.and_then(|key| {
+            let slot = self.views.bases.get(&key).copied()?;
+            let view = self.views.layers.get_mut(slot)?.take()?;
+            Some((key, view))
+        });
+        self.views.bases.clear();
+        self.views.bases.shrink_to_fit();
+        self.views.layers.clear();
+        self.views.free_layers.clear();
+        self.views.free_layers.shrink_to_fit();
+        if let Some((key, view)) = retained {
+            self.views.layers.push(Some(Box::new(View::default())));
+            self.views.layers.push(Some(view));
+            self.views.bases.insert(key, 1);
+            self.views.last_base_key = Some(key);
+        } else {
+            self.views.last_base_key = None;
+        }
+        self.views.layers.shrink_to_fit();
     }
 
     /// Mark this `Info` as belonging to a forked single-module lane: freeze layered base maps and keep inherited
@@ -2820,6 +2854,7 @@ impl Info {
                 }
             }
         }
+        views.last_base_key = dependencies.last().map(|&(_, key)| key);
         let dep_prefix = base_prefix_key(hash.finish(), dependencies.len());
         self.extend_view(names, modules, visible, &mut views, layer, dep_prefix, &sources[split..]);
         self.views = views;
@@ -3267,6 +3302,60 @@ mod tests {
             assert_eq!(info.red(target), status);
             assert!(info.red.imported.ptr_eq(&info.views.red));
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn clear_views_preserves_shared_red_index_and_current_dep_prefix() {
+        let mut names = Names::new();
+        let mut modules = crate::modules::Modules::empty();
+        let a = modules.add_module(names.of("A"), &[], false);
+        let b = modules.add_module(names.of("B"), &[(a, false, false, true)], false);
+        let c = modules.add_module(names.of("C"), &[(b, false, false, true)], false);
+        let target_a = names.of("targetA");
+        let target_b = names.of("targetB");
+        let record = |name: Name, status: &str| crate::record::Record::Reducibility {
+            name, status: status.into(), scope: None,
+        };
+        let mut info = Info::default();
+        info.add_record(&mut names, &record(target_a, "reducible"), a);
+        info.add_record(&mut names, &record(target_b, "irreducible"), b);
+        let dir = std::env::temp_dir().join(format!("leap-clear-views-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        info.cache_views(&dir);
+        // Enter C (whose dependency prefix covers both A and B, creating a power-of-two checkpoint
+        // at count=1 and count=2).
+        info.module_view(&names, &modules, &modules.visible(c));
+        assert_eq!(info.red(target_a), Red::Reducible);
+        assert_eq!(info.red(target_b), Red::Irreducible);
+        assert!(info.red.entries.is_empty());
+        assert!(info.views.bases.len() >= 2);
+
+        info.clear_views();
+        // Multi-module intermediate layers and planning scratch are released, while disk cache,
+        // shared RedIndex, and the single deepest dependency-prefix layer remain intact.
+        assert!(info.views.disk.is_some());
+        assert_eq!(info.views.base_sources, 2);
+        assert_eq!(info.views.bases.len(), 1);
+        assert_eq!(info.views.layers.len(), 2);
+        assert!(info.views.project_views.is_empty());
+
+        // `realization_environment(true)` drops `c` from `visible` and calls `clone_module_view`.
+        let mut imported_vis = modules.visible(c);
+        imported_vis.remove(c);
+        let cloned = info.clone_module_view(&names, &modules, &imported_vis, info.instances.len());
+        assert_eq!(cloned.red(target_a), Red::Reducible);
+        assert_eq!(cloned.red(target_b), Red::Irreducible);
+        assert!(cloned.red.entries.is_empty(), "clone_module_view must reuse shared RedIndex without flattening Added::Red");
+        assert!(cloned.red.imported.ptr_eq(&info.views.red));
+
+        // A distinct import root (`import_root_environment`) after `clear_views` also keeps using
+        // `views.disk` + shared `RedIndex` instead of flattening `Added::Red` into `red.entries`.
+        let cloned_a = info.clone_module_view(&names, &modules, &modules.visible(a), info.instances.len());
+        assert_eq!(cloned_a.red(target_a), Red::Reducible);
+        assert_eq!(cloned_a.red(target_b), Red::Semireducible);
+        assert!(cloned_a.red.entries.is_empty(), "distinct import root after clear_views must still use shared RedIndex");
+        assert!(cloned_a.red.imported.ptr_eq(&info.views.red));
         let _ = std::fs::remove_dir_all(dir);
     }
 

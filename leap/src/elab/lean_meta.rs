@@ -69,6 +69,7 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod command_runtime;
+pub(crate) mod compilation;
 mod proof_graph;
 pub(crate) mod lint_worker;
 pub(crate) mod proof_worker;
@@ -3316,7 +3317,7 @@ impl<C: Core> Meta<C> {
         ref_stx: Obj<lean_rt::views::Syntax>,
         run: impl FnMut(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>,
     ) -> Result<Option<Vec<LeanRecord>>, String> {
-        self.run_lean_command_impl(crate::meta::Ctx(0), ref_stx, run)
+        self.run_lean_command_in(crate::meta::Ctx(0), ref_stx, run)
     }
 
     fn run_lean_command_in(
@@ -3325,18 +3326,22 @@ impl<C: Core> Meta<C> {
         ref_stx: Obj<lean_rt::views::Syntax>,
         run: impl FnMut(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>,
     ) -> Result<Option<Vec<LeanRecord>>, String> {
-        self.run_lean_command_impl(frame_lctx, ref_stx, run)
+        self.run_lean_command_impl(
+            |rt| frame::spec(rt, frame::FrameIn { lctx: frame_lctx, roots: &[], ref_stx, command: true }),
+            run,
+            |rt, before, after, parser| take_up_environment(rt, before, after, Some(parser)),
+        )
     }
 
     /// Run a Lean command. While the module's file reads are recorded and `fileName` has not been observed, the command
     /// is watched: its IO observation, the pre-existing `ST.Ref`s it writes and the snapshot tasks it logs are its own.
     /// A watched command that observes `fileName` is classified by [`note_file_name_observation`].
-    fn run_lean_command_impl(
+    fn run_lean_command_impl<T>(
         &mut self,
-        frame_lctx: crate::meta::Ctx,
-        ref_stx: Obj<lean_rt::views::Syntax>,
+        frame: impl FnOnce(&mut Rt<MetaHost<C>>) -> lean_rt::interp::R<Obj<lean_rt::views::FrameSpec>>,
         mut run: impl FnMut(&mut Rt<MetaHost<C>>, Obj<lean_rt::views::FrameSpec>) -> lean_rt::interp::R<Obj<lean_rt::view::IoResult<CommandOut>>>,
-    ) -> Result<Option<Vec<LeanRecord>>, String> {
+        complete: impl FnOnce(&mut Rt<MetaHost<C>>, &env::State, Ref<'_>, (usize, usize)) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
         let rt = &mut self.rt;
         let tr = |Trap(t)| format!("meta layer: {t}");
         let module_n = rt.elab().module;
@@ -3345,7 +3350,7 @@ impl<C: Core> Meta<C> {
         let xcache_stored0 = rt.elab().m.engine().xcache_stored();
         let forwarded0 = env::forwarded_mark(rt);
         let mark0 = rt.elab().realized_undo.len();
-        // A command starts in `frame_lctx`. If it does not run a native declaration that
+        // If the command does not run a native declaration that
         // resets the arena, restore the caller's context and metavariable baseline afterward.
         let lctx = rt.elab().m.lctx();
         let generation = rt.elab().reset_generation;
@@ -3353,7 +3358,7 @@ impl<C: Core> Meta<C> {
         // (`Scope::sync`): an `open … in` before it has changed them.
         let e = rt.elab();
         e.command.scope.sync(&mut e.m);
-        let spec = frame::spec(rt, frame::FrameIn { lctx: frame_lctx, roots: &[], ref_stx: ref_stx.clone(), command: true }).map_err(tr)?;
+        let spec = frame(rt).map_err(tr)?;
         rt.host.command = true;
         let queued = rt.elab().aux_decls.len();
         let commits_before = rt.elab().command_aux_commits.len();
@@ -3433,7 +3438,7 @@ impl<C: Core> Meta<C> {
             e.command.scope.sync(&mut e.m);
             Ok(())
         };
-        let failed = |rt: &mut Rt<MetaHost<C>>, scope_frame: scopes::CommandFrame, error: String| -> Result<Option<Vec<LeanRecord>>, String> {
+        let failed = |rt: &mut Rt<MetaHost<C>>, scope_frame: scopes::CommandFrame, error: String| -> Result<Option<T>, String> {
             rt.host.applied_parser_effects.truncate(applied_before);
             scope_frame.restore(rt.elab());
             drop(rt, env0_root.ref_handle())?;
@@ -3493,7 +3498,7 @@ impl<C: Core> Meta<C> {
         drop(rt, env1)?;
         let completed = env::State::from(env::completed_environment(rt, env0_root.ref_handle(), env::Env::of(env1).map_err(|lean_rt::interp::Trap(t)| t)?).map_err(tr)?);
         crate::elab::hygiene::advance_next_scope(next as u64);
-        take_up_environment(rt, &env0_root, completed.ref_handle(), Some((parser_before, applied_before))).map(Some)
+        complete(rt, &env0_root, completed.ref_handle(), (parser_before, applied_before)).map(Some)
     }
 
     /// Run the term elaborator `f` on `stx` (consumed) with the expected type `expected`, in the engine's local
@@ -4291,6 +4296,7 @@ const FRONTEND_LINTER_REFS: [&str; 3] = [
 ];
 
 const COMMAND_POS_REF: &str = "_private.LeapMeta.0.Leap.commandPosRef";
+const COMPILER_CELLS: [&str; 2] = ["Leap.closedTermsBefore", "Leap.compileNGenCounts"];
 
 fn frontend_cells() -> impl Iterator<Item = &'static str> {
     FRONTEND_LINTER_REFS.into_iter().chain([
@@ -4298,9 +4304,7 @@ fn frontend_cells() -> impl Iterator<Item = &'static str> {
         COMMAND_POS_REF,
         "_private.LeapMeta.0.Leap.frontendProfile",
         "_private.LeapMeta.0.Leap.forwardedLazyInfo",
-        "Leap.closedTermsBefore",
-        "Leap.compileNGenCounts",
-    ])
+    ]).chain(COMPILER_CELLS)
 }
 
 /// Save `LeapMeta`'s cross-command frontend linter state directly on an active runtime.
@@ -7135,13 +7139,22 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
     }
 }
 
+/// A use of the compiled code in this command is a join point. Recovery
+/// also inspects the result before deciding which constants to keep.
+pub(super) enum CompileAt<'a> {
+    Use,
+    CommandEnd { reader: &'a Lane, pending: &'a mut Option<compilation::Pending> },
+    Recovery,
+}
+
 /// `Leap.compileDeclarations`' arguments: the `@[inline]`-family marks (declaration, kind, whether an attribute set it), the
 /// `implemented_by` pairs, and the groups to compile (their declarations, error mode, reference, and the declaration
-/// a realization compiles them for).
+/// a realization compiles them for, and the declaration generator at the task's fork).
 type CompileArguments = (
     Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::view::Prod<lean_rt::view::Nat, Any>>>>,
     Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::Name>>>,
-    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::view::Array<lean_rt::views::Name>, lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::views::Syntax, lean_rt::view::Opt<lean_rt::views::Name>>>>>>,
+    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::view::Array<lean_rt::views::Name>, lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::views::Syntax,
+        lean_rt::view::Prod<lean_rt::view::Opt<lean_rt::views::Name>, lean_rt::view::Opt<lean_rt::views::DeclNameGenerator>>>>>>>,
 );
 
 fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::CompileGroup],
@@ -7152,7 +7165,11 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
         let names: Vec<_> = group.names.iter().map(|&n| syntax::lean_name_owned(h, n)).collect();
         let reference = syntax::to_lean_owned(h, &group.reference);
         let realized_for = group.realized_for.map_or_else(Obj::none, |n| Obj::some(syntax::lean_name_owned(h, n)));
-        Obj::pair(Obj::array_of(names.into_iter()), Obj::pair(Obj::scalar(group.errors as usize), Obj::pair(reference, realized_for)))
+        let generator = group.generator.as_ref().map_or_else(Obj::none, |g| {
+            Obj::some(boundary::decl_generator(h, g.prefix, g.idx, &g.parents))
+        });
+        Obj::pair(Obj::array_of(names.into_iter()), Obj::pair(Obj::scalar(group.errors as usize),
+            Obj::pair(reference, Obj::pair(realized_for, generator))))
     }).collect();
     let inlines: Vec<_> = inlines.iter().map(|&(n, k, attr)| {
         Obj::pair(syntax::lean_name_owned(h, n), Obj::pair(Obj::<lean_rt::view::Nat>::small(k as usize), Obj::scalar(attr as usize)))
@@ -7428,6 +7445,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `compileDecls` on the first `n` definitions of the compile queue, with the code generation hints applied
     /// so far.
     pub(super) fn compile_queued(&mut self, n: usize) -> R<()> {
+        self.compile_groups(n, CompileAt::Use)
+    }
+
+    pub(super) fn compile_groups(&mut self, n: usize, at: CompileAt<'_>) -> R<()> {
         let rest = self.compile_queue.split_off(n);
         let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
@@ -7438,7 +7459,7 @@ impl<C: Core> Elab<C> {
         let mut impls = std::mem::take(&mut self.implemented_by);
         impls.retain(|&(n, i)| self.m.sees_name_in_view(n) && self.m.sees_name_in_view(i));
         if !groups.iter().any(|g| g.realized_for.is_some()) {
-            return self.compile_batch(&groups, &inlines, &impls, false);
+            return self.compile_batch(&groups, &inlines, &impls, at);
         }
         // Declarations a realization queued (`realized_for.is_some()`) belong to that realization, not the enclosing
         // command (ideas/heartbeats.md, rule 5): compile them in order with realization heartbeat scoping while
@@ -7448,7 +7469,7 @@ impl<C: Core> Elab<C> {
             && hints.as_ref().is_some_and(|(i, m)| !i.is_empty() || !m.is_empty())
         {
             let (inlines, impls) = hints.take().unwrap();
-            self.compile_batch(&[], &inlines, &impls, false)?;
+            self.compile_batch(&[], &inlines, &impls, CompileAt::Use)?;
         }
         let mut i = 0;
         while i < groups.len() {
@@ -7459,44 +7480,44 @@ impl<C: Core> Elab<C> {
             }
             if realized {
                 let hb = self.m.enter_realization_heartbeats();
-                let r = self.compile_batch(&groups[i..j], &[], &[], false);
+                let r = self.compile_batch(&groups[i..j], &[], &[], CompileAt::Use);
                 self.m.leave_realization_heartbeats(hb);
                 r?;
             } else {
                 let (inlines, impls) = hints.take().unwrap_or_default();
-                self.compile_batch(&groups[i..j], &inlines, &impls, false)?;
+                self.compile_batch(&groups[i..j], &inlines, &impls, CompileAt::Use)?;
             }
             i = j;
         }
         if let Some((inlines, impls)) = hints {
-            self.compile_batch(&[], &inlines, &impls, false)?;
+            self.compile_batch(&[], &inlines, &impls, CompileAt::Use)?;
         }
         Ok(())
     }
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone(), realized_for: None };
-        self.compile_batch(&[group], &[], &[], false)
+        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone(), realized_for: None, generator: None };
+        self.compile_batch(&[group], &[], &[], CompileAt::Use)
     }
 
     /// Compile the executable part of recursive recovery within its synchronous attempt.
     /// If the compiler declines it, the caller restores the clique and installs sorry bodies.
     pub(super) fn compile_recovery(&mut self, from: usize) -> R<()> {
         let groups = self.compile_queue.split_off(from);
-        self.compile_batch(&groups, &[], &[], true)
+        self.compile_batch(&groups, &[], &[], CompileAt::Recovery)
     }
 
-    fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], at: CompileAt<'_>) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
         // the macro scopes it takes are the task's state (`wrapAsyncAsSnapshot`), not the command's.
         // `compileDecls` compiles `withoutExporting`.
         let r = self.with_exporting(false, |me| if me.m.opts().elab_async {
-            me.with_scopes_restored(|me| me.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, recovering)))
+            me.with_scopes_restored(|me| me.in_task_log(|me| me.lean_meta_compile_go(groups, inlines, impls, at)))
         } else {
-            me.lean_meta_compile_go(groups, inlines, impls, recovering)
+            me.lean_meta_compile_go(groups, inlines, impls, at)
         });
         let after = run_instructions::<C>();
         let elapsed = crate::instr::raw() - start;
@@ -7507,22 +7528,21 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], at: CompileAt<'_>) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
+        let publish = !groups.is_empty() && self.m.opts().elab_async;
         let Some(mut meta) = Meta::enter(self) else { return err("compileDecls without the meta layer") };
         let (inlines, impls, arr) = compile_arguments(&mut meta.rt, groups, inlines, impls);
-        let f = if recovering {
+        let f = if matches!(at, CompileAt::Recovery) {
             fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
         } else {
             meta.rt.host.fns.compile_command
         };
         let fixed = vec![inlines.erase(), impls.erase(), arr.erase()];
         let cmd = partial(&meta.rt, f, fixed);
-        let r = meta.run_lean_command(Obj::<lean_rt::views::Syntax>::missing(), |rt, spec| {
-            lean_rt::calls::run_command(rt, spec, cmd.clone(), Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased)
-        });
+        let r = compilation::run(&mut meta, cmd, if publish { at } else { CompileAt::Use });
         drop(meta);
         match r {
             Ok(Some(recs)) => self.take_records(recs),
@@ -7699,7 +7719,7 @@ impl<C: Core> Elab<C> {
             let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
             let outer = (context != LintContext::Deferred).then(|| meta.rt.elab().begin_lint_realized());
             meta.rt.host.in_diagnostic_run += 1;
-            let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
+            let r = meta.run_lean_command(stx.clone(), |rt, spec| {
                 let (trees, lazy) = info.linter_input(in_place);
                 lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees, lazy, lean_rt::typed::Erased)
             });
@@ -9095,15 +9115,33 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// `cbv`'s attribute data in the current module's environment as Lean code sees it (`Leap.cbvData`), as JSON.
-    pub(crate) fn lean_meta_cbv_data(&mut self) -> R<String> {
+    /// `cbv`'s attribute data in the current module's environment as Lean code sees it (`Leap.cbvData`).
+    pub(crate) fn lean_meta_cbv_data(&mut self) -> R<super::cbv::CbvData> {
         let Some(mut meta) = Meta::enter(self) else { return err("cbv needs the meta layer") };
         let rt = &mut meta.rt;
         let r = (|| {
             let module = rt.elab().module;
             let env = env::environment(rt, module)?;
             let out = lean_rt::calls::cbv_data(rt, env.into_obj())?;
-            Ok::<String, Trap>(out.borrow().as_str().to_owned())
+            let data = out.borrow();
+            let mut d = super::cbv::CbvData::default();
+            for n in data.fst().iter() {
+                d.opaque.insert(syntax::native_name_ref(&mut rt.host, n));
+            }
+            for e in data.snd().fst().iter() {
+                let f = syntax::native_name_ref(&mut rt.host, e.fst());
+                let thms = e.snd().iter().map(|t| syntax::native_name_ref(&mut rt.host, t)).collect();
+                d.eval.insert(f, thms);
+            }
+            for p in data.snd().snd().iter() {
+                let n = syntax::native_name_ref(&mut rt.host, p.fst());
+                let phase = p.snd().fst().to_machine::<usize>().and_then(|i| d.trees.get_mut(i))
+                    .ok_or_else(|| Trap("invalid cbv simproc phase".into()))?;
+                let keys = p.snd().snd().iter().map(|k| simp::cbv_key(rt, k)).collect::<Result<Vec<_>, _>>().map_err(Trap)?;
+                phase.insert(&keys, d.procs.len() as u32);
+                d.procs.push(n);
+            }
+            Ok::<_, Trap>(d)
         })();
         drop(meta);
         r.or_else(|Trap(t)| err(format!("meta layer: cbvData: {t}")))
@@ -9739,8 +9777,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// A native synchronous check reads the same visible proof prefix
-    /// as a kernel request made by Lean. Readers have no kernel and
-    /// record their demand on the local engine for the owner to resume.
+    /// as a kernel request made by Lean. A reader skips this step.
+    /// The kernel operation sets `kernel_missed` so the owner can resume.
     pub(super) fn checked_prefix(&mut self) -> R<&mut C> {
         if self.m.env().has_pending_theorems() && !self.m.st_ref().names.is_reader() {
             let mut layer = Meta::<C>::enter(self).ok_or("no proof runtime").map_err(crate::meta::Ex::error)?;

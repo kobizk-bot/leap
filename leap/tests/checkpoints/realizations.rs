@@ -1172,3 +1172,128 @@ theorem consumer : (fun (_ : (⟨0, p0⟩ : Fin 1) = ⟨0, p0⟩) => True) (by d
     assert_eq!(statuses(&out, &log), ["Aeneas"], "{log}");
     assert!(log.contains("proof reader: completed="), "{log}");
 }
+
+/// Functional induction and `mutual_induct` on recursive functions defined in a dependency package
+/// resolve through the dependency snapshot's lazy `set-data.bin` (`LSDT0002`) recursion index,
+/// matching stock Lean.
+#[test]
+fn dependency_set_functional_and_mutual_induction() {
+    use std::fs;
+    let fixture = Project::temporary("dep_set_fun_ind");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = env!("LEAN_ELAN");
+
+    let dep_src = r#"def depWf (n : Nat) : Nat :=
+  if h : n < 2 then n else depWf (n - 2) + 1
+termination_by n
+
+def depStruct : List Nat → Nat
+  | [] => 0
+  | x :: xs => x + depStruct xs
+
+mutual
+  def depEven : Nat → Bool
+    | 0 => true
+    | n + 1 => depOdd n
+
+  def depOdd : Nat → Bool
+    | 0 => false
+    | n + 1 => depEven n
+end
+"#;
+    let app_src = r#"import Dep
+
+theorem depWf_self (n : Nat) : depWf n = depWf n := by
+  fun_induction depWf n <;> rfl
+
+theorem depStruct_self (xs : List Nat) : depStruct xs = depStruct xs := by
+  fun_induction depStruct xs <;> rfl
+
+theorem depEven_mutual_self :
+    (∀ n, depEven n = depEven n) ∧ (∀ n, depOdd n = depOdd n) :=
+  depEven.mutual_induct
+    (motive_1 := fun n => depEven n = depEven n)
+    (motive_2 := fun n => depOdd n = depOdd n)
+    rfl (fun _ _ => rfl) rfl (fun _ _ => rfl)
+
+theorem depEven_mutual_unfold_self :
+    (∀ n, depEven n = depEven n) ∧ (∀ n, depOdd n = depOdd n) :=
+  depEven.mutual_induct_unfolding
+    (motive_1 := fun n r => depEven n = r)
+    (motive_2 := fun n r => depOdd n = r)
+    rfl (fun _ _ => rfl) rfl (fun _ _ => rfl)
+"#;
+    let seed_app_src = "import Dep\ndef seed : Nat := 0\n";
+    let dep_lakefile = "name = \"dep\"\ndefaultTargets = [\"Dep\"]\n[[lean_lib]]\nname = \"Dep\"\n";
+    let app_lakefile = "name = \"app\"\ndefaultTargets = [\"App\"]\n[[require]]\nname = \"dep\"\npath = \"packages/dep\"\n[[lean_lib]]\nname = \"App\"\n";
+
+    for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
+        let workspace = root.join(name);
+        fs::create_dir_all(workspace.join("packages/dep")).unwrap();
+        for (path, source) in [
+            ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
+            ("lakefile.toml", app_lakefile),
+            ("packages/dep/lakefile.toml", dep_lakefile),
+            ("packages/dep/Dep.lean", dep_src),
+            ("App.lean", if name == "leap" { seed_app_src } else { app_src }),
+        ] {
+            fs::write(workspace.join(path), source).unwrap();
+        }
+        let run_app = || {
+            let mut command = Command::new(&bin);
+            if name == "leap" {
+                command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
+            }
+            command.current_dir(&workspace).args(["build", "App"]).env("LAKE_NO_CACHE", "1")
+                .env("LEAP_BUILD_LANES", "1").env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH")
+                .env_remove("LEAP_BUILD_CACHE");
+            run_fixture_command(&mut command)
+        };
+        let first = run_app();
+        assert!(
+            first.status.success(),
+            "{name} (first):\n{}\n{}",
+            String::from_utf8_lossy(&first.stdout),
+            String::from_utf8_lossy(&first.stderr),
+        );
+        if name == "leap" {
+            // Second build: overwrite App.lean with the induction theorems so App is elaborated
+            // over the cached `Dep` dependency snapshot (`BaseRecEqnIndex` from `set-data.bin`),
+            // not the cold same-process build.
+            fs::write(workspace.join("App.lean"), app_src).unwrap();
+            let second = run_app();
+            let second_log = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&second.stdout),
+                String::from_utf8_lossy(&second.stderr),
+            );
+            assert!(second.status.success(), "leap (cached dep set):\n{second_log}");
+            assert!(
+                second_log.contains("Dependencies cached (1 module).")
+                    && !second_log.contains("Building dependency set"),
+                "expected second build to reuse the cached Dep dependency set:\n{second_log}",
+            );
+            let status_rows = rows(&workspace.join(".lake/leap/build"));
+            let app_row = status_rows
+                .iter()
+                .find(|r| r["module"] == "App")
+                .unwrap_or_else(|| panic!("missing App status row:\n{second_log}"));
+            assert_eq!(app_row["status"], "built", "{app_row}\n{second_log}");
+            assert_ne!(app_row["cached"], true, "App must elaborate fresh over cached Dep:\n{app_row}\n{second_log}");
+        }
+    }
+
+    // Confirm the dependency snapshot wrote `set-data.bin` in LSDT0002 format.
+    let snaps = leap_home.join(".cache/leap/snapshots");
+    let mut found_lsdt2 = false;
+    if let Ok(rd) = fs::read_dir(&snaps) {
+        for entry in rd.flatten() {
+            let p = entry.path().join("set-data.bin");
+            if let Ok(bytes) = fs::read(&p) && bytes.starts_with(b"LSDT0002") {
+                found_lsdt2 = true;
+            }
+        }
+    }
+    assert!(found_lsdt2, "expected an LSDT0002 set-data.bin snapshot under {}", snaps.display());
+}

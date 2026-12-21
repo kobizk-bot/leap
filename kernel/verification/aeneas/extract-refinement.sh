@@ -24,6 +24,19 @@ trap 'rm -rf "$work"' EXIT
 src_digest=$(python3 "$refinement/scripts/external_values/stamped.py" "$work/kernel")
 
 unset CHARON_TOOLCHAIN_IS_IN_PATH
+
+# Charon falls back to the distributed sysroot if Miri setup fails. Supply a
+# private full-MIR sysroot for every Charon invocation, including the controls.
+toolchain=nightly-2026-09-17
+target=$(rustup run "$toolchain" rustc -vV | sed -n 's/^host: //p')
+: "${target:?missing rustc host target}"
+export CHARON_MIRI_SYSROOTS="$work/sysroot"
+MIRI_SYSROOT="$CHARON_MIRI_SYSROOTS" rustup run "$toolchain" cargo miri setup --target="$target"
+if ! compgen -G "$CHARON_MIRI_SYSROOTS/lib/rustlib/$target/lib/libstd-*.rlib" >/dev/null; then
+  echo "extract-refinement.sh: missing Miri standard library for $target" >&2
+  exit 1
+fi
+
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/leap-extract-target}"
 out="$work/out"
 

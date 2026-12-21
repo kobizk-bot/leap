@@ -191,10 +191,19 @@ impl std::ops::IndexMut<usize> for Entries {
 /// theorem its readers or finish the prefix before running CommandElabM.
 pub(crate) enum Schedule<'a, C: Core> {
     Ordered,
+    Compiler(Compiler<'a, C>),
     Theorem {
         readers: std::rc::Rc<super::lean_meta::Lane>,
         finish: &'a mut dyn FnMut(&mut Elab<C>) -> R<()>,
     },
+}
+
+/// Submitting to the checker can overlap the last compilation of a
+/// top-level declaration. Its reply is consumed in the declaration's
+/// scope, before the enclosing command reports traces and output.
+pub(crate) struct Compiler<'a, C: Core> {
+    pub(crate) reader: std::rc::Rc<super::lean_meta::Lane>,
+    pub(crate) finish: &'a mut dyn FnMut(&mut Elab<C>, super::lean_meta::compilation::Pending) -> R<()>,
 }
 
 impl<C: Core> Schedule<'_, C> {
@@ -447,11 +456,15 @@ impl<C: Core> Elab<C> {
         let tasks = self.task_logs.len();
         self.commands_running += 1;
         let nested = self.commands_running > 1;
+        let (schedule, compiler) = match schedule {
+            Schedule::Compiler(c) => (Schedule::Ordered, Some(c)),
+            schedule => (schedule, None),
+        };
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
                 let result = me.elab_command_core(stx, &reference, schedule).and_then(|()| {
                     me.retain_meta_traces()?;
-                    me.finish_command()
+                    me.finish_command_on(compiler)
                 });
                 me.report_reduction_diagnostics()?;
                 result
@@ -538,6 +551,10 @@ impl<C: Core> Elab<C> {
     /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
     /// registered, its definitions compiled, and what Lean does after compiling them.
     pub(super) fn finish_command(&mut self) -> R<()> {
+        self.finish_command_on(None)
+    }
+
+    fn finish_command_on(&mut self, compiler: Option<Compiler<'_, C>>) -> R<()> {
         // The namespaces the command registered, for importers.
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = crate::record::Record::Tag(crate::record::Tag::Namespace, ns);
@@ -551,24 +568,42 @@ impl<C: Core> Elab<C> {
             self.report_reduction_diagnostics()?;
             self.reset();
         }
-        self.after_compilation()
+        self.finish_compilation(compiler.filter(|_| {
+            self.commands_running == 1 && !self.in_example && !super::lean_meta::in_forwarded_command::<C>()
+                && self.effects.commands.is_empty()
+                && self.after_compile.iter().all(|w| matches!(w, AfterCompilation::DeclarationRange(..)))
+        }))
     }
 
     /// What Lean does once a declaration is added and its attributes applied, inside the environment it was added to
     /// (an `example`'s, before `withoutModifyingEnv` drops it): compile, run the after-compilation attributes in
     /// order, then check class definition reducibility.
     pub(super) fn after_compilation(&mut self) -> R<()> {
+        self.finish_compilation(None)
+    }
+
+    fn finish_compilation(&mut self, compiler: Option<Compiler<'_, C>>) -> R<()> {
         // Within the declaration's `withInitQuotContext`, as `elabMutualDef` and `elabDeclaration` run them: the scopes
         // they take are the declaration's.
         match self.decl_quotation.take() {
-            Some(context) => self.with_handler_quotation(context, |me| me.after_compilation_here()),
-            None => self.after_compilation_here(),
+            Some(context) => self.with_handler_quotation(context, |me| me.after_compilation_here(compiler)),
+            None => self.after_compilation_here(compiler),
         }
     }
 
-    fn after_compilation_here(&mut self) -> R<()> {
+    fn after_compilation_here(&mut self, compiler: Option<Compiler<'_, C>>) -> R<()> {
         let ranges = std::mem::take(&mut self.after_compile_ranges);
-        self.lean_meta_compile()?;
+        if let Some(Compiler { reader, finish }) = compiler {
+            let mut pending = None;
+            let at = super::lean_meta::CompileAt::CommandEnd { reader: &reader, pending: &mut pending };
+            let submitted = self.compile_groups(self.compile_queue.len(), at);
+            if let Some(job) = pending {
+                finish(self, job)?;
+            }
+            submitted?;
+        } else {
+            self.compile_queued(self.compile_queue.len())?;
+        }
         self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
         let mut last: Option<(Name, Vec<usize>, usize)> = None;
