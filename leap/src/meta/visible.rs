@@ -56,6 +56,34 @@ fn select_visible_copy(
     best.map(|(_, i)| i)
 }
 
+/// Among repeated copies of a constant, pick the one visible in the public view (`base.public`,
+/// `Environment.lean:importModulesCore`'s `publicTrees`): `AsIs` beats `Axiom`, breaking ties by
+/// [`cmp_copy_rank`].
+fn select_public_copy(
+    names: &crate::name::Names,
+    modules: &Modules,
+    visible: Option<&ModuleSet>,
+    rank: &[u32],
+    copies: &[u32],
+) -> Option<(usize, Exported)> {
+    let mut best: Option<(u8, usize, Exported)> = None;
+    for &raw in copies {
+        let i = raw as usize;
+        let form = modules.public_form(i, visible);
+        let tier = match form {
+            Exported::AsIs => 2u8,
+            Exported::Axiom => 1u8,
+            Exported::Absent => continue,
+        };
+        if best.is_none_or(|(bt, bi, _)| {
+            tier.cmp(&bt).then_with(|| cmp_copy_rank(names, modules, rank, i, bi)).is_gt()
+        }) {
+            best = Some((tier, i, form));
+        }
+    }
+    best.map(|(_, i, form)| (i, form))
+}
+
 impl Meta {
     /// Whether the current declaration sees entries module `m` added.
     #[inline]
@@ -145,6 +173,27 @@ impl Meta {
         }
     }
 
+    /// The constant slot and export form of `n` in the current module's public view (`base.public`).
+    /// When multiple modules define `n` (`self.env.copies(n)`), `self.env.index_of(n)` may point to a
+    /// privately imported copy that outranks a publicly imported one in the private view; the public
+    /// view still resolves `n` from the publicly imported copies (`Environment.lean:importModulesCore`).
+    pub(crate) fn public_slot_form(&self, n: Name) -> Option<(usize, Exported)> {
+        let i = self.env.index_of(n)?;
+        let Some(modules) = self.modules.as_ref() else {
+            return Some((i, Exported::AsIs));
+        };
+        let view = self.visible_constants.as_ref();
+        let Some(copies) = self.env.copies(n) else {
+            let form = modules.public_form(i, view);
+            return (form != Exported::Absent).then_some((i, form));
+        };
+        if modules.current == Some(modules.of_const(i)) {
+            let form = modules.public_form(i, view);
+            return (form != Exported::Absent).then_some((i, form));
+        }
+        select_public_copy(&self.st.names, modules, view, &self.import_rank, copies)
+    }
+
     #[inline(never)]
     fn seen_form_slow<const KERNEL: bool>(&self, n: Name) -> Option<(usize, bool)> {
         let i = self.env.index_of(n)?;
@@ -153,10 +202,10 @@ impl Meta {
         }
         let modules = || self.modules.as_ref().expect("modules");
         if self.exported_lookup {
-            return match modules().public_form(i, self.visible_constants.as_ref()) {
-                Exported::AsIs => Some((i, false)),
-                Exported::Axiom => Some((i, true)),
-                Exported::Absent => None,
+            return match self.public_slot_form(n)? {
+                (j, Exported::AsIs) => Some((j, false)),
+                (j, Exported::Axiom) => Some((j, true)),
+                (_, Exported::Absent) => None,
             };
         }
         let axiom = match &self.visible_constants {
@@ -165,10 +214,10 @@ impl Meta {
         };
         // A definition in the native public scope: its axiom when its module exports it as one.
         if self.view == super::View::Public && !axiom
-            && modules().public_form(i, self.visible_constants.as_ref()) == Exported::Axiom
             && self.env.kind_tag(&self.st, i) == Kind::DEFINITION
+            && let Some((j, Exported::Axiom)) = self.public_slot_form(n)
         {
-            return Some((i, true));
+            return Some((j, true));
         }
         Some((i, axiom))
     }
@@ -222,10 +271,11 @@ impl Meta {
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) {
             return self.find(n).is_some_and(|c| c.has_value());
         }
-        let Some((i, c)) = self.env.get_indexed(&self.st, n) else {
+        if self.env.index_of(n).is_none() {
             return self.pending_nested(n, true).is_some_and(|c| c.has_value());
-        };
-        c.has_value() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible_constants.as_ref())
+        }
+        let Some((i, form)) = self.public_slot_form(n) else { return false };
+        form == Exported::AsIs && self.env.at(&self.st, i).has_value()
     }
     /// Lean's `env.isExporting`, which only a `module` file's environment takes on (`setExporting`): its public scope
     /// sees the public environment.
@@ -257,10 +307,10 @@ impl Meta {
             return entry.get(self.is_export_module()).is_some();
         }
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) { return true; }
-        let Some(i) = self.env.index_of(n) else {
+        if self.env.index_of(n).is_none() {
             return self.pending_nested(n, true).is_some();
-        };
-        self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible_constants.as_ref())
+        }
+        self.public_slot_form(n).is_some()
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
     /// persisted, `find` sees it at once, and with the snapshot's modules it is a constant of the current module,
@@ -2104,5 +2154,89 @@ mod tests {
         meta.enter_module(imp_adopter_c);
         let conflict = meta.import_conflict().expect("lossless adopter vs independent lossless module must conflict");
         assert!(conflict.contains("import C failed, environment already contains 'U' from AdopterHave"), "{conflict}");
+    }
+
+    #[test]
+    fn public_view_finds_public_copy_when_private_copy_outranks_it() {
+        use crate::core::Core as _;
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let pub_mod = meta.st.names.of("PubMod");
+        let priv_mod = meta.st.names.of("PrivMod");
+        let consumer = meta.st.names.of("Consumer");
+        let rev_consumer = meta.st.names.of("RevConsumer");
+        let priv_only = meta.st.names.of("PrivOnly");
+        let thm_name = meta.st.names.of("HasDerivAt.congr_simp");
+        let def_name = meta.st.names.of("SharedDef");
+        let prop = meta.st.prop();
+        let thm = Const {
+            name: thm_name,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Thm { value: prop.into(), all: crate::env::Block::Alone },
+            unsafe_: false,
+        };
+        let defn = Const {
+            name: def_name,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Def { value: prop, hints: crate::env::Hints::Opaque, all: crate::env::Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let mut modules = Modules::empty();
+        let pub_id = modules.add_module(pub_mod, &[], true);
+        let priv_id = modules.add_module(priv_mod, &[], true);
+        // `Consumer`: `public import PubMod`, then private `import PrivMod` (higher rank in private view).
+        modules.add_module(consumer, &[(pub_id, true, false, false), (priv_id, false, false, false)], true);
+        // `RevConsumer`: private `import PrivMod` first, then `public import PubMod`.
+        modules.add_module(rev_consumer, &[(priv_id, false, false, false), (pub_id, true, false, false)], true);
+        // `PrivOnly`: only private `import PrivMod`.
+        modules.add_module(priv_only, &[(priv_id, false, false, false)], true);
+        meta.modules = Some(modules);
+
+        meta.enter_module(pub_mod);
+        meta.add_const(thm.clone(), Exported::AsIs);
+        meta.add_const(defn.clone(), Exported::Axiom);
+        let pub_thm_idx = meta.env.index_of(thm_name).unwrap();
+        let pub_def_idx = meta.env.index_of(def_name).unwrap();
+
+        meta.enter_module(priv_mod);
+        meta.add_const(thm.clone(), Exported::AsIs);
+        meta.add_const(defn.clone(), Exported::AsIs);
+        let priv_thm_idx = meta.env.index_of(thm_name).unwrap();
+        let priv_def_idx = meta.env.index_of(def_name).unwrap();
+        assert_ne!(pub_thm_idx, priv_thm_idx);
+
+        // In `Consumer`, `PrivMod` has higher import rank so `index_of` points to `PrivMod`'s slot.
+        meta.enter_module(consumer);
+        assert_eq!(meta.env.index_of(thm_name), Some(priv_thm_idx));
+        assert!(meta.contains_public(thm_name));
+        assert!(meta.has_exposed_body(thm_name));
+        assert_eq!(meta.public_slot_form(thm_name), Some((pub_thm_idx, Exported::AsIs)));
+        assert!(meta.contains_public(def_name));
+        assert!(!meta.has_exposed_body(def_name));
+        assert_eq!(meta.public_slot_form(def_name), Some((pub_def_idx, Exported::Axiom)));
+        meta.exported_lookup = true;
+        assert_eq!(meta.seen_form::<false>(thm_name), Some((pub_thm_idx, false)));
+        assert_eq!(meta.seen_form::<false>(def_name), Some((pub_def_idx, true)));
+        meta.exported_lookup = false;
+
+        // In `RevConsumer`, `PrivMod` is at position 0 and `PubMod` at position 1: public holder pos must be 1.
+        meta.enter_module(rev_consumer);
+        let mut positions = rustc_hash::FxHashMap::default();
+        positions.insert(priv_mod, 0);
+        positions.insert(pub_mod, 1);
+        assert_eq!(meta.module_holder_pos(thm_name, rev_consumer, &positions), Some(Some(0)));
+        assert_eq!(meta.public_module_holder_pos(thm_name, rev_consumer, &positions), Some(Some(1)));
+        assert_eq!(meta.env.index_of(def_name), Some(priv_def_idx));
+        assert!(!meta.has_exposed_body(def_name));
+
+        // In `PrivOnly`, neither constant is public.
+        meta.enter_module(priv_only);
+        assert!(!meta.contains_public(thm_name));
+        assert!(!meta.has_exposed_body(thm_name));
+        assert_eq!(meta.public_slot_form(thm_name), None);
+        meta.exported_lookup = true;
+        assert_eq!(meta.seen_form::<false>(thm_name), None);
+        meta.exported_lookup = false;
     }
 }

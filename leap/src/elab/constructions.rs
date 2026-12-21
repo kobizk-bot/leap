@@ -660,7 +660,7 @@ impl<C: Core> Elab<C> {
 
 impl<C: Core> Elab<C> {
     /// The first `n` binders of `t` as locals, primed (`withPrimedNames`) when `primed`, with the rest of `t`.
-    fn telescope_n(&mut self, t: Expr, n: usize, primed: bool) -> R<(Vec<Expr>, Expr)> {
+    pub(in crate::elab) fn telescope_n(&mut self, t: Expr, n: usize, primed: bool) -> R<(Vec<Expr>, Expr)> {
         let mut xs = Vec::new();
         let mut t = t;
         for _ in 0..n {
@@ -677,7 +677,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Every binder of `t`, reducing to expose them (`forallTelescopeReducing`), primed when `primed`.
-    fn telescope_reducing_primed(&mut self, t: Expr, primed: bool) -> R<(Vec<Expr>, Expr)> {
+    pub(in crate::elab) fn telescope_reducing_primed(&mut self, t: Expr, primed: bool) -> R<(Vec<Expr>, Expr)> {
         let mut xs = Vec::new();
         let mut t = t;
         loop {

@@ -2525,7 +2525,7 @@ impl Modules {
     }
 
     #[inline(always)]
-    fn has_adopted(&self, i: usize) -> bool {
+    pub(crate) fn has_adopted(&self, i: usize) -> bool {
         self.adopted_bits.get(i >> 6).is_some_and(|&w| (w & (1u64 << (i & 63))) != 0)
     }
 
@@ -2571,6 +2571,19 @@ impl Modules {
             .filter_map(move |(m, form)| {
                 let present = v.is_none_or(|v| v.contains(m)
                     && (form != Exported::Absent || v.private(m) || !self.is_module(m)));
+                present.then_some(m)
+            })
+    }
+    /// The owner and adopters whose exported module data contains constant `i` (`base.public` in
+    /// Lean's `importModulesCore`).
+    pub fn public_holders<'a>(&'a self, v: Option<&'a ModuleSet>, i: usize) -> impl Iterator<Item = u32> + 'a {
+        let adopted = self.has_adopted(i).then(|| &self.adopted[&(i as u32)]);
+        std::iter::once((self.of_const[i], self.form[i]))
+            .chain(adopted.into_iter().flatten().copied())
+            .filter_map(move |(m, form)| {
+                let present = m != crate::info::ALWAYS
+                    && v.is_none_or(|v| has(&v.exported, m))
+                    && (form != Exported::Absent || !self.is_module(m));
                 present.then_some(m)
             })
     }
