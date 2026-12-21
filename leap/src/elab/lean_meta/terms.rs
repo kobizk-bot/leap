@@ -6799,10 +6799,9 @@ mod tests {
                     let p_val = rt.elab().m.st.app(d2_prop, q_u);
                     rt.elab().m.assign(p_id, p_val);
                     rt.elab().m.assign_delayed(d1_id, vec![201], p_id);
-                    let mc5 = super::state::initial(rt, &[d1_e, p_e, d2_e, p2_e, q_e, u_e]).unwrap();
                     let d1_app_nat = rt.elab().m.st.app(d1_e, prop_nat);
                     let d1_app_lean = lean_term(rt, d1_app_nat).unwrap();
-                    let _ = instantiate_live_mvars(rt, mc5.borrow(), d1_app_lean.borrow()).unwrap();
+                    let _ = instantiate_live_mvars(rt, mctx.borrow(), d1_app_lean.borrow()).unwrap();
                     let prop_u = rt.elab().m.st.app(prop_nat, u_e);
                     let expected_p = rt.elab().m.st.app(prop_nat, prop_u);
                     assert_eq!(
