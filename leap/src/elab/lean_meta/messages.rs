@@ -1297,8 +1297,21 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     if !rt.host.has_elab() || rt.host.formatting_message {
         return rt.fallback(args);
     }
+    // A thrown error shares the caller's contexts. Freeze its terms with
+    // the live variable names before formatting switches to independent
+    // bindings. Unobserved errors never copy the caller's assignment maps.
+    use lean_rt::typed::Arg;
+    let mut words = smallvec::SmallVec::<[u64; 4]>::from_slice(args);
+    let mut owned = smallvec::SmallVec::<[Obj; 4]>::new();
+    for (i, word) in words.iter_mut().enumerate() {
+        if let Some(value) = rt.object_arg(args, i) {
+            let value = env::retain_value(rt, value)?;
+            *word = value.borrow().word();
+            owned.push(value);
+        }
+    }
     rt.host.formatting_message = true;
-    let result = state::isolated_metavariables(rt, |rt| rt.fallback(args));
+    let result = state::isolated_metavariables(rt, |rt| rt.fallback(&words));
     rt.host.formatting_message = false;
     rt.host.format_names = Default::default();
     result
