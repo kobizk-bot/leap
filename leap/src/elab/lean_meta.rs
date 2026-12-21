@@ -2885,7 +2885,7 @@ impl<C: Core> Meta<C> {
             }
         };
         log_meta("load_rt");
-        let mod_names: Vec<String> = im.modules().iter().map(|m| name_string(m.name)).collect();
+        let mod_names = mod_names.unwrap_or_else(|| im.modules().iter().map(|m| name_string(m.name)).collect());
         let startup_runs = initialized_at_start_with_names(
             &im,
             Some(&mod_names),
@@ -2903,7 +2903,6 @@ impl<C: Core> Meta<C> {
             rt.host.imported_fns_len = replay.imported_fns_len;
             rt.host.pending_at_start = replay.pending_at_start;
         }
-        let mod_names = mod_names.unwrap_or_else(|| im.modules().iter().map(|m| name_string(m.name)).collect());
         if fresh && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone()) {
             let runs_ref = &startup_runs;
             let in_scope: Vec<bool> = (0..im.modules().len())
