@@ -8,6 +8,54 @@ use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 
+/// Universe assignments travel with the metavariable context. Only an
+/// assigned level can change a term with no expression metavariables.
+#[derive(Default)]
+pub(super) struct LevelAssignments {
+    values: Vec<Option<Level>>,
+    assigned: usize,
+}
+
+impl LevelAssignments {
+    pub(super) fn has_assignments(&self) -> bool {
+        self.assigned != 0
+    }
+
+    pub(super) fn declare(&mut self) {
+        self.values.push(None);
+    }
+
+    pub(super) fn set(&mut self, i: usize, value: Option<Level>) {
+        let old = std::mem::replace(&mut self.values[i], value);
+        self.assigned = self.assigned - usize::from(old.is_some()) + usize::from(value.is_some());
+    }
+
+    pub(super) fn truncate(&mut self, n: usize) {
+        if self.assigned != 0 && n < self.values.len() {
+            self.assigned -= self.values[n..].iter().filter(|v| v.is_some()).count();
+        }
+        self.values.truncate(n);
+    }
+
+    pub(super) fn clear(&mut self) {
+        crate::shared::clear_vec(&mut self.values);
+        self.assigned = 0;
+    }
+}
+
+impl std::ops::Deref for LevelAssignments {
+    type Target = [Option<Level>];
+    fn deref(&self) -> &Self::Target { &self.values }
+}
+
+impl FromIterator<Option<Level>> for LevelAssignments {
+    fn from_iter<I: IntoIterator<Item = Option<Level>>>(entries: I) -> Self {
+        let mut assigned = 0;
+        let values = entries.into_iter().inspect(|v| assigned += usize::from(v.is_some())).collect();
+        Self { values, assigned }
+    }
+}
+
 /// Environment-dependent caches whose results are purely syntactic and independent of
 /// `eta_struct`, `zeta_delta`, `smart_unfolding`, `can_unfold`, and reducibility settings.
 #[derive(Clone)]
@@ -146,8 +194,14 @@ impl Meta {
         if value == e { value } else { self.fvars_in_context(ctx, value) }
     }
 
+    #[inline]
+    fn may_instantiate(&self, e: Expr) -> bool {
+        let flags = self.st.ex.flags(e);
+        flags & crate::expr::F_MVAR != 0 || (flags & crate::expr::F_LMVAR != 0 && self.lassign.has_assignments())
+    }
+
     fn instantiate_raw(&mut self, e: Expr) -> Expr {
-        if !self.st.ex.has_any_mvar(e) {
+        if !self.may_instantiate(e) {
             return e;
         }
         // A new assignment can expose a lambda at a substitution boundary. Restart from the original
@@ -186,7 +240,7 @@ impl Meta {
         self.imv_direct_in::<false>(e)
     }
     fn imv_direct_in<const NON_MVAR_HEAD: bool>(&mut self, e: Expr) -> Expr {
-        if !self.st.ex.has_any_mvar(e) {
+        if !self.may_instantiate(e) {
             return e;
         }
         if let Some((v, epoch, undo, false)) = self.imv_memo.get(e.0)
@@ -249,7 +303,7 @@ impl Meta {
                         if let Some(v) = self.assignment(m) {
                             let v2 = self.instantiate_assignment_direct(m, v);
                             let r = self.st.beta_zeta(v2, &args);
-                            if self.st.ex.has_any_mvar(r) { self.imv_direct(r) } else { r }
+                            if self.may_instantiate(r) { self.imv_direct(r) } else { r }
                         } else if changed {
                             self.st.apps(f, &args)
                         } else {
@@ -309,7 +363,7 @@ impl Meta {
         cache: &mut TCache,
         already_norm: &mut FxHashMap<u32, (Expr, bool)>,
     ) -> (Expr, bool) {
-        if !self.st.ex.has_any_mvar(v) {
+        if !self.may_instantiate(v) {
             return (v, false);
         }
         if let Some(&res) = already_norm.get(&m) {
@@ -333,7 +387,7 @@ impl Meta {
     }
 
     pub fn instantiate_levels(&mut self, us: Levels) -> Levels {
-        if self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
+        if !self.lassign.has_assignments() || self.st.lv.list_flags(us) & crate::level::HAS_MVAR == 0 {
             return us;
         }
         let lepoch = self.last_lassign_change;
@@ -372,7 +426,7 @@ impl Meta {
         cache: &mut TCache,
         already_norm: &mut FxHashMap<u32, (Expr, bool)>,
     ) -> (Expr, bool) {
-        if !self.st.ex.has_any_mvar(e) {
+        if !self.may_instantiate(e) {
             return (e, false);
         }
         if let Some(packed) = cache.get(e, 0) {
@@ -447,7 +501,7 @@ impl Meta {
                             // `betaRev (useZeta := true)`.
                             let r = self.st.beta_zeta(v2, &args);
                             // Beta may expose new assigned direct or delayed heads.
-                            let (r, dr) = if self.st.ex.has_any_mvar(r) {
+                            let (r, dr) = if self.may_instantiate(r) {
                                 self.imv_pass1(r, cache, already_norm)
                             } else {
                                 (r, false)
@@ -542,7 +596,7 @@ impl Meta {
     /// write-back, leaving delayed-assigned metavariables unexpanded while pre-normalizing their
     /// pending goals. Returns `(result, has_updateable_delayed)`.
     pub fn instantiate_direct_pass1(&mut self, e: Expr) -> (Expr, bool) {
-        if !self.st.ex.has_any_mvar(e) {
+        if !self.may_instantiate(e) {
             return (e, false);
         }
         if self.dassign.is_empty() && self.imv_memo.len() < 262_144 {
@@ -1352,6 +1406,76 @@ mod tests {
     use super::*;
     use crate::env::{Env, Store};
     use crate::level::LNode;
+
+    #[test]
+    fn level_only_terms_skip_traversal_until_an_assignment_is_visible() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let u = m.new_lmvar();
+        let v = m.new_lmvar();
+        let LNode::MVar(i) = m.st.lv.get(u) else { unreachable!() };
+        let LNode::MVar(j) = m.st.lv.get(v) else { unreachable!() };
+        let zero = crate::level::LevelStore::ZERO;
+        let one = m.st.lv.one();
+        // Raw max/imax constructors must retain their shape when neither child changes.
+        let raw = m.st.lv.max_raw(u, zero);
+        let raw = m.st.lv.imax_raw(raw, u);
+        let name = m.n("f");
+        let f = m.st.cnst(name, &[raw]);
+        let arg = m.st.sort(u);
+        let term = m.st.app(f, arg);
+        let prop = m.st.prop();
+        let ty = m.st.sort(one);
+        let hole = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(mid) = m.st.get(hole) else { unreachable!() };
+        m.assign(mid, prop);
+        let mixed = m.st.app(f, hole);
+        let direct = m.st.app(f, prop);
+        let unchanged = |m: &mut Meta| {
+            let visits = || crate::units::by_path()[crate::units::Path::Traverse as usize];
+            let start = visits();
+            assert_eq!(m.instantiate_level(raw), raw);
+            assert_eq!(m.instantiate_mvars(term), term);
+            assert_eq!(m.instantiate_direct_pass1(term), (term, false));
+            assert_eq!(visits(), start);
+            assert_eq!(m.instantiate_mvars(mixed), direct);
+        };
+        let base = m.point();
+        unchanged(&mut m);
+        m.lassign_set(i, v);
+        m.lassign_set(j, one);
+        let target = m.st.cnst(name, &[one]);
+        let expected = m.st.app(target, ty);
+        assert_eq!(m.instantiate_mvars(term), expected);
+        assert_eq!(m.lassignment(i), Some(one));
+        let mixed_expected = m.st.app(target, prop);
+        assert_eq!(m.instantiate_mvars(mixed), mixed_expected);
+        let assigned = m.point();
+        m.set_level_assignment(i, None);
+        m.set_level_assignment(j, None);
+        unchanged(&mut m);
+        m.goto_point(&base);
+        unchanged(&mut m);
+        m.goto_point(&assigned);
+        assert_eq!(m.instantiate_mvars(term), expected);
+        m.goto_point(&base);
+        unchanged(&mut m);
+    }
+
+    #[test]
+    fn restored_level_assignments_follow_declaration_lifetimes() {
+        let zero = crate::level::LevelStore::ZERO;
+        let mut assignments: LevelAssignments = [None, Some(zero), Some(zero)].into_iter().collect();
+        assignments.set(1, Some(zero));
+        assignments.truncate(2);
+        assert_eq!(assignments.assigned, 1);
+        assignments.set(1, None);
+        assert_eq!(assignments.assigned, 0);
+        assignments.declare();
+        assignments.set(2, Some(zero));
+        assignments.clear();
+        assert_eq!(assignments.assigned, 0);
+        assert!(assignments.is_empty());
+    }
 
     #[test]
     fn instantiated_level_lists_follow_assignment_rollback() {

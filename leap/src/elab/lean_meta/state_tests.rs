@@ -1308,8 +1308,8 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             let mctx = initial(rt, &[a_expr, b_expr]).unwrap();
             let a_name = mvar_name(&mut rt.host, a_id);
             let b_name = mvar_name(&mut rt.host, b_id);
-            let u_name = super::super::handles::lmvar_name(&mut rt.host, u_id);
-            let v_name = super::super::handles::lmvar_name(&mut rt.host, v_id);
+            let u_name = super::super::handles::level_name(&mut rt.host, u_id);
+            let v_name = super::super::handles::level_name(&mut rt.host, v_id);
             let zero_l = super::super::handles::level(&mut rt.host, crate::level::Level(0));
             let v_l = super::super::handles::level(&mut rt.host, v_lv);
             let u_l = super::super::handles::level(&mut rt.host, u_lv);
@@ -1322,9 +1322,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
 
             // Expression compression: instantiating `?a` rewrites `?a := Prop` in the returned mctx.
             let a_lean = super::super::terms::constructors::mk_mvar(a_name.clone());
-            let pair = super::super::boundary::instantiate_mvars_of(rt, mctx.borrow(), a_lean.borrow()).unwrap();
-            let out_mctx: Obj<lean::MetavarContext> = pair.borrow().fst().to_owned();
-            let out_expr: Obj<lean::Expr> = pair.borrow().snd().to_owned();
+            let (out_mctx, out_expr) = super::super::boundary::instantiate_mvars_of(rt, mctx.borrow(), a_lean.borrow()).unwrap();
             let prop_lean = super::super::boundary::lean_expr(&mut rt.host, prop);
             assert!(super::super::terms::eq(rt, out_expr.borrow(), prop_lean.borrow(), false).unwrap());
             let a_val = super::super::phm::id_value(out_mctx.borrow().e_assignment(), a_name.borrow())
@@ -2375,5 +2373,44 @@ fn level_inspection_of_a_snapshot_leaves_live_inputs_alone() {
         assert!(!rt.host.sync.versions.last().unwrap().lmvars.contains(&i));
         let id = handles::level_name(&mut rt.host, i);
         assert!(super::super::phm::id_value(out.borrow().l_decls(), id.borrow()).is_none());
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn unassigned_leaves_do_not_switch_to_the_saved_context() {
+    level_input_fixture(|rt| {
+        use super::super::{boundary, handles, phm};
+        let u = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let ty = rt.elab().m.st.sort(u);
+        let e = rt.elab().m.new_mvar(ty, MKind::Natural);
+        let E::MVar(j) = rt.elab().m.st.get(e) else { unreachable!() };
+        let saved = initial(rt, &[e]).unwrap();
+        let name = handles::mvar_name(&mut rt.host, j);
+        let id = handles::level_name(&mut rt.host, i);
+        assert!(phm::id_value(saved.borrow().decls(), name.borrow()).is_some());
+        assert!(phm::id_value(saved.borrow().l_decls(), id.borrow()).is_some());
+        let plain = lean_rt::calls::expr_mvar(rt, name).unwrap();
+        let level = lean_rt::calls::level_mvar(rt, id).unwrap();
+        let prop = rt.elab().m.st.prop();
+        let one = rt.elab().m.st.lv.one();
+        rt.elab().m.lassign_set(i, one);
+        rt.elab().m.assign(j, prop);
+        let assigned = hand_over(rt, saved.clone(), &[e]).unwrap();
+        assert!(rt.host.sync.versions.iter().any(|v| v.addr() == saved.borrow().addr()));
+        assert_ne!(saved.borrow().addr(), assigned.borrow().addr());
+        for leaf in [plain, boundary::lean_expr(&mut rt.host, e)] {
+            let (out, result) = boundary::instantiate_mvars_of(rt, saved.borrow(), leaf.borrow()).unwrap();
+            assert!(out.borrow().same(saved.borrow()) && result.borrow().same(leaf.borrow()));
+            assert_eq!(rt.host.sync.versions.last().unwrap().addr(), assigned.borrow().addr());
+        }
+        for leaf in [level, handles::level(&mut rt.host, u)] {
+            let pair = boundary::instantiate_lmvars_of(rt, saved.borrow(), leaf.borrow()).unwrap();
+            assert!(pair.borrow().fst().same(saved.borrow()) && pair.borrow().snd().same(leaf.borrow()));
+            assert_eq!(rt.host.sync.versions.last().unwrap().addr(), assigned.borrow().addr());
+        }
+        assert_eq!(rt.elab().m.assignment(j), Some(prop));
+        assert_eq!(rt.elab().m.lassignment(i), Some(one));
     });
 }

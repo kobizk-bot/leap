@@ -1876,10 +1876,22 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, m: Met
     Ok(Obj::<IoResult<Opt<lean::Expr>>>::ok(v))
 }
 /// `instantiateExprMVarsImp mctx e`: `(mctx, e')`.
-pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, e: Ref<'_, lean::Expr>) -> R<Obj<Prod<lean::MetavarContext, lean::Expr>>> {
+pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, e: Ref<'_, lean::Expr>) -> R<(Obj<lean::MetavarContext>, Obj<lean::Expr>)> {
     // Metavariable-free terms leave both the term and Lean's metavariable context unchanged.
     if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
-        return Ok(Obj::pair(mctx.to_owned(), e.to_owned()));
+        return Ok((mctx.to_owned(), e.to_owned()));
+    }
+    // A declared leaf with neither assignment is already in normal form.
+    // Avoid importing an evolving telescope just to observe that fact. An
+    // undeclared metavariable may have an assignment in the outer engine.
+    if let ExprView::Mvar(v) = e.view(rt)? {
+        let id = v.mvar_id(rt)?;
+        if super::phm::id_value(mctx.e_assignment(), id).is_none()
+            && super::phm::id_value(mctx.d_assignment(), id).is_none()
+            && super::phm::id_value(mctx.decls(), id).is_some()
+        {
+            return Ok((mctx.to_owned(), e.to_owned()));
+        }
     }
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_mvars(rt, mctx, e)?)
@@ -1905,7 +1917,7 @@ pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lea
         };
         (out_mctx, h)
     };
-    Ok(Obj::pair(out_mctx, h))
+    Ok((out_mctx, h))
 }
 
 /// `instantiateLevelMVarsImp mctx l`: `(mctx, l')`.
@@ -1915,6 +1927,14 @@ pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, le
     // Metavariable-free levels leave both the level and Lean's metavariable context unchanged.
     if data & (1 << 32) == 0 {
         return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
+    }
+    if let lean::LevelView::Mvar(v) = l.view(rt)? {
+        let id = handles::inspect_level_id(rt, v)?;
+        if super::phm::id_value(mctx.l_assignment(), id).is_none()
+            && super::phm::id_value(mctx.l_decls(), id).is_some()
+        {
+            return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
+        }
     }
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_level(rt, mctx, l)?)
@@ -3956,7 +3976,27 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `instantiateExprMVarsImp (mctx) (e)`.
     pub(super) fn instantiate_mvars[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateExprMVarsImp => (mctx, e) -> Obj<Prod<lean::MetavarContext, lean::Expr>> {
-        instantiate_mvars_of(rt, mctx.borrow(), e.borrow())
+        let (mctx, e) = instantiate_mvars_of(rt, mctx.borrow(), e.borrow())?;
+        Ok(Obj::pair(mctx, e))
+    }
+}
+
+/// `instantiateMVarsCore` runs one `instantiateExprMVars` in a fresh state and discards
+/// the empty expression cache. Return the updated context with the expression directly.
+fn instantiate_core<C: Core>(rt: &mut Rt<H<C>>, mctx: Obj<lean::MetavarContext>, e: Obj<lean::Expr>) -> R<Obj<Prod<lean::Expr, lean::MetavarContext>>> {
+    let (mctx, e) = instantiate_mvars_of(rt, mctx.borrow(), e.borrow())?;
+    Ok(Obj::pair(e, mctx))
+}
+
+lean_rt::prim! {
+    fn instantiate_core_prim[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateMVarsCore => (mctx, e) -> Obj<Prod<lean::Expr, lean::MetavarContext>> {
+        instantiate_core(rt, mctx, e)
+    }
+}
+
+lean_rt::prim! {
+    fn instantiate_core_st[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateMVarsCoreST => (mctx, e, sigma, world) -> Obj<Prod<lean::Expr, lean::MetavarContext>> {
+        instantiate_core(rt, mctx, e)
     }
 }
 
@@ -4479,6 +4519,8 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_specialized("Lean.Elab.logException._redArg", super::messages::observe_log_exception::<C>, lean_rt::interp::Own::Borrow);
     rt.over_specialized("Lean.MessageData.hasSyntheticSorry", super::messages::observe_has_synthetic_sorry::<C>, lean_rt::interp::Own::Borrow);
     rt.over_specialized("Lean.MessageData.hasTag", super::messages::observe_has_tag::<C>, lean_rt::interp::Own::Borrow);
+    rt.over_sig(instantiate_core_prim::<C>());
+    rt.over_sig(instantiate_core_st::<C>());
     rt.over_sig(term_state_root::<C>());
     rt.over_sig(matcher_info::<C>());
     if super::file_build() { rt.over_sig(projection_info::<C>()); }
@@ -5449,6 +5491,59 @@ mod expression_tests {
                     assert_eq!(actual.is_none(), source.borrow().addr() == env.borrow().addr());
                 }
                 rt.host.reducibility.clear();
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn instantiate_mvars_core_returns_the_expression_and_compressed_context() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            type Context = Obj<lean::MetavarContext>;
+            type Term = Obj<lean::Expr>;
+            type ResultPair = Obj<Prod<lean::Expr, lean::MetavarContext>>;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
+            let prop = elab.m.st.prop();
+            let level = elab.m.st.lv.succ(crate::level::Level(0));
+            let ty = elab.m.st.sort(level);
+            let holes = [0, 1].map(|_| elab.m.new_mvar(ty, crate::meta::MKind::Natural));
+            let ids = holes.map(|var| match elab.m.st.get(var) { E::MVar(id) => id, _ => unreachable!() });
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let initial = state::initial(rt, &holes).unwrap();
+                let [x, y] = ids.map(|id| handles::mvar_name(&mut rt.host, id));
+                let a = lean_rt::calls::expr_mvar(rt, x.clone()).unwrap();
+                let b = lean_rt::calls::expr_mvar(rt, y.clone()).unwrap();
+                let value = lean_expr(&mut rt.host, prop);
+                let one = state::assign_expr(initial.clone(), x.borrow(), b.clone());
+                let two = state::assign_expr(one.clone(), y.borrow(), value.clone());
+                let imp = rt.find_str("Lean.instantiateMVarsCore").unwrap();
+                let imp = rt.typed_fn::<(Context, Term), ResultPair>(imp);
+                let run = rt.find_str("Lean.instantiateMVarsCore._lam_0").unwrap();
+                let run = rt.typed_fn::<(Context, Term, Erased, Erased), ResultPair>(run);
+                let ir = rt.ir_fn::<lean_rt::overrides::InstantiateMVarsCoreST>().unwrap();
+                for (mc, term, expected) in [
+                    (&initial, &a, &a), (&one, &a, &b), (&two, &a, &value),
+                    (&two, &value, &value), (&initial, &a, &a),
+                ] {
+                    let reference = rt.call_ir_sig(ir, (mc.clone(), term.clone(), Erased, Erased)).unwrap();
+                    for output in [
+                        rt.call_fn(imp, (mc.clone(), term.clone())).unwrap(),
+                        rt.call_fn(run, (mc.clone(), term.clone(), Erased, Erased)).unwrap(),
+                    ] {
+                        assert!(terms::eq(rt, output.borrow().fst(), expected.borrow(), true).unwrap());
+                        for id in [&x, &y] {
+                            let lookup = |p: &ResultPair| super::super::phm::id_value(p.borrow().snd().e_assignment(), id.borrow()).map(|e| e.to_owned());
+                            match (lookup(&reference), lookup(&output)) {
+                                (None, None) => {}
+                                (Some(a), Some(b)) => assert!(terms::eq(rt, a.borrow(), b.borrow(), true).unwrap()),
+                                _ => panic!("different assignment domains"),
+                            }
+                        }
+                    }
+                }
             });
         }).unwrap().join().unwrap();
     }

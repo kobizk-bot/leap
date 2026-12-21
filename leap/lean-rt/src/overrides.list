@@ -378,3 +378,6 @@ _private.Lean.Compiler.LCNF.ExplicitBoxing.0.Lean.Compiler.LCNF.run as LcnfExpli
 Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
 Lean.Elab.InfoTree.substitute as InfoTreeSubstitute
+Lean.instantiateMVarsCore as InstantiateMVarsCore
+Lean.instantiateMVarsCore._lam_0 as InstantiateMVarsCoreST
+Lean.mkAppB as MkAppB
