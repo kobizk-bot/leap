@@ -1284,6 +1284,12 @@ impl<'a> ConstSection<'a> {
         (head.ty, head.flags)
     }
 
+    /// Body node of a safe, non-partial definition, in this section's numbering.
+    pub(crate) fn definition_node(&self, idx: usize) -> Option<u32> {
+        let mut h = self.record_head(idx);
+        (h.flags & 0x3ff == 1).then(|| h.rest.u32())
+    }
+
     /// Whether constant `idx` is a non-partial definition (`Kind::Def` with `!partial`).
     #[inline]
     pub(crate) fn is_non_partial_def(&self, idx: usize) -> bool {
