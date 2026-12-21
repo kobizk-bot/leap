@@ -47,8 +47,16 @@ needs() {
   case $job in
     checks) native=false ;;
     # The merge's toolchain set and BASE's (the runner gives needs BASE as it gives run), which BASE's arm runs over.
-    cli) mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$(lmkey)"
-           bash bench/gate/inputs.sh cli lmkey="$(python3 -B bench/leapmeta-key.py dir "${BASE:?job.sh: needs cli takes BASE}")") ;;
+    cli)
+      local merge_key base_key
+      [ -n "${BASE:-}" ] || { echo "job.sh: needs cli takes BASE" >&2; exit 2; }
+      merge_key=$(lmkey) || exit 1
+      base_key=$(python3 -B bench/leapmeta-key.py dir "$BASE") || exit 1
+      [[ $merge_key =~ ^[0-9a-f]{64}$ && $base_key =~ ^[0-9a-f]{64}$ ]] ||
+        { echo "job.sh: no toolchain set names for the merge and BASE ($merge_key, $base_key)" >&2; exit 1; }
+      mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$merge_key"
+        [ "$base_key" = "$merge_key" ] || bash bench/gate/inputs.sh cli lmkey="$base_key")
+      ;;
     # The checkpoint suite reads the checks shard's data: the fixtures' stock exports, CompPoly's and Aeneas's
     # environments and sets (over another Lean core than theirs the sets of its core), and stock's CompPoly module the
     # stand-ins use.
