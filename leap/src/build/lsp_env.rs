@@ -437,7 +437,12 @@ pub(crate) fn messages_to_diagnostics(
 
 /// Construct a fatal header diagnostic (e.g. header parse error or missing import).
 pub(crate) fn fatal_header_diagnostic(file_map: &FileMap, byte_pos: usize, msg: String) -> LeanDiagnostic {
-    let pos = file_map.utf8_to_lsp(byte_pos);
+    let pos = if byte_pos > file_map.text().len() {
+        let (line, col) = plan::line_col(file_map.text(), byte_pos);
+        file_map.lean_pos_to_lsp(line, col)
+    } else {
+        file_map.utf8_to_lsp(byte_pos)
+    };
     let range = Range { start: pos, end: pos };
     LeanDiagnostic {
         range,
@@ -621,6 +626,7 @@ impl LspBase {
         // The server's own module initializes at startup with stock `lean`'s, outside the file's import closure.
         let startup = lean_meta::STOCK_STARTUP_ROOTS.iter().map(|r| r.to_string()).chain(["LeapServer".to_string()]).collect();
         lean_meta::set_build_imports(&roots, startup, &build_modules, images);
+        lean_meta::set_parser_ft_cache_dir(Some(snap.clone()));
 
         let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
         lsp_phase("open: load snapshot");
@@ -2636,6 +2642,14 @@ fn fresh_rpc_session_id() -> u64 {
 mod tests {
     use super::{fresh_rpc_session_id, layer_split};
     use crate::build::deps::Layers;
+
+    #[test]
+    fn header_error_beyond_eof_uses_lean_position() {
+        let map = super::FileMap::new("import Init\n/-");
+        let (pos, msg) = super::plan::parse_imports(map.text()).err().unwrap();
+        let start = super::fatal_header_diagnostic(&map, pos, msg).range.start;
+        assert_eq!((start.line, start.character), (1, 1));
+    }
 
     #[test]
     fn fresh_rpc_session_ids_are_nonzero_and_distinct() {

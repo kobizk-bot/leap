@@ -6024,6 +6024,101 @@ impl Signature for FormatterConcat {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), args.get(4), args.get(5), ) }
 }
 
+/// `Lean.parseImports' : String → String → IO Lean.ModuleHeader`
+pub enum ParseImports {}
+
+impl ParamAt<0> for ParseImports { type T = Str; }
+impl ParamAt<1> for ParseImports { type T = Str; }
+impl Signature for ParseImports {
+    const NAME: &'static str = "Lean.parseImports'";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS, <Obj<Str> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, ModuleHeader>> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, Obj<Str>, Erased, );
+    type Result = Obj<EstOut<Any, Any, ModuleHeader>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
+}
+
+/// `Lean.Syntax.find? : Lean.Syntax → (Lean.Syntax → Bool) → Option Lean.Syntax`
+pub enum SyntaxFind {}
+
+impl ParamAt<0> for SyntaxFind { type T = Syntax; }
+impl ParamAt<1> for SyntaxFind { type T = Any; }
+impl Signature for SyntaxFind {
+    const NAME: &'static str = "Lean.Syntax.find?";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<Opt<Syntax>> as Give>::PASS };
+    type Params<'a> = (Obj<Syntax>, Obj<Any>, );
+    type Result = Obj<Opt<Syntax>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace : String → String`
+pub enum GuardReveal {}
+
+impl ParamAt<0> for GuardReveal { type T = Str; }
+impl Signature for GuardReveal {
+    const NAME: &'static str = "Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker : String → String`
+pub enum GuardRemove {}
+
+impl ParamAt<0> for GuardRemove { type T = Str; }
+impl Signature for GuardRemove {
+    const NAME: &'static str = "Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Str> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (Obj<Str>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply : Lean.Elab.Tactic.GuardMsgs.WhitespaceMode → String → String`
+pub enum GuardWhitespace {}
+
+impl ParamAt<1> for GuardWhitespace { type T = Str; }
+impl Signature for GuardWhitespace {
+    const NAME: &'static str = "Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply";
+    const SIG: &'static Sig = &Sig { params: &[<u8 as Param>::PASS, <Obj<Str> as Param>::PASS], result: <Obj<Str> as Give>::PASS };
+    type Params<'a> = (u8, Obj<Str>, );
+    type Result = Obj<Str>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Syntax.hasMissing : Lean.Syntax → Bool`
+pub enum SyntaxHasMissing {}
+
+impl ParamAt<0> for SyntaxHasMissing { type T = Syntax; }
+impl Signature for SyntaxHasMissing {
+    const NAME: &'static str = "Lean.Syntax.hasMissing";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Syntax> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Syntax>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0`, of `_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn : Lean.Elab.Command.Linter`
+pub enum GlobalAttributeIn {}
+
+impl ParamAt<0> for GlobalAttributeIn { type T = Syntax; }
+impl ParamAt<1> for GlobalAttributeIn { type T = CommandContext; }
+impl ParamAt<2> for GlobalAttributeIn { type T = Any; }
+impl Signature for GlobalAttributeIn {
+    const NAME: &'static str = "_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Syntax>, Ref<'a, CommandContext>, Ref<'a, Any>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
 /// `Leap.deferInfoReport : BaseIO (Option Lean.Message) → BaseIO Unit`
 pub enum LeapDeferInfoReport {}
 
