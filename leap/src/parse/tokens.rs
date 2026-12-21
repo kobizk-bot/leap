@@ -85,14 +85,37 @@ pub struct FlatTrieEdge {
     pub target: u32,
 }
 
-/// Immutable memory-mapped byte trie backing a [`TokenTable`].
-#[derive(Clone)]
-pub struct FlatTrie {
+struct FlatTrieInner {
     mmap: Arc<memmap2::Mmap>,
     nodes_off: usize,
     nodes_len: usize,
     edges_off: usize,
     edges_len: usize,
+    /// First-byte dispatch table from node 0 (`u32::MAX` = no edge), avoiding binary search at the high-fanout root.
+    root_next: [u32; 256],
+}
+
+/// Immutable memory-mapped byte trie backing a [`TokenTable`].
+#[derive(Clone)]
+pub struct FlatTrie {
+    inner: Arc<FlatTrieInner>,
+}
+
+#[inline(always)]
+fn find_flat_edge(slice: &[FlatTrieEdge], b: u8) -> Option<usize> {
+    if slice.len() <= 8 {
+        for e in slice {
+            if e.byte == b {
+                return Some(e.target as usize);
+            }
+            if e.byte > b {
+                return None;
+            }
+        }
+        None
+    } else {
+        slice.binary_search_by_key(&b, |e| e.byte).ok().map(|k| slice[k].target as usize)
+    }
 }
 
 impl FlatTrie {
@@ -126,26 +149,42 @@ impl FlatTrie {
         edges_off: usize,
         edges_len: usize,
     ) -> Self {
-        Self { mmap, nodes_off, nodes_len, edges_off, edges_len }
+        let mut root_next = [u32::MAX; 256];
+        let nodes: &[FlatTrieNode] = bytemuck::cast_slice(&mmap[nodes_off..nodes_off + nodes_len]);
+        let edges: &[FlatTrieEdge] = bytemuck::cast_slice(&mmap[edges_off..edges_off + edges_len]);
+        if let Some(&n0) = nodes.first() {
+            let s = n0.edge_start as usize;
+            if let Some(slice) = edges.get(s..s + n0.edge_len as usize) {
+                for e in slice {
+                    root_next[e.byte as usize] = e.target;
+                }
+            }
+        }
+        Self {
+            inner: Arc::new(FlatTrieInner { mmap, nodes_off, nodes_len, edges_off, edges_len, root_next }),
+        }
     }
 
     #[inline]
     fn nodes(&self) -> &[FlatTrieNode] {
-        bytemuck::cast_slice(&self.mmap[self.nodes_off..self.nodes_off + self.nodes_len])
+        let i = &*self.inner;
+        bytemuck::cast_slice(&i.mmap[i.nodes_off..i.nodes_off + i.nodes_len])
     }
 
     #[inline]
     fn edges(&self) -> &[FlatTrieEdge] {
-        bytemuck::cast_slice(&self.mmap[self.edges_off..self.edges_off + self.edges_len])
+        let i = &*self.inner;
+        bytemuck::cast_slice(&i.mmap[i.edges_off..i.edges_off + i.edges_len])
     }
 
     #[inline]
     pub fn same_as(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.mmap, &other.mmap)
-            && self.nodes_off == other.nodes_off
-            && self.nodes_len == other.nodes_len
-            && self.edges_off == other.edges_off
-            && self.edges_len == other.edges_len
+        Arc::ptr_eq(&self.inner, &other.inner)
+            || (Arc::ptr_eq(&self.inner.mmap, &other.inner.mmap)
+                && self.inner.nodes_off == other.inner.nodes_off
+                && self.inner.nodes_len == other.inner.nodes_len
+                && self.inner.edges_off == other.inner.edges_off
+                && self.inner.edges_len == other.inner.edges_len)
     }
 
     pub fn contains(&self, tk: &str) -> bool {
@@ -153,15 +192,23 @@ impl FlatTrie {
         if nodes.is_empty() {
             return false;
         }
+        let bytes = tk.as_bytes();
+        let Some(&first) = bytes.first() else {
+            return nodes[0].end != 0;
+        };
+        let next = self.inner.root_next[first as usize];
+        if next == u32::MAX {
+            return false;
+        }
         let edges = self.edges();
-        let mut idx = 0usize;
-        for &b in tk.as_bytes() {
+        let mut idx = next as usize;
+        for &b in &bytes[1..] {
             let n = nodes[idx];
             let s = n.edge_start as usize;
             let slice = &edges[s..s + n.edge_len as usize];
-            match slice.binary_search_by_key(&b, |e| e.byte) {
-                Ok(k) => idx = slice[k].target as usize,
-                Err(_) => return false,
+            match find_flat_edge(slice, b) {
+                Some(target) => idx = target,
+                None => return false,
             }
         }
         nodes[idx].end != 0
@@ -172,10 +219,15 @@ impl FlatTrie {
         if nodes.is_empty() {
             return None;
         }
+        let mut best = (nodes[0].end != 0).then_some(0);
+        let Some(&first) = src.get(i) else { return best };
+        let next = self.inner.root_next[first as usize];
+        if next == u32::MAX {
+            return best;
+        }
         let edges = self.edges();
-        let mut idx = 0usize;
-        let mut best = None;
-        let mut j = i;
+        let mut idx = next as usize;
+        let mut j = i + 1;
         loop {
             let n = nodes[idx];
             if n.end != 0 {
@@ -184,12 +236,12 @@ impl FlatTrie {
             let Some(&b) = src.get(j) else { return best };
             let s = n.edge_start as usize;
             let slice = &edges[s..s + n.edge_len as usize];
-            match slice.binary_search_by_key(&b, |e| e.byte) {
-                Ok(k) => {
-                    idx = slice[k].target as usize;
+            match find_flat_edge(slice, b) {
+                Some(target) => {
+                    idx = target;
                     j += 1;
                 }
-                Err(_) => return best,
+                None => return best,
             }
         }
     }
@@ -423,5 +475,57 @@ mod tests {
         assert_eq!(restored.longest_match(b"-->x", 0), Some(3));
         assert!(base.contains("->"));
         assert!(!restored.contains("->"));
+    }
+
+    #[test]
+    fn flat_trie_root_dispatch_and_fanout_match_dynamic_table() {
+        let mut table = TokenTable::default();
+        // Mix single-byte, multi-byte UTF-8, overlapping prefixes, and >8-way non-root fanout (`a0`..`a9`, `aa`..`az`).
+        let mut tokens: Vec<String> = vec![
+            "-".into(),
+            "->".into(),
+            "-->".into(),
+            "→".into(),
+            "→+".into(),
+            "∀".into(),
+            "∃".into(),
+            "where".into(),
+            "when".into(),
+            "a".into(),
+        ];
+        for b in b'0'..=b'9' {
+            tokens.push(format!("a{}", b as char));
+        }
+        for b in b'a'..=b'm' {
+            tokens.push(format!("a{}", b as char));
+        }
+        for t in &tokens {
+            table.insert(t);
+        }
+        let (nodes, edges) = table.encode_flat();
+        let path = std::env::temp_dir().join(format!("leap-flat-trie-fanout-test-{}", std::process::id()));
+        let mut buf = Vec::new();
+        buf.extend_from_slice(bytemuck::cast_slice(&nodes));
+        let edges_off = buf.len();
+        buf.extend_from_slice(bytemuck::cast_slice(&edges));
+        std::fs::write(&path, &buf).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let mmap = Arc::new(leap_sys::mmap::map_immutable(&file).unwrap());
+        let _ = std::fs::remove_file(&path);
+        FlatTrie::validate(&mmap, 0, edges_off, edges_off, buf.len() - edges_off).unwrap();
+        let flat = FlatTrie::from_validated(mmap, 0, edges_off, edges_off, buf.len() - edges_off);
+        for t in &tokens {
+            assert!(flat.contains(t), "missing token {t:?}");
+        }
+        for absent in ["", "z", "a/", "az", "wher", "wherefore", "→-", "↔"] {
+            assert!(!flat.contains(absent), "unexpected token {absent:?}");
+        }
+        for probe in ["", "z", "a", "a5x", "amx", "azx", "where!", "when?", "wher", "-->", "→+!", "→-"] {
+            assert_eq!(
+                flat.longest_match(probe.as_bytes(), 0),
+                table.longest_match(probe.as_bytes(), 0),
+                "longest_match mismatch for {probe:?}"
+            );
+        }
     }
 }
