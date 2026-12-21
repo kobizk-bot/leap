@@ -2269,11 +2269,11 @@ impl<H: Host> Rt<H> {
                             return Err((root.borrow().addr(), ObjKind::Thunk));
                         };
                         if !f.borrow().is_shared_cell() || f.borrow().closure().is_none() {
-                            r.thunk_restore_shared_closure(f);
+                            r.thunk_restore_closure(f);
                             return Err((root.borrow().addr(), ObjKind::Thunk));
                         }
                         todo.push(f.clone());
-                        r.thunk_restore_shared_closure(f);
+                        r.thunk_restore_closure(f);
                         cells.insert(r.addr());
                     }
                     ObjKind::External | ObjKind::Promise | ObjKind::Thunk | ObjKind::Task => {

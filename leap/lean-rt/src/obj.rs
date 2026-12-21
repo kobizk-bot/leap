@@ -2783,18 +2783,36 @@ impl SpanLookup<'_> {
     #[cold]
     fn lookup_miss(&mut self, addr: usize) -> bool {
         let epoch = IMMUTABLE_EPOCH.load(Ordering::Acquire);
-        let mut cache = IMMUTABLE_SPAN_CACHE.get();
-        if cache.epoch == epoch {
-            for &(lo, hi, imm) in &cache.entries {
+        let hit = IMMUTABLE_SPAN_CACHE.with(|cache| {
+            if cache.epoch.get() == epoch {
+                let last = (cache.last.get() as usize) & (SPAN_CACHE_LEN - 1);
+                let (lo, hi, imm) = cache.entries[last].get();
                 if addr >= lo && addr < hi {
-                    self.lo = lo;
-                    self.hi = hi;
-                    self.imm = imm;
-                    return imm;
+                    return Some((lo, hi, imm));
+                }
+                for (i, slot) in cache.entries.iter().enumerate() {
+                    if i == last { continue; }
+                    let (lo, hi, imm) = slot.get();
+                    if addr >= lo && addr < hi {
+                        cache.last.set(i as u8);
+                        return Some((lo, hi, imm));
+                    }
+                }
+            } else {
+                cache.epoch.set(epoch);
+                cache.next.set(0);
+                cache.last.set(0);
+                for slot in &cache.entries {
+                    slot.set((0, 0, false));
                 }
             }
-        } else {
-            cache = ImmutableSpanCache { epoch, next: 0, entries: [(0, 0, false); 4] };
+            None
+        });
+        if let Some((lo, hi, imm)) = hit {
+            self.lo = lo;
+            self.hi = hi;
+            self.imm = imm;
+            return imm;
         }
         let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         let (lo, hi, imm) = range_span(guard, self.min, self.max, addr);

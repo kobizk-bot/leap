@@ -165,7 +165,7 @@ fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
             if local {
                 // Release the slot before calling Lean. A nested force or
                 // reference operation must never wait for this evaluation.
-                thunk.thunk_restore_shared_closure(f.clone());
+                thunk.thunk_restore_closure(f.clone());
                 let apply = |rt: &mut Rt<H>| rt.apply_obj::<Obj>(f, [Obj::scalar(0)]);
                 return if thunk.is_imported_thunk() { rt.with_imported_thunks(apply) } else { apply(rt) };
             }
