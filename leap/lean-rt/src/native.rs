@@ -28,10 +28,10 @@ pub use abi::*;
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
 /// Direct-mapped cache size for `image_ranges` lookups (power of two).
-const RANGE_CACHE_BITS: u32 = 12;
+const RANGE_CACHE_BITS: u32 = 13;
 const RANGE_CACHE_LEN: usize = 1 << RANGE_CACHE_BITS;
 /// Direct-mapped cache size for `(decl_addr -> image native)` lookups (power of two).
-const DECL_CACHE_BITS: u32 = 11;
+const DECL_CACHE_BITS: u32 = 14;
 const DECL_CACHE_LEN: usize = 1 << DECL_CACHE_BITS;
 
 #[derive(Clone, Copy)]
