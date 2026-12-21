@@ -2020,13 +2020,15 @@ impl<C: Core> Elab<C> {
             let abandoned = crate::env::Const { name: decl_name, lparams: lparams.clone(), ty, kind: crate::env::Kind::Axiom, unsafe_: false };
             let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
                 fun_local, fun_lctx, info_enabled: proof_info.is_some() };
-            let reader = if self.commands_running == 1 && !self.in_example
-                && self.scheduled_proof.is_none() && self.proof_readers.is_some()
-            {
-                // A proof or matcher in the statement belongs to the header.
-                // Every consumer of the signature must already see it.
+            // The signature owns the auxiliaries in its type. Publish them
+            // before starting the proof on either schedule, so a realization
+            // made in the proof follows the header in the module journal.
+            let top_level = self.commands_running == 1 && !self.in_example;
+            if top_level {
                 self.commit_aux_since(0)?;
                 self.publish_pending_entries();
+            }
+            let reader = if top_level && self.scheduled_proof.is_none() && self.proof_readers.is_some() {
                 match super::lean_meta::proof_worker::Input::capture(self) {
                     Ok(input) => Some(input),
                     Err(reason) => {

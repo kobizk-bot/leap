@@ -48,4 +48,11 @@ theorem nested (h : True) : True := by
     | n + 1 => go n
   exact go 3
 
+def unpack (n : Nat) := n
+
+theorem header_matcher (n : Nat) :
+    unpack (match n with | 0 => 0 | k + 1 => k + 1) = n := by
+  rw [unpack]
+  cases n <;> rfl
+
 end SharedProof

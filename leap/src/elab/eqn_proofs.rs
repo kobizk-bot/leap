@@ -254,12 +254,13 @@ impl<C: Core> Elab<C> {
         let old = (self.branch_realized.contains(&n), self.command.async_realized.contains(&n));
         let mut export = None;
         let mut proof_only = false;
+        let mut added_projection = false;
         self.branch_realized.insert(n);
         if self.async_proof.is_some() {
             self.command.async_realized.insert(n);
             self.unlinted_realizations.insert(n);
         } else if !self.in_example && self.projected_realization(n) {
-            self.command.main_projections.insert(n);
+            added_projection = self.command.main_projections.insert(n).is_none();
         } else if !self.in_example && self.command.async_realized.remove(&n).is_some() {
             proof_only = self.command.branch_only_realized.remove(&n).is_some();
             // Realized again on the main branch: its public view is this realization's (`asyncConstsMap.public`),
@@ -278,9 +279,9 @@ impl<C: Core> Elab<C> {
                 self.m.set_const_export(n, Exported::Axiom);
             }
         }
-        if old != (self.branch_realized.contains(&n), self.command.async_realized.contains(&n)) {
+        if added_projection || old != (self.branch_realized.contains(&n), self.command.async_realized.contains(&n)) {
             self.realized_undo.push(super::RealizationUndo {
-                name: n, branch: old.0, asynchronous: old.1, proof_only, export,
+                name: n, branch: old.0, asynchronous: old.1, added_projection, proof_only, export,
             });
         }
     }
@@ -290,7 +291,11 @@ impl<C: Core> Elab<C> {
     pub(super) fn restore_async_views(&mut self, mark: usize) {
         for undo in self.realized_undo.iter().skip(mark).rev() {
             let n = undo.name;
-            if !undo.branch && self.command.main_projections.remove(&n).is_some() {
+            // The main branch may have read the pending proof in an
+            // earlier command. Only the request that created its public
+            // view can withdraw that view.
+            if undo.added_projection { self.command.main_projections.remove(&n); }
+            if !undo.branch && (undo.added_projection || self.command.main_projections.contains(&n)) {
                 self.branch_realized.remove(&n);
             }
             if !undo.asynchronous || self.command.async_realized.insert(n).is_some() { continue; }

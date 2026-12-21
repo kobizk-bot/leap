@@ -280,6 +280,46 @@ mod tests {
     }
 
     #[test]
+    fn a_restored_request_keeps_an_earlier_public_view_of_a_pending_proof() {
+        let mut elab = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        use crate::branch_terms::{BranchDeclarations, BranchRealizations, BranchTerms, TermRoots};
+        use crate::env::{Block, Const, Kind, LazyExpr, Proof, ProofValue};
+        let m = &mut elab.m;
+        let name = m.st.names.of("t");
+        let n = m.st.names.of("f.eq_1");
+        let ty = m.st.prop();
+        let ty = m.st.persist(ty).unwrap();
+        let realized = Const { name: n, lparams: Vec::new(), ty, unsafe_: false, kind: Kind::Axiom };
+        let constants = crate::build::const_section::write(&m.st, &[&realized], &m.env);
+        let (proof, writer) = Proof::channel();
+        let index = m.env.len();
+        m.env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(index), all: Block::Alone },
+        }, Some(proof));
+        writer.finish(Some(ProofValue {
+            value: BranchTerms::relative(&m.st, &TermRoots { exprs: vec![ty], ..Default::default() }),
+            nested: Some(BranchDeclarations {
+                terms: BranchTerms::relative(&m.st, &TermRoots::default()),
+                entries: Vec::new(), records: Vec::new(),
+                realizations: BranchRealizations { constants, exports: vec![crate::modules::Exported::AsIs] }.into(),
+            }.into()),
+        }));
+        assert!(m.env.value(&m.st, m.env.at_eager(index)).is_some());
+        assert!(elab.projected_realization(n));
+        elab.note_realized(n);
+        assert!(elab.command.main_projections.contains(&n));
+        elab.branch_realized.clear();
+        let mark = elab.realized_undo.len();
+        elab.note_realized(n);
+        elab.restore_async_views(mark);
+        assert!(elab.command.main_projections.contains(&n));
+        assert!(!elab.branch_realized.contains(&n));
+        elab.restore_async_views(0);
+        assert!(!elab.command.main_projections.contains(&n));
+    }
+
+    #[test]
     fn readers_keep_their_lexical_scope_and_declaration_sites() {
         let mut elab = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let outer = elab.m.st.names.of("Outer");
@@ -326,7 +366,7 @@ mod tests {
         elab.unlinted_realizations.insert(inner);
         elab.realizations_off.insert(inner, vec![inner].into());
         elab.realized_undo.push(crate::elab::RealizationUndo {
-            name: inner, branch: false, asynchronous: true, proof_only: false, export: None,
+            name: inner, branch: false, asynchronous: true, added_projection: false, proof_only: false, export: None,
         });
         elab.restore_command_snapshot(&restart);
         let resumed = &elab.command;

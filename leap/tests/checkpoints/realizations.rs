@@ -575,7 +575,7 @@ fn shared_proof_versions_match_owner_messages_and_checked_output() {
     for key in ["irCompatible", "irDifference"] {
         assert_eq!(actual[key], reference[key], "{key}: {stderr}");
     }
-    assert!(stderr.contains("proof reader: completed=14 "), "{stderr}");
+    assert!(stderr.contains("proof reader: completed=15 "), "{stderr}");
     let messages = |out: &std::path::Path| std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
     let expected = messages(&owner);
     assert!(expected.contains("from the proof"), "{expected}");
