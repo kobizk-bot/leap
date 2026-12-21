@@ -4798,7 +4798,7 @@ pub(super) fn collect_prior_expr_compressions<C: Core>(
     let mut todo_levels: smallvec::SmallVec<[crate::level::Level; 8]> = smallvec::SmallVec::new();
     let mut todo_lean_levels: smallvec::SmallVec<[Obj<lean::Level>; 8]> = smallvec::SmallVec::new();
 
-    let mut visit_native_mvar = |rt: &mut Rt<H<C>>,
+    let visit_native_mvar = |rt: &mut Rt<H<C>>,
                                  mid: u32,
                                  seen_mvar: &mut FxHashSet<u32>,
                                  todo_lean: &mut smallvec::SmallVec<[Obj<lean::Expr>; 16]>,
