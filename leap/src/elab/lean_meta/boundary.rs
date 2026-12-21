@@ -446,25 +446,46 @@ pub(super) fn enter_elaborator<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) 
     enter_in_view(rt, m, false, None)
 }
 
+/// Settings needed even during synchronization, which can reduce local types.
+#[derive(Clone, Copy)]
+struct CallerSettings {
+    budget: (u64, u64),
+    cache_infer_type: bool,
+}
+
+impl CallerSettings {
+    fn enter<C: Core>(core: &mut C, m: MetaRefs<'_>) -> Self {
+        Self {
+            budget: core.replace_core_budget(core_heartbeat_budget(m.cctx)),
+            cache_infer_type: std::mem::replace(&mut core.engine().cache_infer_type, m.ctx.cache_infer_type()),
+        }
+    }
+
+    fn restore<C: Core>(self, core: &mut C) {
+        core.replace_core_budget(self.budget);
+        core.engine().cache_infer_type = self.cache_infer_type;
+    }
+}
+
 fn enter_in_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
     let engine = super::layers::prepare_caller(rt, m.csref)?;
     let outer = super::enter_caller(rt, m.csref);
     // Synchronizing locals can itself reduce their types to recognize class instances.
-    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
-    match enter_caller_view(rt, m, exported, outer.clone(), outer_budget, reduction) {
+    let settings = CallerSettings::enter(&mut rt.elab().m, m);
+    match enter_caller_view(rt, m, exported, outer.clone(), settings, reduction) {
         Ok(mut entered) => {
             entered.records = engine.then(|| super::layers::enter(rt));
             Ok(entered)
         }
         Err(error) => {
-            rt.elab().m.replace_core_budget(outer_budget);
+            settings.restore(&mut rt.elab().m);
             super::leave_caller(rt, outer);
             Err(error)
         }
     }
 }
 
-fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState, outer_budget: (u64, u64), reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
+fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: bool, branch: crate::meta::BranchState, settings: CallerSettings, reduction: Option<Ref<'_, lean::Expr>>) -> R<EnteredMeta<'a>> {
     sync_context(rt, m, reduction)?;
     let (entry_postponed, pending) = super::postponed::read_state(rt, m.sref)?;
     let mctx = m.ctx;
@@ -553,7 +574,7 @@ fn enter_caller_view<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>, exported: 
     let su = super::options::smart_unfolding_cached(rt, m.cctx);
     let smart_unfolding = rt.elab().m.enter_smart_unfolding(su);
     let outer_refused = rt.elab().m.take_refused_exponents();
-    Ok(EnteredMeta { m, outer_budget, config: Some(config), pending, entry_postponed, reduction,
+    Ok(EnteredMeta { m, settings, config: Some(config), pending, entry_postponed, reduction,
         outer_diagnostics, smart_unfolding, view, branch: Some(branch), records: None, outer_refused })
 }
 
@@ -622,8 +643,8 @@ fn sync_context<C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'_>, reduction: Option<R
 pub(super) struct EnteredMeta<'a> {
     /// The call's contexts and state references, borrowed from its caller.
     m: MetaRefs<'a>,
-    /// The caller can restart the budget inside a command, e.g. for each liftTermElabM.
-    outer_budget: (u64, u64),
+    /// The enclosing call's budget and inference policy, restored on every exit.
+    settings: CallerSettings,
     config: Option<crate::core::MetaConfigSaved>,
     pending: Vec<crate::meta::Postponed>,
     entry_postponed: Option<(Obj, Vec<crate::meta::Postponed>)>,
@@ -639,18 +660,18 @@ pub(super) struct EnteredMeta<'a> {
     outer_refused: Vec<crate::meta::SafeOpWarning>,
 }
 
-/// Enter a `MetaM` operation that does not use the caller's Meta configuration.
+/// Enter a `MetaM` operation that only needs the caller's context and settings.
 fn enter_independent<'a, C: Core>(rt: &mut Rt<H<C>>, m: MetaRefs<'a>) -> R<EnteredMeta<'a>> {
-    let outer_budget = rt.elab().m.replace_core_budget(core_heartbeat_budget(m.cctx));
+    let settings = CallerSettings::enter(&mut rt.elab().m, m);
     let (entry_postponed, pending) = match sync_context(rt, m, None).and_then(|()| super::postponed::read_state(rt, m.sref)) {
         Ok(state) => state,
         Err(error) => {
-            rt.elab().m.replace_core_budget(outer_budget);
+            settings.restore(&mut rt.elab().m);
             return Err(error);
         }
     };
     let pending = rt.elab().m.replace_postponed_levels(pending);
-    Ok(EnteredMeta { m, outer_budget, config: None, pending, entry_postponed, reduction: None,
+    Ok(EnteredMeta { m, settings, config: None, pending, entry_postponed, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None,
         outer_refused: Vec::new() })
 }
@@ -700,7 +721,7 @@ fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, old: EnteredMeta<'_>, publish: bool) ->
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
     let written = if publish { super::postponed::write_state(rt, m.sref, &pending, old.entry_postponed.as_ref(), m.cctx, m.ctx) } else { Ok(()) };
-    rt.elab().m.replace_core_budget(old.outer_budget);
+    old.settings.restore(&mut rt.elab().m);
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
@@ -1432,27 +1453,38 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
     }
 }
 
-/// Lean's approximate depth saturates at 255. Beyond that point importing a
-/// Lean expression into the native store can visit an unbounded spine even
-/// when `inferAppType` only uses one argument. Keep such inputs and their
-/// substitutions in Lean form so the budgeted caches can see the shared
-/// arguments through reduction. Native handles already live in the store.
+/// The depth in Lean's `Expr.Data`, saturated at 255.
+#[inline]
+fn approx_depth<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<u8> {
+    Ok((handles::expr_data(rt, e.erase())? >> 32) as u8)
+}
+
+/// A spine at least as deep as `BudgetedCache.find?`'s comparison budget
+/// cannot be compared to a fresh copy within that budget. Unfolding can
+/// produce a deeper term, so retain shared arguments before substitution.
+/// Native operands already have a shared identity in the store.
 #[inline]
 fn keep_lean_expr<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<bool> {
-    Ok(!e.is_external() && (handles::expr_data(rt, e.erase())? >> 32) as u8 == u8::MAX)
+    const COMPARISON_BUDGET: u8 = 64;
+    Ok(!e.is_external() && approx_depth(rt, e)? >= COMPARISON_BUDGET)
 }
 
 /// Strip metadata as in `inferTypeImp` and choose one cache for inference
 /// and the slow paths of `isProp` and `isProof`. The caller can bypass the
 /// inference cache, including on an expression already inferred.
-fn native_infer_view<'a, C: Core>(rt: &mut Rt<H<C>>, mut e: Ref<'a, lean::Expr>, m: MetaRefs<'_>) -> R<Option<ExprView<'a>>> {
+pub(super) fn native_infer_view<'a, C: Core>(rt: &mut Rt<H<C>>, mut e: Ref<'a, lean::Expr>, m: MetaRefs<'_>) -> R<Option<ExprView<'a>>> {
     if !m.native_with_rec_depth(rt) || !m.ctx.cache_infer_type() {
         return Ok(None);
     }
     loop {
         match e.view(rt)? {
             ExprView::Mdata(v) => e = v.expr(rt)?,
-            _ if keep_lean_expr(rt, e)? => return Ok(None),
+            // At saturated depth, importing every operand into the store can
+            // traverse an unbounded spine. Lean's inferAppType only substitutes
+            // the arguments needed by the result. The choice of cache must be
+            // the same for a native handle and the corresponding Lean object.
+            ExprView::App(_) | ExprView::Lam(_) | ExprView::ForallE(_) | ExprView::LetE(_) | ExprView::Proj(_)
+                if approx_depth(rt, e)? == u8::MAX => return Ok(None),
             view => return Ok(Some(view)),
         }
     }
@@ -1603,7 +1635,7 @@ pub(super) fn grind_proof_native<C: Core>(
     proof_known: bool,
     m: MetaRefs<'_>,
 ) -> R<Option<Obj<IoResult<lean::ProofOrDecidableResult>>>> {
-    if !m.native_with_rec_depth(rt) {
+    if native_infer_view(rt, e, m)?.is_none() {
         return Ok(None);
     }
     let old = m.enter(rt)?;
@@ -1702,7 +1734,7 @@ pub(super) fn grind_classify_type_native<C: Core>(
     ty: Ref<'_, lean::Expr>,
     m: MetaRefs<'_>,
 ) -> R<Option<Obj<IoResult<lean::ProofOrDecidableResult>>>> {
-    if !m.native_with_rec_depth(rt) {
+    if native_infer_view(rt, ty, m)?.is_none() {
         return Ok(None);
     }
     let old = m.enter(rt)?;
@@ -4040,10 +4072,12 @@ lean_rt::prim! {
 lean_rt::prim! {
     /// `isExprDefEqAux (t s)` in `MetaM`.
     pub(super) fn is_def_eq[C: Core](rt: H<C>) for lean_rt::overrides::MetaIsExprDefEqAux => (t, s, ctx, sref, cctx, csref, w) -> Obj<IoResult<Any>> {
-        if !MetaRefs::of(&ctx, &sref, &cctx, &csref).native(rt) {
+        let m = MetaRefs::of(&ctx, &sref, &cctx, &csref);
+        // Proof irrelevance queries both types through inferType.
+        if !m.native(rt) || approx_depth(rt, t.borrow())? == u8::MAX || approx_depth(rt, s.borrow())? == u8::MAX {
             return rt.fallback_fn((t, s, ctx, sref, cctx, csref, w));
         }
-        is_def_eq_of(rt, t.borrow(), s.borrow(), MetaRefs::of(&ctx, &sref, &cctx, &csref))
+        is_def_eq_of(rt, t.borrow(), s.borrow(), m)
     }
 }
 

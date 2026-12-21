@@ -218,6 +218,9 @@ impl Meta {
                 None => err(format!("unknown constant {}", self.st.names.display(c))),
             },
             _ => {
+                if !self.cache_infer_type {
+                    return self.with_infer_type_config(|m| m.infer_core(e));
+                }
                 let has_mvar = self.st.ex.has_any_mvar(e);
                 let has_fvar = self.st.ex.has_fvar(e);
                 let cache_closed = !has_mvar && !has_fvar;
@@ -1356,6 +1359,35 @@ mod lazy_let_tests {
         assert_eq!(ty5, exp5);
         assert!(m.lazy_lets.is_empty());
         assert!(m.lazy_let_xs.is_empty());
+    }
+
+    #[test]
+    fn disabled_inference_cache_bypasses_closed_local_and_metavariable_entries() {
+        let mut m = meta_with_nat();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let name = m.n("f");
+        let f = m.st.cnst(name, &[]);
+        let zero = m.st.nat_lit(0);
+        let x = m.push_local(Name::ANON, nat, None, BI::Default, false);
+        let y = m.new_mvar(nat, crate::meta::MKind::Natural);
+        let terms = [zero, x, y].map(|arg| m.st.app(f, arg));
+
+        // At the last recursion level a cache miss reaches the limit on the head.
+        m.recursion_depth.limit = Some(2);
+        for enabled in [false, true] {
+            m.cache_infer_type = enabled;
+            for e in terms {
+                assert_eq!(m.infer(e).unwrap(), nat);
+            }
+            m.recursion_depth.current = 1;
+            for e in terms {
+                m.cache_infer_type = true;
+                assert_eq!(m.infer(e).is_ok(), enabled);
+                m.cache_infer_type = false;
+                assert!(m.infer(e).is_err());
+            }
+            m.recursion_depth.current = 0;
+        }
     }
 
     #[test]
