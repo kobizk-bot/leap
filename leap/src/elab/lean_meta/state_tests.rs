@@ -2426,3 +2426,164 @@ fn trace_projections_share_only_the_same_universe_assignment() {
         assert!(phm::id_value(restored.borrow().l_assignment(), id.borrow()).is_none());
     });
 }
+
+#[test]
+fn cheap_instantiate_sync_classifies_same_small_and_large_disjoint() {
+    let mut sync = Sync::<crate::meta::Meta>::new(Fns::default());
+    let empty_mctx = |counter: usize, decls: Obj<lean::PersistentHashMap<lean::Name, lean::MetavarDecl>>| {
+        Obj::<lean::MetavarContext>::new(
+            Obj::small(0),
+            Obj::small(0),
+            Obj::small(0),
+            Obj::small(counter),
+            super::super::metam::testing::empty_map(),
+            decls,
+            super::super::metam::testing::empty_map(),
+            super::super::metam::testing::empty_map(),
+            super::super::metam::testing::empty_map(),
+            super::super::metam::testing::empty_map(),
+            super::super::metam::testing::empty_map(),
+        )
+    };
+    let d1 = super::super::metam::testing::empty_map::<lean::Name, lean::MetavarDecl>();
+    let base = empty_mctx(100, d1.clone());
+    assert!(!sync.cheap_instantiate_sync(base.borrow()), "empty versions is not cheaply synced");
+
+    sync.versions.push(Version {
+        obj: Some(base.clone()),
+        point: None,
+        seq: 1,
+        mvars: 100,
+        open: IdSet::default(),
+        lmvars: IdSet::default(),
+        lopen: IdSet::default(),
+        depth: 0,
+        declared: IdSet::default(),
+        renamed: super::super::handles::Renames::default(),
+        clamped: false,
+    });
+    assert!(sync.cheap_instantiate_sync(base.borrow()), "identical address is cheap");
+
+    let same_decls = empty_mctx(200, d1);
+    assert!(sync.cheap_instantiate_sync(same_decls.borrow()), "identical decls map is cheap");
+
+    let d_small = super::super::metam::testing::empty_map::<lean::Name, lean::MetavarDecl>().borrow().copy_ctor();
+    let small_ctx = empty_mctx(10, d_small);
+    assert!(sync.cheap_instantiate_sync(small_ctx.borrow()), "small mvar_counter (<64) is cheap");
+
+    let d_far = super::super::metam::testing::empty_map::<lean::Name, lean::MetavarDecl>().borrow().copy_ctor();
+    let far_ctx = empty_mctx(200, d_far);
+    assert!(!sync.cheap_instantiate_sync(far_ctx.borrow()), "large counter jump with distinct decls is not cheap");
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
+    level_input_fixture(|rt| {
+        use super::super::{boundary, handles, phm};
+        let prop = rt.elab().m.st.prop();
+        let zero_l = crate::level::Level(0);
+        let one_l = rt.elab().m.st.lv.succ(zero_l);
+        let ty = rt.elab().m.st.sort(one_l);
+
+        // Unexported outer native expr & level mvars assigned in the engine before entering Lean.
+        let outer_e = rt.elab().m.new_mvar(ty, MKind::Natural);
+        let E::MVar(outer_id) = rt.elab().m.st.get(outer_e) else { unreachable!() };
+        rt.elab().m.assign(outer_id, prop);
+        let outer_name = handles::mvar_name(&mut rt.host, outer_id);
+        let outer_lean = lean_rt::calls::expr_mvar(rt, outer_name).unwrap();
+
+        let outer_u = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(outer_lid) = rt.elab().m.st.lv.get(outer_u) else { unreachable!() };
+        rt.elab().m.lassign_set(outer_lid, one_l);
+        let outer_lname = handles::level_name(&mut rt.host, outer_lid);
+        let outer_llean = lean_rt::calls::level_mvar(rt, outer_lname).unwrap();
+
+        // Build two large (>64 decls) disjoint MetavarContexts `ctx_a` and `ctx_b` from `base`.
+        let base = initial(rt, &[]).unwrap();
+
+        // Branch B: 70 expr mvars (one direct-assigned, one delayed-assigned) + 1 level mvar assigned.
+        let mut b_mvars = Vec::new();
+        for _ in 0..70 {
+            b_mvars.push(rt.elab().m.new_mvar(ty, MKind::Natural));
+        }
+        let E::MVar(b_assn_id) = rt.elab().m.st.get(b_mvars[0]) else { unreachable!() };
+        let E::MVar(b_del_id) = rt.elab().m.st.get(b_mvars[1]) else { unreachable!() };
+        let E::MVar(b_pend_id) = rt.elab().m.st.get(b_mvars[2]) else { unreachable!() };
+        let fv = rt.elab().m.st.fvar(42);
+        let fv_name = handles::fvar_name(&mut rt.host, 42);
+        let fv_lean = lean_rt::calls::expr_fvar(rt, fv_name).unwrap();
+        rt.elab().m.assign(b_assn_id, prop);
+        rt.elab().m.assign_delayed(b_del_id, vec![42], b_pend_id);
+        rt.elab().m.assign(b_pend_id, fv);
+        let b_lu = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(b_lid) = rt.elab().m.st.lv.get(b_lu) else { unreachable!() };
+        handles::expose_mvar(&mut rt.host, b_lid);
+        rt.elab().m.lassign_set(b_lid, one_l);
+        let b_assn_name = handles::mvar_name(&mut rt.host, b_assn_id);
+        let b_del_name = handles::mvar_name(&mut rt.host, b_del_id);
+        let b_lname = handles::level_name(&mut rt.host, b_lid);
+        let ctx_b = hand_over(rt, base.clone(), &b_mvars).unwrap();
+        assert!(phm::id_value(ctx_b.borrow().e_assignment(), b_assn_name.borrow()).is_some());
+        assert!(phm::id_value(ctx_b.borrow().d_assignment(), b_del_name.borrow()).is_some());
+        assert!(phm::id_value(ctx_b.borrow().l_assignment(), b_lname.borrow()).is_some());
+
+        // Branch A: roll back to `base` and declare 70 fresh distinct mvars, leaving `ctx_a` on top.
+        sync(rt, base.borrow()).unwrap();
+        let mut a_mvars = Vec::new();
+        for _ in 0..70 {
+            a_mvars.push(rt.elab().m.new_mvar(ty, MKind::Natural));
+        }
+        let ctx_a = hand_over(rt, base.clone(), &a_mvars).unwrap();
+        let top_addr_before = rt.host.sync.versions.last().unwrap().addr();
+        assert_eq!(top_addr_before, ctx_a.borrow().addr());
+        assert!(!rt.host.sync.cheap_instantiate_sync(ctx_b.borrow()));
+
+        // 1. Direct expr + level mvar instantiation against disjoint `ctx_b` avoids `state::sync`.
+        let b_mvar_e = lean_rt::calls::expr_mvar(rt, b_assn_name).unwrap();
+        let b_l_e = lean_rt::calls::level_mvar(rt, b_lname).unwrap();
+        let b_sort_e = lean_rt::calls::expr_sort(rt, b_l_e.clone()).unwrap();
+        let pair_e = lean_rt::calls::expr_app(rt, b_mvar_e, b_sort_e).unwrap();
+        let out1 = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), pair_e.borrow()).unwrap();
+        assert!(out1.borrow().fst().same(ctx_b.borrow()), "unsynced path preserves mctx identity");
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before, "must not sync versions");
+        let out1_snd = out1.borrow().snd();
+        let lean::ExprView::App(app) = out1_snd.view(rt).unwrap() else { panic!("expected App") };
+        let lean::ExprView::Sort(s0) = app.fn_(rt).unwrap().view(rt).unwrap() else { panic!("expected Prop") };
+        assert!(matches!(s0.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
+        let lean::ExprView::Sort(s1) = app.arg(rt).unwrap().view(rt).unwrap() else { panic!("expected Type 0") };
+        assert!(matches!(s1.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Succ(_)));
+
+        // Repeat query hits `DirectInstCache` and returns pointer-identical result without syncing.
+        let out1_repeat = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), pair_e.borrow()).unwrap();
+        assert!(out1_repeat.borrow().snd().same(out1_snd));
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
+
+        // 2. Delayed assignment in disjoint `ctx_b` resolves without syncing.
+        let b_del_e = lean_rt::calls::expr_mvar(rt, b_del_name).unwrap();
+        let prop_lean = lean_rt::calls::expr_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+        let del_app = lean_rt::calls::expr_app(rt, b_del_e, prop_lean.clone()).unwrap();
+        let out_del = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), del_app.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
+        assert!(out_del.borrow().snd().same(prop_lean.borrow()));
+        let _ = fv_lean;
+
+        // 3. Level mvar instantiation against disjoint `ctx_b` avoids `state::sync`.
+        let out_l = boundary::instantiate_lmvars_of(rt, ctx_b.borrow(), b_l_e.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
+        assert!(matches!(out_l.borrow().snd().view(rt).unwrap(), lean::LevelView::Succ(_)));
+
+        // 4. Unexported outer native expr mvar triggers `needs_sync` fallback and resolves to `Prop`.
+        let out_outer = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), outer_lean.borrow()).unwrap();
+        let lean::ExprView::Sort(so) = out_outer.borrow().snd().view(rt).unwrap() else { panic!("expected Prop for outer mvar") };
+        assert!(matches!(so.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), ctx_b.borrow().addr(), "outer mvar must fall back to sync");
+
+        // 5. Re-sync `ctx_a` on top and verify unexported outer native level mvar falls back too.
+        sync(rt, ctx_a.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), ctx_a.borrow().addr());
+        let out_l_outer = boundary::instantiate_lmvars_of(rt, ctx_b.borrow(), outer_llean.borrow()).unwrap();
+        assert!(matches!(out_l_outer.borrow().snd().view(rt).unwrap(), lean::LevelView::Succ(_)));
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), ctx_b.borrow().addr(), "outer lmvar must fall back to sync");
+    });
+}

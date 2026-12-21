@@ -2679,13 +2679,7 @@ fn direct_mvar_val<C: Core>(
                 if ctx.visiting_lean.insert(key) {
                     let res = pass1_direct(rt, val, ctx, false, false);
                     ctx.visiting_lean.remove(&key);
-                    let (out, has_del) = res?;
-                    if !out.borrow().same(val)
-                        && let Some(comp) = ctx.compressed.as_deref_mut()
-                    {
-                        comp.exprs.push((name.to_owned(), out.clone()));
-                    }
-                    return Ok(Some((out, has_del)));
+                    return Ok(Some(res?));
                 }
             } else if (ctx.d_assign_empty || super::phm::id_value(mctx.d_assignment(), name).is_none())
                 && super::phm::id_value(mctx.decls(), name).is_none()
@@ -2884,8 +2878,7 @@ fn pass1_level<C: Core>(
         if let Some(mctx) = ctx.mctx
             && constructors::level_bits(rt, old)? & (1 << 32) != 0
         {
-            let comp = ctx.compressed.as_deref_mut().map(|c| &mut c.levels);
-            return levels::instantiate_unsynced_level_compress(rt, mctx, old, comp, &mut ctx.needs_sync);
+            return levels::instantiate_unsynced_level(rt, mctx, old, &mut ctx.needs_sync);
         }
         return Ok(old.to_owned());
     }
@@ -3629,11 +3622,6 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                     && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
                 {
                     let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
-                    if !v_p1.borrow().same(v_lean)
-                        && let Some(comp) = self.p1.compressed.as_deref_mut()
-                    {
-                        comp.exprs.push((pname.to_owned(), v_p1.clone()));
-                    }
                     return Ok(Some(v_p1));
                 }
                 if super::phm::id_value(mctx.decls(), pname).is_none() {
@@ -3794,18 +3782,6 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             return Ok(());
         }
         if self.p1.lean_only {
-            if !self.p1.e_assign_empty
-                && let Some(mctx) = self.p1.mctx
-                && let Some(pname) = pending_lean_name
-                && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
-            {
-                let v_new = self.visit(rt, v_lean, false)?;
-                if !v_new.borrow().same(v_lean)
-                    && let Some(comp) = self.p1.compressed.as_deref_mut()
-                {
-                    comp.exprs.push((pname.to_owned(), v_new));
-                }
-            }
             return Ok(());
         }
         if let MVarKey::Native(p_mid) = pending_key
