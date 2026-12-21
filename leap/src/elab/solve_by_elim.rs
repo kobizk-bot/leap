@@ -1112,7 +1112,9 @@ mod tests {
     fn solve_by_elim_backtracks_across_candidates() {
         let mut el = mk_empty_elab();
         let prop = el.m.st.prop();
-        let a_ty = push_named(&mut el, "A", prop);
+        let one = el.m.st.lv.succ(Level(0));
+        let type0 = el.m.st.sort(one);
+        let a_ty = push_named(&mut el, "A", type0);
         let b_ty = push_named(&mut el, "B", prop);
         let p1_ty = el.m.st.pi(Name::ANON, BI::Default, a_ty, prop);
         let p1 = push_named(&mut el, "P1", p1_ty);
