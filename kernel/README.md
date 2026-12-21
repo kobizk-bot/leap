@@ -1,13 +1,13 @@
 # leap-kernel
 
-`leap-kernel` is a fast Lean 4 kernel in safe Rust with a [machine-checked proof of soundness and consistency](verification/README.md) for its typed checking engine.
+`leap-kernel` is the kernel of the Leap toolchain: a fast Lean 4 kernel in safe Rust with a [machine-checked proof of soundness and consistency](verification/README.md) for its typed checking engine. Leap checks every declaration it publishes, and every `.olean` it converts, through the kernel's typed [Rust library API](#rust-library-api).
 
 - **Soundness:** Under the documented assumptions, every safe declaration the checking engine accepts is derivable in [metalean](https://github.com/intgrah/metalean)'s typing rules.
 - **Set-theoretic model:** Under the same documented assumptions (plus inaccessible cardinals), when every accepted safe axiom is one of Lean's three standard axioms, `Leap.Statement.kernel_consistent` (and its multi-process companion) exports a set-theoretic model of the accepted environment in which every derivable closed typing and equality judgment holds, so every proposition proved in that environment is true there, not just consistent.
 - **Consistency:** Under those same conditions, the accepted environment is consistent and cannot prove `False` (`Leap.Statement.kernel_consistent`, with multi-process companion `Leap.Statement.MultiProcess.kernel_consistent`).
 - **Speed:** In the [Lean Kernel Arena](https://arena.lean-lang.org/)'s published Mathlib results (2026-12-17), it runs in 81.6 s virtual CPU time (36.2 s wall time on 4 threads, 3.2 GB peak memory), 25× faster in virtual CPU time than the official Lean 4.35.0 kernel (33.5 min, 9.9 GB) and about 7× faster than any other checker with a soundness or consistency proof on that run.
 - **No speed trade-offs:** The proof verifies this same optimized production engine (NbE with hash-consed values, memoized evaluation and conversion, schema-checked native `Nat` arithmetic, and parallel checking pools) rather than a slower reference checker, and `./build.sh` builds it with profile-guided optimization.
-- **Reader scope:** As a deliberate prioritization, the standalone `lean4export` NDJSON reader and export checking path are outside the proof because we verified the typed kernel interface that the Leap toolchain actually uses first.
+- **Proof scope:** The proof covers the typed kernel interface that Leap calls. The standalone `lean4export` NDJSON reader, used to compare with other checkers and in the regression suite, is outside it.
 
 ## Theory
 
@@ -27,7 +27,9 @@ Those checkers also verify their `lean4export` parser over the input bytes (with
 
 [Lean4Lean](https://github.com/digama0/lean4lean) and [metalean](https://github.com/intgrah/metalean) instead go through a formal typing judgment and its metatheory, laying the groundwork `leap-kernel` builds on. `leap-kernel` follows this second approach, extends metalean to nested inductives and generalized structure eta, and puts that proof on a mature, fast production kernel in safe Rust that checks real Lean projects such as Mathlib.
 
-## Usage
+## Standalone checker
+
+Besides the library Leap links, the crate builds a standalone command-line checker for [lean4export](https://github.com/leanprover/lean4export) NDJSON streams, used to compare with other checkers, such as those on the Lean Kernel Arena, and by the regression suite.
 
 ```sh
 ./build.sh                                          # profile-guided release build
