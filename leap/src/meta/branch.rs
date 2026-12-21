@@ -82,7 +82,16 @@ pub(crate) struct BranchContext {
 }
 
 impl BranchContext {
+    #[cfg(test)]
     pub(crate) fn capture(m: &Meta, body: TermRoots) -> Self {
+        Self::capture_with(m, body, BranchTerms::capture)
+    }
+
+    pub(crate) fn publish(m: &Meta, body: TermRoots) -> Self {
+        Self::capture_with(m, body, BranchTerms::relative)
+    }
+
+    fn capture_with(m: &Meta, body: TermRoots, packet: fn(&crate::env::Store, &TermRoots) -> BranchTerms) -> Self {
         let body_names = body.names.len();
         let body_levels = body.levels.len();
         let body_exprs = body.exprs.len();
@@ -171,7 +180,7 @@ impl BranchContext {
             .iter()
             .map(|l| l.map(|l| roots.level(l)))
             .collect();
-        let terms = BranchTerms::capture(&m.st, &roots.values);
+        let terms = packet(&m.st, &roots.values);
         Self {
             terms,
             body_names,
@@ -193,7 +202,7 @@ impl BranchContext {
     }
 
     /// Install the context in a fresh branch Meta and return its body roots in capture order.
-    pub(crate) fn replay(self, m: &mut Meta) -> TermRoots {
+    pub(crate) fn replay(&self, m: &mut Meta) -> TermRoots {
         assert_eq!(m.fvars.len(), 1, "branch context needs a fresh Meta");
         assert_eq!(m.ctx_nodes.len(), 1, "branch context needs a fresh Meta");
         assert!(
@@ -201,18 +210,13 @@ impl BranchContext {
             "branch context needs a fresh Meta"
         );
         let roots = self.terms.replay(&mut m.st);
-        // FVar IDs survive replay, but their expression nodes have indices in the receiving store.
-        m.st.clear_fvar_aliases();
-        for (alias, root) in self.fvar_alias {
-            m.st.add_fvar_alias(alias, root);
-        }
         let names = &roots.names;
         let exprs = &roots.exprs;
         let levels = &roots.levels;
         m.fvars.truncate(1);
         m.fvars.extend(
             self.fvars
-                .into_iter()
+                .iter()
                 .map(|d| FVarDecl {
                     name: names[d.name as usize],
                     ty: exprs[d.ty as usize],
@@ -230,8 +234,15 @@ impl BranchContext {
                     },
                 }),
         );
+        // Aliases are indexed by local variable id, but their bounds
+        // refer to expression slots. Recompute the latter in this store.
+        m.st.clear_fvar_aliases();
+        for (&alias, &root) in &self.fvar_alias {
+            m.st.add_fvar_alias(alias, root);
+        }
+        m.clear_ctx_membership();
         let mut ctx_nodes: Vec<CtxNode> = Vec::with_capacity(self.ctx_nodes.len());
-        for (i, (fvar, name, prev, len, last_inst, run, jump)) in self.ctx_nodes.into_iter().enumerate() {
+        for (i, (fvar, name, prev, len, last_inst, run, jump)) in self.ctx_nodes.iter().copied().enumerate() {
             let max_root = if i == 0 {
                 0
             } else {
@@ -251,22 +262,22 @@ impl BranchContext {
         m.ctx_nodes = ctx_nodes;
         m.ctx_names = self
             .ctx_names
-            .into_iter()
-            .map(|(ctx, values)| {
+            .iter()
+            .map(|&(ctx, ref values)| {
                 (
                     ctx,
                     values
-                        .into_iter()
+                        .iter().copied()
                         .map(|(name, fvar)| (names[name as usize], fvar))
                         .collect(),
                 )
             })
             .collect();
-        m.ctx_bis = self.ctx_bis.into_iter().collect();
+        m.ctx_bis = self.ctx_bis.iter().copied().collect();
         m.lctx = self.lctx;
         m.mvars = self
             .mvars
-            .into_iter()
+            .iter()
             .map(|d| MVarDecl {
                 ty: exprs[d.ty as usize],
                 lctx: d.lctx,
@@ -279,18 +290,18 @@ impl BranchContext {
             .collect();
         m.user_names = self
             .user_names
-            .into_iter()
+            .iter().copied()
             .map(|(name, id)| (names[name as usize], id))
             .collect();
         m.massign = self
             .massign
-            .into_iter()
+            .iter().copied()
             .map(|e| e.map(|i| exprs[i as usize]))
             .collect();
-        m.dassign = self.dassign.into_iter().collect();
+        m.dassign = self.dassign.iter().cloned().collect();
         m.lmvars = self
             .lmvars
-            .into_iter()
+            .iter().copied()
             .map(|(depth, created_after, lean_name)| LMVarDecl {
                 depth,
                 order: LMVarOrder {
@@ -301,7 +312,7 @@ impl BranchContext {
             .collect();
         m.lassign = self
             .lassign
-            .into_iter()
+            .iter().copied()
             .map(|l| l.map(|i| levels[i as usize]))
             .collect();
         m.assign_epoch += 1;
@@ -315,7 +326,6 @@ impl BranchContext {
             .map(|i| if m.massign[i].is_some() || m.dassign.contains_key(&(i as u32)) { ep } else { 0 })
             .collect();
         m.lassign_epoch = m.lassign.iter().map(|l| if l.is_some() { ep } else { 0 }).collect();
-        m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
             levels: roots.levels.into_iter().take(self.body_levels).collect(),
@@ -368,6 +378,23 @@ mod tests {
         assert_eq!(target.fvars_in_context(changed, root), alias);
         let abstracted = target.abstract_fvars_newer(alias, &[id]);
         assert_eq!(target.st.get(abstracted), E::BVar(0));
+    }
+
+    #[test]
+    fn alias_bounds_use_the_receiving_store() {
+        let mut source = meta();
+        for i in 0..100 { source.st.mk(E::Nat(i)); }
+        let ty = source.st.mk(E::Sort(Level(0)));
+        let x = source.push_local(Name::ANON, ty, None, BI::Default, false);
+        let y = source.push_local(Name::ANON, ty, None, BI::Default, false);
+        let (root, alias) = (source.fvar_id(x), source.fvar_id(y));
+        source.st.add_fvar_alias(alias, root);
+        let body = TermRoots { exprs: vec![y], ..Default::default() };
+        let packet = BranchContext::capture(&source, body);
+        let mut target = meta();
+        let y = packet.replay(&mut target).exprs[0];
+        let bound = target.abstract_fvars_newer(y, &[root]);
+        assert_eq!(target.st.get(bound), E::BVar(0));
     }
 
     #[test]

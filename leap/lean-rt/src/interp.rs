@@ -182,6 +182,7 @@ impl<H: Host> std::ops::IndexMut<usize> for Entries<H> {
 
 /// Imported constant values after their initializers have run in the owner runtime.
 /// Object values are persistent or shared with a permanent reference in the owner runtime.
+#[derive(Clone)]
 pub struct InitializedConstants {
     imported: usize,
     directory_key: Option<blake3::Hash>,
@@ -1106,6 +1107,12 @@ impl<H: Host> Functions<H> {
         }
     }
 
+    /// Whether function `id` is extern (or missing/disallowed in the current active scope).
+    #[inline(always)]
+    pub fn is_extern(&self, id: u32) -> bool {
+        self.quick_slot_meta(id as usize).1
+    }
+
     /// Candidate primitive IDs when the imported table is `Mapped`, avoiding scanning untouched chunks.
     fn mapped_primitive_candidates(&self) -> Option<Vec<u32>> {
         let ImportedStorage::Mapped { registered, .. } = &self.imported.storage else { return None };
@@ -1214,6 +1221,8 @@ impl<H: Host> std::ops::IndexMut<usize> for Functions<H> {
 
 /// What the interpreter asks of its host: the meaning of external objects (store handles).
 pub trait Host: Sized {
+    /// Resolve effects deferred to the owner before changing any shared cell.
+    fn readers_interrupted(_: &mut Rt<Self>) -> R<()> { Ok(()) }
     /// Whether values returned by host primitives can contain handles local to the current elaboration.
     fn can_hold_local_handles(&self) -> bool;
     /// Native context in which newly allocated mutable cells may retain external handles: where the host keeps it, so
@@ -1224,6 +1233,10 @@ pub trait Host: Sized {
     /// taken from it, which may since have been freed (a scalar when there is neither). A host reads `previous` only
     /// once it has certified it itself: its address alone vouches for nothing.
     fn retain_cell_value(_: &mut Rt<Self>, value: Ref<'_>, _previous: usize) -> R<Obj> { Ok(value.to_owned()) }
+
+    /// Expand runtime-owned representations in an initialized cell into Lean data.
+    /// The caller checks the resulting graph before permitting a reader.
+    fn share_cell_value(_: &mut Rt<Self>, _: Ref<'_>) -> R<Obj> { trap("runtime-local initialized value") }
     /// Whether an already-persistent global constant is pure-immutable (no Promise, unstable Task, or host version handle).
     fn check_global_constant(_: &mut Rt<Self>, _value: Ref<'_>) -> bool { true }
     fn ext_tag(rt: &mut Rt<Self>, o: Ref<'_>) -> R<usize>;
@@ -1479,9 +1492,11 @@ pub struct SharedRefState {
     cells: std::sync::RwLock<rustc_hash::FxHashSet<usize>>,
     registered_roots: std::sync::Mutex<rustc_hash::FxHashSet<usize>>,
     image_count: usize,
+    paused: std::sync::atomic::AtomicBool,
     retired: std::sync::atomic::AtomicBool,
+    interruption: std::sync::OnceLock<&'static str>,
     quiesced: std::sync::atomic::AtomicBool,
-    active: std::sync::Mutex<bool>,
+    active: std::sync::Mutex<usize>,
     idle: std::sync::Condvar,
 }
 
@@ -1492,6 +1507,12 @@ pub struct SharedRefJob {
 }
 
 impl SharedRefJob {
+    /// A speculative result that needs the owner invalidates the other
+    /// readers, which may be waiting for its preliminary proof.
+    pub fn interrupt(&self, reason: &'static str) -> bool {
+        self.state.interrupt(reason)
+    }
+
     pub fn finish(mut self, succeeded: bool) {
         self.state.end_job(succeeded);
         self.completed = true;
@@ -1508,35 +1529,62 @@ impl SharedRefState {
     pub fn new(cells: rustc_hash::FxHashSet<usize>, image_count: usize) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             cells: std::sync::RwLock::new(cells), registered_roots: std::sync::Mutex::new(rustc_hash::FxHashSet::default()),
-            image_count, retired: std::sync::atomic::AtomicBool::new(false),
-            quiesced: std::sync::atomic::AtomicBool::new(false), active: std::sync::Mutex::new(false), idle: std::sync::Condvar::new(),
+            image_count, paused: std::sync::atomic::AtomicBool::new(false),
+            retired: std::sync::atomic::AtomicBool::new(false),
+            interruption: std::sync::OnceLock::new(),
+            quiesced: std::sync::atomic::AtomicBool::new(false), active: std::sync::Mutex::new(0), idle: std::sync::Condvar::new(),
         })
     }
 
     pub fn retired(&self) -> bool { self.retired.load(std::sync::atomic::Ordering::Acquire) }
+    fn paused(&self) -> bool { self.paused.load(std::sync::atomic::Ordering::Acquire) }
+    // An owner write closes admission and waits before touching the slot.
+    // Accepted jobs still see unchanged values. A forbidden reader action
+    // invalidates its result even when a nested Lean task catches the trap.
+    pub fn interruption(&self) -> Option<&'static str> { self.interruption.get().copied() }
+    fn interrupted(&self) -> bool { self.interruption().is_some() }
+    fn interrupt(&self, reason: &'static str) -> bool {
+        let first = self.interruption.set(reason).is_ok();
+        self.retired.store(true, std::sync::atomic::Ordering::Release);
+        first
+    }
     pub fn image_count(&self) -> usize { self.image_count }
     fn quiesced(&self) -> bool { self.quiesced.load(std::sync::atomic::Ordering::Acquire) }
     pub fn begin_job(self: &std::sync::Arc<Self>) -> Option<SharedRefJob> {
         let mut active = self.active.lock().expect("command reader gate");
-        if self.retired() { return None; }
-        assert!(!*active, "one reader job at a time");
-        *active = true;
+        if self.retired() || self.paused() { return None; }
+        *active += 1;
         Some(SharedRefJob { state: std::sync::Arc::clone(self), completed: false })
     }
     pub fn end_job(&self, succeeded: bool) {
         let mut active = self.active.lock().expect("command reader gate");
-        assert!(*active, "reader job was active");
+        *active = active.checked_sub(1).expect("reader job was active");
         if !succeeded { self.retired.store(true, std::sync::atomic::Ordering::Release); }
-        *active = false;
-        if self.retired() { self.quiesced.store(true, std::sync::atomic::Ordering::Release); }
-        self.idle.notify_all();
+        if *active == 0 {
+            // An interrupted proof hands its effects back to the owner.
+            // Its next write must still pass through the owner hook.
+            if self.retired() && !self.interrupted() { self.quiesced.store(true, std::sync::atomic::Ordering::Release); }
+            self.idle.notify_all();
+        }
     }
     pub fn retire_and_wait(&self) {
-        let mut active = self.active.lock().expect("command reader gate");
         self.retired.store(true, std::sync::atomic::Ordering::Release);
-        while *active { active = self.idle.wait(active).expect("command reader gate"); }
+        self.pause_and_wait();
+    }
+
+    fn pause_and_wait(&self) {
+        let mut active = self.active.lock().expect("command reader gate");
+        self.paused.store(true, std::sync::atomic::Ordering::Release);
+        while *active != 0 { active = self.idle.wait(active).expect("command reader gate"); }
         self.quiesced.store(true, std::sync::atomic::Ordering::Release);
     }
+    fn resume(&self) {
+        let active = self.active.lock().expect("command reader gate");
+        assert!(*active == 0 && self.quiesced() && self.paused());
+        self.quiesced.store(false, std::sync::atomic::Ordering::Release);
+        self.paused.store(false, std::sync::atomic::Ordering::Release);
+    }
+
     fn contains(&self, addr: usize) -> bool { self.cells.read().expect("command reader cells").contains(&addr) }
     fn register(&self, cells: impl IntoIterator<Item = usize>) {
         self.cells.write().expect("command reader cells").extend(cells);
@@ -1632,6 +1680,8 @@ pub struct Rt<H: Host> {
     /// address: the cell's next write offers it to the host as the value it replaces ([`Host::retain_cell_value`]).
     pub(crate) taken: rustc_hash::FxHashMap<usize, usize>,
     shared_init_roots: FxHashMap<usize, Obj>,
+    /// Initialized cells whose contents the owner changed since the preceding reader.
+    changed_cells: FxHashMap<usize, Obj>,
     /// What this forked process learns for its parent ([`crate::learned`]).
     pub(crate) learning: Option<Box<crate::learned::Learning>>,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
@@ -1668,12 +1718,19 @@ pub struct RefUndoLog {
 thread_local! {
     static FILE_NAME_CAPI: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, false)) };
     static REF_UNDO_WATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static REF_CROSS_RUNTIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COMMAND_RUNTIME: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `ST.Ref` undo tracking is currently armed on this thread (disables the `Bi::RefTake` fast path).
 #[inline(always)]
-pub(crate) fn ref_cross_runtime() -> bool { REF_CROSS_RUNTIME.with(std::cell::Cell::get) }
+pub(crate) fn ref_cross_runtime() -> bool { COMMAND_RUNTIME.get() != 0 }
+
+/// A native environment lookup can await another command while it
+/// borrows the runtime. Park its task manager for the duration, just as
+/// when waiting for a worker's reply with the runtime borrowed mutably.
+pub fn wait_for_command<T>(wait: impl FnOnce() -> T) -> T {
+    crate::tasks::while_parked(COMMAND_RUNTIME.get(), wait)
+}
 
 pub(crate) fn ref_undo_watching() -> bool {
     REF_UNDO_WATCH.with(|c| c.get())
@@ -1692,7 +1749,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), shared_init_roots: FxHashMap::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new(), shared_refs: None }
+        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), shared_init_roots: FxHashMap::default(), changed_cells: FxHashMap::default(), learning: None, directory_key: None, file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new(), shared_refs: None }
     }
 
     /// Hide imported IR declarations and `@[export]` symbols belonging to images outside `in_scope`
@@ -1859,48 +1916,50 @@ impl<H: Host> Rt<H> {
     }
 
     pub fn set_shared_refs(&mut self, state: std::sync::Arc<SharedRefState>, role: SharedRefRole) {
-        REF_CROSS_RUNTIME.with(|flag| flag.set(true));
+        COMMAND_RUNTIME.set(self.tasks.owner_id());
         self.shared_refs = Some((state, role));
     }
 
     pub fn clear_shared_refs(&mut self) {
-        REF_CROSS_RUNTIME.with(|flag| flag.set(false));
+        COMMAND_RUNTIME.set(0);
         self.shared_refs = None;
         self.shared_init_roots.clear();
+        self.changed_cells.clear();
     }
 
     pub fn shared_ref_state(&self) -> Option<(&std::sync::Arc<SharedRefState>, SharedRefRole)> {
         self.shared_refs.as_ref().map(|(state, role)| (state, *role))
     }
 
-    pub fn shared_refs_retired(&self) -> bool {
-        self.shared_refs.as_ref().is_some_and(|(state, _)| state.retired())
-    }
-
     pub fn check_reader_side_effect(&self) -> R<()> {
         if let Some((state, SharedRefRole::Reader)) = &self.shared_refs {
-            state.retired.store(true, std::sync::atomic::Ordering::Release);
+            state.interrupt("external IO");
             return trap("command reader performed external IO");
         }
         Ok(())
     }
 
-    pub(crate) fn check_shared_ref_read(&self, reference: Ref<'_>) -> R<()> {
-        if reference.is_shared_cell()
-            && let Some((state, SharedRefRole::Reader)) = &self.shared_refs
-            && state.retired() && state.contains(reference.addr()) {
-            return trap("command reader's initialized references changed");
-        }
-        Ok(())
+    // An interrupted job's result is discarded, but its remaining
+    // reads still have the original initialized graph. The owner waits
+    // for every admitted job before any mutation, including a take.
+    /// A reader may evaluate an initialized thunk in its own runtime.
+    /// The owner can publish a result containing private handles only
+    /// after every reader has released the initialized graph.
+    pub(crate) fn reader_forces_locally(&mut self, thunk: Ref<'_>) -> R<bool> {
+        let Some((state, role)) = &self.shared_refs else { return Ok(false) };
+        if !state.contains(thunk.addr()) { return Ok(false); }
+        if *role == SharedRefRole::Reader { return Ok(true); }
+        self.check_shared_ref_write(thunk)?;
+        Ok(false)
     }
 
     pub(crate) fn check_shared_ref_write(&mut self, reference: Ref<'_>) -> R<()> {
         if reference.is_shared_cell()
             && let Some((state, role)) = &self.shared_refs
-            && !state.quiesced() && state.contains(reference.addr()) {
+            && state.contains(reference.addr()) {
             match role {
                 SharedRefRole::Reader => {
-                    state.retired.store(true, std::sync::atomic::Ordering::Release);
+                    state.interrupt("initialized reference write");
                     return trap("command reader wrote an initialized reference");
                 }
                 SharedRefRole::Owner => {
@@ -1908,13 +1967,40 @@ impl<H: Host> Rt<H> {
                     if !state.quiesced() {
                         let active = self.tasks.is_active();
                         self.tasks.set_active(false);
-                        state.retire_and_wait();
+                        state.pause_and_wait();
                         self.tasks.set_active(active);
+                        if state.interrupted() { H::readers_interrupted(self)?; }
+                    }
+                    // Capture the cell, not the value. Ref.modify can leave it
+                    // empty between take and put, and can write other cells.
+                    if !state.retired() {
+                        self.changed_cells.entry(reference.addr()).or_insert_with(|| reference.to_owned());
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Called only at a command boundary. The owner has finished all
+    /// writes, and the gate still excludes every accepted or queued job.
+    pub fn prepare_shared_refs(&mut self) -> Result<(), String> {
+        let Some((state, SharedRefRole::Owner)) = &self.shared_refs else { return Ok(()) };
+        if state.retired() { return Err("command reader retired".into()); }
+        if self.changed_cells.is_empty() { return Ok(()); }
+        let state = std::sync::Arc::clone(state);
+        let roots: Vec<_> = self.changed_cells.drain().map(|(_, c)| c).collect();
+        match self.prepare_initialized_roots(&roots) {
+            Ok(cells) => {
+                state.register(cells);
+                state.resume();
+                Ok(())
+            }
+            Err((_, kind)) => {
+                state.retire_and_wait();
+                Err(format!("changed initialized value contains {kind:?}"))
+            }
+        }
     }
 
     /// Record the pre-mutation value of `reference` if it is a pre-existing `ST.Ref` in the active undo scope.
@@ -2151,36 +2237,82 @@ impl<H: Host> Rt<H> {
     }
 
     /// Visit every reachable initialized value before another runtime reads it.
-    fn inspect_initialized_roots(&self, roots: &[Obj]) -> Result<rustc_hash::FxHashSet<usize>, String> {
-        let mut todo = roots.to_vec();
+    fn inspect_initialized_roots(&self, roots: &[Obj]) -> Result<rustc_hash::FxHashSet<usize>, (usize, ObjKind)> {
+        let mut todo = Vec::new();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut cells = rustc_hash::FxHashSet::default();
-        while let Some(value) = todo.pop() {
-            let r = value.borrow();
-            if r.is_scalar() || !seen.insert(r.addr()) { continue; }
-            match r.object_kind() {
-                ObjKind::Ref => {
-                    if !r.is_shared_cell() { return Err("an initialized reference is not shared".into()); }
-                    cells.insert(r.addr());
-                    todo.push(r.read_ref_cell(false));
+        for root in roots {
+            todo.push(root.clone());
+            while let Some(value) = todo.pop() {
+                let r = value.borrow();
+                if r.is_scalar() || !seen.insert(r.addr()) { continue; }
+                match r.object_kind() {
+                    ObjKind::Ref => {
+                        if !r.is_shared_cell() { return Err((root.borrow().addr(), ObjKind::Ref)); }
+                        cells.insert(r.addr());
+                        if self.taken.contains_key(&r.addr()) { return Err((root.borrow().addr(), ObjKind::Ref)); }
+                        todo.push(r.read_ref_cell(false));
+                    }
+                    ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
+                        todo.extend(r.children().map(Ref::to_owned));
+                    }
+                    ObjKind::Task if r.task_state().stable => {
+                        if let Some(value) = r.task_result() { todo.push(value.to_owned()); }
+                    }
+                    ObjKind::Thunk if r.thunk_value_ref().is_some() => {
+                        // A forced thunk keeps its published value for the
+                        // lifetime of the thunk. Inspect it like a pure task.
+                        todo.push(r.thunk_value_owned().expect("forced thunk"));
+                    }
+                    ObjKind::Thunk if r.is_shared_cell() => {
+                        let Some(f) = r.thunk_take_shared_closure() else {
+                            return Err((root.borrow().addr(), ObjKind::Thunk));
+                        };
+                        if !f.borrow().is_shared_cell() || f.borrow().closure().is_none() {
+                            r.thunk_restore_shared_closure(f);
+                            return Err((root.borrow().addr(), ObjKind::Thunk));
+                        }
+                        todo.push(f.clone());
+                        r.thunk_restore_shared_closure(f);
+                        cells.insert(r.addr());
+                    }
+                    ObjKind::External | ObjKind::Promise | ObjKind::Thunk | ObjKind::Task => {
+                        return Err((root.borrow().addr(), r.object_kind()));
+                    }
+                    _ => {}
                 }
-                ObjKind::Ctor(_) | ObjKind::Array | ObjKind::Closure => {
-                    todo.extend(r.children().map(Ref::to_owned));
-                }
-                ObjKind::Task if r.task_state().stable => {
-                    if let Some(value) = r.task_result() { todo.push(value.to_owned()); }
-                }
-                ObjKind::External | ObjKind::Promise | ObjKind::Thunk | ObjKind::Task => {
-                    return Err("an initialized value cannot cross runtimes".into());
-                }
-                _ => {}
             }
         }
         Ok(cells)
     }
 
-    pub fn initialized_ref_cells(&self, initialized: &InitializedConstants) -> Result<rustc_hash::FxHashSet<usize>, String> {
-        self.inspect_initialized_roots(&initialized.roots)
+    /// Under exclusive ownership, an initialized reference can contain
+    /// terms represented by this runtime's native handles. Keep the cell
+    /// identity and replace only those representations with constructors.
+    fn prepare_initialized_roots(&mut self, roots: &[Obj]) -> Result<rustc_hash::FxHashSet<usize>, (usize, ObjKind)> {
+        loop {
+            let error = match self.inspect_initialized_roots(roots) {
+                Ok(cells) => return Ok(cells),
+                Err(e @ (_, ObjKind::External)) => e,
+                Err(e) => return Err(e),
+            };
+            let cell = roots.iter().find(|r| r.borrow().addr() == error.0).expect("initialized root").borrow();
+            if cell.object_kind() != ObjKind::Ref { return Err(error); }
+            let value = cell.read_ref_cell(false);
+            let portable = H::share_cell_value(self, value.borrow()).map_err(|_| error)?;
+            if value.borrow().same(portable.borrow()) { return Err(error); }
+            self.inspect_initialized_roots(std::slice::from_ref(&portable)).map_err(|_| error)?;
+            drop(cell.swap_shared_ref(portable));
+        }
+    }
+
+    pub fn initialized_ref_cells(&mut self, initialized: &InitializedConstants) -> Result<rustc_hash::FxHashSet<usize>, String> {
+        self.prepare_initialized_roots(&initialized.roots).map_err(|(addr, kind)| {
+            let id = initialized.values.iter().find(|(_, _, v)| match *v {
+                InitializedValue::Persistent(word) | InitializedValue::Shared(word) => word as usize == addr,
+            }).expect("initialized root");
+            format!("initialized {} contains {kind:?}", self.name_of(id.0))
+        })
     }
 
     /// Register initialized values from the current module before its declarations enter a reader job.
@@ -2190,17 +2322,18 @@ impl<H: Host> Rt<H> {
         };
         let state = std::sync::Arc::clone(state);
         let fresh: Vec<_> = {
-                let known = state.registered_roots.lock().expect("command reader roots");
-                local.initialized_roots.iter().filter(|root| !known.contains(&root.borrow().addr())).cloned().collect()
-            };
-            let cells = self.inspect_initialized_roots(&fresh)?;
-            state.register(cells);
-            let mut known = state.registered_roots.lock().expect("command reader roots");
-            for root in fresh {
-                let addr = root.borrow().addr();
-                known.insert(addr);
-                self.shared_init_roots.insert(addr, root);
-            }
+            let known = state.registered_roots.lock().expect("command reader roots");
+            local.initialized_roots.iter().filter(|root| !known.contains(&root.borrow().addr())).cloned().collect()
+        };
+        let cells = self.inspect_initialized_roots(&fresh)
+            .map_err(|(_, kind)| format!("module initializer contains {kind:?}"))?;
+        state.register(cells);
+        let mut known = state.registered_roots.lock().expect("command reader roots");
+        for root in fresh {
+            let addr = root.borrow().addr();
+            known.insert(addr);
+            self.shared_init_roots.insert(addr, root);
+        }
         Ok(())
     }
 
@@ -4196,7 +4329,6 @@ impl<H: Host> Rt<H> {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         let r = ref_at!(reference);
-                        self.check_shared_ref_read(r)?;
                         if take {
                             self.check_shared_ref_write(r)?;
                             self.note_ref_before_write(r);
@@ -5453,7 +5585,10 @@ mod tests {
         assert!(state.contains(cell.borrow().addr()));
         owner.register_local_initialized(&local).unwrap();
         owner.check_shared_ref_write(cell.borrow()).unwrap();
-        assert!(state.retired() && state.quiesced());
+        assert!(state.paused() && state.quiesced());
+        assert!(state.begin_job().is_none());
+        owner.prepare_shared_refs().unwrap();
+        state.begin_job().unwrap().finish(true);
     }
 
     #[test]
@@ -5474,23 +5609,121 @@ mod tests {
             let job = reader_state.begin_job().expect("reader starts");
             started.send(()).unwrap();
             proceed.recv().unwrap();
+            assert!(reader_state.paused());
+            assert!(!reader_state.interrupted());
+            assert!(reader_state.begin_job().is_none());
             job.finish(true);
         });
         ready.recv().unwrap();
         let release_state = std::sync::Arc::clone(&state);
         let releaser = std::thread::spawn(move || {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-            while !release_state.retired() && std::time::Instant::now() < deadline {
+            while !release_state.paused() && std::time::Instant::now() < deadline {
                 std::thread::yield_now();
             }
-            let retired = release_state.retired();
+            let paused = release_state.paused();
             release.send(()).unwrap();
-            retired
+            paused
         });
         owner.check_shared_ref_write(cell.borrow()).unwrap();
-        assert!(releaser.join().unwrap(), "the owner did not retire the reader before the write");
+        assert!(releaser.join().unwrap(), "the owner did not pause the reader before the write");
         reader.join().unwrap();
         assert!(state.quiesced());
+    }
+
+    #[test]
+    fn owner_writes_are_validated_together_before_admission_resumes() {
+        let a = Obj::new_cell(Obj::scalar(1));
+        let b = Obj::new_cell(Obj::scalar(2));
+        let nested = Obj::new_cell(Obj::scalar(3));
+        a.mark_mt();
+        b.mark_mt();
+        let mut rt = Rt::new(TestHost);
+        let cells = rt.inspect_initialized_roots(&[a.clone(), b.clone()]).unwrap();
+        let state = SharedRefState::new(cells, 0);
+        rt.set_shared_refs(state.clone(), SharedRefRole::Owner);
+        crate::prims::sys::swap_ref(&mut rt, a.borrow(), Obj::scalar(4)).unwrap();
+        crate::prims::sys::swap_ref(&mut rt, b.borrow(), nested.clone()).unwrap();
+        assert!(state.begin_job().is_none());
+        rt.prepare_shared_refs().unwrap();
+        assert!(state.contains(nested.borrow().addr()));
+        state.begin_job().unwrap().finish(true);
+        crate::prims::sys::swap_ref(&mut rt, nested.borrow(), Obj::new_thunk_in(Obj::scalar(0), 0)).unwrap();
+        assert!(rt.prepare_shared_refs().is_err());
+        assert!(state.retired());
+        assert!(state.begin_job().is_none());
+        rt.clear_shared_refs();
+    }
+
+    #[test]
+    fn a_forced_initializer_thunk_exposes_its_nested_references() {
+        let cell = Obj::new_cell(Obj::scalar(7));
+        let root = crate::prims::sys::pure_thunk(cell.clone());
+        root.mark_mt();
+        let rt = Rt::new(TestHost);
+        let cells = rt.inspect_initialized_roots(&[root]).unwrap();
+        assert!(cells.contains(&cell.borrow().addr()));
+        let lazy = Obj::new_thunk_in(Obj::scalar(0), 0);
+        assert!(matches!(rt.inspect_initialized_roots(&[lazy]), Err((_, ObjKind::Thunk))));
+    }
+
+    #[test]
+    fn an_initialized_thunk_keeps_its_closure_until_owner_publication() {
+        let cell = Obj::new_cell(Obj::scalar(7));
+        let mut rt = Rt::new(TestHost);
+        let id = ir(&mut rt, "return_thunk_cell", 2, vec![Op::Ret { y: 0 }], vec![]);
+        let head = rt.fns[id as usize].head.as_mut().unwrap();
+        head.ret = Ty::Object;
+        head.params[0].ty = Ty::Object;
+        head.params[0].borrow = false;
+        head.params[1].ty = Ty::Object;
+        let f = Obj::closure_of(id, 2, vec![cell.clone()]);
+        let thunk = Obj::new_thunk_in(f, 0);
+        thunk.mark_mt();
+        let cells = rt.inspect_initialized_roots(std::slice::from_ref(&thunk)).unwrap();
+        assert!(cells.contains(&cell.borrow().addr()));
+        let state = SharedRefState::new(cells, 0);
+        rt.set_shared_refs(state.clone(), SharedRefRole::Reader);
+        for _ in 0..2 {
+            let job = state.begin_job().unwrap();
+            let local = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();
+            assert!(local.borrow().same(cell.borrow()));
+            assert!(thunk.borrow().thunk_value_ref().is_none());
+            job.finish(true);
+        }
+        // An unrelated job can retire the pool while a primitive is
+        // running. Its sibling must still be able to read the graph.
+        let running = state.begin_job().unwrap();
+        let other = state.begin_job().unwrap();
+        other.interrupt("interrupted test reader");
+        other.finish(false);
+        assert!(state.begin_job().is_none());
+        let local = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();
+        assert!(local.borrow().same(cell.borrow()));
+        assert!(thunk.borrow().thunk_value_ref().is_none());
+        assert!(rt.check_shared_ref_write(cell.borrow()).is_err());
+        running.finish(false);
+        rt.clear_shared_refs();
+        rt.set_shared_refs(state.clone(), SharedRefRole::Owner);
+        let published = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();
+        assert!(published.borrow().same(cell.borrow()));
+        assert!(thunk.borrow().thunk_value_ref().unwrap().same(cell.borrow()));
+        assert!(state.quiesced());
+        rt.clear_shared_refs();
+    }
+
+    #[test]
+    fn retiring_a_reader_waits_for_all_readers() {
+        let state = SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        let first = state.begin_job().unwrap();
+        let second = state.begin_job().unwrap();
+        first.finish(false);
+        assert!(state.retired());
+        assert!(!state.quiesced());
+        assert!(state.begin_job().is_none());
+        second.finish(true);
+        assert!(state.quiesced());
+        state.retire_and_wait();
     }
 
     #[test]
