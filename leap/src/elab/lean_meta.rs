@@ -2436,21 +2436,28 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
     StartupPackMatch::None
 }
 
-/// Build and persist a dotted `Lean.Name`, sharing persistent prefix nodes across sibling module names.
-fn intern_name(
-    cache: &mut FxHashMap<String, Ref<'static, lean_rt::views::Name>>,
+/// Build and persist a dotted `Lean.Name` in immutable-cache storage, sharing persistent prefix nodes across
+/// sibling module names.
+fn intern_name_persistent(
+    cache: &mut FxHashMap<String, Persistent>,
     s: &str,
-) -> Ref<'static, lean_rt::views::Name> {
+) -> Persistent {
     if let Some(&r) = cache.get(s) {
         return r;
     }
-    let node = match s.rsplit_once('.') {
-        Some((parent, leaf)) => lean_rt::name::mk_str(intern_name(cache, parent).to_owned(), leaf),
-        None => lean_rt::name::mk_str(lean_rt::name::anonymous().to_owned(), s),
+    let r = match s.rsplit_once('.') {
+        Some((parent, leaf)) => lean_rt::name::cached_name_str_persistent(intern_name_persistent(cache, parent), leaf),
+        None => lean_rt::name::cached_name_str_persistent(Persistent::scalar(0), s),
     };
-    let r = node.persist();
     cache.insert(s.to_owned(), r);
     r
+}
+
+fn intern_name(
+    cache: &mut FxHashMap<String, Persistent>,
+    s: &str,
+) -> Ref<'static, lean_rt::views::Name> {
+    intern_name_persistent(cache, s).get().downcast().expect("an interned Name")
 }
 
 /// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
@@ -6517,17 +6524,16 @@ pub fn set_direct_imports(scope: Option<(Vec<String>, rustc_hash::FxHashSet<Stri
 
 /// A `ModuleData` root over the entries `entries` of the region `reg`: the module's imports `imports`, no constants
 /// (`empty`), and whether it is a module of the module system.
-fn wrap_module_data(reg: lean_rt::region::Region, entries: Ref<'static>, imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> lean_rt::region::Region {
+fn wrap_module_data(reg: lean_rt::region::Region, entries: Ref<'static>, imports: Persistent, empty: Persistent, is_module: bool) -> lean_rt::region::Region {
     // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
     let entries = Persistent::from_region(&reg, entries).expect("a mapped image's entries");
-    let mut data = Obj::ctor(0, [imports.to_owned(), empty.to_owned(), empty.to_owned(), empty.to_owned(), entries.to_obj()], 1);
-    data.set_scalar_field::<u8>(5, 0, is_module as u8);
-    reg.with_root(data.persist())
+    let data = Persistent::ctor_with_scalars(0, [imports, empty, empty, empty, entries], &[is_module as u8]);
+    reg.with_root(data.get())
 }
 
 /// Part `k` of the region `reg` of a module's entries, whose root holds a part per `.olean` level ([`wrap_module_data`]);
 /// `rels` caches each part's place relative to the region.
-fn module_data_part(reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize, imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> lean_rt::region::Region {
+fn module_data_part(reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize, imports: Persistent, empty: Persistent, is_module: bool) -> lean_rt::region::Region {
     let entries = if reg.begin == reg.base
         && let Some(ptr) = reg.decode_ref(rels[k])
     {
@@ -6546,7 +6552,7 @@ fn module_data_part(reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usiz
 
 /// A module's cold `.olean` parts from its mapped `Section::ColdEntries` region `reg` (of hash `hash`, `packed` in the
 /// startup pack or not), whose parts' places `rels` caches.
-fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, hash: [u8; 32], imports: Ref<'static>, empty: Ref<'static>, is_module: bool) -> [lean_rt::region::Region; 3] {
+fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, hash: [u8; 32], imports: Persistent, empty: Persistent, is_module: bool) -> [lean_rt::region::Region; 3] {
     let out = [0, 1, 2].map(|k| module_data_part(reg, &mut rels, k, imports, empty, is_module));
     if !packed && reg.begin == reg.base
         && let Some(root_rel) = reg.encode_ref(reg.root())
@@ -6557,8 +6563,8 @@ fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, 
 }
 
 struct ArtifactImageCache {
-    names: FxHashMap<String, Ref<'static, lean_rt::views::Name>>,
-    imports: FxHashMap<(usize, u8), Ref<'static>>,
+    names: FxHashMap<String, Persistent>,
+    imports: FxHashMap<(usize, u8), Persistent>,
     toolchain: Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>,
     complete: bool,
 }
@@ -6577,22 +6583,23 @@ impl ArtifactImageCache {
 }
 
 fn import_obj_cached(
-    names: &mut FxHashMap<String, Ref<'static, lean_rt::views::Name>>,
-    imports: &mut FxHashMap<(usize, u8), Ref<'static>>,
+    names: &mut FxHashMap<String, Persistent>,
+    imports: &mut FxHashMap<(usize, u8), Persistent>,
     module: &str,
     all: bool,
     public: bool,
     meta: bool,
-) -> Obj {
-    let name = intern_name(names, module);
+) -> Persistent {
+    let name = intern_name_persistent(names, module);
     let flags = u8::from(all) | (u8::from(public) << 1) | (u8::from(meta) << 2);
-    let key = (name.addr(), flags);
+    let key = (name.get().addr(), flags);
     if let Some(&cached) = imports.get(&key) {
-        return cached.to_owned();
+        return cached;
     }
-    let persisted = env::import_obj(name.to_owned().erase(), all, public, meta).persist();
+    // `Lean.Import`: module (object 0); importAll, isExported, isMeta (3 scalar bytes).
+    let persisted = Persistent::ctor_with_scalars(0, [name], &[all as u8, public as u8, meta as u8]);
     imports.insert(key, persisted);
-    persisted.to_owned()
+    persisted
 }
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
@@ -6641,16 +6648,16 @@ fn artifact_image_with(
             let cached_entries = cached_region_header(&entries_hash);
             (reg, cached_entries.map_or([0; 4], |c| c.parts_rel), false)
         };
-        let imports = Obj::array(d.header.direct.iter().map(|i| {
+        let imports = Persistent::array(d.header.direct.iter().map(|i| {
             import_obj_cached(names, import_cache, &i.module, i.all, i.public, i.meta)
-        })).persist();
-        let empty = Persistent::empty_array().get();
-        let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| wrap_module_data(reg, entries, imports.erase(), empty, d.is_module);
-        let part = |reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize| module_data_part(reg, rels, k, imports.erase(), empty, d.is_module);
+        }));
+        let empty = Persistent::empty_array();
+        let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| wrap_module_data(reg, entries, imports, empty, d.is_module);
+        let part = |reg: lean_rt::region::Region, rels: &mut [usize; 4], k: usize| module_data_part(reg, rels, k, imports, empty, d.is_module);
         let olean = [part(region, &mut parts_rel, 0), part(region, &mut parts_rel, 1), part(region, &mut parts_rel, 2)];
         let cold_olean = d.directory.has_section(crate::artifact::Section::ColdEntries).then(|| {
             let (_, _, cold_hash) = d.directory.place(crate::artifact::Section::ColdEntries).unwrap_or_else(|e| panic!("{module}: {e}"));
-            let (imports, is_module) = (imports.erase(), d.is_module);
+            let is_module = d.is_module;
             if let Some((reg, prels)) = lookup_startup_pack(&cold_hash) {
                 return lean_rt::images::ProvidedCold::Mapped(cold_parts(reg, prels, true, cold_hash, imports, empty, is_module));
             }
@@ -6666,8 +6673,6 @@ fn artifact_image_with(
                 return lean_rt::images::ProvidedCold::Mapped(cold_parts(reg, rels, false, cold_hash, imports, empty, is_module));
             }
             let (name, path, hash, directory) = (module.to_string(), d.path.clone(), d.hash, d.directory.clone());
-            let persistent = |o: Ref<'static>| Persistent::of(o).expect("a persistent object");
-            let (imports, empty) = (persistent(imports), persistent(empty));
             // The partial artifact's record names the extensions its cold entries hold, as its module data does.
             let exts = crate::build::partial::record(&crate::artifact::user_cache(), &d.hash).unwrap_or_else(|cause| {
                 crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: d.hash, module: Some(module.to_string()), theorem: None, cause })
@@ -6690,7 +6695,7 @@ fn artifact_image_with(
                     }
                     let (reg, _) = map_region(&name, crate::artifact::Section::ColdEntries, &path, &file, &directory).unwrap_or_else(|e| fail(e));
                     let rels = cached_region_header(&cold_hash).map_or([0; 4], |c| c.parts_rel);
-                    cold_parts(reg, rels, false, cold_hash, imports.get(), empty.get(), is_module)
+                    cold_parts(reg, rels, false, cold_hash, imports, empty, is_module)
                 }),
             })
         });
