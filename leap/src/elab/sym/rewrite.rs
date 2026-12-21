@@ -247,7 +247,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkTheoremFromDecl`: the theorem of an equation, a negation (`p = False`), an `Iff` (`p = q`) or a
     /// proposition (`p = True`).
-    pub(in crate::elab) fn sym_theorem_from_decl(&mut self, s: &SymState, c: Name) -> R<Theorem> {
+    pub(in crate::elab) fn sym_theorem_from_decl(&mut self, s: &mut SymState, c: Name) -> R<Theorem> {
         let Some(k) = self.m.find(c).cloned() else { return err(format!("unknown constant `{}`", self.m.st_ref().names.display(c))) };
         if !self.m.is_prop(k.ty)? {
             return err(format!("cannot use `{}` as a simp theorem, its type is not a proposition", self.m.st_ref().names.display(c)));
@@ -261,21 +261,16 @@ impl<C: Core> Elab<C> {
             let us: Vec<crate::level::Level> = pattern.level_params.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let pr = self.m.st().cnst(c, &us);
             let ty = self.m.infer(pr)?;
-            let saved = self.m.lctx();
-            let (xs, _) = self.sym_forall_bounded(ty, pattern.var_types.len())?;
-            let h = self.m.st().apps(pr, &xs);
-            let wrapper = match adapt {
-                1 => "eq_false",
-                2 => "propext",
-                _ => "eq_true",
-            };
-            let w = self.mk_app_m(wrapper, &[h]);
-            let r = match w {
-                Ok(w) => self.m.mk_lambda(&xs, w),
-                Err(e) => Err(e),
-            };
-            self.m.set_lctx(saved);
-            r?
+            self.with_bounded_locals(ty, pattern.var_types.len(), |me, xs| {
+                let h = me.m.st().apps(pr, xs);
+                let wrapper = match adapt {
+                    1 => "eq_false",
+                    2 => "propext",
+                    _ => "eq_true",
+                };
+                let w = me.mk_app_m(wrapper, &[h])?;
+                me.m.mk_lambda(xs, w)
+            })?
         };
         let n = pattern.var_types.len();
         let perm = self.sym_is_perm(n, pattern.pattern, rhs);
@@ -284,7 +279,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The theorems of the declarations `cs`, indexed.
-    pub(in crate::elab) fn sym_theorems_of(&mut self, s: &SymState, cs: &[Name]) -> R<Theorems> {
+    pub(in crate::elab) fn sym_theorems_of(&mut self, s: &mut SymState, cs: &[Name]) -> R<Theorems> {
         let mut thms = Theorems::default();
         for &c in cs {
             let t = self.sym_theorem_from_decl(s, c)?;

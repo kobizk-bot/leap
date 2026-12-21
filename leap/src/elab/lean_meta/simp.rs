@@ -623,6 +623,38 @@ fn closure_of<C: Core>(rt: &Rt<H<C>>, c: Ref<'_>, fixed: usize) -> Option<String
     Some(rt.name_of(c.fun_id()))
 }
 
+/// Cbv imports the complete simproc tree. Keep the keys that native simp
+/// declines when selecting its own subset, including arbitrary natural literals.
+pub(super) fn cbv_key<C: Core>(rt: &mut Rt<H<C>>, k: Ref<'_, lean::DiscrKey>) -> Result<Key, String> {
+    match k.view() {
+        DiscrKeyView::Fvar(x) => {
+            let id = x.field0();
+            let arity = x.field1().to_machine().ok_or("key arity")?;
+            let var = match rt.host.hs.fvar_of.get(&NameRef(id)) {
+                Some(&i) => i,
+                None => {
+                    let e = super::handles::undeclared_fvar(&mut rt.host, id);
+                    rt.elab().m.fvar_id(e)
+                }
+            };
+            return Ok(Key::FVar(rt.elab().m.st_ref().fvar_root(var), arity));
+        }
+        DiscrKeyView::Lit(x) => {
+            if let LiteralView::NatVal(v) = x.field0().view() {
+                if let Some(n) = v.val().to_machine() {
+                    return Ok(Key::Lit(n));
+                }
+                let n = v.val().big().to_biguint().expect("a natural literal");
+                let table = &mut *rt.elab().m.info_mut().big_lits;
+                let next = table.len() as u32;
+                return Ok(Key::BigLit(*table.entry(n).or_insert(next)));
+            }
+        }
+        _ => {}
+    }
+    native_key(rt, k)
+}
+
 /// Lean's `DiscrTree.Key` as the native one.
 fn native_key<C: Core>(rt: &mut Rt<H<C>>, k: Ref<'_, lean::DiscrKey>) -> Result<Key, String> {
     use DiscrKeyView as K;
@@ -2443,6 +2475,132 @@ lean_rt::prim! {
     }
 }
 
+/// Native mirror of `Lean.Meta.Symm.symmExt`'s active `DiscrTree Name`, cached by root identity.
+pub(in crate::elab) struct SymmTrie {
+    pub trie: crate::meta::discr::Trie,
+    pub names: Vec<Name>,
+}
+
+/// Result of reading `Lean.Meta.Symm.symmExt` into a native `SymmTrie`.
+#[derive(Clone)]
+pub(in crate::elab) enum SymmLookup {
+    /// Meta layer or `symmExt` is unavailable.
+    Missing,
+    /// Active `symmExt` contains a key `native_key` cannot represent; caller must fall back to Lean.
+    Unsupported,
+    /// Complete native mirror matching `symmExt`'s active state.
+    Ready(Rc<SymmTrie>),
+}
+
+/// Decode `node` into `out`/`names`. Returns `Ok(false)` if any key cannot be represented natively.
+fn decode_symm_trie<C: Core>(
+    rt: &mut Rt<H<C>>,
+    node: Ref<'_, DiscrTrie<lean::Name>>,
+    path: &mut Vec<Key>,
+    out: &mut crate::meta::discr::Trie,
+    names: &mut Vec<Name>,
+) -> R<bool> {
+    let Some(concrete) = node.try_concrete() else {
+        return trap("non-concrete symmExt trie node");
+    };
+    match concrete {
+        lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => {
+            let Ok(k) = native_key(rt, key) else { return Ok(false) };
+            path.push(k);
+            let ok = decode_symm_trie(rt, child, path, out, names)?;
+            path.pop();
+            if !ok {
+                return Ok(false);
+            }
+        }
+        lean_rt::containers::ConcreteDiscrTrie::Node { vs, children } => {
+            for v in vs.iter() {
+                let name = native_name_ref(&mut rt.host, v);
+                let idx = names.len() as u32;
+                names.push(name);
+                out.insert(path, idx);
+            }
+            for c in children.iter() {
+                let Ok(k) = native_key(rt, c.fst()) else { return Ok(false) };
+                path.push(k);
+                let ok = decode_symm_trie(rt, c.snd(), path, out, names)?;
+                path.pop();
+                if !ok {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn active_symm_trie<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<SymmLookup> {
+    use lean_rt::interp::Trap;
+    use lean_rt::views::{ScopedEnvExtension, ScopedStateStack};
+
+    type Tree = DiscrTree<lean::Name>;
+    let ext_ref = match rt.host.exts.symm_ext {
+        Some(p) => p,
+        None => {
+            let Some(f) = rt.find_str("Lean.Meta.Symm.symmExt") else { return Ok(SymmLookup::Missing) };
+            let p = rt.call_values(f, Vec::new())?.persist();
+            rt.host.exts.symm_ext = Some(p);
+            p
+        }
+    };
+    let ext = ext_ref.downcast::<ScopedEnvExtension<Any, Any, Tree>>().map_err(Trap)?;
+    let env = super::env::environment(rt, module)?;
+    let stack = super::env::persistent_state_default_in(
+        rt,
+        ext.ext().erase(),
+        super::env::Env::of(env.ref_handle())?,
+    )?;
+    let stack = stack.downcast::<ScopedStateStack<Any, Any, Tree>>().map_err(Trap)?;
+    let Some((top, _)) = stack.borrow().state_stack().uncons() else { return Ok(SymmLookup::Missing) };
+    let tree = top.state();
+    if let Some((cached, val)) = &rt.host.exts.symm_trie_cache
+        && cached.ref_handle().same(tree.erase())
+    {
+        return Ok(val.clone());
+    }
+    let mut roots = Vec::new();
+    phm_all(tree, &mut roots);
+    let mut trie = crate::meta::discr::Trie::new();
+    let mut names = Vec::new();
+    let mut path = Vec::new();
+    let mut complete = true;
+    for (k, subtrie) in roots {
+        let Ok(nk) = native_key(rt, k) else {
+            complete = false;
+            break;
+        };
+        path.push(nk);
+        let ok = decode_symm_trie(rt, subtrie, &mut path, &mut trie, &mut names)?;
+        path.pop();
+        if !ok {
+            complete = false;
+            break;
+        }
+    }
+    let result = if complete {
+        SymmLookup::Ready(Rc::new(SymmTrie { trie, names }))
+    } else {
+        SymmLookup::Unsupported
+    };
+    rt.host.exts.symm_trie_cache = Some((super::env::State::of(tree.erase()), result.clone()));
+    Ok(result)
+}
+
+impl<C: Core> Elab<C> {
+    /// Active `@[symm]` discrimination tree from `Lean.Meta.Symm.symmExt`, decoded into a native `Trie` and cached
+    /// by persistent root identity.
+    pub(in crate::elab) fn lean_meta_symm_trie(&mut self) -> crate::meta::R<SymmLookup> {
+        let module = self.module;
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(SymmLookup::Missing) };
+        active_symm_trie(&mut meta.rt, module).map_err(crate::meta::Ex::trap)
+    }
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
     rt.over_sig(main_core::<C>());
@@ -2600,6 +2758,42 @@ mod tests {
             "partially applied builtin with identical fixed args matches");
         assert!(!same_simproc_callback(inr(c_norm_b).borrow(), inr(c_norm_a).borrow()),
             "partially applied closure with different fixed args must not match");
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn cbv_simproc_keys_round_trip_by_constructor() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            type K = Obj<lean::DiscrKey>;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let name = Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("Root"), Obj::string_of("q.α"));
+                let n = Obj::<Nat>::small;
+                let big = num_bigint::BigUint::from(1u8) << 100usize;
+                let lit = |x| K::lit(Obj::<lean::Literal>::nat_val(x));
+                let var = Obj::<lean::Name>::of_str("x");
+                let keys = [
+                    K::star(), K::other(), K::arrow(),
+                    K::const_(name.clone(), n(3)), K::proj(name, n(2), n(4)),
+                    K::fvar(var, n(1)), lit(n(0)), lit(Obj::<Nat>::of_u64(u64::MAX)),
+                    lit(Obj::<Nat>::of_big(big.clone().into())),
+                    K::lit(Obj::<lean::Literal>::str_val(Obj::string_of(""))),
+                    K::lit(Obj::<lean::Literal>::str_val(Obj::string_of(" s:β\n"))),
+                ];
+                for key in &keys {
+                    let decoded = cbv_key(rt, key.borrow()).unwrap();
+                    assert_eq!(cbv_key(rt, key.borrow()).unwrap(), decoded);
+                    let roundtrip = lean_discr_key(rt, decoded);
+                    assert!(key_eq(roundtrip.borrow(), key.borrow()), "{decoded:?}");
+                }
+                assert!(rt.elab().m.info().big_lits.contains_key(&big));
+            });
+        }).unwrap().join().unwrap();
     }
 
     #[test]

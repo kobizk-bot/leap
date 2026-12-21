@@ -889,6 +889,210 @@ fn bare_delayed_pending_compression_normalizes_in_pass1() {
     check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
 }
 
+/// A shared `parser-ft-*.bin` snapshot cache populated by a permissive import closure must still
+/// refuse hits when a second target in the same workspace lacks a required helper constant
+/// visibility (`all_dep_consts_visible`) or a required syntax category (`all_cats_present`),
+/// falling back to Lean's decoder and failing just like stock Lean.
+#[test]
+fn parser_ft_disk_cache_refuses_invisible_helper_and_missing_category() {
+    use std::fs;
+    let fixture = Project::temporary("parser_ft_refused");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = env!("LEAN_ELAN");
+
+    let dep_lakefile = "name = \"dep\"\ndefaultTargets = [\"Dep\", \"DepCat\", \"DepCatParser\"]\n\
+        [[lean_lib]]\nname = \"Dep\"\n\
+        [[lean_lib]]\nname = \"DepCat\"\n\
+        [[lean_lib]]\nname = \"DepCatParser\"\n";
+    let app_lakefile = "name = \"app\"\ndefaultTargets = [\"AppAll\"]\n\
+        [[require]]\nname = \"dep\"\npath = \"packages/dep\"\n\
+        [[lean_lib]]\nname = \"AppAll\"\n\
+        [[lean_lib]]\nname = \"AppPub\"\n\
+        [[lean_lib]]\nname = \"AppWithCat\"\n\
+        [[lean_lib]]\nname = \"AppNoCat\"\n";
+
+    let dep_src = r#"module
+public import Lean.Parser.Types
+public import Lean.Parser.Extension
+meta import Lean.Elab.Command
+
+meta def depPrivHelper : Lean.ParserDescr := .symbol "priv_kw_refused_test"
+
+public meta def pubParser : Lean.ParserDescr :=
+  .parser (Lean.Name.mkStr (Lean.Name.mkNum (Lean.Name.mkStr (Lean.Name.mkStr .anonymous "_private") "Dep") 0) "depPrivHelper")
+
+run_cmd Lean.Elab.Command.liftCoreM <| do
+  let st := Lean.Parser.parserExtension.getState (← Lean.getEnv)
+  let (leading, p) ← Lean.ofExcept <| ← (Lean.Parser.mkParserOfConstant st.categories `pubParser).run { env := ← Lean.getEnv, opts := {} } |>.toBaseIO
+  Lean.Parser.parserExtension.add (.parser `term `pubParser leading p 1024) .global
+"#;
+    let dep_cat_src = r#"module
+public section
+declare_syntax_cat myRefusedCat
+end
+"#;
+    let dep_cat_parser_src = r#"module
+public import Lean.Parser.Types
+meta import DepCat
+
+public meta def pubCatParser : Lean.ParserDescr := .cat `myRefusedCat 0
+attribute [term_parser] pubCatParser
+"#;
+    let app_all_seed = "module\nimport all Dep\ndef seedAll : Nat := 0\n";
+    let app_all_src = "module\nimport all Dep\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okAll : Nat := 1\n";
+    let app_pub_src = "module\npublic import Dep\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef failPub : Nat := 1\n";
+    let app_with_cat_seed = "module\nmeta import DepCat\npublic import DepCatParser\ndef seedCat : Nat := 0\n";
+    let app_with_cat_src = "module\nmeta import DepCat\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okCat : Nat := 1\n";
+    let app_no_cat_src = "module\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef failCat : Nat := 1\n";
+
+    let list_ft_files = |snaps: &std::path::Path| -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = fs::read_dir(snaps)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|snap| fs::read_dir(snap.path()).into_iter().flatten().flatten())
+            .filter(|e| {
+                let n = e.file_name();
+                let s = n.to_string_lossy();
+                s.starts_with("parser-ft-") && s.ends_with(".bin")
+            })
+            .map(|e| e.path())
+            .collect();
+        out.sort();
+        out
+    };
+
+    for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
+        let workspace = root.join(name);
+        fs::create_dir_all(workspace.join("packages/dep")).unwrap();
+        for (path, source) in [
+            ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
+            ("lakefile.toml", app_lakefile),
+            ("packages/dep/lakefile.toml", dep_lakefile),
+            ("packages/dep/Dep.lean", dep_src),
+            ("packages/dep/DepCat.lean", dep_cat_src),
+            ("packages/dep/DepCatParser.lean", dep_cat_parser_src),
+            ("AppAll.lean", if name == "leap" { app_all_seed } else { app_all_src }),
+            ("AppPub.lean", app_pub_src),
+            ("AppWithCat.lean", if name == "leap" { app_with_cat_seed } else { app_with_cat_src }),
+            ("AppNoCat.lean", app_no_cat_src),
+        ] {
+            fs::write(workspace.join(path), source).unwrap();
+        }
+        let run = |target: &str, log_startup: bool| {
+            let mut command = Command::new(&bin);
+            if name == "leap" {
+                command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
+                if log_startup {
+                    command.env("LEAP_LOG_STARTUP", "1");
+                }
+            }
+            command
+                .current_dir(&workspace)
+                .args(["build", target])
+                .env("LAKE_NO_CACHE", "1")
+                .env("LEAP_BUILD_LANES", "1")
+                .env_remove("LEAN_PATH")
+                .env_remove("LEAP_LEAN_PATH")
+                .env_remove("LEAP_BUILD_CACHE");
+            run_fixture_command(&mut command)
+        };
+        let log_of = |out: &std::process::Output| {
+            format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+        };
+
+        // 1. Sub-scenario A: invisible private helper (`all_dep_consts_visible`) over shared `{Dep}` snapshot.
+        let out = run("AppAll", false);
+        assert!(out.status.success(), "{name} AppAll (seed/first) must succeed:\n{}", log_of(&out));
+        if name == "leap" {
+            // Re-elaborate AppAll over the cached `{Dep}` dependency snapshot so `parser-ft-*.bin`
+            // is populated for `pubParser` with `required_consts = [_private.Dep.0.depPrivHelper]`.
+            fs::write(workspace.join("AppAll.lean"), app_all_src).unwrap();
+            let out2 = run("AppAll", false);
+            let log2 = log_of(&out2);
+            assert!(out2.status.success(), "leap AppAll (cached dep set) must succeed:\n{log2}");
+            assert!(
+                log2.contains("Dependencies cached (1 module).") && !log2.contains("Building dependency set"),
+                "expected AppAll second build to reuse cached Dep snapshot:\n{log2}",
+            );
+        }
+        let ft_after_dep = if name == "leap" {
+            let files = list_ft_files(&leap_home.join(".cache/leap/snapshots"));
+            assert!(!files.is_empty(), "expected parser-ft-*.bin after cached AppAll build");
+            files
+        } else {
+            Vec::new()
+        };
+
+        let pub_out = run("AppPub", true);
+        let pub_msg = log_of(&pub_out);
+        assert!(!pub_out.status.success(), "{name} AppPub must fail when depPrivHelper is not visible:\n{pub_msg}");
+        if name == "leap" {
+            assert!(
+                pub_msg.contains("Dependencies cached (1 module).") && !pub_msg.contains("Building dependency set"),
+                "expected AppPub to run over the same cached Dep snapshot:\n{pub_msg}",
+            );
+            assert_eq!(
+                list_ft_files(&leap_home.join(".cache/leap/snapshots")),
+                ft_after_dep,
+                "AppPub must share the existing parser-ft-*.bin file rather than creating another",
+            );
+            let worker_log = fs::read_to_string(workspace.join(".lake/leap/build.log")).unwrap_or_default();
+            assert!(
+                worker_log.contains("refused_cat=0, refused_const=1"),
+                "expected AppPub to attempt and refuse a disk-cache hit on depPrivHelper (not miss):\n{worker_log}",
+            );
+        }
+        assert!(pub_msg.contains("depPrivHelper"), "{name} AppPub error should mention depPrivHelper:\n{pub_msg}");
+
+        // 2. Sub-scenario B: missing category (`all_cats_present`) over shared `{DepCat, DepCatParser}` snapshot.
+        let out = run("AppWithCat", false);
+        assert!(out.status.success(), "{name} AppWithCat (seed/first) must succeed:\n{}", log_of(&out));
+        if name == "leap" {
+            fs::write(workspace.join("AppWithCat.lean"), app_with_cat_src).unwrap();
+            let out2 = run("AppWithCat", false);
+            let log2 = log_of(&out2);
+            assert!(out2.status.success(), "leap AppWithCat (cached dep set) must succeed:\n{log2}");
+            assert!(
+                log2.contains("Dependencies cached (") && !log2.contains("Building dependency set"),
+                "expected AppWithCat second build to reuse cached DepCat+DepCatParser snapshot:\n{log2}",
+            );
+        }
+        let ft_after_cat = if name == "leap" {
+            let files = list_ft_files(&leap_home.join(".cache/leap/snapshots"));
+            assert!(
+                files.len() > ft_after_dep.len(),
+                "expected parser-ft-*.bin in the DepCat+DepCatParser snapshot after cached AppWithCat build: {files:?}",
+            );
+            files
+        } else {
+            Vec::new()
+        };
+
+        let cat_out = run("AppNoCat", true);
+        let cat_msg = log_of(&cat_out);
+        assert!(!cat_out.status.success(), "{name} AppNoCat must fail when myRefusedCat is absent:\n{cat_msg}");
+        if name == "leap" {
+            assert!(
+                cat_msg.contains("Dependencies cached (") && !cat_msg.contains("Building dependency set"),
+                "expected AppNoCat to run over the same cached DepCat+DepCatParser snapshot:\n{cat_msg}",
+            );
+            assert_eq!(
+                list_ft_files(&leap_home.join(".cache/leap/snapshots")),
+                ft_after_cat,
+                "AppNoCat must share the existing parser-ft-*.bin file rather than creating another",
+            );
+            let worker_log = fs::read_to_string(workspace.join(".lake/leap/build.log")).unwrap_or_default();
+            assert!(
+                worker_log.contains("refused_cat=1, refused_const=0"),
+                "expected AppNoCat to attempt and refuse a disk-cache hit on myRefusedCat (not miss):\n{worker_log}",
+            );
+        }
+        assert!(cat_msg.contains("myRefusedCat"), "{name} AppNoCat error should mention myRefusedCat:\n{cat_msg}");
+    }
+}
+
 /// Parser and macro output can be leaves. Missing elaborators and elaborators that
 /// decline also have distinct diagnostics. In all cases the next command still runs.
 #[test]
@@ -923,6 +1127,116 @@ fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
 #[test]
 fn inference_shares_deep_arguments_and_respects_disabled_caching() {
     check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
+}
+
+/// The type, constructor and recursor are published before compilation. A synchronous
+/// compiler exception stops the remaining constructions. An async task reports its
+/// exception independently of the elaborator building the projections.
+#[test]
+fn compiler_failure_stops_synchronous_inductive_constructions() {
+    let mut source = String::from("import Lean.Elab.BuiltinCommand\nopen Lean Elab Command\n");
+    let fields = (0..129).map(|i| format!("  field{i} : UInt64\n")).collect::<String>();
+    for (name, asynchronous) in [("SyncFields", false), ("AsyncFields", true)] {
+        source.push_str(&format!(r#"
+set_option Elab.async {asynchronous}
+/-- error: constructor '{name}.mk' has too many scalar fields -/
+#guard_msgs in
+structure {name} where
+{fields}
+run_cmd do
+  let env ← getEnv
+  let n := `{name}
+  for decl in #[n, n ++ `mk, n ++ `rec] do
+    unless env.contains decl do throwError "missing {{decl}}"
+  for suffix in #[`casesOn, `ctorIdx, `mk.inj, `field0, `field128] do
+    unless env.contains (n ++ suffix) == {asynchronous} do
+      throwError "unexpected visibility of {{n ++ suffix}}"
+"#));
+    }
+    check_project(&[("CompPoly", &source)]);
+}
+
+/// A definition whose compiler raises is in the environment. Its after-compilation
+/// work, including publication of its source range, has not run.
+#[test]
+fn compiler_failure_keeps_the_definition_without_its_range() {
+    check_project(&[("CompPoly", r#"import Lean.Elab.BuiltinCommand
+open Lean Elab Command
+set_option Elab.async false
+noncomputable def unavailable (n : Nat) : Nat := n
+/--
+error: failed to compile definition, consider marking it as 'noncomputable' because it depends on 'unavailable', which is 'noncomputable'
+-/
+#guard_msgs in
+def failedCode (n : Nat) : Nat := unavailable n
+run_cmd do
+  unless (← getEnv).contains `failedCode do throwError "definition missing"
+  unless (← findDeclarationRangesCore? `unavailable).isSome do throwError "missing source range"
+  unless (← findDeclarationRangesCore? `failedCode).isNone do throwError "unexpected source range"
+"#)]);
+}
+
+/// `addDecl` registers prefixes and protected constructors before compiling. The
+/// records are immediately visible in a nested command and belong to its environment.
+#[test]
+fn compiler_failure_publishes_records_in_the_declaring_environment() {
+    let args = "UInt64 → ".repeat(129);
+    let source = format!(r#"import Lean.Elab.BuiltinCommand
+open Lean Elab Command
+set_option Elab.async false
+set_option hygiene false
+
+inductive Published where | protected mk : {args}Published
+run_cmd do
+  let env ← getEnv
+  unless env.isNamespace `Published && isProtected env `Published.mk do
+    throwError "missing top-level records"
+
+run_cmd do
+  withoutModifyingEnv do
+    elabCommand (← `(command| inductive LocalOnly where | protected mk : {args}LocalOnly))
+    let env ← getEnv
+    unless env.isNamespace `LocalOnly && isProtected env `LocalOnly.mk do
+      throwError "missing nested records"
+  let env ← getEnv
+  if env.isNamespace `LocalOnly || isProtected env `LocalOnly.mk then
+    throwError "records escaped withoutModifyingEnv"
+
+run_cmd do
+  let env ← getEnv
+  if env.isNamespace `LocalOnly || isProtected env `LocalOnly.mk then
+    throwError "records escaped into the next command"
+  logInfo "checked both environments"
+"#);
+    let project = fixture_failing(&[("CompPoly", &source)]);
+    let out = project.0.join("out");
+    run_build(&project, &out, "CompPoly", &[]);
+    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    assert_eq!(messages.matches("error:").count(), 2, "{messages}");
+    for name in ["Published", "LocalOnly"] {
+        assert!(messages.contains(&format!("constructor '{name}.mk' has too many scalar fields")), "{messages}");
+    }
+    assert!(messages.contains("checked both environments"), "{messages}");
+}
+
+/// The frontend reports the completed tree after the command's own messages and
+/// isolated output. An asynchronous linter contributes a tree and a later snapshot.
+#[test]
+fn frontend_info_report_preserves_linter_locals_and_message_order() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/frontend_info_report.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let mut reports = messages.split("command message").skip(1);
+    let asynchronous = reports.next().unwrap();
+    let synchronous = reports.next().unwrap();
+    assert!(reports.next().is_none(), "{messages}");
+    let ordered = |mut text: &str, parts: &[&str]| {
+        for part in parts {
+            text = text.split_once(part).unwrap_or_else(|| panic!("missing {part} in {text}")).1;
+        }
+    };
+    ordered(asynchronous, &["captured output", "[Elab.info]", "[Term] localIndex.succ : Nat", "linter message"]);
+    ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
+    assert!(!synchronous.contains("localIndex"), "{messages}");
 }
 
 #[test]

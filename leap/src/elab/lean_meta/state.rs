@@ -1876,13 +1876,40 @@ fn same_decl<C: Core>(
 }
 
 
-/// Materialize an exception's captured native declarations without modifying the engine state.
-pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::meta::projection::DiagnosticContext) -> R<Obj<lean::MetavarContext>> {
-    let m = empty_context(rt)?;
-    extend_captured_context(rt, m, ctx)
+/// A diagnostic projects the native variables its terms reach. Sibling trace nodes often
+/// describe the same declarations, including their assignments at the point of the trace.
+/// Only one emission shares these projections, while the caller's indices and names are live.
+#[derive(Default)]
+pub(super) struct TraceProjection(Option<RetainedProjection>);
+
+struct RetainedProjection {
+    variables: crate::meta::projection::Metavariables,
+    counters: (usize, usize),
+    recursive: Rc<Vec<(u32, crate::name::Name)>>,
+    context: Obj<lean::MetavarContext>,
 }
 
-pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, ctx: &crate::meta::projection::DiagnosticContext) -> R<Obj<lean::MetavarContext>> {
+impl TraceProjection {
+    pub(super) fn capture<C: Core>(
+        &mut self, rt: &mut Rt<MetaHost<C>>, variables: crate::meta::projection::Metavariables,
+    ) -> R<Obj<lean::MetavarContext>> {
+        let counters = projection_counters(rt);
+        let recursive = &rt.elab().aux_rec_decls;
+        if let Some(old) = &self.0 && old.counters == counters
+            && Rc::ptr_eq(&old.recursive, recursive) && old.variables == variables
+        {
+            return Ok(old.context.clone());
+        }
+        let recursive = recursive.clone();
+        let base = with_counters(rt.host.sync.f.empty_mctx(), counters.0, counters.1);
+        let context = extend_captured_context(rt, base, &variables)?;
+        let context = super::env::retain_value(rt, context.borrow())?;
+        self.0 = Some(RetainedProjection { variables, counters, recursive, context: context.clone() });
+        Ok(context)
+    }
+}
+
+pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, ctx: &crate::meta::projection::Metavariables) -> R<Obj<lean::MetavarContext>> {
     let mut m = with_depth(m, ctx.depth, ctx.level_assign_depth);
     let (mut counter, mut lcounter) = (
         nat_of(m.borrow().mvar_counter(), "metavariable index out of range")?,

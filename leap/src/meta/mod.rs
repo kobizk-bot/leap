@@ -1123,7 +1123,7 @@ pub struct ImportMark {
 /// restores `IO.getNumHeartbeats` and `Lean.Meta.realizeConst` resets `initHeartbeats`;
 /// ideas/heartbeats.md, rule 5).
 pub struct RealizationHeartbeats {
-    beats: u64,
+    pub(crate) beats: u64,
     saved: Heartbeats,
 }
 
@@ -4746,6 +4746,18 @@ impl Meta {
             config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, cache_infer_type, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
+    }
+
+    /// The runtime flushed the outgoing task before switching. Resume the
+    /// incoming task after restoring its trail, past other tasks' work and
+    /// the work of the switch itself.
+    pub fn resume_task_heartbeats(&mut self) {
+        self.hb.units = crate::units::cost();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn heartbeat_remainder(&self) -> u64 {
+        self.hb.remainder
     }
     /// The settings under which the caches that depend on settings serve every task with the same ones: `None` when
     /// a native scope's caches are its own (zeta tracking, a custom unfolding predicate, a `zetaDeltaSet`).

@@ -96,6 +96,11 @@ pub(super) struct StockPrecompiledCache {
 
 impl StockPrecompiledCache {
     pub(super) fn contains(&mut self, olean: &std::path::Path, module: &str) -> bool {
+        // Leap `.oleap` artifacts live in content-addressed stores (`artifacts/<hex>.oleap`),
+        // never alongside stock Lake `PACKAGE_MODULE.so` shared libraries.
+        if olean.extension() == Some(std::ffi::OsStr::new("oleap")) {
+            return false;
+        }
         let Some(dir) = (0..module.split('.').count()).try_fold(olean, |p, _| p.parent()) else { return false };
         let files = match self.so_files.get(dir) {
             Some(files) => files,
@@ -156,7 +161,8 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
     // see them before their IR heads are installed, so consult the registered replacements
     // even for names missing from the runtime's function directory.
     let decls: Vec<_> = decls.iter().map(|d| d.downcast::<IrDecl>().expect("an IR declaration")).collect();
-    let mut indirect = FxHashSet::default();
+    // Module code can call the host fold projection just like the toolchain library.
+    let mut indirect = FxHashSet::from_iter([lean_rt::ir::FOLD_RESULT.to_owned()]);
     let mut key = blake3::Hasher::new_derive_key("leap precompiled module v1");
     key.update(toolchain.file_name().expect("the toolchain library's file").as_encoded_bytes());
     key.update(module.as_bytes());
@@ -231,6 +237,15 @@ mod tests {
         assert!(!cache.contains(&olean_miss, "Foo.Baz"));
         assert_eq!(cache.so_files.len(), 1);
         assert_eq!(cache.so_files[&root], vec!["pkg_Foo_Bar.so"]);
+
+        // `.oleap` artifacts must short-circuit without walking parent directories or caching `read_dir` results.
+        let mut oleap_cache = StockPrecompiledCache::default();
+        let artifacts = root.join("artifacts");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        let oleap = artifacts.join("0123456789abcdef.oleap");
+        std::fs::write(&oleap, b"").unwrap();
+        assert!(!oleap_cache.contains(&oleap, "Foo.Bar"));
+        assert!(oleap_cache.so_files.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

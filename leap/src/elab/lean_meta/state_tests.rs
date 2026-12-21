@@ -2587,6 +2587,33 @@ fn unassigned_leaves_do_not_switch_to_the_saved_context() {
     });
 }
 
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn trace_projections_share_only_the_same_universe_assignment() {
+    level_input_fixture(|rt| {
+        use super::super::{handles, phm};
+        let u = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let id = handles::level_name(&mut rt.host, i);
+        let mut projection = TraceProjection::default();
+        let variables = |assignment| crate::meta::projection::Metavariables {
+            depth: 0,
+            level_assign_depth: 0,
+            exprs: vec![],
+            levels: vec![(i, 0, assignment)],
+            fvar_assignments: Default::default(),
+        };
+        let first = projection.capture(rt, variables(None)).unwrap();
+        let second = projection.capture(rt, variables(None)).unwrap();
+        assert!(first.borrow().same(second.borrow()));
+        let assigned = projection.capture(rt, variables(Some(crate::level::Level(0)))).unwrap();
+        assert!(phm::id_value(assigned.borrow().l_assignment(), id.borrow()).is_some());
+        assert!(phm::id_value(first.borrow().l_assignment(), id.borrow()).is_none());
+        let restored = projection.capture(rt, variables(None)).unwrap();
+        assert!(phm::id_value(restored.borrow().l_assignment(), id.borrow()).is_none());
+    });
+}
+
 /// A retained value is still an assignment when its declaration is absent. Reinstalling the
 /// declaration must keep both the value and the native ID used by terms already in the store.
 #[test]
@@ -2624,11 +2651,11 @@ fn declarations_can_be_reinserted_with_direct_delayed_and_level_assignments() {
         assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
         let reader = crate::meta::projection::DiagnosticReader::capture(&mut rt.elab().m);
         let snapshot = reader.project(&mut rt.elab().m, &[y, sort]);
-        let projected = extend_captured_context(rt, base.clone(), &snapshot).unwrap();
+        let projected = extend_captured_context(rt, base.clone(), &snapshot.variables).unwrap();
         assert!(phm::id_value(projected.borrow().decls(), ax.borrow()).is_none());
         assert!(phm::id_value(projected.borrow().decls(), by.borrow()).is_none());
         let empty = rt.host.sync.f.empty_mctx();
-        let projected = extend_captured_context(rt, empty, &snapshot).unwrap();
+        let projected = extend_captured_context(rt, empty, &snapshot.variables).unwrap();
         assert_eq!(projected.borrow().mvar_counter().small(), Some(0));
         assert_eq!(projected.borrow().lmvar_counter().small(), Some(0));
         assert!(phm::id_value(projected.borrow().e_assignment(), ax.borrow()).is_some());

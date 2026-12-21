@@ -600,6 +600,8 @@ pub trait Core: 'static {
     /// `Meta::new_task_registers`, `Meta::swap_task_registers`.
     fn new_task_registers(&self) -> crate::meta::TaskRegisters;
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters);
+    /// Restart native accounting once the incoming task's world is installed.
+    fn resume_task_heartbeats(&mut self);
     /// `Meta::switch_task_caches`.
     fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters, finished: bool);
     /// `processPostponed (mayPostpone := true) (exceptionOnFailure := true)`: retry the postponed level constraints,
@@ -2004,6 +2006,9 @@ impl Core for Meta {
     }
     fn swap_task_registers(&mut self, r: &mut crate::meta::TaskRegisters) {
         Meta::swap_task_registers(self, r)
+    }
+    fn resume_task_heartbeats(&mut self) {
+        Meta::resume_task_heartbeats(self)
     }
     fn switch_task_caches(&mut self, out: &mut crate::meta::TaskRegisters, finished: bool) {
         Meta::switch_task_caches(self, out, finished)

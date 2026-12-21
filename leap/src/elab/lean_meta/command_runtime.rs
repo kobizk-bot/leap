@@ -302,7 +302,7 @@ impl<T> Reply<T> {
         result.as_ref().map_err(ToString::to_string)
     }
 
-    pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, Decline> {
+    pub(super) fn wait(self, e: &mut Elab<NativeMeta>) -> Result<(Observations, T), Decline> {
         let mut ticket = self.0;
         let parked = !ticket.ready();
         if parked {
@@ -315,7 +315,11 @@ impl<T> Reply<T> {
             layer.rt.tasks.set_active(true);
         }
         let (observations, result) = finished.map_err(Decline::Unexpected)?;
-        let result = result?;
+        Ok((observations, result?))
+    }
+
+    pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, Decline> {
+        let (observations, result) = self.wait(e)?;
         let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
         observations.merge(&mut layer.rt);
         Ok(result)

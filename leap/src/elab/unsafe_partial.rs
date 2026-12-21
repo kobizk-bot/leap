@@ -39,7 +39,7 @@ impl<C: Core> Elab<C> {
             }
         }
         // One mutual declaration: one `addDecl`, one `compileDecl`.
-        self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
+        self.fork_on_add(AuxKind::Def(Hints::Opaque), false);
         self.compile_predefinition(&names);
         Ok(out)
     }
@@ -68,7 +68,7 @@ impl<C: Core> Elab<C> {
             self.push_aux_decl(d, None, None);
         }
         // `addAndCompileUnsafe`: one mutual declaration, one `addDecl` and one `compileDecl`.
-        self.fork_on_add(AuxKind::Def(Hints::Opaque), true);
+        self.fork_on_add(AuxKind::Def(Hints::Opaque), false);
         self.compile_predefinition(&recs);
         Ok(())
     }

@@ -572,14 +572,14 @@ impl LspBase {
             partial_axioms,
             unexposed_defs,
         );
-        let set_data = super::deps::SetModuleData::read_bin(&deps_lease.path.join(SET_DATA))
+        let set_data = super::deps::SetDataBin::read(&deps_lease.path.join(SET_DATA))
             .map_err(|e| (0, e))?;
 
         let mut images: Vec<(String, lean_meta::DependencyImage)> = base
             .modules
             .iter()
-            .zip(&set_data)
-            .map(|(m, d)| {
+            .enumerate()
+            .map(|(k, m)| {
                 (
                     m.header.module.clone(),
                     lean_meta::DependencyImage {
@@ -587,7 +587,7 @@ impl LspBase {
                         hash: m.hash,
                         header: m.header.clone(),
                         directory: m.directory.clone(),
-                        is_module: d.is_module(),
+                        is_module: set_data.is_module(k),
                     },
                 )
             })
@@ -630,13 +630,8 @@ impl LspBase {
 
         let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
         lsp_phase("open: load snapshot");
-        let set_renames: FxHashMap<u32, Vec<(Name, Name)>> =
-            super::deps::renames(&set_data, &mut m.st.names)
-                .into_iter()
-                .enumerate()
-                .filter(|(_, pairs)| !pairs.is_empty())
-                .map(|(k, pairs)| (k as u32, pairs))
-                .collect();
+        let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = set_data.renames(&mut m.st.names);
+        let base_recursion = set_data.into_base_recursion();
         let set_renamed = visible_renames(&set_renames, |_| true);
         let set_renamed_stock = super::driver::renamed_stock(&set_renames);
         let modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
@@ -689,10 +684,7 @@ impl LspBase {
 
         lsp_phase("open: parser caches");
         let mut e = crate::elab::Elab::new(m);
-        for data in &set_data {
-            e.restore_recursion(&data.recursion);
-        }
-        drop(set_data);
+        e.set_base_recursion(base_recursion);
 
         let mut cx = Cx {
             e,
