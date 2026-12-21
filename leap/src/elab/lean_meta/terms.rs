@@ -4919,19 +4919,6 @@ impl Compressed {
 /// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
 /// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
 /// `instantiateMVars` does.
-/// Compressed assignments collected while instantiating metavariables against a Lean `MetavarContext`.
-#[derive(Default)]
-pub(super) struct Compressed {
-    pub(super) exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
-    pub(super) levels: Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
-}
-
-impl Compressed {
-    pub(super) fn is_empty(&self) -> bool {
-        self.exprs.is_empty() && self.levels.is_empty()
-    }
-}
-
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
     instantiate_live_mvars_mode(rt, mctx, e, lean_first, false, None)

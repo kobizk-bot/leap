@@ -2776,8 +2776,8 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             let mctx = initial(rt, &[a_expr, b_expr]).unwrap();
             let a_name = mvar_name(&mut rt.host, a_id);
             let b_name = mvar_name(&mut rt.host, b_id);
-            let u_name = super::super::handles::lmvar_name(&mut rt.host, u_id);
-            let v_name = super::super::handles::lmvar_name(&mut rt.host, v_id);
+            let u_name = super::super::handles::level_name(&mut rt.host, u_id);
+            let v_name = super::super::handles::level_name(&mut rt.host, v_id);
             let zero_l = super::super::handles::level(&mut rt.host, crate::level::Level(0));
             let v_l = super::super::handles::level(&mut rt.host, v_lv);
             let u_l = super::super::handles::level(&mut rt.host, u_lv);
@@ -2847,9 +2847,9 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             rt.elab().m.lassign_set(l3_id, crate::level::Level(0));
             let c1_name = mvar_name(&mut rt.host, c1_id);
             let c2_name = mvar_name(&mut rt.host, c2_id);
-            let l1_name = super::super::handles::lmvar_name(&mut rt.host, l1_id);
-            let l2_name = super::super::handles::lmvar_name(&mut rt.host, l2_id);
-            let l3_name = super::super::handles::lmvar_name(&mut rt.host, l3_id);
+            let l1_name = super::super::handles::level_name(&mut rt.host, l1_id);
+            let l2_name = super::super::handles::level_name(&mut rt.host, l2_id);
+            let l3_name = super::super::handles::level_name(&mut rt.host, l3_id);
             let l1_l = super::super::handles::level(&mut rt.host, l1);
             let l2_l = super::super::handles::level(&mut rt.host, l2);
             let l3_l = super::super::handles::level(&mut rt.host, l3);
@@ -2947,9 +2947,9 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             let succ_zero = rt.elab().m.st().lv.succ(crate::level::Level(0));
             rt.elab().m.lassign_set(ul1_id, ul2);
             rt.elab().m.lassign_set(ul2_id, succ_ul3);
-            let ul1_name = super::super::handles::lmvar_name(&mut rt.host, ul1_id);
-            let ul2_name = super::super::handles::lmvar_name(&mut rt.host, ul2_id);
-            let ul3_name = super::super::handles::lmvar_name(&mut rt.host, ul3_id);
+            let ul1_name = super::super::handles::level_name(&mut rt.host, ul1_id);
+            let ul2_name = super::super::handles::level_name(&mut rt.host, ul2_id);
+            let ul3_name = super::super::handles::level_name(&mut rt.host, ul3_id);
             let ul1_l = super::super::handles::level(&mut rt.host, ul1);
             let ul2_l = super::super::handles::level(&mut rt.host, ul2);
             let succ_ul3_l = super::super::handles::level(&mut rt.host, succ_ul3);

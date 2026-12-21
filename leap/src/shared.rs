@@ -122,7 +122,7 @@ impl<T: Clone> AppendVec<T> {
     /// otherwise append into `tail`/`chunks` without copy-on-write cloning `base`.
     pub fn extend_base(&mut self, iter: impl IntoIterator<Item = T>) {
         if self.chunks.is_empty() && self.tail.is_empty()
-            && let Some(base) = Rc::get_mut(&mut self.base.0)
+            && let Some(base) = Arc::get_mut(&mut self.base.0)
         {
             base.extend(iter);
             return;
@@ -363,15 +363,15 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     pub fn is_empty(&self) -> bool { self.len == 0 }
 
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        if !self.frozen && self.changes.is_empty() && Rc::strong_count(&self.base) == 1 {
-            return Rc::get_mut(&mut self.base).unwrap().get_mut(key);
+        if !self.frozen && self.changes.is_empty() && Arc::strong_count(&self.base) == 1 {
+            return Arc::get_mut(&mut self.base).unwrap().get_mut(key);
         }
         if !self.changes.contains_key(key) {
             let cloned = self.base.get(key)?.clone();
             self.bloom |= bloom_mask(key);
-            self.changes.insert(key.clone(), Some(Rc::new(cloned)));
+            self.changes.insert(key.clone(), Some(Arc::new(cloned)));
         }
-        self.changes.get_mut(key).and_then(|e| e.as_mut()).map(Rc::make_mut)
+        self.changes.get_mut(key).and_then(|e| e.as_mut()).map(Arc::make_mut)
     }
 
     pub fn entry_or_default_mut(&mut self, key: K) -> &mut V
@@ -379,11 +379,11 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
         V: Default,
     {
         if !self.frozen && self.changes.is_empty() {
-            if self.base.is_empty() && Rc::strong_count(&self.base) > 1 {
-                self.base = Rc::new(rustc_hash::FxHashMap::default());
+            if self.base.is_empty() && Arc::strong_count(&self.base) > 1 {
+                self.base = Arc::new(rustc_hash::FxHashMap::default());
             }
-            if Rc::strong_count(&self.base) == 1 {
-                let base = Rc::get_mut(&mut self.base).unwrap();
+            if Arc::strong_count(&self.base) == 1 {
+                let base = Arc::get_mut(&mut self.base).unwrap();
                 let missing = !base.contains_key(&key);
                 if missing {
                     self.len += 1;
@@ -430,7 +430,7 @@ impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Clone + 
 /// Immutable imported metadata with copy-value persistent overrides (no per-override `Rc` allocation).
 #[derive(Clone)]
 pub struct LayeredCopyMap<K, V: Copy> {
-    base: Rc<rustc_hash::FxHashMap<K, V>>,
+    base: Arc<rustc_hash::FxHashMap<K, V>>,
     changes: im::HashMap<K, Option<V>, rustc_hash::FxBuildHasher>,
     bloom: u64,
     len: usize,
@@ -443,7 +443,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Copy> Default for LayeredCopyMap<K, V> 
 
 impl<K: Clone + Eq + std::hash::Hash, V: Copy> From<rustc_hash::FxHashMap<K, V>> for LayeredCopyMap<K, V> {
     fn from(base: rustc_hash::FxHashMap<K, V>) -> Self {
-        Self { len: base.len(), base: Rc::new(base), changes: Default::default(), bloom: 0, frozen: false }
+        Self { len: base.len(), base: Arc::new(base), changes: Default::default(), bloom: 0, frozen: false }
     }
 }
 
@@ -473,10 +473,10 @@ impl<K: Clone + Eq + std::hash::Hash, V: Copy> LayeredCopyMap<K, V> {
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
         if !self.frozen && self.changes.is_empty() {
-            if self.base.is_empty() && Rc::strong_count(&self.base) > 1 {
-                self.base = Rc::new(rustc_hash::FxHashMap::default());
+            if self.base.is_empty() && Arc::strong_count(&self.base) > 1 {
+                self.base = Arc::new(rustc_hash::FxHashMap::default());
             }
-            if let Some(base) = Rc::get_mut(&mut self.base) {
+            if let Some(base) = Arc::get_mut(&mut self.base) {
                 let old = base.insert(key, value);
                 self.len += usize::from(old.is_none());
                 return old;
@@ -490,7 +490,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Copy> LayeredCopyMap<K, V> {
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Arc::get_mut(&mut self.base) {
             let old = base.remove(key);
             self.len -= usize::from(old.is_some());
             return old;
@@ -568,10 +568,10 @@ mod tests {
         let mut cm = LayeredCopyMap::default();
         cm.insert(1u32, (10u32, 1u8));
         cm.insert(2u32, (20u32, 2u8));
-        let base_ptr = Rc::as_ptr(&cm.base);
+        let base_ptr = Arc::as_ptr(&cm.base);
         cm.freeze_for_lane();
-        // Edits and removals must not mutate `base` even when `Rc::strong_count(&cm.base) == 1`.
-        assert_eq!(Rc::strong_count(&cm.base), 1);
+        // Edits and removals must not mutate `base` even when `Arc::strong_count(&cm.base) == 1`.
+        assert_eq!(Arc::strong_count(&cm.base), 1);
         assert_eq!(cm.insert(1, (11, 3)), Some((10, 1)));
         assert_eq!(cm.insert(3, (30, 0)), None);
         assert_eq!(cm.remove(&2), Some((20, 2)));
@@ -579,7 +579,7 @@ mod tests {
         assert_eq!(cm.get(&2), None);
         assert_eq!(cm.get(&3), Some(&(30, 0)));
         assert_eq!(cm.len(), 2);
-        assert_eq!(Rc::as_ptr(&cm.base), base_ptr);
+        assert_eq!(Arc::as_ptr(&cm.base), base_ptr);
         assert_eq!(cm.base.get(&1), Some(&(10, 1)));
         assert_eq!(cm.base.get(&2), Some(&(20, 2)));
         assert_eq!(cm.base.get(&3), None);
@@ -591,13 +591,13 @@ mod tests {
 
         let mut vm: LayeredMap<u32, Vec<u32>> = LayeredMap::default();
         vm.entry_or_default_mut(7).push(1);
-        let vm_base_ptr = Rc::as_ptr(&vm.base);
+        let vm_base_ptr = Arc::as_ptr(&vm.base);
         vm.freeze_for_lane();
         vm.entry_or_default_mut(7).push(2);
         vm.entry_or_default_mut(8).push(9);
         assert_eq!(vm.get(&7).map(Vec::as_slice), Some(&[1, 2][..]));
         assert_eq!(vm.get(&8).map(Vec::as_slice), Some(&[9][..]));
-        assert_eq!(Rc::as_ptr(&vm.base), vm_base_ptr);
+        assert_eq!(Arc::as_ptr(&vm.base), vm_base_ptr);
         assert_eq!(vm.base.get(&7).map(Vec::as_slice), Some(&[1][..]));
         assert_eq!(vm.base.get(&8), None);
     }

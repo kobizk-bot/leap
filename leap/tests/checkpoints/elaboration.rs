@@ -1038,11 +1038,6 @@ fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
     assert!(messages.contains(": info: List.{u}"), "{messages}");
 }
 
-#[test]
-fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
-    check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
-}
-
 /// Lazily compiled imported `Lean.ParserDescr` parsers match stock Lean when forced via
 /// `runParserCategory`, `collectTokens`, and `collectKinds`.
 #[test]

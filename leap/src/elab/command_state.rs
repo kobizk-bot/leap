@@ -7,7 +7,6 @@ use super::{
 };
 use crate::{name::Name, shared::Shared, syntax::Syntax};
 
-type ModUse = (Name, bool, bool);
 /// Each extra module use in the current command and the proof that recorded it, or `None` on the main branch.
 pub(super) type PendingModUses = Option<LocalEntries<(ModUse, Option<Name>)>>;
 
