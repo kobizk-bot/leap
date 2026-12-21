@@ -2638,5 +2638,65 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let out_l_outer = boundary::instantiate_lmvars_of(rt, ctx_b.borrow(), outer_llean.borrow()).unwrap();
         assert!(matches!(out_l_outer.borrow().snd().view(rt).unwrap(), lean::LevelView::Succ(_)));
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), ctx_b.borrow().addr(), "outer lmvar must fall back to sync");
+
+        // 6. Pass-1 vs pass-2 compression ordering on an unresolvable delayed mvar whose pending
+        // assignment has BOTH a pass-1 direct mvar (`?q := Prop`) and a pass-2 inner delayed mvar
+        // (`?d2 Prop -> Prop`) plus an unassigned mvar `?u`. Matches stock `instantiate_mvars.cpp`
+        // (`get_assignment` in outer mode overwrites pass-1's value with pass-2's result) on both
+        // the unsynced and synced paths.
+        sync(rt, base.borrow()).unwrap();
+        let mut p2_mvars = Vec::new();
+        for _ in 0..70 {
+            p2_mvars.push(rt.elab().m.new_mvar(ty, MKind::Natural));
+        }
+        let id_of = |e: Expr, rt: &Rt<MetaHost<crate::meta::Meta>>| {
+            let E::MVar(id) = rt.elab().m.st.get(e) else { unreachable!() };
+            id
+        };
+        let d1_id = id_of(p2_mvars[0], rt);
+        let p_id = id_of(p2_mvars[1], rt);
+        let d2_id = id_of(p2_mvars[2], rt);
+        let p2_id = id_of(p2_mvars[3], rt);
+        let q_id = id_of(p2_mvars[4], rt);
+        let u_e = p2_mvars[5];
+        let fv_x = rt.elab().m.st.fvar(101);
+        let fv_y = rt.elab().m.st.fvar(102);
+        let _ = fv_x;
+        rt.elab().m.assign(q_id, prop);
+        rt.elab().m.assign(p2_id, fv_y);
+        rt.elab().m.assign_delayed(d2_id, vec![102], p2_id);
+        // ?p := App (App ?d2 Prop) (App ?q ?u)
+        let d2_prop = rt.elab().m.st.app(p2_mvars[2], prop);
+        let q_u = rt.elab().m.st.app(p2_mvars[4], u_e);
+        let p_val = rt.elab().m.st.app(d2_prop, q_u);
+        rt.elab().m.assign(p_id, p_val);
+        rt.elab().m.assign_delayed(d1_id, vec![101], p_id);
+        let d1_name = handles::mvar_name(&mut rt.host, d1_id);
+        let p_name = handles::mvar_name(&mut rt.host, p_id);
+        let ctx_p2 = hand_over(rt, base.clone(), &p2_mvars).unwrap();
+        let d1_e = lean_rt::calls::expr_mvar(rt, d1_name).unwrap();
+        let d1_app = lean_rt::calls::expr_app(rt, d1_e, prop_lean.clone()).unwrap();
+        let expected_p_val = {
+            let prop_u = rt.elab().m.st.app(prop, u_e);
+            let e = rt.elab().m.st.app(prop, prop_u);
+            boundary::lean_expr(&mut rt.host, e)
+        };
+        // 6a. Unsynced path: move `ctx_a` back on top so `ctx_p2` takes `instantiate_unsynced_mvars`.
+        sync(rt, ctx_a.borrow()).unwrap();
+        assert!(!rt.host.sync.cheap_instantiate_sync(ctx_p2.borrow()));
+        let (unsynced_mctx, _) = boundary::instantiate_mvars_of(rt, ctx_p2.borrow(), d1_app.borrow()).unwrap();
+        let unsynced_p = phm::id_value(unsynced_mctx.borrow().e_assignment(), p_name.borrow()).unwrap();
+        assert!(
+            super::super::terms::eq(rt, unsynced_p, expected_p_val.borrow(), true).unwrap(),
+            "unsynced pass-2 normalization must supersede pass-1 compression in e_assignment"
+        );
+        // 6b. Synced path: put `ctx_p2` on top and verify `record_compression` matches.
+        sync(rt, ctx_p2.borrow()).unwrap();
+        let (synced_mctx, _) = boundary::instantiate_mvars_of(rt, ctx_p2.borrow(), d1_app.borrow()).unwrap();
+        let synced_p = phm::id_value(synced_mctx.borrow().e_assignment(), p_name.borrow()).unwrap();
+        assert!(
+            super::super::terms::eq(rt, synced_p, expected_p_val.borrow(), true).unwrap(),
+            "synced pass-2 normalization must supersede pass-1 compression in e_assignment"
+        );
     });
 }

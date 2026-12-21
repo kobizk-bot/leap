@@ -402,7 +402,9 @@ pub struct Sync<C: Core> {
     compressed: FxHashMap<usize, CompressedAlias>,
     /// Monotonic sequence number for `compressed` entries (newest-first search in `base_of`).
     alias_seq: u64,
-    /// Threshold at which `compress_unsynced` prunes unreferenced `compressed` entries.
+    /// Next `compressed.len()` threshold at which entries unreferenced outside `compressed` are
+    /// pruned. `DirectInstCache` also holds cached `out_mctx` objects (up to 8 slots × 2,048
+    /// results), so live entries remain bounded by the cache's capacity plus contexts Lean holds.
     compressed_prune_at: usize,
     /// The native simp runs whose Lean callbacks run, innermost last.
     runs: Vec<RunContext<C::Point>>,
@@ -3109,6 +3111,36 @@ fn restore_compressed_alias<C: Core>(
     Ok(true)
 }
 
+/// Probe up to `MAX_ALIAS_BASE_PROBES` newest live compressed aliases whose base is at or above
+/// `(floor, watermark)` as a base for `m`.
+fn probe_compressed_aliases<'m, C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    m: Ref<'m, lean::MetavarContext>,
+    top: usize,
+    floor: usize,
+    watermark: u64,
+) -> R<Option<Base<'m>>> {
+    const MAX_ALIAS_BASE_PROBES: usize = 16;
+    if rt.host.sync.compressed.is_empty() {
+        return Ok(None);
+    }
+    let mut aliases: Vec<(u64, usize)> = rt.host.sync.compressed.iter()
+        .filter(|(_, a)| alias_base_restorable(&rt.host.sync, a.base.borrow().addr(), top, floor, watermark))
+        .map(|(&k, a)| (a.seq, k))
+        .collect();
+    aliases.sort_unstable_by(|a, b| b.cmp(a));
+    for (_, k) in aliases.into_iter().take(MAX_ALIAS_BASE_PROBES) {
+        let alias_out = rt.host.sync.compressed[&k].out.clone();
+        let Some(mut a) = extension(alias_out.borrow(), m) else { continue };
+        if !a.reassigns() || equal_reassignments(rt, &mut a)? {
+            if restore_compressed_alias(rt, k, floor, watermark)? {
+                return Ok(Some(Base::Extend(rt.host.sync.versions.len() - 1, a)));
+            }
+        }
+    }
+    Ok(None)
+}
+
 /// Find the version `m` (borrowed) continues from, bounded below by the active floor `(floor, watermark)`.
 /// Restores only versions at or above `floor` (and held versions with `seq >= watermark`).
 fn base_of<'m, C: Core>(
@@ -3118,15 +3150,31 @@ fn base_of<'m, C: Core>(
     floor: usize,
     watermark: u64,
 ) -> R<Base<'m>> {
-    const MAX_ALIAS_BASE_PROBES: usize = 16;
     let floor_maps_empty = maps_empty(rt.host.sync.versions[floor].context());
     let mut sibling = false;
-    let mut checked_aliases = false;
+    // Check `versions[top]` first, then probe live compressed aliases before walking any older
+    // version `i < top`, so a Lean-side extension of a compressed alias never rolls back past it
+    // even when `versions[top]` has no object or is empty.
+    if top >= floor && !(top == floor && floor_maps_empty && top > floor) {
+        if let Some(base) = rt.host.sync.versions[top].obj.as_ref()
+            && !(top > floor && is_empty(base.borrow()))
+        {
+            if let Some(mut a) = extension(base.borrow(), m) {
+                if !a.reassigns() || equal_reassignments(rt, &mut a)? {
+                    return Ok(Base::Extend(top, a));
+                }
+                sibling = true;
+            }
+        }
+    }
+    if let Some(found) = probe_compressed_aliases(rt, m, top, floor, watermark)? {
+        return Ok(found);
+    }
     let mut live_pos = rt.host.sync.live_versions.len();
     while live_pos > 0 {
         live_pos -= 1;
         let i = rt.host.sync.live_versions[live_pos];
-        if i > top { continue; }
+        if i >= top { continue; }
         if i < floor { break; }
         // Defer a universal match against a map-empty floor when newer versions sit above it,
         // so detached MetaM runs are recognized before rolling back post-floor native state.
@@ -3141,41 +3189,6 @@ fn base_of<'m, C: Core>(
                 return Ok(Base::Extend(i, a));
             }
             sibling = true;
-        }
-        // After checking `top`, try newest live compressed aliases before rolling back to an
-        // older ancestor or falling through to `Reconcile` on a Lean-side extension of an alias.
-        if i == top && !checked_aliases && !rt.host.sync.compressed.is_empty() {
-            checked_aliases = true;
-            let mut aliases: Vec<(u64, usize)> = rt.host.sync.compressed.iter()
-                .filter(|(_, a)| alias_base_restorable(&rt.host.sync, a.base.borrow().addr(), top, floor, watermark))
-                .map(|(&k, a)| (a.seq, k))
-                .collect();
-            aliases.sort_unstable_by(|a, b| b.cmp(a));
-            for (_, k) in aliases.into_iter().take(MAX_ALIAS_BASE_PROBES) {
-                let alias_out = rt.host.sync.compressed[&k].out.clone();
-                let Some(mut a) = extension(alias_out.borrow(), m) else { continue };
-                if !a.reassigns() || equal_reassignments(rt, &mut a)? {
-                    if restore_compressed_alias(rt, k, floor, watermark)? {
-                        return Ok(Base::Extend(rt.host.sync.versions.len() - 1, a));
-                    }
-                }
-            }
-        }
-    }
-    if !checked_aliases && !rt.host.sync.compressed.is_empty() {
-        let mut aliases: Vec<(u64, usize)> = rt.host.sync.compressed.iter()
-            .filter(|(_, a)| alias_base_restorable(&rt.host.sync, a.base.borrow().addr(), top, floor, watermark))
-            .map(|(&k, a)| (a.seq, k))
-            .collect();
-        aliases.sort_unstable_by(|a, b| b.cmp(a));
-        for (_, k) in aliases.into_iter().take(MAX_ALIAS_BASE_PROBES) {
-            let alias_out = rt.host.sync.compressed[&k].out.clone();
-            let Some(mut a) = extension(alias_out.borrow(), m) else { continue };
-            if !a.reassigns() || equal_reassignments(rt, &mut a)? {
-                if restore_compressed_alias(rt, k, floor, watermark)? {
-                    return Ok(Base::Extend(rt.host.sync.versions.len() - 1, a));
-                }
-            }
         }
     }
     if sibling {

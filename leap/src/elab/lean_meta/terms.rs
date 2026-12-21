@@ -3865,6 +3865,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                     true
                 };
                 if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
+                    if let Some(pname) = pending_lean_name
+                        && let Some(comp) = self.p1.compressed.as_deref_mut()
+                    {
+                        comp.exprs.push((pname.to_owned(), a_new));
+                    }
                     self.p1.cache.clear();
                     if let Some(mc) = self.p1.coverage.as_deref_mut() {
                         mc.clear();
