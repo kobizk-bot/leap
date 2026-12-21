@@ -364,6 +364,30 @@ impl Lits {
     }
 }
 
+/// Whether a `tailcc` signature of `words` 8-byte parameters (the context included) gets one more, unused. LLVM's
+/// AArch64 lowering has a callee own and pop its stack-argument area rounded up to 16 bytes, while a caller passing an
+/// odd number of stack words reserves only those and may keep a spill slot in the 8 bytes after them, which the callee's
+/// own tail calls then overwrite. On aarch64 every `tailcc` signature passes an even number of words on the stack (the
+/// first 8 words go in registers).
+fn tail_padded(words: usize) -> bool {
+    cfg!(target_arch = "aarch64") && words > 8 && (words - 8) % 2 == 1
+}
+
+/// Whether a non-tail call of a `tailcc` callee of `words` 8-byte parameters (padding included) goes through
+/// `@leap.tshim.N` instead. On AArch64 a `tailcc` callee pops its stack arguments, and LLVM may place a spill reload
+/// between the call and the caller's re-reserving `sub sp`, where the reload's frame offset is off by the popped bytes
+/// (llvm/llvm-project#247777). The shim, a C-convention function that makes the `tailcc` call and returns, has nothing
+/// live across that call; its own caller pops a C call's arguments itself.
+fn tail_shimmed(words: usize) -> bool {
+    cfg!(target_arch = "aarch64") && words > 8
+}
+
+/// The shim of [`tail_shimmed`] calls of `words` words.
+fn tail_shim_def(words: usize) -> String {
+    let params: String = (1..words).map(|i| format!(", i64 %a{i}")).collect();
+    format!("define linkonce_odr hidden i64 @leap.tshim.{words}(ptr %f, ptr %ctx{params}) noinline nounwind {{\n  %r = notail call tailcc i64 %f(ptr %ctx{params})\n  ret i64 %r\n}}\n")
+}
+
 /// An LLVM string constant's body.
 fn bytes_lit(b: &[u8]) -> String {
     let mut s = String::with_capacity(b.len());
@@ -394,6 +418,8 @@ struct Fun<'a> {
     slots: &'a [Slot],
     lits: &'a mut Lits,
     prims: &'a mut Vec<(String, String)>,
+    /// The word counts of the `tailcc` call shims this module's code uses ([`tail_shimmed`]).
+    shims: &'a mut std::collections::BTreeSet<usize>,
     /// The words of the argument buffer runtime calls take.
     buf: usize,
     /// Where the module's IR image is mapped, and its size.
@@ -725,8 +751,14 @@ impl Fun<'_> {
             && *nparams == vs.len()
         {
             let r = self.t();
-            let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
-            self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
+            let mut args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
+            if tail_padded(args.len()) { args.push("i64 0".into()); }
+            if !tail && tail_shimmed(args.len()) {
+                self.shims.insert(args.len());
+                self.line(&format!("{r} = call i64 @leap.tshim.{}(ptr {sym}, {})", args.len(), args.join(", ")));
+            } else {
+                self.line(&format!("{r} = {}call tailcc i64 {sym}({})", if tail { "tail " } else { "" }, args.join(", ")));
+            }
             if !tail {
                 self.check_result(&r, obj);
             }
@@ -767,8 +799,14 @@ impl Fun<'_> {
         let f = self.t();
         self.line(&format!("{f} = load ptr, ptr {p}"));
         let r = self.t();
-        let args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
-        self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
+        let mut args: Vec<String> = std::iter::once("ptr %ctx".to_string()).chain(vs.iter().map(|v| format!("i64 {v}"))).collect();
+        if tail_padded(args.len()) { args.push("i64 0".into()); }
+        if !tail && tail_shimmed(args.len()) {
+            self.shims.insert(args.len());
+            self.line(&format!("{r} = call i64 @leap.tshim.{}(ptr {f}, {})", args.len(), args.join(", ")));
+        } else {
+            self.line(&format!("{r} = {}call tailcc i64 {f}({})", if tail { "tail " } else { "" }, args.join(", ")));
+        }
         let Some(prim_end) = prim_end else { return r };
         self.check_result(&r, obj);
         let code_end = self.cur();
@@ -3522,6 +3560,7 @@ pub fn emit_module(name: Ref<'_, lean_rt::views::Name>, image_hash: &[u8; 32], s
     }
     let mut lits = Lits { items: Vec::new(), by_text: FxHashMap::default() };
     let mut prims = Vec::new();
+    let mut shims = std::collections::BTreeSet::new();
     let mut out = String::new();
     let (free_call, free_small_def) = if CHECKED || lean_rt::native::HEAP_CHECK {
         (
@@ -3785,7 +3824,7 @@ done:
     out.push_str(&PRELUDE.replace("FREE_CALL", &free_call).replace("FREE_SMALL_DEF", &free_small_def));
     out.push_str("@modidx = internal global i64 0, align 8\n\n");
     for (sym, arity) in &externs {
-        let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
+        let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{}{})", ", i64".repeat(*arity), if tail_padded(1 + *arity) { ", i64" } else { "" });
     }
     // The module's table: allocated lazily on first use in each runtime thread (`@modidx == 0` hits null slot 0).
     // Kept out-of-line with `preserve_mostcc` so callers emit a single 5-byte call in `entry:` with no extra blocks.
@@ -3873,7 +3912,7 @@ ask:
         let fi = funs.len();
         let fname = name_string(head.name());
         let always_plain = collect_plain(code);
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, always_plain, plain: Vec::new(), null: false, used_table: false };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, shims: &mut shims, buf: 0, image, always_plain, plain: Vec::new(), null: false, used_table: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
@@ -3895,7 +3934,8 @@ ask:
         let body = std::mem::take(&mut f.out);
         let buf = f.buf;
         let nparams = f.nparams;
-        let params: Vec<String> = (0..nparams).map(|i| format!("i64 %a{i}")).collect();
+        let mut params: Vec<String> = (0..nparams).map(|i| format!("i64 %a{i}")).collect();
+        if tail_padded(1 + nparams) { params.push("i64 %pad".into()); }
         // A module's IR can hold two declarations of one name (the last one compiled wins in Lean's map): each gets
         // a symbol of its own, and the runtime installs the one it runs (by the declaration's address).
         let sym_name = if seen.insert(fname.clone()) { fname.clone() } else { format!("{fname}#{fi}") };
@@ -3936,11 +3976,15 @@ ask:
         }
         funs.push((sym_name, sym, off, head.params.len(), head.name().to_owned()));
     }
+    for &w in &shims {
+        out.push_str(&tail_shim_def(w));
+    }
     // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
     let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
     for n in arities {
         let loads: Vec<String> = (0..n).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
-        let args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let mut args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        if tail_padded(1 + n) { args.push_str(", i64 0"); }
         let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) nounwind {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
     }
     // Stubs: a slot's callee through the runtime. Each slot's stub passes its slot and callee name to the module's
@@ -3950,12 +3994,15 @@ ask:
         let Some(n) = s.arity else { continue };
         arities.insert(n);
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
+        let own_pad = if tail_padded(1 + n) { ", i64 %pad" } else { "" };
+        let stub_pad = if tail_padded(3 + n) { ", i64 0" } else { "" };
+        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}{own_pad}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k}{stub_pad})\n  ret i64 %r\n}}\n",
             symbol_of(&name_string(s.name.borrow()), "#stub"), SLOT_WORDS * k);
     }
     for n in arities {
         let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
-        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
+        let pad = if tail_padded(3 + n) { ", i64 %pad" } else { "" };
+        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name{pad}) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
