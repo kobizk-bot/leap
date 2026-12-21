@@ -1343,10 +1343,10 @@ mod tests {
         assert!(arr_bang_ok.borrow().array_get(2).same(x.borrow()));
         let f_bang = rt.fun_id_of(Obj::<Name>::of_str("T.setBang").borrow());
         let oob_err = rt.call_values(f_bang, vec![er(), vo(arr_bang_ok.clone()), vo(Obj::<Nat>::small(99).erase()), vo(x.clone())])
-            .expect_err("Array.set! out-of-bounds must fall back to eprintln");
+            .err().expect("Array.set! out-of-bounds must fall back to eprintln");
         assert!(oob_err.0.contains("IO.FS.Stream.ofHandle"), "unexpected trap: {}", oob_err.0);
         let big_err = rt.call_values(f_bang, vec![er(), vo(arr_bang_ok.clone()), vo(big_idx.erase()), vo(x.clone())])
-            .expect_err("Array.set! big-Nat index must fall back to eprintln");
+            .err().expect("Array.set! big-Nat index must fall back to eprintln");
         assert!(big_err.0.contains("IO.FS.Stream.ofHandle"), "unexpected trap: {}", big_err.0);
 
         drop((shared, hold, hold2, arr_bang_ok));
