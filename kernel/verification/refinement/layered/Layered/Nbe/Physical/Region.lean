@@ -399,7 +399,9 @@ theorem CopiedVal.origins {R S : Rd} {G H : Ghost} {xs ys : List nbe.V}
   | cons h _ ih => simp only [List.map_cons, h.1, ih]
 
 def CopiedHead (R S : Rd) (G H : Ghost) (h k : nbe.Head) : Prop :=
-  headOrigin H S k = headOrigin G R h ∧ ∀ a, Reads R .head h a → Reads S .head k a
+  headOrigin H S k = headOrigin G R h ∧
+  (∀ a, Reads R .head h a → Reads S .head k a) ∧
+  (HeadChildrenUsable G R h (headOrigin G R h) → HeadChildrenUsable H S k (headOrigin H S k))
 
 namespace CopiedHead
 
@@ -407,29 +409,39 @@ variable {R S : Rd} {G H : Ghost} {v w : nbe.V}
 
 theorem rigid (i : U32) (copy : CopiedVal R S G H v w) :
     CopiedHead R S G H (.Var i v) (.Var i w) := by
-  refine ⟨copy.1, ?_⟩
+  refine ⟨copy.1, ?_, fun _ => trivial⟩
   intro a read
   cases read with
   | rigid ty => exact .rigid (copy.read ty)
 
 theorem proj (n i : U32) (copy : CopiedVal R S G H v w) :
     CopiedHead R S G H (.Proj n i v) (.Proj n i w) := by
-  refine ⟨copy.1, ?_⟩
+  refine ⟨copy.1, ?_, fun _ => trivial⟩
   intro a read
   cases read with
   | proj recv => exact .proj (copy.read recv)
 
 theorem stuck (copy : CopiedVal R S G H v w) :
     CopiedHead R S G H (.Stuck v) (.Stuck w) := by
-  refine ⟨copy.1, ?_⟩
+  refine ⟨copy.1, ?_, fun _ => trivial⟩
   intro a read
   cases read with
   | stuck fn hst => exact .stuck (copy.read fn) hst
 
+theorem letVal {tv tw : nbe.V} (copyV : CopiedVal R S G H v w) (copyT : CopiedVal R S G H tv tw) :
+    CopiedHead R S G H (.Let v tv) (.Let w tw) := by
+  refine ⟨by simp only [headOrigin, copyV.1, copyT.1], ?_, ?_⟩
+  · intro a read
+    cases read with
+    | letVal hv htv => exact .letVal (copyV.read hv) (copyT.read htv)
+  · intro hu
+    simp only [HeadChildrenUsable, headOrigin, copyV.1, copyT.1] at hu ⊢
+    exact hu
+
 theorem const (n : U32) (ls : nbe.List) (c : nbe.Class)
     (levels : ∀ us, R.LvlsReads ls us → S.LvlsReads ls us) :
     CopiedHead R S G H (.Const n ls c) (.Const n ls c) := by
-  refine ⟨rfl, ?_⟩
+  refine ⟨rfl, ?_, fun _ => trivial⟩
   intro a read
   cases read with
   | const h => exact .const (levels _ h)
@@ -440,7 +452,7 @@ theorem loc {i : U32} {info : nbe.LocalInfo}
     (old : R.s.locals.val[i.val]? = some info) (new : S.s.locals.val[i.val]? = some info)
     (head : CopiedVal R S G H info.head info.head) (ty : CopiedVal R S G H info.ty info.ty) :
     CopiedHead R S G H (.Local i) (.Local i) := by
-  constructor
+  refine ⟨?_, ?_, fun _ => trivial⟩
   · simp only [headOrigin, new, old, head.1]
   · intro a read
     cases read with
@@ -464,7 +476,7 @@ theorem CopiedVal.neutral {R S : Rd} {G H : Ghost} {v w : nbe.V} {h k : nbe.Head
     cases read with
     | neutral raw hd args =>
       cases Option.some.inj (raw.symm.trans old)
-      exact .neutral new (head.2 _ hd) (CopiedVal.spine oldSpine newSpine copies args)
+      exact .neutral new (head.2.1 _ hd) (CopiedVal.spine oldSpine newSpine copies args)
     | _ => simp_all
 
 /-- A checkpoint drops trail entries for suffix IDs. Every surviving step leads

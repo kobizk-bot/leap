@@ -206,6 +206,7 @@ theorem Kernel.nbe.Engine.conv_entry_loop.names_kept :
                           | Ok _ => exact Kernel.nbe.Engine.conv.names_kept c e8 x y out call hphys hkey he8
 derive_names_frame Kernel.nbe.Engine.conv_entry
 derive_core_names_frame Kernel.nbe.Engine.apply
+derive_core_names_frame Kernel.nbe.Engine.apply_spine
 derive_core_names_frame Kernel.nbe.Engine.instantiate
 derive_core_names_frame Kernel.nbe.Engine.sort_level
 derive_core_names_frame Kernel.nbe.Engine.source_sort_level

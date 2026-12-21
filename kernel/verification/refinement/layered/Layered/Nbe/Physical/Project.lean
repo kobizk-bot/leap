@@ -204,7 +204,7 @@ private theorem try_project_stage2 {W : World} {fs : Proof.Core.Functions}
     | @neutral _ _ _ _ args hv hh hspR =>
       rw [hsv] at hv; cases hv
       obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
-      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2
+      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2.1
       have h_prev := h; clear h
       obtain ⟨s3, hs3, h⟩ := bind_eq_ok h_prev; clear h_prev
       have hs3Cases :
@@ -239,7 +239,7 @@ private theorem try_project_stage2 {W : World} {fs : Proof.Core.Functions}
               cases Result.ok_injective hs4
               cases Result.ok_injective hs3
               exact Or.inl rfl
-          | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+          | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
             cases Result.ok_injective hs3; exact Or.inl rfl
       rcases hs3Cases with rfl | ⟨c, lvls, rfl, r0, self2, hdecl, hs3Eq⟩
       · cases head with
@@ -452,7 +452,7 @@ private theorem try_project_stage2 {W : World} {fs : Proof.Core.Functions}
             | Opaque | Definition | Inductive | Recursor | QuotMk | QuotLift | QuotInd =>
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               exact ⟨G, EnginePost.refl hinv, trivial⟩
-        | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+        | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G, EnginePost.refl hinv, by cases hh; trivial⟩
       · cases hh with
@@ -767,6 +767,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
               (nbe.Head.casesOn head
                 (fun a a_2 => MBody.lift (ok (Sum.inl (nbe.Head.Var a a_2))))
                 (fun a => MBody.lift (ok (Sum.inl (nbe.Head.Local a))))
+                (fun a a_2 => MBody.lift (ok (Sum.inl (nbe.Head.Let a a_2))))
                 (fun a a_2 a_3 => MBody.lift (ok (Sum.inl (nbe.Head.Proj a a_2 a_3))))
                 (fun a => MBody.lift (ok (Sum.inl (nbe.Head.Stuck a))))
                 (fun c l c1 =>
@@ -804,6 +805,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
                 nbe.Head.casesOn head1
                   (fun _ _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun _ => MBody.lift (ok (core.result.Result.Ok none, en)))
+                  (fun _ _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun _ _ _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun _ => MBody.lift (ok (core.result.Result.Ok none, en)))
                   (fun c _ c1 =>
@@ -886,7 +888,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
     | @neutral _ _ _ _ args hv hh hspR =>
       rw [hsv] at hv; cases hv
       obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
-      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2
+      have hargUs := (hinv.neuOrigin s head sp bvs hsv hbvs).2.1
       have run_prev := run; clear run
       obtain ⟨s3, q3, hs3, run⟩ := MBody.evalWith_bind_ok run_prev; clear run_prev
       have hq3 : AllReplies (LegalReply cl own) q3 := by
@@ -928,7 +930,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
               cases Result.ok_injective hs4
               cases Result.ok_injective hs3
               exact Or.inl rfl
-          | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+          | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
             obtain ⟨hs3, -⟩ := MBody.evalWith_lift_ok hs3
             exact Or.inl (Result.ok_injective hs3).symm
       rcases hs3Cases with rfl | ⟨c, lvls, rfl, r0, self2, hdecl, hs3Eq⟩
@@ -1122,7 +1124,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
               obtain ⟨run, -⟩ := MBody.evalWith_lift_ok run
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
               exact ⟨G, EnginePost.refl hinv, trivial⟩
-        | Var _ _ | Local _ | Proj _ _ _ | Stuck _ =>
+        | Var _ _ | Local _ | Let _ _ | Proj _ _ _ | Stuck _ =>
           obtain ⟨run, -⟩ := MBody.evalWith_lift_ok run
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective run)
           exact ⟨G, EnginePost.refl hinv, by cases hh; trivial⟩

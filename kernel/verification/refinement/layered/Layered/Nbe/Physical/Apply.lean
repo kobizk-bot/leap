@@ -71,7 +71,7 @@ private theorem apply_neutral_ok {W G Δ} {en en' : nbe.Engine}
       (Array.to_slice (Array.make 1#usize [a])).val [va] := by
     rw [hsliceVal]
     exact .cons hreadA .nil
-  have ⟨hGfEq, hargUs⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
+  have ⟨hGfEq, hargUs, hheadCh⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
   have hfa := LocalOrigin.join_allows_refines hallowF hallowA
   have hjoinEq :
       ((headOrigin G (EngineRd en) hd).join (LocalOrigin.joinList (bvs.map G.handles.val))).join
@@ -90,7 +90,7 @@ private theorem apply_neutral_ok {W G Δ} {en en' : nbe.Engine}
     · exact (hargUs u hub).trans hfa.2.1
     · simp at hua; subst hua; exact hfa.2.2
   obtain ⟨G', hp, hreadV2, hGv2⟩ := Inv.of_neutral_apply_slice hinv hh hspR hbvs hextra
-    (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh') hcompat hnas
+    (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh') hheadCh hcompat hnas
   rw [hjoinEq] at hGv2
   refine ⟨G', hp, .neutral ch (args ++ [va]), hreadV2, ?_, ?_, fun _ _ _ => .neutralApp hna⟩
   · intro k ⟨hfB, haB⟩
@@ -193,7 +193,7 @@ theorem apply_stuck_spec {W G Δ} {en en' : nbe.Engine}
       intro u hu
       exact (hlistU u hu).trans hfa.2.2
     obtain ⟨G', hp, hreadV2, hGv2⟩ := Inv.of_neutral_apply_slice hinv hheadR hsp0 hbvs0 hargs
-      (fun _ _ _ hh' => by cases hh') hcompat (neutral_apply_head_to_slice hnah)
+      (fun _ _ _ hh' => by cases hh') trivial hcompat (neutral_apply_head_to_slice hnah)
     rw [hjoinEq] at hGv2
     simp only [List.nil_append] at hreadV2
     refine ⟨G', hp, .neutral (.stuck vf) argCodes, hreadV2, ?_, ?_, ?_⟩

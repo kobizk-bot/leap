@@ -1997,6 +1997,8 @@ pub struct Info {
     /// empty): the module that recorded it, the dependency's module, whether exported and whether `meta`. A lane adds
     /// to a layer of its own over the zygote's set.
     pub extra_mod_uses: crate::shared::LayeredMap<(u32, Name, bool, bool), ()>,
+    /// The entries in [`Self::extra_mod_uses`], in insertion order.
+    pub extra_mod_use_order: im::Vector<(u32, Name, bool, bool)>,
     /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
     /// module, the declaration and the attribute.
     pub indirect_mod_uses: crate::shared::LayeredMap<(u32, Name, String), ()>,

@@ -197,6 +197,7 @@ private theorem alloc_local_neuOrigin {W G G' Δ} {en self2 en' : nbe.Engine}
           exact hg.vals _ _ hsvH
         | proj hrecR => exact hg.valOrigin hrecR
         | stuck hfnR _ => exact hg.valOrigin hfnR
+        | letVal hvR htvR => simp only [headOrigin, hg.valOrigin hvR, hg.valOrigin htvR]
       | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
         rw [hsv0] at hsv; cases hsv
     have hGwAll : ∀ w ∈ vs, G'.handles.val w = G.handles.val w := by
@@ -212,8 +213,16 @@ private theorem alloc_local_neuOrigin {W G G' Δ} {en self2 en' : nbe.Engine}
         rw [hsv0] at hsv; cases hsv
     have hMapEq : vs.map G'.handles.val = vs.map G.handles.val :=
       List.map_congr_left (fun w hw => hGwAll w hw)
-    refine ⟨by rw [hGu, hHdEq, hMapEq]; exact huOld.1, fun w hw => ?_⟩
-    rw [hGu, hGwAll w hw]; exact huOld.2 w hw
+    have hhc : HeadChildrenUsable G' (EngineRd en') hd (headOrigin G' (EngineRd en') hd) := by
+      rw [hHdEq]
+      cases ha0 with
+      | neutral hsv0 hhd0 _ =>
+        rw [hsv0] at hsv; cases hsv
+        exact headChildrenUsable_mono hg hhd0 huOld.2.2
+      | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
+        rw [hsv0] at hsv; cases hsv
+    refine ⟨by rw [hGu, hHdEq, hMapEq]; exact huOld.1, fun w hw => ?_, hhc⟩
+    rw [hGu, hGwAll w hw]; exact huOld.2.1 w hw
   · have huLen : u.val = en.s.vals.val.length := by
       cases hgu : (en.s.vals.val ++ [{ val := .Neutral (.Local id) 0#u32, whnf_or_domain := nbe.NONE, red := nbe.NONE }])[u.val]? with
       | none => simp [hgu] at hsv
@@ -227,7 +236,7 @@ private theorem alloc_local_neuOrigin {W G G' Δ} {en self2 en' : nbe.Engine}
     obtain ⟨rfl, rfl⟩ := hsv
     have hvsNil : vs = [] := hsp.functional hSp0H
     subst hvsNil
-    refine ⟨?_, fun _ hw => by cases hw⟩
+    refine ⟨?_, (fun _ hw => by cases hw), trivial⟩
     simp only [headOrigin, hLocId, hInfoHead, hGv]
     exact .refl _
 
