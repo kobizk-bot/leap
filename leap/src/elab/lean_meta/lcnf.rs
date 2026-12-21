@@ -10306,41 +10306,73 @@ impl PullEntry {
 
 struct PullFunDeclsCtx {
     interner: FVarInterner,
-    state: Vec<PullEntry>,
+    /// Arena of pulled entries so partitioning `state` moves 4-byte IDs instead of `PullEntry` + `BitSet`.
+    entries: Vec<Option<PullEntry>>,
+    state: Vec<u32>,
+    keep_scratch: Vec<u32>,
     /// Superset of `used` across all entries in `state`; skips scanning `state` in O(1) for unrelated `let`s.
+    /// Maintained lazily on pop and rebuilt only when stale-miss scans amortize a rebuild.
     state_used: BitSet,
+    stale_miss_scans: usize,
     upsert_funs: Vec<(usize, Obj<FVarId>, Obj<LcnfFunDecl>)>,
 }
 
 impl PullFunDeclsCtx {
+    #[inline]
+    fn alloc_entry(&mut self, entry: PullEntry) -> u32 {
+        let eid = u32::try_from(self.entries.len()).expect("pullFunDecls entry arena overflow");
+        self.entries.push(Some(entry));
+        eid
+    }
+
     fn rebuild_state_used(&mut self) {
         self.state_used.clear();
-        for a in &self.state {
-            self.state_used.union_with(&a.used);
+        for &eid in &self.state {
+            if let Some(a) = &self.entries[eid as usize] {
+                self.state_used.union_with(&a.used);
+            }
         }
+        self.stale_miss_scans = 0;
     }
 
     fn find_fvar_direct_deps(&mut self, fvar_id: u32) -> Vec<PullEntry> {
         if self.state.is_empty() || !self.state_used.contains(fvar_id) {
             return Vec::new();
         }
-        if !self.state.iter().any(|a| a.used.contains(fvar_id)) {
+        let first = self.state.iter().position(|&eid| {
+            self.entries[eid as usize].as_ref().unwrap().used.contains(fvar_id)
+        });
+        let Some(first) = first else {
             self.state_used.remove(fvar_id);
+            self.stale_miss_scans += 1;
+            let rebuild_cost = self.state_used.words.len().max(8);
+            if self.stale_miss_scans >= rebuild_cost {
+                self.rebuild_state_used();
+            }
             return Vec::new();
-        }
-        let mut keep = Vec::with_capacity(self.state.len());
+        };
+        let mut keep = std::mem::take(&mut self.keep_scratch);
+        keep.clear();
+        keep.reserve(self.state.len());
         let mut dep = Vec::new();
-        for a in self.state.drain(..) {
-            if a.used.contains(fvar_id) {
-                dep.push(a);
+        for (idx, eid) in self.state.drain(..).enumerate() {
+            if idx < first {
+                keep.push(eid);
+            } else if idx == first || self.entries[eid as usize].as_ref().unwrap().used.contains(fvar_id) {
+                dep.push(self.entries[eid as usize].take().unwrap());
             } else {
-                keep.push(a);
+                keep.push(eid);
             }
         }
         keep.reverse();
         dep.reverse();
-        self.state = keep;
-        self.rebuild_state_used();
+        self.keep_scratch = std::mem::replace(&mut self.state, keep);
+        if self.state.is_empty() {
+            self.state_used.clear();
+            self.stale_miss_scans = 0;
+        } else {
+            self.state_used.remove(fvar_id);
+        }
         dep
     }
 
@@ -10366,7 +10398,46 @@ impl PullFunDeclsCtx {
         self.find_fvar_deps_fixpoint(ps)
     }
 
-    fn attach_entries(ps: &[PullEntry], mut k: Obj<LcnfCode>, k_used: Option<&mut BitSet>) -> Obj<LcnfCode> {
+    fn drain_scope_logical(&mut self) -> Vec<PullEntry> {
+        let mut out = Vec::with_capacity(self.state.len());
+        for eid in self.state.drain(..) {
+            out.push(self.entries[eid as usize].take().unwrap());
+        }
+        self.state_used.clear();
+        self.stale_miss_scans = 0;
+        out
+    }
+
+    fn build_attach_dependents(ps: &[PullEntry]) -> Vec<SmallVec<[usize; 4]>> {
+        let n = ps.len();
+        let mut decl_bits = BitSet::default();
+        let mut decl_idx: FxHashMap<u32, SmallVec<[usize; 1]>> = FxHashMap::with_capacity_and_hasher(n, Default::default());
+        for (i, p) in ps.iter().enumerate() {
+            decl_bits.insert(p.decl_id);
+            decl_idx.entry(p.decl_id).or_default().push(i);
+        }
+        let mut dependents: Vec<SmallVec<[usize; 4]>> = vec![SmallVec::new(); n];
+        let decl_words = &decl_bits.words;
+        for (j, pj) in ps.iter().enumerate() {
+            let len = pj.used.words.len().min(decl_words.len());
+            for wi in 0..len {
+                let mut w = pj.used.words[wi] & decl_words[wi];
+                let base = (wi as u32) << 6;
+                while w != 0 {
+                    let tz = w.trailing_zeros();
+                    if let Some(is) = decl_idx.get(&(base + tz)) {
+                        for &i in is {
+                            dependents[i].push(j);
+                        }
+                    }
+                    w &= w - 1;
+                }
+            }
+        }
+        dependents
+    }
+
+    fn attach_entries(ps: &[PullEntry], k: Obj<LcnfCode>, k_used: Option<&mut BitSet>) -> Obj<LcnfCode> {
         let n = ps.len();
         if n == 0 {
             return k;
@@ -10380,24 +10451,54 @@ impl PullFunDeclsCtx {
             return ps[0].attach(k);
         }
         let mut visited = vec![false; n];
-        fn visit(i: usize, ps: &[PullEntry], visited: &mut [bool], k: &mut Obj<LcnfCode>) {
+        if n <= 64 {
+            fn visit(i: usize, ps: &[PullEntry], visited: &mut [bool], k: &mut Option<Obj<LcnfCode>>) {
+                if visited[i] {
+                    return;
+                }
+                visited[i] = true;
+                let fv = ps[i].decl_id;
+                for j in 0..ps.len() {
+                    if !visited[j] && ps[j].used.contains(fv) {
+                        visit(j, ps, visited, k);
+                    }
+                }
+                let cur = k.take().unwrap();
+                *k = Some(ps[i].attach(cur));
+            }
+            let mut k_opt = Some(k);
+            for i in 0..n {
+                visit(i, ps, &mut visited, &mut k_opt);
+            }
+            return k_opt.unwrap();
+        }
+        // For large batches, intersect `used` against the bitset of batch `decl_id`s so
+        // dependency edges are collected in ascending `j` order in O(n * words + edges).
+        let dependents = Self::build_attach_dependents(ps);
+        fn visit_adj(
+            i: usize,
+            ps: &[PullEntry],
+            dependents: &[SmallVec<[usize; 4]>],
+            visited: &mut [bool],
+            k: &mut Option<Obj<LcnfCode>>,
+        ) {
             if visited[i] {
                 return;
             }
             visited[i] = true;
-            let fv = ps[i].decl_id;
-            for j in 0..ps.len() {
-                if !visited[j] && ps[j].used.contains(fv) {
-                    visit(j, ps, visited, k);
+            for &j in &dependents[i] {
+                if !visited[j] {
+                    visit_adj(j, ps, dependents, visited, k);
                 }
             }
-            let cur = std::mem::replace(k, ps[i].decl.borrow().value().to_owned());
-            *k = ps[i].attach(cur);
+            let cur = k.take().unwrap();
+            *k = Some(ps[i].attach(cur));
         }
+        let mut k_opt = Some(k);
         for i in 0..n {
-            visit(i, ps, &mut visited, &mut k);
+            visit_adj(i, ps, &dependents, &mut visited, &mut k_opt);
         }
-        k
+        k_opt.unwrap()
     }
 
     fn attach_fvar_deps(&mut self, fvar_id: Ref<'_, FVarId>, k: Obj<LcnfCode>, k_used: Option<&mut BitSet>) -> Obj<LcnfCode> {
@@ -10437,19 +10538,23 @@ impl PullFunDeclsCtx {
             return k;
         }
         let mut jps = Vec::new();
-        let mut funs = Vec::new();
-        for info in self.state.drain(..) {
-            if !info.is_fun {
-                jps.push(info);
+        let mut funs = std::mem::take(&mut self.keep_scratch);
+        funs.clear();
+        for eid in self.state.drain(..) {
+            if !self.entries[eid as usize].as_ref().unwrap().is_fun {
+                jps.push(self.entries[eid as usize].take().unwrap());
             } else {
-                funs.push(info);
+                funs.push(eid);
             }
         }
-        self.state = funs;
+        self.keep_scratch = std::mem::replace(&mut self.state, funs);
         if jps.is_empty() {
             return k;
         }
-        self.rebuild_state_used();
+        if self.state.is_empty() {
+            self.state_used.clear();
+            self.stale_miss_scans = 0;
+        }
         let jps = self.find_fvar_deps_fixpoint(jps);
         Self::attach_entries(&jps, k, k_used)
     }
@@ -10462,10 +10567,12 @@ impl PullFunDeclsCtx {
     ) -> R<bool> {
         let saved = std::mem::take(&mut self.state);
         let saved_used = std::mem::take(&mut self.state_used);
+        let saved_stale = std::mem::replace(&mut self.stale_miss_scans, 0);
         let old_val = decl.borrow().value().to_owned();
         let Some((mut value, mut used)) = self.pull(rt, old_val.clone(), true)? else {
             self.state = saved;
             self.state_used = saved_used;
+            self.stale_miss_scans = saved_stale;
             return Ok(false);
         };
         value = self.attach_params_deps(decl.borrow().params(), value, Some(&mut used));
@@ -10496,15 +10603,22 @@ impl PullFunDeclsCtx {
             })?
         };
         if !ok {
+            self.state = saved;
+            self.state_used = saved_used;
+            self.stale_miss_scans = saved_stale;
             return Ok(false);
         }
         self.state_used.union_with(&used);
         self.state_used.union_with(&saved_used);
-        let mut next_state = Vec::with_capacity(1 + self.state.len() + saved.len());
-        next_state.push(PullEntry { is_fun, decl: new_decl, decl_id, used });
+        self.stale_miss_scans = self.stale_miss_scans.saturating_add(saved_stale);
+        let eid = self.alloc_entry(PullEntry { is_fun, decl: new_decl, decl_id, used });
+        let mut next_state = std::mem::take(&mut self.keep_scratch);
+        next_state.clear();
+        next_state.reserve(1 + self.state.len() + saved.len());
+        next_state.push(eid);
         next_state.extend(self.state.drain(..));
         next_state.extend(saved);
-        self.state = next_state;
+        self.keep_scratch = std::mem::replace(&mut self.state, next_state);
         Ok(true)
     }
 
@@ -10685,14 +10799,18 @@ lean_rt::prim! {
         };
         let mut ctx = PullFunDeclsCtx {
             interner: FVarInterner::new(),
+            entries: Vec::new(),
             state: Vec::new(),
+            keep_scratch: Vec::new(),
             state_used: BitSet::default(),
+            stale_miss_scans: 0,
             upsert_funs: Vec::new(),
         };
         let Some((k1, _)) = ctx.pull(rt, code.clone(), false)? else {
             return rt.fallback_fn((decl, c_ctx, c_st, core_ctx, core_st, w));
         };
-        let k2 = PullFunDeclsCtx::attach_entries(&ctx.state, k1, None);
+        let remaining = ctx.drain_scope_logical();
+        let k2 = PullFunDeclsCtx::attach_entries(&remaining, k1, None);
         if !ctx.upsert_funs.is_empty() {
             let up_f = ctx.upsert_funs;
             c_st.modify(rt, |st| {
@@ -11422,6 +11540,308 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(lcnf_code_push_proj::<C>());
     rt.over_sig(lcnf_decl_pull_fun_decls::<C>());
     rt.over_sig(lcnf_decl_reduce_jp_arity::<C>());
+}
+
+#[cfg(test)]
+mod pull_fun_decls_tests {
+    use super::*;
+
+    fn dummy_fun_decl() -> Obj<LcnfFunDecl> {
+        let fv = Obj::<FVarId>::of_str("_test_fv");
+        let ty = Obj::<Expr>::const_impl(0, Obj::<Name>::of_str("Unit"), Obj::list_of(std::iter::empty()));
+        let code = Obj::<LcnfCode>::return_(fv.clone());
+        Obj::<LcnfFunDecl>::new(fv, Obj::<Name>::of_str("_test_fn"), Obj::array_of(std::iter::empty()), ty, code)
+    }
+
+    #[derive(Clone)]
+    struct RefEntry {
+        is_fun: bool,
+        decl_id: u32,
+        used: BitSet,
+    }
+
+    struct RefScope {
+        state: Vec<RefEntry>,
+    }
+
+    impl RefScope {
+        fn push_front(&mut self, e: RefEntry) {
+            self.state.insert(0, e);
+        }
+        fn find_deps(&mut self, fv: u32) -> Vec<u32> {
+            let init = self.find_direct_entries(fv);
+            if init.is_empty() {
+                return Vec::new();
+            }
+            self.fixpoint(init)
+        }
+        fn find_direct_entries(&mut self, fv: u32) -> Vec<RefEntry> {
+            if !self.state.iter().any(|e| e.used.contains(fv)) {
+                return Vec::new();
+            }
+            let mut keep = Vec::new();
+            let mut dep = Vec::new();
+            for e in self.state.drain(..) {
+                if e.used.contains(fv) {
+                    dep.push(e);
+                } else {
+                    keep.push(e);
+                }
+            }
+            keep.reverse();
+            dep.reverse();
+            self.state = keep;
+            dep
+        }
+        fn fixpoint(&mut self, mut todo: Vec<RefEntry>) -> Vec<u32> {
+            todo.reverse();
+            let mut acc = Vec::new();
+            while let Some(p) = todo.pop() {
+                let ps_new = self.find_direct_entries(p.decl_id);
+                for x in ps_new.into_iter().rev() {
+                    todo.push(x);
+                }
+                acc.push(p.decl_id);
+            }
+            acc
+        }
+        fn extract_jps(&mut self) -> Vec<u32> {
+            let mut jps = Vec::new();
+            let mut funs = Vec::new();
+            for e in self.state.drain(..) {
+                if !e.is_fun { jps.push(e); } else { funs.push(e); }
+            }
+            self.state = funs;
+            if jps.is_empty() {
+                return Vec::new();
+            }
+            self.fixpoint(jps)
+        }
+    }
+
+    #[test]
+    fn pull_scope_exact_order_parity_randomized() {
+        // Test PullScope (inverted index + O(1) rev flip + nested scopes + stale buckets + attach_jps)
+        // against the naive Lean List-partition reference implementation across 300 random workloads.
+        let mut seed: u64 = 0x517cc1b727220a95;
+        let mut next = || -> u64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        for trial in 0..300 {
+            let mut ctx = PullFunDeclsCtx {
+                interner: FVarInterner::new(),
+                entries: Vec::new(),
+                state: Vec::new(),
+                keep_scratch: Vec::new(),
+                state_used: BitSet::default(),
+                stale_miss_scans: 0,
+                upsert_funs: Vec::new(),
+            };
+            let mut ref_s = RefScope { state: Vec::new() };
+            let mut next_decl: u32 = 100;
+
+            let dummy_decl = dummy_fun_decl();
+            let steps = 40 + (next() % 40) as usize;
+            for step in 0..steps {
+                let op = next() % 10;
+                match op {
+                    0..=3 => {
+                        let decl_id = next_decl;
+                        next_decl += 1;
+                        let is_fun = (next() & 1) == 0;
+                        let n_used = (next() % 5) as usize;
+                        let mut bits = Vec::with_capacity(n_used);
+                        for _ in 0..n_used {
+                            if next() % 3 == 0 && next_decl > 101 {
+                                bits.push(100 + (next() as u32 % (decl_id - 100)));
+                            } else {
+                                bits.push((next() % 24) as u32);
+                            }
+                        }
+                        let mut used = BitSet::default();
+                        for &b in &bits { used.insert(b); }
+                        ctx.state_used.union_with(&used);
+                        let eid = ctx.alloc_entry(PullEntry {
+                            is_fun,
+                            decl: dummy_decl.clone(),
+                            decl_id,
+                            used: used.clone(),
+                        });
+                        ctx.state.insert(0, eid);
+                        ref_s.push_front(RefEntry { is_fun, decl_id, used });
+                    }
+                    4..=5 => {
+                        let saved = std::mem::take(&mut ctx.state);
+                        let saved_used = std::mem::take(&mut ctx.state_used);
+                        let saved_stale = std::mem::replace(&mut ctx.stale_miss_scans, 0);
+                        let saved_ref = std::mem::replace(&mut ref_s.state, Vec::new());
+
+                        let inner_count = 1 + (next() % 4) as usize;
+                        for _ in 0..inner_count {
+                            let decl_id = next_decl;
+                            next_decl += 1;
+                            let is_fun = (next() & 1) == 0;
+                            let mut used = BitSet::default();
+                            for _ in 0..(next() % 4) {
+                                used.insert((next() % 24) as u32);
+                            }
+                            ctx.state_used.union_with(&used);
+                            let eid = ctx.alloc_entry(PullEntry {
+                                is_fun,
+                                decl: dummy_decl.clone(),
+                                decl_id,
+                                used: used.clone(),
+                            });
+                            ctx.state.insert(0, eid);
+                            ref_s.push_front(RefEntry { is_fun, decl_id, used });
+                        }
+                        let q = (next() % 24) as u32;
+                        let got_inner: Vec<u32> = ctx.find_fvar_deps(q).into_iter().map(|e| e.decl_id).collect();
+                        let exp_inner = ref_s.find_deps(q);
+                        assert_eq!(got_inner, exp_inner, "trial={trial} step={step} inner query {q}");
+
+                        let outer_decl = next_decl;
+                        next_decl += 1;
+                        let is_fun = (next() & 1) == 0;
+                        let mut outer_used = BitSet::default();
+                        for _ in 0..(next() % 4) {
+                            outer_used.insert((next() % 24) as u32);
+                        }
+                        ctx.state_used.union_with(&outer_used);
+                        ctx.state_used.union_with(&saved_used);
+                        ctx.stale_miss_scans = saved_stale;
+                        let eid = ctx.alloc_entry(PullEntry {
+                            is_fun,
+                            decl: dummy_decl.clone(),
+                            decl_id: outer_decl,
+                            used: outer_used.clone(),
+                        });
+                        let mut next_state = std::mem::take(&mut ctx.keep_scratch);
+                        next_state.clear();
+                        next_state.push(eid);
+                        next_state.extend(ctx.state.drain(..));
+                        next_state.extend(saved);
+                        ctx.keep_scratch = std::mem::replace(&mut ctx.state, next_state);
+
+                        let mut merged_ref = Vec::with_capacity(1 + ref_s.state.len() + saved_ref.len());
+                        merged_ref.push(RefEntry { is_fun, decl_id: outer_decl, used: outer_used });
+                        merged_ref.extend(ref_s.state.drain(..));
+                        merged_ref.extend(saved_ref);
+                        ref_s.state = merged_ref;
+                    }
+                    6..=8 => {
+                        let q = if next() % 4 == 0 && next_decl > 100 {
+                            100 + (next() as u32 % (next_decl - 100))
+                        } else {
+                            (next() % 28) as u32
+                        };
+                        let got: Vec<u32> = ctx.find_fvar_deps(q).into_iter().map(|e| e.decl_id).collect();
+                        let exp = ref_s.find_deps(q);
+                        assert_eq!(got, exp, "trial={trial} step={step} find_fvar_deps({q})");
+                    }
+                    _ => {
+                        let mut jps = Vec::new();
+                        let mut funs = std::mem::take(&mut ctx.keep_scratch);
+                        funs.clear();
+                        for eid in ctx.state.drain(..) {
+                            if !ctx.entries[eid as usize].as_ref().unwrap().is_fun {
+                                jps.push(ctx.entries[eid as usize].take().unwrap());
+                            } else {
+                                funs.push(eid);
+                            }
+                        }
+                        ctx.keep_scratch = std::mem::replace(&mut ctx.state, funs);
+                        let got: Vec<u32> = if jps.is_empty() {
+                            Vec::new()
+                        } else {
+                            if ctx.state.is_empty() {
+                                ctx.state_used.clear();
+                                ctx.stale_miss_scans = 0;
+                            }
+                            ctx.find_fvar_deps_fixpoint(jps).into_iter().map(|e| e.decl_id).collect()
+                        };
+                        let exp = ref_s.extract_jps();
+                        assert_eq!(got, exp, "trial={trial} step={step} attach_jps");
+                    }
+                }
+            }
+
+            let got_rem: Vec<u32> = ctx.drain_scope_logical().into_iter().map(|e| e.decl_id).collect();
+            let exp_rem: Vec<u32> = ref_s.state.into_iter().map(|e| e.decl_id).collect();
+            assert_eq!(got_rem, exp_rem, "trial={trial} final drain_scope_logical");
+        }
+    }
+
+    #[test]
+    fn attach_entries_large_batch_order_parity() {
+        // Verify the n > 64 bitset-intersecting adjacency builder produces the exact same
+        // topological attachment order as the O(n^2) loop for n = 100 with sparse and dense DAG edges.
+        let n = 100usize;
+        let mut seed: u64 = 0x9e3779b97f4a7c15;
+        let mut next = || -> u64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+
+        let dummy_decl = dummy_fun_decl();
+        let mut ps = Vec::with_capacity(n);
+        for i in 0..n {
+            let decl_id = (i as u32) * 3 + 7; // spread across multiple BitSet words (> 64)
+            let mut used = BitSet::default();
+            for _ in 0..6 {
+                used.insert((next() % 500) as u32);
+            }
+            for k in 0..i {
+                if next() % 11 == 0 {
+                    used.insert((k as u32) * 3 + 7);
+                }
+            }
+            ps.push(PullEntry { is_fun: true, decl: dummy_decl.clone(), decl_id, used });
+        }
+
+        // Reference O(n^2) order
+        let mut ref_order = Vec::with_capacity(n);
+        let mut vis_ref = vec![false; n];
+        fn visit_ref(i: usize, ps: &[PullEntry], vis: &mut [bool], out: &mut Vec<usize>) {
+            if vis[i] { return; }
+            vis[i] = true;
+            let fv = ps[i].decl_id;
+            for j in 0..ps.len() {
+                if !vis[j] && ps[j].used.contains(fv) {
+                    visit_ref(j, ps, vis, out);
+                }
+            }
+            out.push(i);
+        }
+        for i in 0..n {
+            visit_ref(i, &ps, &mut vis_ref, &mut ref_order);
+        }
+
+        // Production BitSet-intersection adjacency builder (`PullFunDeclsCtx::build_attach_dependents`)
+        let dependents = PullFunDeclsCtx::build_attach_dependents(&ps);
+        let mut fast_order = Vec::with_capacity(n);
+        let mut vis_fast = vec![false; n];
+        fn visit_fast(i: usize, dep: &[SmallVec<[usize; 4]>], vis: &mut [bool], out: &mut Vec<usize>) {
+            if vis[i] { return; }
+            vis[i] = true;
+            for &j in &dep[i] {
+                if !vis[j] {
+                    visit_fast(j, dep, vis, out);
+                }
+            }
+            out.push(i);
+        }
+        for i in 0..n {
+            visit_fast(i, &dependents, &mut vis_fast, &mut fast_order);
+        }
+        assert_eq!(fast_order, ref_order);
+    }
 }
 
 

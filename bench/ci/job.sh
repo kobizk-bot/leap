@@ -23,8 +23,7 @@
 #                 a test that stops only for want of stock's export of a new fixture is unchecked until validation
 #                 makes that export
 #   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
-#                 bench/gate/pr-performance.py); a success that says so when BASE and the merge need different
-#                 toolchain data, which leaves them nothing to compare
+#                 bench/gate/pr-performance.py), each over its own artifact toolchain set (needs names BASE's too)
 set -uo pipefail
 command=$1 job=$2
 scratch=$HOME/code/leap-scratch
@@ -47,7 +46,17 @@ needs() {
   local paths=() native=true exclude=()
   case $job in
     checks) native=false ;;
-    cli) mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$(lmkey)") ;;
+    # The merge's toolchain set and BASE's (the runner gives needs BASE as it gives run), which BASE's arm runs over.
+    cli)
+      local merge_key base_key
+      [ -n "${BASE:-}" ] || { echo "job.sh: needs cli takes BASE" >&2; exit 2; }
+      merge_key=$(lmkey) || exit 1
+      base_key=$(python3 -B bench/leapmeta-key.py dir "$BASE") || exit 1
+      [[ $merge_key =~ ^[0-9a-f]{64}$ && $base_key =~ ^[0-9a-f]{64}$ ]] ||
+        { echo "job.sh: no toolchain set names for the merge and BASE ($merge_key, $base_key)" >&2; exit 1; }
+      mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$merge_key"
+        [ "$base_key" = "$merge_key" ] || bash bench/gate/inputs.sh cli lmkey="$base_key")
+      ;;
     # The checkpoint suite reads the checks shard's data: the fixtures' stock exports, CompPoly's and Aeneas's
     # environments and sets (over another Lean core than theirs the sets of its core), and stock's CompPoly module the
     # stand-ins use.
@@ -196,7 +205,6 @@ PY
       (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-cli.sh "$out" || status=$?
-      [ "$status" != 2 ] || result success "not comparable: the base and the merge need different toolchain data (LeapMeta or Lean core changed)"
       [ -s "$out/samples.json" ] || result error "CLI build or measurement failed before all four pairs completed"
       python3 -B bench/gate/pr-performance.py report "$out" "$BASE" "$(git rev-parse HEAD)" ||
         result error "The performance report failed"

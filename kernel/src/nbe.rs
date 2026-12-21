@@ -7113,15 +7113,6 @@ impl<'a> Engine<'a> {
         res
     }
 
-    /// The type of a lambda's body at variable `v`, by full inference.
-    fn body_type(&mut self, lam: V, v: V) -> Result<V> {
-        let Val::Lam(_, env, body) = self.view().val(lam) else {
-            unreachable!("body_type of a non-lambda")
-        };
-        let env = self.extend(env, v);
-        self.infer(true, env, body)
-    }
-
     /// Compare two lambdas binder by binder, checking domain equality and
     /// instantiating both bodies at a fresh rigid variable.
     fn conv_lambdas(&mut self, mut x: V, mut y: V) -> Result<bool> {
@@ -7157,9 +7148,9 @@ impl<'a> Engine<'a> {
         res
     }
 
-    /// Eta: a lambda against a neutral `other`, whose function type must have
-    /// the lambda's domain, with fully inferred convertible body types and
-    /// convertible bodies.
+    /// Eta: a lambda against a neutral `other`, whose function type has a
+    /// convertible domain; then the bodies at a fresh rigid variable of the
+    /// lambda's domain.
     fn conv_eta(&mut self, lam: V, other: V) -> Result<bool> {
         let t = self.value_type(other)?;
         let t = self.whnf(t)?;
@@ -7174,11 +7165,6 @@ impl<'a> Engine<'a> {
         self.under(dl, |en, v| {
             let bl = en.apply(lam, v)?;
             let bo = en.apply(other, v)?;
-            let tl = en.body_type(lam, v)?;
-            let to = en.checked_type(bo)?;
-            if !en.conv_types(tl, to)? {
-                return Ok(false);
-            }
             en.conv(bl, bo)
         })
     }

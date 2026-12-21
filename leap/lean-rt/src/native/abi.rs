@@ -690,7 +690,9 @@ pub(super) unsafe extern "C" fn n_constant<H: Host>(ctx: *mut NativeCtx, slot: *
         (rt, f)
     };
     let r = rt.call(f, &[]);
-    if let Ok(v) = r && rt.is_constant(f) {
+    // A native slot hit loads the word without retaining it. Shared constants
+    // must go through the runtime to acquire a reference on every call.
+    if r.is_ok() && let Some(v) = rt.persistent_const_value(f) {
         rt.cache_constant(slot as usize, v);
     }
     ok(rt, r)
