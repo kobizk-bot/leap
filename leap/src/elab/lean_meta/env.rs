@@ -12767,13 +12767,27 @@ fn visible_parser_const_name<C: Core>(
     if !checked_env.engine() || has_lean_async(checked_env) {
         return Ok(None);
     }
+    let id = checked_env.scope();
+    if id != 0 && rt.host.exts.realizations.active() != id {
+        return Ok(None);
+    }
     let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
     let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+    if kernel_only_binding(rt, consts, n)
+        || retired_constant(rt, consts, n, checked_env.exporting()).is_some()
         || extra_constant(consts, n).is_some()
         || hidden(rt, checked_env, n)
         || commit_abandoned(&rt.host, n)
     {
+        return Ok(None);
+    }
+    // Mirror `Environment.find?`: the constant must be visible in the current module's import view
+    // (respecting `import` vs `import all` and exporting visibility), not merely present in the snapshot.
+    let viewing = rt.elab().m.suspend_branch_view();
+    let visible = matches!(rt.elab().m.resolve(n), Some(Resolved::Indexed { .. }))
+        && (!checked_env.exporting() || rt.elab().m.contains_public(n));
+    rt.elab().m.resume_branch_view(viewing);
+    if !visible {
         return Ok(None);
     }
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {

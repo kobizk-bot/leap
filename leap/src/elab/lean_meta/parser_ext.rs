@@ -781,6 +781,29 @@ fn push_req_cat(cats: &mut SmallVec<[EncodedName; 2]>, cat: EncodedName) {
     }
 }
 
+fn cats_present_in(
+    categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+    cats: &[EncodedName],
+    cat_names: &mut FxHashMap<EncodedName, Obj<Name>>,
+) -> bool {
+    for cat in cats {
+        let name = cat_names
+            .entry(cat.clone())
+            .or_insert_with(|| decode_lean_name(cat));
+        let name_ref = name.borrow();
+        let h = lean_rt::name::hash(name_ref);
+        let exists = phm::phm_find(categories, h, |k| {
+            Ok::<_, Infallible>(lean_rt::name::eq(name_ref, k))
+        })
+        .unwrap()
+        .is_some();
+        if !exists {
+            return false;
+        }
+    }
+    true
+}
+
 fn push_req_const(consts: &mut SmallVec<[u32; 2]>, idx: u32) {
     if !consts.contains(&idx) {
         consts.push(idx);
@@ -1676,23 +1699,7 @@ impl FastParserDecoder {
         categories: Ref<'_, PhmNode<Name, ParserCategory>>,
         cats: &[EncodedName],
     ) -> bool {
-        for cat in cats {
-            let name = self
-                .cat_names
-                .entry(cat.clone())
-                .or_insert_with(|| decode_lean_name(cat));
-            let name_ref = name.borrow();
-            let h = lean_rt::name::hash(name_ref);
-            let exists = phm::phm_find(categories, h, |k| {
-                Ok::<_, Infallible>(lean_rt::name::eq(name_ref, k))
-            })
-            .unwrap()
-            .is_some();
-            if !exists {
-                return false;
-            }
-        }
-        true
+        cats_present_in(categories, cats, &mut self.cat_names)
     }
 
     fn is_extern_sorry_or_init<C: Core>(rt: &Rt<H<C>>, decl_name: Ref<'_, Name>) -> bool {
@@ -3091,5 +3098,57 @@ mod tests {
         assert_eq!(state.borrow().addr(), state_addr);
         state = add_entry_core(state, kind_dup.borrow(), Some(&mut seen)).unwrap().ok().expect("dup kind");
         assert_eq!(state.borrow().addr(), state_addr);
+    }
+
+    #[test]
+    fn disk_ft_cache_refuses_missing_category() {
+        let mut categories: Obj<PhmNode<Name, ParserCategory>> = empty_phm();
+        let insert_cat = |cats: Obj<PhmNode<Name, ParserCategory>>, name: Obj<Name>| {
+            let h = lean_rt::name::hash(name.borrow());
+            let cat = Obj::<ParserCategory>::new(name.clone(), empty_phm(), empty_tables(), 0);
+            phm::phm_insert(&mut NamePhmKeys, cats, h, 1, name, cat).unwrap()
+        };
+
+        let term_name = Obj::<Name>::of_str("term");
+        let missing_name = Obj::<Name>::of_str("myRefusedCat");
+        let priv_cat = lean_rt::name::mk_str(
+            lean_rt::name::mk_num(lean_rt::name::mk_str(Obj::<Name>::anonymous_impl(), "_private"), 0),
+            "my.cat",
+        );
+
+        let term_enc = encode_lean_name(term_name.borrow()).unwrap();
+        let missing_enc = encode_lean_name(missing_name.borrow()).unwrap();
+        let priv_enc = encode_lean_name(priv_cat.borrow()).unwrap();
+
+        categories = insert_cat(categories, term_name);
+        let mut cache = FxHashMap::default();
+
+        assert!(cats_present_in(categories.borrow(), &[], &mut cache));
+        assert!(cats_present_in(categories.borrow(), std::slice::from_ref(&term_enc), &mut cache));
+        assert!(!cats_present_in(
+            categories.borrow(),
+            &[term_enc.clone(), missing_enc.clone()],
+            &mut cache,
+        ));
+        assert!(!cats_present_in(categories.borrow(), std::slice::from_ref(&priv_enc), &mut cache));
+
+        categories = insert_cat(categories, missing_name);
+        assert!(cats_present_in(
+            categories.borrow(),
+            &[term_enc.clone(), missing_enc.clone()],
+            &mut cache,
+        ));
+        assert!(!cats_present_in(
+            categories.borrow(),
+            &[term_enc.clone(), missing_enc.clone(), priv_enc.clone()],
+            &mut cache,
+        ));
+
+        categories = insert_cat(categories, priv_cat);
+        assert!(cats_present_in(
+            categories.borrow(),
+            &[term_enc, missing_enc, priv_enc],
+            &mut cache,
+        ));
     }
 }
