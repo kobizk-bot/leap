@@ -970,3 +970,15 @@ fn frontend_info_report_preserves_linter_locals_and_message_order() {
     ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
     assert!(!synchronous.contains("localIndex"), "{messages}");
 }
+
+/// Reusing reductions inside UTF-8 decoding and encoding keeps both decisions within the default recursion depth.
+#[test]
+fn decide_utf8_length_and_prefix() {
+    check_project(&[("CompPoly", include_str!("../fixtures/decide_utf8.lean"))]);
+}
+
+/// Projection targets and smart unfolding steps share completed reductions at the caller's transparency.
+#[test]
+fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
+    check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
+}
