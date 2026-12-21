@@ -1187,6 +1187,41 @@ pub(super) struct BuildImports {
     owners_revision: usize,
 }
 
+/// Keep the full hash beside the declaration so probing an unrelated bucket or growing
+/// the table never reads a mapped name. The declaration itself holds the exact key.
+#[derive(Clone, Copy)]
+struct CachedIrDecl {
+    hash: u64,
+    decl: Ref<'static>,
+}
+
+impl CachedIrDecl {
+    #[inline]
+    fn hash(name: Ref<'_>) -> u64 {
+        use std::hash::BuildHasher as _;
+        rustc_hash::FxBuildHasher.hash_one(lean_rt::name::AnyNameRef(name))
+    }
+
+    #[inline]
+    fn matches(self, hash: u64, name: Ref<'_>) -> bool {
+        self.hash == hash && lean_rt::name::eq_any(self.decl.field(0), name)
+    }
+}
+
+impl Exts {
+    fn cache_ir_decl(&mut self, decl: Ref<'static>) {
+        let name = decl.field(0);
+        let hash = CachedIrDecl::hash(name);
+        self.build_ir_cache.entry(hash, |e| e.matches(hash, name), |e| e.hash)
+            .or_insert(CachedIrDecl { hash, decl });
+    }
+
+    fn cached_ir_decl(&self, name: Ref<'_>) -> Option<Ref<'static>> {
+        let hash = CachedIrDecl::hash(name);
+        self.build_ir_cache.find(hash, |e| e.matches(hash, name)).map(|e| e.decl)
+    }
+}
+
 /// Extension states: those of the environment (built once, shared), and the versions Lean code made by
 /// modifying them in this declaration (persistent maps from extension index to state).
 #[derive(Default)]
@@ -1235,7 +1270,7 @@ pub struct Exts {
     /// The images' IR regions by address (begin, end, image), for the image that holds a declaration (`extra_owner`).
     ir_regions: Vec<(usize, usize, usize)>,
     /// On-demand cache of IR declarations requested by `build_ir_decl` (only decls actually queried by the interpreter).
-    build_ir_cache: NameMap<Ref<'static>>,
+    build_ir_cache: hashbrown::HashTable<CachedIrDecl>,
     /// `lean_module_idx`'s answers by native name, with the module, view and owners revision they hold for.
     module_idx_memo: Option<ModuleIdxMemo>,
     /// The current view's IR extension states (`irBaseExts`), by module and extension index.
@@ -6252,7 +6287,7 @@ pub fn warm_imported_image_caches<C: Core>(rt: &mut Rt<H<C>>) {
                         ImportSource::Entries(..) => empty,
                     };
                     if !entries.same(empty) && entries.array_size() > 0 {
-                        key = rt.host.exts.entry_key(i, key, entries, false);
+                        key = rt.host.exts.nonempty_entry_key(i, key, entries, false);
                     }
                     rt.host.exts.cache_entry_key(i, layer, key);
                 }
@@ -8409,11 +8444,13 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             Slow,
         }
         let mut ext_name_cache: Option<(String, bool, Option<u16>, SparseEntries)> = None;
-        let empty = empty_array();
         for layer in chain.into_iter().rev() {
             let source = rt.host.exts.imports.node(layer).source();
             let entries = match &source {
-                ImportSource::Image(m, private) => image(rt, *m, *private)?,
+                ImportSource::Image(m, private) => {
+                    let arr = image(rt, *m, *private)?;
+                    non_empty_array(arr).then_some(arr)
+                }
                 ImportSource::Entries(m, private) => {
                     let (name, is_cold, ext_id, sparse) = ext_name_cache.get_or_insert_with(|| {
                         let name = name_text(p.field(1));
@@ -8433,16 +8470,21 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         };
                         (name, is_cold, ext_id, sparse)
                     });
+                    // The project index contains only nonempty arrays. Their addresses are
+                    // enough to reuse a fold without paging in each array's header.
                     match sparse {
-                        SparseEntries::AllEmpty => empty,
-                        SparseEntries::Small(v) => v.iter().find_map(|&(id, arr)| (id == *m).then_some(arr)).unwrap_or(empty),
-                        SparseEntries::Map(map) => map.get(m).copied().unwrap_or(empty),
-                        SparseEntries::Slow => module_entries_fast(rt, *m, *private, name, *is_cold, ext_id),
+                        SparseEntries::AllEmpty => None,
+                        SparseEntries::Small(v) => v.iter().find_map(|&(id, arr)| (id == *m).then_some(arr)),
+                        SparseEntries::Map(map) => map.get(m).copied(),
+                        SparseEntries::Slow => {
+                            let arr = module_entries_fast(rt, *m, *private, name, *is_cold, ext_id);
+                            non_empty_array(arr).then_some(arr)
+                        }
                     }
                 }
             };
-            if !entries.same(empty) && entries.array_size() > 0 {
-                key = rt.host.exts.entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
+            if let Some(entries) = entries {
+                key = rt.host.exts.nonempty_entry_key(i, key, entries, !matches!(source, ImportSource::Image(..)));
             }
             if !single_use || layer == target {
                 rt.host.exts.cache_entry_key(i, layer, key);
@@ -8832,7 +8874,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
 /// another, its initial state.
 
 /// Incrementally fold a `source_map` extension (`classExtension`, `Match.Extension`) over `dependency_layer`
-/// collapsed by non-empty image entry arrays (`entry_key`), so lanes reuse zygote checkpoints across views
+/// collapsed by non-empty image entry arrays (`nonempty_entry_key`), so lanes reuse zygote checkpoints across views
 /// that only differ in images without entries for this extension.
 fn source_map_dep_state<C: Core>(
     rt: &mut Rt<H<C>>, p: Ref<'_>, i: usize, name: &str, image_table: &ImageEntryTable, ctx: Ref<'_>,
@@ -8852,7 +8894,9 @@ fn source_map_dep_state<C: Core>(
             unreachable!("dependency_layer holds only images");
         };
         let entries = image_table.get(m, private).unwrap_or_else(Persistent::empty_array).get();
-        key = rt.host.exts.entry_key(i, key, entries, false);
+        if non_empty_array(entries) {
+            key = rt.host.exts.nonempty_entry_key(i, key, entries, false);
+        }
         if !single_use || l == dep_layer {
             rt.host.exts.cache_entry_key(i, l, key);
         }
@@ -10260,10 +10304,7 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
     let ext_id = rt.host.exts.artifacts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.artifacts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
     let d = lookup_ir_decl(decls, n)?;
-    let decl_name = NameRef::from_any(d.field(0));
-    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
-        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
-    }
+    rt.host.exts.cache_ir_decl(d);
     Some(d)
 }
 
@@ -10312,7 +10353,7 @@ pub(super) fn provider_entries<C: Core>(rt: &mut Rt<H<C>>, definer: Name, ext: &
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
 pub fn build_ir_decl<C: Core>(rt: &mut Rt<H<C>>, n: Ref<'_>) -> Option<Ref<'static>> {
-    if let Some(&d) = rt.host.exts.build_ir_cache.get(&lean_rt::name::AnyNameRef(n)) {
+    if let Some(d) = rt.host.exts.cached_ir_decl(n) {
         return Some(d);
     }
     let key = ir_name_key_ref(n);
@@ -14925,6 +14966,30 @@ mod import_tests {
                 }
             }
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn cached_ir_decls_keep_the_first_exact_name_across_growth_and_collisions() {
+        let mut exts = Exts::default();
+        let name = || lean_rt::name::mk_str(Obj::<lean::Name>::anonymous_impl(), "decl");
+        let probe = name();
+        let collision = Obj::<lean::Name>::str_impl(lean_rt::name::hash(probe.borrow()),
+            Obj::<lean::Name>::anonymous_impl(), Obj::<lean_rt::view::Str>::string_of("other"));
+        let first = Obj::ctor(0, [name().erase()], 0).persist();
+        let other = Obj::ctor(0, [collision.erase()], 0).persist();
+        exts.cache_ir_decl(first);
+        assert!(exts.cached_ir_decl(other.field(0)).is_none());
+        exts.cache_ir_decl(other);
+        for i in 0..128 {
+            let n = lean_rt::name::mk_num(Obj::<lean::Name>::anonymous_impl(), i);
+            exts.cache_ir_decl(Obj::ctor(0, [n.erase()], 0).persist());
+        }
+        exts.cache_ir_decl(Obj::ctor(0, [name().erase()], 0).persist());
+        assert_eq!(exts.build_ir_cache.len(), 130);
+        assert!(exts.cached_ir_decl(probe.borrow().erase()).unwrap().same(first));
+        assert!(exts.cached_ir_decl(other.field(0)).unwrap().same(other));
+        exts.build_ir_cache.clear();
+        assert!(exts.cached_ir_decl(probe.borrow().erase()).is_none());
     }
 
     #[test]

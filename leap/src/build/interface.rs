@@ -120,12 +120,22 @@ pub(crate) fn compute_import_and_trans<'a>(
     is_module: bool,
     direct: impl IntoIterator<Item = (ImportEdge<'a>, ModuleDigests)>,
 ) -> (Hash, TransDigests) {
-    let mut import_trace = blake3::Hasher::new_derive_key("leap interface import trace v1");
+    static H_TRACE: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface import trace v1"));
+    static H_PUB: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface trans pub v1"));
+    static H_META: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface trans meta v1"));
+    static H_ALL: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface trans all v1"));
+    static H_LEGACY: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface trans legacy v1"));
+    let mut import_trace = H_TRACE.clone();
     import_trace.update(&[u8::from(is_module)]);
-    let mut trans_pub = blake3::Hasher::new_derive_key("leap interface trans pub v1");
-    let mut trans_meta = blake3::Hasher::new_derive_key("leap interface trans meta v1");
-    let mut trans_all = blake3::Hasher::new_derive_key("leap interface trans all v1");
-    let mut trans_legacy = blake3::Hasher::new_derive_key("leap interface trans legacy v1");
+    let mut trans_pub = H_PUB.clone();
+    let mut trans_meta = H_META.clone();
+    let mut trans_all = H_ALL.clone();
+    let mut trans_legacy = H_LEGACY.clone();
 
     for (imp, d) in direct {
         if !is_module {
@@ -819,7 +829,9 @@ impl<'a> ConstHasher<'a> {
     }
 
     fn hash_public_consts(&mut self, env: &Env, consts: &[Const], as_is: &FxHashSet<Name>) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap interface public consts v1");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface public consts v1"));
+        let mut h = H.clone();
         h.update(&(consts.len() as u64).to_le_bytes());
         for c in consts {
             let nh = self.name_hash(c.name);
@@ -1004,7 +1016,9 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
         }
     }
 
-    let mut h = blake3::Hasher::new_derive_key("leap interface public records v1");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface public records v1"));
+    let mut h = H.clone();
     for bucket in &ordered {
         let bytes = crate::record_bin::encode(names, bucket);
         h.update(&(bytes.len() as u64).to_le_bytes());
@@ -1040,7 +1054,9 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
 
 /// Compute `(pub_hash, meta_hash, all_hash)` for a module.
 pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
-    let mut all = blake3::Hasher::new_derive_key("leap interface self all v1");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface self all v1"));
+    let mut all = H.clone();
     hash_header(&mut all, input.header, true);
     all.update(blake3::hash(input.constants_bytes).as_bytes());
     all.update(blake3::hash(input.records_bytes).as_bytes());
@@ -1144,7 +1160,9 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
         .collect();
     partial_axioms.sort();
 
-    let mut pub_h = blake3::Hasher::new_derive_key("leap interface self pub v2");
+    static H_PUB: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface self pub v2"));
+    let mut pub_h = H_PUB.clone();
     hash_header(&mut pub_h, input.header, false);
     pub_h.update(&public_consts_hash);
     pub_h.update(&public_records_hash);
@@ -1166,7 +1184,9 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     }
     let pub_hash = *pub_h.finalize().as_bytes();
 
-    let mut meta_h = blake3::Hasher::new_derive_key("leap interface self meta v1");
+    static H_META: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface self meta v1"));
+    let mut meta_h = H_META.clone();
     meta_h.update(&pub_hash);
     if let Some(r) = input.regions {
         meta_h.update(&[1]);
@@ -1339,7 +1359,9 @@ fn compute_kernel_pub_hash(
     thm_axioms.sort_by(|a, b| a.0.cmp(&b.0));
     let kernel_consts_hash = hasher.hash_public_consts(input.env, &kernel_consts, &kernel_needed);
 
-    let mut h = blake3::Hasher::new_derive_key("leap interface self kernel pub v2");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface self kernel pub v2"));
+    let mut h = H.clone();
     h.update(pub_hash);
     h.update(&kernel_consts_hash);
     h.update(&(thm_axioms.len() as u64).to_le_bytes());
