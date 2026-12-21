@@ -5240,7 +5240,8 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let lines = stock_records.lines().filter(|l| !l.is_empty()).map(|l| if records.is_empty() { l.to_string() } else {
         records.apply(super::equiv::record_json_value(&crate::json::J::parse(l))).to_string()
     }).collect();
-    let regions = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
+    let is_module = visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
+    let regions = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m, is_module)?;
     // `Limits::NONE` is strictly confined to this non-CLI validation-reference stand-in path (`Inputs::Stock`);
     // all CLI stock `.olean` reuse goes through `from_olean` with the module's effective `Limits::from_options`.
     assert!(cx.reference.is_some(), "reference-only stand-in requires cx.reference");
@@ -6370,14 +6371,15 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
 }
 
 #[allow(clippy::too_many_arguments)]
-fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, mut data: ModuleData,
+fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts: &[&crate::env::Const], records: &[crate::record::Record], parser: &crate::parse::state::Module, data: ModuleData,
     regions: Option<&crate::elab::lean_meta::ExportedRegions>, kernel: (crate::artifact::Hash, Vec<u8>), install_for_next: bool) -> Result<Option<crate::artifact::Artifact>, String> {
     use crate::artifact::Section;
+    assert!(data.self_digests.is_none(), "ModuleData passed to store_artifact_opt must not carry self_digests");
     let module_data_raw = serde_json::to_vec(&data).expect("module data");
     let constants = super::write::Writer::checkpoint(&cx.e.m.st, consts, &cx.e.m.env);
     let records_bytes = crate::record_bin::encode(&cx.e.m.st.names, records);
     let header = cx.artifacts.header(k, origin);
-    let self_digests = super::interface::compute_self_digests(&super::interface::DigestInputs {
+    let (self_digests, section_hashes) = super::interface::compute_self_digests_with_hashes(&super::interface::DigestInputs {
         header: &header,
         st: &cx.e.m.st,
         env: &cx.e.m.env,
@@ -6393,18 +6395,22 @@ fn store_artifact_opt(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, co
         regions,
     });
     let is_module = data.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
-    data.self_digests = Some(self_digests);
-    let module_data = serde_json::to_vec(&data).expect("module data");
+    let module_data = ModuleData::splice_self_digests(module_data_raw, &self_digests);
     let manifest = cx.artifacts.manifest_refs(k);
-    let mut sections = vec![(Section::Constants, &constants[..]), (Section::Records, &records_bytes[..]), (Section::Module, &module_data[..]), (Section::Kernel, &kernel.1[..])];
+    let mut sections = vec![
+        (Section::Constants, &constants[..], Some(section_hashes.constants)),
+        (Section::Records, &records_bytes[..], Some(section_hashes.records)),
+        (Section::Module, &module_data[..], None),
+        (Section::Kernel, &kernel.1[..], None),
+    ];
     if let Some(regions) = regions {
-        sections.push((Section::Entries, &regions.entries.bytes));
+        sections.push((Section::Entries, &regions.entries.bytes, section_hashes.entries));
         if let Some(cold) = &regions.cold_entries {
-            sections.push((Section::ColdEntries, &cold.bytes));
+            sections.push((Section::ColdEntries, &cold.bytes, section_hashes.cold_entries));
         }
-        sections.push((Section::Ir, &regions.ir.bytes));
+        sections.push((Section::Ir, &regions.ir.bytes, section_hashes.ir));
     }
-    let hash = crate::artifact::store_refs(&cx.artifacts.dir, &header, &manifest, &sections)
+    let hash = crate::artifact::store_refs_prehashed(&cx.artifacts.dir, &header, &manifest, &sections)
         .unwrap_or_else(|e| output::fatal(format_args!("store artifact for {} in {}", header.module, cx.artifacts.dir.display()), e));
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_digests(k, is_module, self_digests);

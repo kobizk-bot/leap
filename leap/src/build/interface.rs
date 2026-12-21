@@ -17,9 +17,10 @@ use crate::modules::Exported;
 use crate::name::{Name, Names, Part};
 use crate::parse::state::{Entry as ParseEntry, Module as ParseModule};
 use crate::record::Record;
-use num_bigint::Sign;
+use num_bigint::{BigUint, Sign};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use smallvec::SmallVec;
 
 /// A module's own interface digests at Lake's three visibility levels (independent of its import manifest hashes),
 /// plus `kernel_pub_hash` covering every non-proof kernel semantics reachable from exported declarations so a
@@ -471,51 +472,144 @@ fn original_kind_tag(kind: &Kind) -> u8 {
     }
 }
 
-/// Structural Merkle hasher for exported public constants and equation sources.
-/// Independent of store interning IDs, hash-consing sharing, and macro-scope counters on hygienic binder names
-/// (`Lam`/`Pi`/`Let` binder names with macro scopes are hashed as `(1, erase_macro_scopes(n))`, while accessible
-/// binder names are hashed verbatim as `(0, n)`).
+fn lookup_name_json(names: &Names, v: &serde_json::Value) -> Option<Name> {
+    let arr = v.as_array()?;
+    let mut cur = Name::ANON;
+    for comp in arr {
+        cur = if let Some(s) = comp.as_str() {
+            names.find_str(cur, s)?
+        } else if let Some(k) = comp.as_u64() {
+            names.find(cur, Part::Num(k))?
+        } else {
+            return None;
+        };
+    }
+    Some(cur)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CanonLevel {
+    Succ(u32),
+    Max(u32, u32),
+    IMax(u32, u32),
+    Param(u32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum CanonExpr {
+    BVar(u32),
+    Sort(u32),
+    Const(u32, u32),
+    App(u32, u32),
+    Lam(u8, u8, u32, u32, u32),
+    Pi(u8, u8, u32, u32, u32),
+    Let(u8, u8, u32, u32, u32, u32),
+    Nat(u64),
+    BigNat(u32),
+    Str(u32),
+    ProjSmall(u32, u32, u32),
+    ProjBig(u32, u32, u32),
+    MData(u32, u32),
+}
+
+/// Canonical streaming DAG hasher for exported public constants and equation sources.
+/// Assigns dense sequential `u32` IDs to structurally distinct names, levels, literals, metadata, and
+/// expressions in deterministic post-order while streaming each newly defined node once into a single
+/// `blake3::Hasher`. Independent of store interning IDs, hash-consing sharing, and macro-scope counters
+/// on hygienic binder names (`Lam`/`Pi`/`Let` binder names with macro scopes are canonicalized as
+/// `(1, erase_macro_scopes(n))`, while accessible binder names are canonicalized verbatim as `(0, n)`).
 struct ConstHasher<'a> {
     st: &'a Store,
-    name_map: FxHashMap<Name, Hash>,
-    level_map: FxHashMap<Level, Hash>,
-    expr_map: FxHashMap<Expr, Hash>,
+    name_id: FxHashMap<Name, u32>,
+    next_name: u32,
+    level_id: FxHashMap<Level, u32>,
+    canon_level: FxHashMap<CanonLevel, u32>,
+    next_level: u32,
+    levels_id: FxHashMap<Levels, u32>,
+    canon_levels: FxHashMap<SmallVec<[u32; 4]>, u32>,
+    next_levels: u32,
+    str_id: FxHashMap<u32, u32>,
+    canon_str: FxHashMap<&'a str, u32>,
+    next_str: u32,
+    bignat_id: FxHashMap<u32, u32>,
+    canon_bignat: FxHashMap<&'a BigUint, u32>,
+    next_bignat: u32,
+    kv_id: FxHashMap<KV, u32>,
+    canon_kv: FxHashMap<Vec<u8>, u32>,
+    next_kv: u32,
+    expr_id: FxHashMap<Expr, u32>,
+    canon_expr: FxHashMap<CanonExpr, u32>,
+    next_expr: u32,
     level_stack: Vec<(Level, bool)>,
     expr_stack: Vec<(Expr, bool)>,
+    name_chain: Vec<Name>,
 }
+
+const STREAM_NAME: u8 = 0x01;
+const STREAM_LEVEL: u8 = 0x02;
+const STREAM_LEVELS: u8 = 0x03;
+const STREAM_STR: u8 = 0x04;
+const STREAM_BIGNAT: u8 = 0x05;
+const STREAM_KV: u8 = 0x06;
+const STREAM_EXPR: u8 = 0x07;
+const STREAM_CONST: u8 = 0x08;
 
 impl<'a> ConstHasher<'a> {
     fn new(st: &'a Store, const_hint: usize) -> Self {
-        let mut name_map = FxHashMap::with_capacity_and_hasher(const_hint.saturating_mul(4).max(32), Default::default());
-        name_map.insert(Name::ANON, *blake3::hash(b"leap iface name anon").as_bytes());
-        let mut level_map = FxHashMap::default();
-        level_map.insert(LevelStore::ZERO, *blake3::hash(b"leap iface level zero").as_bytes());
+        let mut name_id = FxHashMap::with_capacity_and_hasher(const_hint.saturating_mul(4).max(32), Default::default());
+        name_id.insert(Name::ANON, 0);
+        let mut level_id = FxHashMap::default();
+        level_id.insert(LevelStore::ZERO, 0);
+        let mut canon_levels = FxHashMap::default();
+        canon_levels.insert(SmallVec::new(), 0);
+        let expr_cap = const_hint.saturating_mul(16).max(64);
         Self {
             st,
-            name_map,
-            level_map,
-            expr_map: FxHashMap::with_capacity_and_hasher(const_hint.saturating_mul(16).max(64), Default::default()),
+            name_id,
+            next_name: 1,
+            level_id,
+            canon_level: FxHashMap::default(),
+            next_level: 1,
+            levels_id: FxHashMap::default(),
+            canon_levels,
+            next_levels: 1,
+            str_id: FxHashMap::default(),
+            canon_str: FxHashMap::default(),
+            next_str: 0,
+            bignat_id: FxHashMap::default(),
+            canon_bignat: FxHashMap::default(),
+            next_bignat: 0,
+            kv_id: FxHashMap::default(),
+            canon_kv: FxHashMap::default(),
+            next_kv: 0,
+            expr_id: FxHashMap::with_capacity_and_hasher(expr_cap, Default::default()),
+            canon_expr: FxHashMap::with_capacity_and_hasher(expr_cap, Default::default()),
+            next_expr: 0,
             level_stack: Vec::with_capacity(16),
             expr_stack: Vec::with_capacity(256),
+            name_chain: Vec::with_capacity(16),
         }
     }
 
-    fn name_hash(&mut self, n: Name) -> Hash {
-        if let Some(&h) = self.name_map.get(&n) {
-            return h;
+    fn name_id(&mut self, h: &mut blake3::Hasher, n: Name) -> u32 {
+        if let Some(&id) = self.name_id.get(&n) {
+            return id;
         }
-        let mut chain = Vec::new();
+        self.name_chain.clear();
         let mut cur = n;
-        let mut pre = loop {
-            if let Some(&h) = self.name_map.get(&cur) {
-                break h;
+        let mut pre_id = loop {
+            if let Some(&id) = self.name_id.get(&cur) {
+                break id;
             }
-            chain.push(cur);
+            self.name_chain.push(cur);
             cur = self.st.names.prefix(cur);
         };
-        while let Some(c) = chain.pop() {
-            let mut h = blake3::Hasher::new();
-            h.update(&pre);
+        while let Some(c) = self.name_chain.pop() {
+            let id = self.next_name;
+            self.next_name += 1;
+            self.name_id.insert(c, id);
+            h.update(&[STREAM_NAME]);
+            h.update(&pre_id.to_le_bytes());
             match self.st.names.part(c) {
                 Part::Str(s) => {
                     let bytes = self.st.names.sym_str(s).as_bytes();
@@ -528,28 +622,27 @@ impl<'a> ConstHasher<'a> {
                     h.update(&k.to_le_bytes());
                 }
             }
-            pre = *h.finalize().as_bytes();
-            self.name_map.insert(c, pre);
+            pre_id = id;
         }
-        pre
+        pre_id
     }
 
-    fn binder_hash(&mut self, n: Name) -> (u8, Hash) {
+    fn binder_id(&mut self, h: &mut blake3::Hasher, n: Name) -> (u8, u32) {
         if self.st.names.has_macro_scopes(n) {
-            (1, self.name_hash(self.st.names.erase_macro_scopes(n)))
+            (1, self.name_id(h, self.st.names.erase_macro_scopes(n)))
         } else {
-            (0, self.name_hash(n))
+            (0, self.name_id(h, n))
         }
     }
 
-    fn level_hash(&mut self, l: Level) -> Hash {
-        if let Some(&h) = self.level_map.get(&l) {
-            return h;
+    fn level_id(&mut self, h: &mut blake3::Hasher, l: Level) -> u32 {
+        if let Some(&id) = self.level_id.get(&l) {
+            return id;
         }
         self.level_stack.clear();
         self.level_stack.push((l, false));
         while let Some((x, ready)) = self.level_stack.pop() {
-            if self.level_map.contains_key(&x) {
+            if self.level_id.contains_key(&x) {
                 continue;
             }
             let node = self.st.lv.get(x);
@@ -570,94 +663,199 @@ impl<'a> ConstHasher<'a> {
                     LNode::MVar(_) => panic!("a module's output mentions a universe metavariable"),
                 }
             }
-            let mut h = blake3::Hasher::new();
-            match node {
+            let key = match node {
                 LNode::Zero => unreachable!("zero is pre-seeded"),
-                LNode::Succ(a) => {
-                    h.update(&[1]);
-                    h.update(&self.level_map[&a]);
-                }
-                LNode::Max(a, b) => {
-                    h.update(&[2]);
-                    h.update(&self.level_map[&a]);
-                    h.update(&self.level_map[&b]);
-                }
-                LNode::IMax(a, b) => {
-                    h.update(&[3]);
-                    h.update(&self.level_map[&a]);
-                    h.update(&self.level_map[&b]);
-                }
-                LNode::Param(n) => {
-                    let nh = self.name_hash(n);
-                    h.update(&[4]);
-                    h.update(&nh);
-                }
+                LNode::Succ(a) => CanonLevel::Succ(self.level_id[&a]),
+                LNode::Max(a, b) => CanonLevel::Max(self.level_id[&a], self.level_id[&b]),
+                LNode::IMax(a, b) => CanonLevel::IMax(self.level_id[&a], self.level_id[&b]),
+                LNode::Param(n) => CanonLevel::Param(self.name_id(h, n)),
                 LNode::MVar(_) => unreachable!(),
-            }
-            self.level_map.insert(x, *h.finalize().as_bytes());
+            };
+            let id = if let Some(&existing) = self.canon_level.get(&key) {
+                existing
+            } else {
+                let id = self.next_level;
+                self.next_level += 1;
+                self.canon_level.insert(key, id);
+                match key {
+                    CanonLevel::Succ(a) => {
+                        let mut b = [0u8; 6];
+                        b[0] = STREAM_LEVEL;
+                        b[1] = 1;
+                        b[2..6].copy_from_slice(&a.to_le_bytes());
+                        h.update(&b);
+                    }
+                    CanonLevel::Max(a, b_id) => {
+                        let mut b = [0u8; 10];
+                        b[0] = STREAM_LEVEL;
+                        b[1] = 2;
+                        b[2..6].copy_from_slice(&a.to_le_bytes());
+                        b[6..10].copy_from_slice(&b_id.to_le_bytes());
+                        h.update(&b);
+                    }
+                    CanonLevel::IMax(a, b_id) => {
+                        let mut b = [0u8; 10];
+                        b[0] = STREAM_LEVEL;
+                        b[1] = 3;
+                        b[2..6].copy_from_slice(&a.to_le_bytes());
+                        b[6..10].copy_from_slice(&b_id.to_le_bytes());
+                        h.update(&b);
+                    }
+                    CanonLevel::Param(nid) => {
+                        let mut b = [0u8; 6];
+                        b[0] = STREAM_LEVEL;
+                        b[1] = 4;
+                        b[2..6].copy_from_slice(&nid.to_le_bytes());
+                        h.update(&b);
+                    }
+                }
+                id
+            };
+            self.level_id.insert(x, id);
         }
-        self.level_map[&l]
+        self.level_id[&l]
     }
 
-    fn hash_levels(&mut self, h: &mut blake3::Hasher, us: Levels) {
+    fn levels_id(&mut self, h: &mut blake3::Hasher, us: Levels) -> u32 {
+        if let Some(&id) = self.levels_id.get(&us) {
+            return id;
+        }
         let ls = self.st.lv.list_get(us);
-        h.update(&(ls.len() as u64).to_le_bytes());
-        for &l in ls {
-            let lh = self.level_hash(l);
-            h.update(&lh);
+        if ls.is_empty() {
+            self.levels_id.insert(us, 0);
+            return 0;
         }
+        let mut ids: SmallVec<[u32; 4]> = SmallVec::with_capacity(ls.len());
+        for &l in ls {
+            ids.push(self.level_id(h, l));
+        }
+        let id = if let Some(&existing) = self.canon_levels.get(&ids) {
+            existing
+        } else {
+            let id = self.next_levels;
+            self.next_levels += 1;
+            h.update(&[STREAM_LEVELS]);
+            h.update(&(ids.len() as u64).to_le_bytes());
+            for &lid in &ids {
+                h.update(&lid.to_le_bytes());
+            }
+            self.canon_levels.insert(ids, id);
+            id
+        };
+        self.levels_id.insert(us, id);
+        id
     }
 
-    fn hash_kv(&mut self, h: &mut blake3::Hasher, kv: KV) {
+    fn str_id(&mut self, h: &mut blake3::Hasher, idx: u32) -> u32 {
+        if let Some(&id) = self.str_id.get(&idx) {
+            return id;
+        }
+        let s: &'a str = &self.st.ex.strs[idx as usize];
+        let id = if let Some(&existing) = self.canon_str.get(s) {
+            existing
+        } else {
+            let id = self.next_str;
+            self.next_str += 1;
+            self.canon_str.insert(s, id);
+            h.update(&[STREAM_STR]);
+            h.update(&(s.len() as u64).to_le_bytes());
+            h.update(s.as_bytes());
+            id
+        };
+        self.str_id.insert(idx, id);
+        id
+    }
+
+    fn bignat_id(&mut self, h: &mut blake3::Hasher, idx: u32) -> u32 {
+        if let Some(&id) = self.bignat_id.get(&idx) {
+            return id;
+        }
+        let n = &self.st.ex.bignats[idx as usize];
+        let id = if let Some(&existing) = self.canon_bignat.get(n) {
+            existing
+        } else {
+            let id = self.next_bignat;
+            self.next_bignat += 1;
+            self.canon_bignat.insert(n, id);
+            let bs = n.to_bytes_le();
+            h.update(&[STREAM_BIGNAT]);
+            h.update(&(bs.len() as u64).to_le_bytes());
+            h.update(&bs);
+            id
+        };
+        self.bignat_id.insert(idx, id);
+        id
+    }
+
+    fn kv_id(&mut self, h: &mut blake3::Hasher, kv: KV) -> u32 {
+        if let Some(&id) = self.kv_id.get(&kv) {
+            return id;
+        }
         let entries = &self.st.ex.kvs[kv.0 as usize];
-        h.update(&(entries.len() as u64).to_le_bytes());
+        let mut encoded = Vec::with_capacity(8 + entries.len() * 16);
+        encoded.extend_from_slice(&(entries.len() as u64).to_le_bytes());
         for (k, v) in entries.iter() {
-            let kh = self.name_hash(*k);
-            h.update(&kh);
+            let kh = self.name_id(h, *k);
+            encoded.extend_from_slice(&kh.to_le_bytes());
             match v {
                 KVal::Str(s) => {
-                    h.update(&[0]);
-                    h.update(&(s.len() as u64).to_le_bytes());
-                    h.update(s.as_bytes());
+                    encoded.push(0);
+                    encoded.extend_from_slice(&(s.len() as u64).to_le_bytes());
+                    encoded.extend_from_slice(s.as_bytes());
                 }
                 KVal::Bool(b) => {
-                    h.update(&[1, u8::from(*b)]);
+                    encoded.push(1);
+                    encoded.push(u8::from(*b));
                 }
                 KVal::Name(n) => {
-                    let nh = self.name_hash(*n);
-                    h.update(&[2]);
-                    h.update(&nh);
+                    let nh = self.name_id(h, *n);
+                    encoded.push(2);
+                    encoded.extend_from_slice(&nh.to_le_bytes());
                 }
                 KVal::Nat(x) => {
                     let bs = x.to_bytes_le();
-                    h.update(&[3]);
-                    h.update(&(bs.len() as u64).to_le_bytes());
-                    h.update(&bs);
+                    encoded.push(3);
+                    encoded.extend_from_slice(&(bs.len() as u64).to_le_bytes());
+                    encoded.extend_from_slice(&bs);
                 }
                 KVal::Int(x) => {
                     let bs = x.magnitude().to_bytes_le();
-                    h.update(&[4, u8::from(x.sign() == Sign::Minus)]);
-                    h.update(&(bs.len() as u64).to_le_bytes());
-                    h.update(&bs);
+                    encoded.push(4);
+                    encoded.push(u8::from(x.sign() == Sign::Minus));
+                    encoded.extend_from_slice(&(bs.len() as u64).to_le_bytes());
+                    encoded.extend_from_slice(&bs);
                 }
                 KVal::Syntax(s) => {
                     let bs = bincode::serialize(s).expect("serialize syntax");
-                    h.update(&[5]);
-                    h.update(&(bs.len() as u64).to_le_bytes());
-                    h.update(&bs);
+                    encoded.push(5);
+                    encoded.extend_from_slice(&(bs.len() as u64).to_le_bytes());
+                    encoded.extend_from_slice(&bs);
                 }
             }
         }
+        let id = if let Some(&existing) = self.canon_kv.get(&encoded) {
+            existing
+        } else {
+            let id = self.next_kv;
+            self.next_kv += 1;
+            h.update(&[STREAM_KV]);
+            h.update(&(encoded.len() as u64).to_le_bytes());
+            h.update(&encoded);
+            self.canon_kv.insert(encoded, id);
+            id
+        };
+        self.kv_id.insert(kv, id);
+        id
     }
 
-    fn expr_hash(&mut self, e: Expr) -> Hash {
-        if let Some(&h) = self.expr_map.get(&e) {
-            return h;
+    fn expr_id(&mut self, h: &mut blake3::Hasher, e: Expr) -> u32 {
+        if let Some(&id) = self.expr_id.get(&e) {
+            return id;
         }
         self.expr_stack.clear();
         self.expr_stack.push((e, false));
         while let Some((x, ready)) = self.expr_stack.pop() {
-            if self.expr_map.contains_key(&x) {
+            if self.expr_id.contains_key(&x) {
                 continue;
             }
             let node = self.st.ex.get(x);
@@ -690,101 +888,156 @@ impl<'a> ConstHasher<'a> {
                     _ => {}
                 }
             }
-            let mut h = blake3::Hasher::new();
-            match node {
-                E::BVar(i) => {
-                    h.update(&[0]);
-                    h.update(&i.to_le_bytes());
-                }
-                E::Sort(l) => {
-                    let lh = self.level_hash(l);
-                    h.update(&[1]);
-                    h.update(&lh);
-                }
+            let key = match node {
+                E::BVar(i) => CanonExpr::BVar(i),
+                E::Sort(l) => CanonExpr::Sort(self.level_id(h, l)),
                 E::Const(n, us) => {
-                    let nh = self.name_hash(n);
-                    h.update(&[2]);
-                    h.update(&nh);
-                    self.hash_levels(&mut h, us);
+                    let nid = self.name_id(h, n);
+                    let lid = self.levels_id(h, us);
+                    CanonExpr::Const(nid, lid)
                 }
-                E::App(f, a) => {
-                    h.update(&[3]);
-                    h.update(&self.expr_map[&f]);
-                    h.update(&self.expr_map[&a]);
-                }
+                E::App(f, a) => CanonExpr::App(self.expr_id[&f], self.expr_id[&a]),
                 E::Lam(n, bi, t, b) => {
-                    let (hyg, nh) = self.binder_hash(n);
-                    h.update(&[4, hyg, bi.code()]);
-                    h.update(&nh);
-                    h.update(&self.expr_map[&t]);
-                    h.update(&self.expr_map[&b]);
+                    let (hyg, nid) = self.binder_id(h, n);
+                    CanonExpr::Lam(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
                 }
                 E::Pi(n, bi, t, b) => {
-                    let (hyg, nh) = self.binder_hash(n);
-                    h.update(&[5, hyg, bi.code()]);
-                    h.update(&nh);
-                    h.update(&self.expr_map[&t]);
-                    h.update(&self.expr_map[&b]);
+                    let (hyg, nid) = self.binder_id(h, n);
+                    CanonExpr::Pi(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
                 }
                 E::Let(n, t, v, b, nd) => {
-                    let (hyg, nh) = self.binder_hash(n);
-                    h.update(&[6, hyg, u8::from(nd)]);
-                    h.update(&nh);
-                    h.update(&self.expr_map[&t]);
-                    h.update(&self.expr_map[&v]);
-                    h.update(&self.expr_map[&b]);
+                    let (hyg, nid) = self.binder_id(h, n);
+                    CanonExpr::Let(hyg, u8::from(nd), nid, self.expr_id[&t], self.expr_id[&v], self.expr_id[&b])
                 }
-                E::Nat(k) => {
-                    h.update(&[7]);
-                    h.update(&k.to_le_bytes());
-                }
-                E::BigNat(i) => {
-                    let bs = self.st.ex.bignats[i as usize].to_bytes_le();
-                    h.update(&[8]);
-                    h.update(&(bs.len() as u64).to_le_bytes());
-                    h.update(&bs);
-                }
-                E::Str(i) => {
-                    let bs = self.st.ex.strs[i as usize].as_bytes();
-                    h.update(&[9]);
-                    h.update(&(bs.len() as u64).to_le_bytes());
-                    h.update(bs);
-                }
+                E::Nat(k) => CanonExpr::Nat(k),
+                E::BigNat(i) => CanonExpr::BigNat(self.bignat_id(h, i)),
+                E::Str(i) => CanonExpr::Str(self.str_id(h, i)),
                 E::Proj(s, idx, y) => {
-                    let sh = self.name_hash(s);
-                    h.update(&[10]);
-                    h.update(&sh);
+                    let sid = self.name_id(h, s);
+                    let yid = self.expr_id[&y];
                     match idx {
-                        ProjIndex::Small(i) => {
-                            h.update(&[0]);
-                            h.update(&i.to_le_bytes());
-                        }
-                        ProjIndex::Big(i) => {
-                            let bs = self.st.ex.bignats[i as usize].to_bytes_le();
-                            h.update(&[1]);
-                            h.update(&(bs.len() as u64).to_le_bytes());
-                            h.update(&bs);
-                        }
+                        ProjIndex::Small(i) => CanonExpr::ProjSmall(sid, i, yid),
+                        ProjIndex::Big(i) => CanonExpr::ProjBig(sid, self.bignat_id(h, i), yid),
                     }
-                    h.update(&self.expr_map[&y]);
                 }
                 E::MData(kv, y) => {
-                    h.update(&[11]);
-                    self.hash_kv(&mut h, kv);
-                    h.update(&self.expr_map[&y]);
+                    let kvid = self.kv_id(h, kv);
+                    CanonExpr::MData(kvid, self.expr_id[&y])
                 }
                 E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
-            }
-            self.expr_map.insert(x, *h.finalize().as_bytes());
+            };
+            let id = if let Some(&existing) = self.canon_expr.get(&key) {
+                existing
+            } else {
+                let id = self.next_expr;
+                self.next_expr += 1;
+                self.canon_expr.insert(key, id);
+                let mut buf = [0u8; 20];
+                buf[0] = STREAM_EXPR;
+                let len = match key {
+                    CanonExpr::BVar(i) => {
+                        buf[1] = 0;
+                        buf[2..6].copy_from_slice(&i.to_le_bytes());
+                        6
+                    }
+                    CanonExpr::Sort(l) => {
+                        buf[1] = 1;
+                        buf[2..6].copy_from_slice(&l.to_le_bytes());
+                        6
+                    }
+                    CanonExpr::Const(n, ls) => {
+                        buf[1] = 2;
+                        buf[2..6].copy_from_slice(&n.to_le_bytes());
+                        buf[6..10].copy_from_slice(&ls.to_le_bytes());
+                        10
+                    }
+                    CanonExpr::App(f, a) => {
+                        buf[1] = 3;
+                        buf[2..6].copy_from_slice(&f.to_le_bytes());
+                        buf[6..10].copy_from_slice(&a.to_le_bytes());
+                        10
+                    }
+                    CanonExpr::Lam(hyg, bi, n, t, b) => {
+                        buf[1] = 4;
+                        buf[2] = hyg;
+                        buf[3] = bi;
+                        buf[4..8].copy_from_slice(&n.to_le_bytes());
+                        buf[8..12].copy_from_slice(&t.to_le_bytes());
+                        buf[12..16].copy_from_slice(&b.to_le_bytes());
+                        16
+                    }
+                    CanonExpr::Pi(hyg, bi, n, t, b) => {
+                        buf[1] = 5;
+                        buf[2] = hyg;
+                        buf[3] = bi;
+                        buf[4..8].copy_from_slice(&n.to_le_bytes());
+                        buf[8..12].copy_from_slice(&t.to_le_bytes());
+                        buf[12..16].copy_from_slice(&b.to_le_bytes());
+                        16
+                    }
+                    CanonExpr::Let(hyg, nd, n, t, v, b) => {
+                        buf[1] = 6;
+                        buf[2] = hyg;
+                        buf[3] = nd;
+                        buf[4..8].copy_from_slice(&n.to_le_bytes());
+                        buf[8..12].copy_from_slice(&t.to_le_bytes());
+                        buf[12..16].copy_from_slice(&v.to_le_bytes());
+                        buf[16..20].copy_from_slice(&b.to_le_bytes());
+                        20
+                    }
+                    CanonExpr::Nat(k) => {
+                        buf[1] = 7;
+                        buf[2..10].copy_from_slice(&k.to_le_bytes());
+                        10
+                    }
+                    CanonExpr::BigNat(bi) => {
+                        buf[1] = 8;
+                        buf[2..6].copy_from_slice(&bi.to_le_bytes());
+                        6
+                    }
+                    CanonExpr::Str(si) => {
+                        buf[1] = 9;
+                        buf[2..6].copy_from_slice(&si.to_le_bytes());
+                        6
+                    }
+                    CanonExpr::ProjSmall(s, idx, y) => {
+                        buf[1] = 10;
+                        buf[2..6].copy_from_slice(&s.to_le_bytes());
+                        buf[6..10].copy_from_slice(&idx.to_le_bytes());
+                        buf[10..14].copy_from_slice(&y.to_le_bytes());
+                        14
+                    }
+                    CanonExpr::ProjBig(s, bi, y) => {
+                        buf[1] = 11;
+                        buf[2..6].copy_from_slice(&s.to_le_bytes());
+                        buf[6..10].copy_from_slice(&bi.to_le_bytes());
+                        buf[10..14].copy_from_slice(&y.to_le_bytes());
+                        14
+                    }
+                    CanonExpr::MData(kv, y) => {
+                        buf[1] = 12;
+                        buf[2..6].copy_from_slice(&kv.to_le_bytes());
+                        buf[6..10].copy_from_slice(&y.to_le_bytes());
+                        10
+                    }
+                };
+                h.update(&buf[..len]);
+                id
+            };
+            self.expr_id.insert(x, id);
         }
-        self.expr_map[&e]
+        self.expr_id[&e]
     }
 
     fn hash_name_slice(&mut self, h: &mut blake3::Hasher, ns: &[Name]) {
-        h.update(&(ns.len() as u64).to_le_bytes());
+        let mut ids: SmallVec<[u32; 8]> = SmallVec::with_capacity(ns.len());
         for &n in ns {
-            let nh = self.name_hash(n);
-            h.update(&nh);
+            ids.push(self.name_id(h, n));
+        }
+        h.update(&[STREAM_CONST]);
+        h.update(&(ids.len() as u64).to_le_bytes());
+        for id in ids {
+            h.update(&id.to_le_bytes());
         }
     }
 
@@ -818,101 +1071,117 @@ impl<'a> ConstHasher<'a> {
         }
     }
 
-    fn hash_public_consts(&mut self, env: &Env, consts: &[Const], as_is: &FxHashSet<Name>) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap interface public consts v1");
+    fn hash_consts(&mut self, env: &Env, consts: &[(&Const, bool)], as_is: &FxHashSet<Name>) -> Hash {
+        static H_PUBLIC_CONSTS: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface public consts v2"));
+        let mut h = H_PUBLIC_CONSTS.clone();
         h.update(&(consts.len() as u64).to_le_bytes());
-        for c in consts {
-            let nh = self.name_hash(c.name);
-            h.update(&nh);
-            self.hash_name_slice(&mut h, &c.lparams);
-            let ty_h = self.expr_hash(c.ty);
-            h.update(&ty_h);
-            h.update(&[u8::from(c.unsafe_)]);
-            match &c.kind {
-                Kind::Axiom => { h.update(&[0]); }
-                Kind::Def { value, hints, all, partial } => {
-                    h.update(&[1, u8::from(*partial)]);
-                    match *hints {
-                        Hints::Opaque => { h.update(&[0]); }
-                        Hints::Abbrev => { h.update(&[1]); }
-                        Hints::Regular(height) => {
-                            h.update(&[2]);
-                            h.update(&height.to_le_bytes());
+        for &(c, as_axiom) in consts {
+            let nid = self.name_id(&mut h, c.name);
+            let ty_id = self.expr_id(&mut h, c.ty);
+            let mut lparam_ids: SmallVec<[u32; 8]> = SmallVec::with_capacity(c.lparams.len());
+            for &lp in &c.lparams {
+                lparam_ids.push(self.name_id(&mut h, lp));
+            }
+            let unsafe_ = if as_axiom { c.exported_axiom_unsafe() } else { c.unsafe_ };
+            h.update(&[STREAM_CONST]);
+            h.update(&nid.to_le_bytes());
+            h.update(&(lparam_ids.len() as u64).to_le_bytes());
+            for lp in lparam_ids {
+                h.update(&lp.to_le_bytes());
+            }
+            h.update(&ty_id.to_le_bytes());
+            h.update(&[u8::from(unsafe_)]);
+            if as_axiom {
+                h.update(&[0]);
+            } else {
+                match &c.kind {
+                    Kind::Axiom => { h.update(&[0]); }
+                    Kind::Def { value, hints, all, partial } => {
+                        let vid = self.expr_id(&mut h, *value);
+                        h.update(&[STREAM_CONST, 1, u8::from(*partial)]);
+                        match *hints {
+                            Hints::Opaque => { h.update(&[0]); }
+                            Hints::Abbrev => { h.update(&[1]); }
+                            Hints::Regular(height) => {
+                                h.update(&[2]);
+                                h.update(&height.to_le_bytes());
+                            }
                         }
+                        h.update(&vid.to_le_bytes());
+                        self.hash_block(&mut h, all);
                     }
-                    let vh = self.expr_hash(*value);
-                    h.update(&vh);
-                    self.hash_block(&mut h, all);
-                }
-                Kind::Thm { value, all } => {
-                    h.update(&[2]);
-                    let vh = self.expr_hash(env.thm_value(self.st, value).expect("completed theorem in artifact"));
-                    h.update(&vh);
-                    self.hash_block(&mut h, all);
-                }
-                Kind::Opaque { value, all } => {
-                    h.update(&[3]);
-                    let vh = self.expr_hash(*value);
-                    h.update(&vh);
-                    self.hash_block(&mut h, all);
-                }
-                Kind::Quot(k) => { h.update(&[4, *k]); }
-                Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => {
-                    h.update(&[5, u8::from(*is_rec), u8::from(*reflexive)]);
-                    h.update(&nparams.to_le_bytes());
-                    h.update(&nindices.to_le_bytes());
-                    h.update(&nnested.to_le_bytes());
-                    self.hash_name_slice(&mut h, all);
-                    self.hash_name_slice(&mut h, ctors);
-                }
-                Kind::Ctor { induct, cidx, nparams, nfields } => {
-                    let ih = self.name_hash(*induct);
-                    h.update(&[6]);
-                    h.update(&ih);
-                    h.update(&cidx.to_le_bytes());
-                    h.update(&nparams.to_le_bytes());
-                    h.update(&nfields.to_le_bytes());
-                }
-                Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
-                    h.update(&[7, u8::from(*k)]);
-                    h.update(&nparams.to_le_bytes());
-                    h.update(&nindices.to_le_bytes());
-                    h.update(&nmotives.to_le_bytes());
-                    h.update(&nminors.to_le_bytes());
-                    self.hash_name_slice(&mut h, all);
-                    h.update(&(rules.len() as u64).to_le_bytes());
-                    for r in rules {
-                        let ch = self.name_hash(r.ctor);
-                        let rh = self.expr_hash(r.rhs);
-                        h.update(&ch);
-                        h.update(&r.nfields.to_le_bytes());
-                        h.update(&rh);
+                    Kind::Thm { value, all } => {
+                        let vid = self.expr_id(&mut h, env.thm_value(self.st, value).expect("completed theorem in artifact"));
+                        h.update(&[STREAM_CONST, 2]);
+                        h.update(&vid.to_le_bytes());
+                        self.hash_block(&mut h, all);
+                    }
+                    Kind::Opaque { value, all } => {
+                        let vid = self.expr_id(&mut h, *value);
+                        h.update(&[STREAM_CONST, 3]);
+                        h.update(&vid.to_le_bytes());
+                        self.hash_block(&mut h, all);
+                    }
+                    Kind::Quot(k) => { h.update(&[4, *k]); }
+                    Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => {
+                        h.update(&[5, u8::from(*is_rec), u8::from(*reflexive)]);
+                        h.update(&nparams.to_le_bytes());
+                        h.update(&nindices.to_le_bytes());
+                        h.update(&nnested.to_le_bytes());
+                        self.hash_name_slice(&mut h, all);
+                        self.hash_name_slice(&mut h, ctors);
+                    }
+                    Kind::Ctor { induct, cidx, nparams, nfields } => {
+                        let iid = self.name_id(&mut h, *induct);
+                        h.update(&[STREAM_CONST, 6]);
+                        h.update(&iid.to_le_bytes());
+                        h.update(&cidx.to_le_bytes());
+                        h.update(&nparams.to_le_bytes());
+                        h.update(&nfields.to_le_bytes());
+                    }
+                    Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
+                        h.update(&[7, u8::from(*k)]);
+                        h.update(&nparams.to_le_bytes());
+                        h.update(&nindices.to_le_bytes());
+                        h.update(&nmotives.to_le_bytes());
+                        h.update(&nminors.to_le_bytes());
+                        self.hash_name_slice(&mut h, all);
+                        h.update(&(rules.len() as u64).to_le_bytes());
+                        for r in rules {
+                            let cid = self.name_id(&mut h, r.ctor);
+                            let rid = self.expr_id(&mut h, r.rhs);
+                            h.update(&[STREAM_CONST]);
+                            h.update(&cid.to_le_bytes());
+                            h.update(&r.nfields.to_le_bytes());
+                            h.update(&rid.to_le_bytes());
+                        }
                     }
                 }
             }
             if as_is.contains(&c.name) {
                 if let Some(info) = env.wf_get(self.st, c.name) {
-                    h.update(&[1]);
+                    let ty_id = self.expr_id(&mut h, info.ty);
+                    let val_id = self.expr_id(&mut h, info.value);
+                    let non_rec_id = self.name_id(&mut h, info.non_rec);
+                    h.update(&[STREAM_CONST, 1]);
                     self.hash_name_slice(&mut h, &info.lparams);
-                    let ty_h = self.expr_hash(info.ty);
-                    let val_h = self.expr_hash(info.value);
-                    let non_rec_h = self.name_hash(info.non_rec);
-                    h.update(&ty_h);
-                    h.update(&val_h);
+                    h.update(&ty_id.to_le_bytes());
+                    h.update(&val_id.to_le_bytes());
                     self.hash_name_slice(&mut h, &info.decl_names);
-                    h.update(&non_rec_h);
+                    h.update(&non_rec_id.to_le_bytes());
                     h.update(&info.num_fixed.to_le_bytes());
                     Self::hash_fixed_params(&mut h, &info.perms, &info.rev_deps);
                 } else {
                     h.update(&[0]);
                 }
                 if let Some(info) = env.structural_get(self.st, c.name) {
-                    h.update(&[1]);
+                    let ty_id = self.expr_id(&mut h, info.ty);
+                    let val_id = self.expr_id(&mut h, info.value);
+                    h.update(&[STREAM_CONST, 1]);
                     self.hash_name_slice(&mut h, &info.lparams);
-                    let ty_h = self.expr_hash(info.ty);
-                    let val_h = self.expr_hash(info.value);
-                    h.update(&ty_h);
-                    h.update(&val_h);
+                    h.update(&ty_id.to_le_bytes());
+                    h.update(&val_id.to_le_bytes());
                     self.hash_name_slice(&mut h, &info.decl_names);
                     h.update(&info.rec_arg_pos.to_le_bytes());
                     h.update(&info.num_fixed.to_le_bytes());
@@ -987,8 +1256,8 @@ fn classify_record(r: &Record) -> RecordBucketKind {
 }
 
 fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHashSet<Name>) -> Hash {
-    let mut ordered: [Vec<Record>; ORDERED_BUCKETS] = std::array::from_fn(|_| Vec::new());
-    let mut reducibility: Vec<Record> = Vec::new();
+    let mut ordered: [Vec<&Record>; ORDERED_BUCKETS] = std::array::from_fn(|_| Vec::new());
+    let mut reducibility: Vec<&Record> = Vec::new();
     let mut maps: [Vec<Vec<u8>>; MAP_BUCKETS] = std::array::from_fn(|_| Vec::new());
     let mut sets: [Vec<Vec<u8>>; SET_BUCKETS] = std::array::from_fn(|_| Vec::new());
 
@@ -997,8 +1266,8 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
             continue;
         }
         match classify_record(r) {
-            RecordBucketKind::Ordered(i) => ordered[i].push(r.clone()),
-            RecordBucketKind::Reducibility => reducibility.push(r.clone()),
+            RecordBucketKind::Ordered(i) => ordered[i].push(r),
+            RecordBucketKind::Reducibility => reducibility.push(r),
             RecordBucketKind::UnorderedMap(i) => maps[i].push(crate::record_bin::encode(names, std::slice::from_ref(r))),
             RecordBucketKind::UnorderedSet(i) => sets[i].push(crate::record_bin::encode(names, std::slice::from_ref(r))),
         }
@@ -1006,7 +1275,7 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
 
     let mut h = blake3::Hasher::new_derive_key("leap interface public records v1");
     for bucket in &ordered {
-        let bytes = crate::record_bin::encode(names, bucket);
+        let bytes = crate::record_bin::encode_refs(names, bucket);
         h.update(&(bytes.len() as u64).to_le_bytes());
         h.update(&bytes);
     }
@@ -1014,7 +1283,7 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
         (Record::Reducibility { name: na, .. }, Record::Reducibility { name: nb, .. }) => cmp_name(names, *na, *nb),
         _ => unreachable!(),
     });
-    let red_bytes = crate::record_bin::encode(names, &reducibility);
+    let red_bytes = crate::record_bin::encode_refs(names, &reducibility);
     h.update(&(red_bytes.len() as u64).to_le_bytes());
     h.update(&red_bytes);
 
@@ -1038,71 +1307,106 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
     *h.finalize().as_bytes()
 }
 
+/// Raw BLAKE3 hashes of the artifact sections computed while hashing `SelfDigests`, so
+/// `artifact::store_refs_prehashed` does not hash the same payload buffers a second time.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SectionHashes {
+    pub(crate) constants: Hash,
+    pub(crate) records: Hash,
+    pub(crate) entries: Option<Hash>,
+    pub(crate) cold_entries: Option<Hash>,
+    pub(crate) ir: Option<Hash>,
+}
+
 /// Compute `(pub_hash, meta_hash, all_hash)` for a module.
+#[cfg(test)]
 pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
+    compute_self_digests_with_hashes(input).0
+}
+
+/// Compute `(pub_hash, meta_hash, all_hash, kernel_pub_hash)` and return the raw section hashes so
+/// the artifact writer can reuse them without re-hashing.
+pub(crate) fn compute_self_digests_with_hashes(input: &DigestInputs<'_>) -> (SelfDigests, SectionHashes) {
+    let constants_hash = *blake3::hash(input.constants_bytes).as_bytes();
+    let records_hash = *blake3::hash(input.records_bytes).as_bytes();
     let mut all = blake3::Hasher::new_derive_key("leap interface self all v1");
     hash_header(&mut all, input.header, true);
-    all.update(blake3::hash(input.constants_bytes).as_bytes());
-    all.update(blake3::hash(input.records_bytes).as_bytes());
+    all.update(&constants_hash);
+    all.update(&records_hash);
     all.update(blake3::hash(input.module_data_bytes).as_bytes());
-    if let Some(r) = input.regions {
+    let (entries_hash, cold_entries_hash, ir_hash) = if let Some(r) = input.regions {
         all.update(&[1]);
-        all.update(blake3::hash(&r.entries.bytes).as_bytes());
-        match &r.cold_entries {
+        let eh = *blake3::hash(&r.entries.bytes).as_bytes();
+        all.update(&eh);
+        let ch = match &r.cold_entries {
             Some(c) => {
                 all.update(&[1]);
-                all.update(blake3::hash(&c.bytes).as_bytes());
+                let h = *blake3::hash(&c.bytes).as_bytes();
+                all.update(&h);
+                Some(h)
             }
             None => {
                 all.update(&[0]);
+                None
             }
-        }
-        all.update(blake3::hash(&r.ir.bytes).as_bytes());
+        };
+        let ih = *blake3::hash(&r.ir.bytes).as_bytes();
+        all.update(&ih);
+        (Some(eh), ch, Some(ih))
     } else {
         all.update(&[0]);
-    }
+        (None, None, None)
+    };
+    let hashes = SectionHashes {
+        constants: constants_hash,
+        records: records_hash,
+        entries: entries_hash,
+        cold_entries: cold_entries_hash,
+        ir: ir_hash,
+    };
     let all_hash = *all.finalize().as_bytes();
 
     let is_module = input.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let has_unknown = input.visibility.get("unknown").and_then(|v| v.as_array()).is_some_and(|a| !a.is_empty());
     if !is_module || has_unknown {
-        return SelfDigests { pub_hash: all_hash, meta_hash: all_hash, all_hash, kernel_pub_hash: all_hash };
+        return (SelfDigests { pub_hash: all_hash, meta_hash: all_hash, all_hash, kernel_pub_hash: all_hash }, hashes);
     }
 
-    // Classify every constant's export form from `visibility`.
-    let mut forms: FxHashMap<String, Exported> = FxHashMap::default();
+    // Classify every constant's export form from `visibility` without stringifying every constant name.
+    let mut forms: FxHashMap<Name, Exported> = FxHashMap::default();
     for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
         for n in input.visibility[key].as_array().into_iter().flatten() {
-            forms.insert(n.to_string(), form);
+            if let Some(name) = lookup_name_json(&input.st.names, n) {
+                forms.insert(name, form);
+            }
         }
     }
 
-    let mut public_consts: Vec<Const> = Vec::with_capacity(input.consts.len());
+    let mut public_consts: Vec<(&Const, bool)> = Vec::with_capacity(input.consts.len());
     let mut exported_names: FxHashSet<Name> = FxHashSet::default();
     let mut as_is_names: FxHashSet<Name> = FxHashSet::default();
     let mut public_axioms: Vec<(String, u8)> = Vec::new();
     for &c in input.consts {
-        let key = crate::record::name_json(&input.st.names, c.name).to_string();
-        let form = forms.get(&key).copied().unwrap_or(Exported::AsIs);
+        let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
         match form {
             Exported::Absent => {}
             Exported::Axiom => {
                 exported_names.insert(c.name);
-                public_axioms.push((key, original_kind_tag(&c.kind)));
-                public_consts.push(c.exported_axiom());
+                public_axioms.push((crate::record::name_json(&input.st.names, c.name).to_string(), original_kind_tag(&c.kind)));
+                public_consts.push((c, true));
             }
             Exported::AsIs => {
                 exported_names.insert(c.name);
                 as_is_names.insert(c.name);
-                public_consts.push(c.clone());
+                public_consts.push((c, false));
             }
         }
     }
-    public_consts.sort_by(|a, b| cmp_name(&input.st.names, a.name, b.name));
+    public_consts.sort_by(|a, b| cmp_name(&input.st.names, a.0.name, b.0.name));
     public_axioms.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
 
     let mut hasher = ConstHasher::new(input.st, public_consts.len());
-    let public_consts_hash = hasher.hash_public_consts(input.env, &public_consts, &as_is_names);
+    let public_consts_hash = hasher.hash_consts(input.env, &public_consts, &as_is_names);
     let public_records_hash = hash_public_records(&input.st.names, input.records, &exported_names);
 
     let public_parser = ParseModule {
@@ -1118,10 +1422,6 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     let public_parser_json = super::equiv::parser_entries(&input.st.names, &public_parser);
     let public_parser_bytes = serde_json::to_vec(&public_parser_json).expect("public parser json");
 
-    let as_is_json: FxHashSet<String> = as_is_names
-        .iter()
-        .map(|&n| crate::record::name_json(&input.st.names, n).to_string())
-        .collect();
     let mut public_recursion: Vec<String> = input
         .recursion
         .as_array()
@@ -1132,7 +1432,9 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
                 .get("structural")
                 .or_else(|| clique.get("wf"))
                 .and_then(|v| v.as_array())
-                .is_some_and(|names| names.iter().any(|n| as_is_json.contains(&n.to_string())))
+                .is_some_and(|names| {
+                    names.iter().any(|n| lookup_name_json(&input.st.names, n).is_some_and(|name| as_is_names.contains(&name)))
+                })
         })
         .map(|clique| serde_json::to_string(clique).expect("public recursion clique json"))
         .collect();
@@ -1159,8 +1461,8 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     }
     if let Some(r) = input.regions {
         pub_h.update(&[1]);
-        pub_h.update(&r.exported_entries_hash);
-        pub_h.update(&r.exported_cold_entries_hash);
+        pub_h.update(&r.exported_entries_hash.expect("module exported_entries_hash"));
+        pub_h.update(&r.exported_cold_entries_hash.expect("module exported_cold_entries_hash"));
     } else {
         pub_h.update(&[0]);
     }
@@ -1170,7 +1472,7 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     meta_h.update(&pub_hash);
     if let Some(r) = input.regions {
         meta_h.update(&[1]);
-        meta_h.update(blake3::hash(&r.ir.bytes).as_bytes());
+        meta_h.update(&ir_hash.expect("region ir_hash"));
         hash_str_slice(&mut meta_h, &r.ir_exts);
         hash_str_slice(&mut meta_h, &r.ir_decls);
     } else {
@@ -1179,7 +1481,7 @@ pub(crate) fn compute_self_digests(input: &DigestInputs<'_>) -> SelfDigests {
     let meta_hash = *meta_h.finalize().as_bytes();
     let kernel_pub_hash = compute_kernel_pub_hash(input, &mut hasher, &pub_hash, &exported_names);
 
-    SelfDigests { pub_hash, meta_hash, all_hash, kernel_pub_hash }
+    (SelfDigests { pub_hash, meta_hash, all_hash, kernel_pub_hash }, hashes)
 }
 
 fn collect_expr_consts(st: &Store, root: Expr, out: &mut FxHashSet<Name>, seen: &mut VisitedExprs) {
@@ -1276,68 +1578,90 @@ fn compute_kernel_pub_hash(
     drop(seen);
 
     // 2. For every reachable theorem, collect its transitive axiom/sorry footprint (across local constants and direct
-    //    references to axioms in `input.env`).
-    let mut axiom_memo: FxHashMap<Name, Vec<String>> = FxHashMap::default();
+    //    references to axioms in `input.env`). Pre-scan each local constant's direct local deps and external axioms
+    //    at most once, and memoize external `is_axiom` checks and axiom JSON strings across the whole module.
+    let mut local_direct: FxHashMap<Name, (Vec<Name>, Vec<Name>)> = FxHashMap::default();
+    let mut ext_is_axiom: FxHashMap<Name, bool> = FxHashMap::default();
+    let mut axiom_json_cache: FxHashMap<Name, String> = FxHashMap::default();
+    let mut axiom_memo: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
     let mut thm_axioms: Vec<(String, Vec<String>)> = Vec::new();
+    let mut seen_exprs = VisitedExprs::default();
+
     for &c in input.consts {
         if !kernel_needed.contains(&c.name) || !matches!(c.kind, Kind::Thm { .. }) {
             continue;
         }
-        // Expressions shared between proofs contribute to each theorem separately.
-        let mut seen = VisitedExprs::default();
         let mut seen_local: FxHashSet<Name> = FxHashSet::default();
         let mut work = vec![c.name];
-        let mut found: FxHashSet<String> = FxHashSet::default();
+        let mut found: FxHashSet<Name> = FxHashSet::default();
         while let Some(cur) = work.pop() {
             if !seen_local.insert(cur) {
                 continue;
             }
             if let Some(cached) = axiom_memo.get(&cur) {
-                found.extend(cached.iter().cloned());
+                found.extend(cached.iter().copied());
                 continue;
             }
             if let Some(&lc) = local_by_name.get(&cur) {
                 if matches!(lc.kind, Kind::Axiom) {
-                    found.insert(crate::record::name_json(&input.st.names, cur).to_string());
+                    found.insert(cur);
                     continue;
                 }
-                refs.clear();
-                collect_expr_consts(input.st, lc.ty, &mut refs, &mut seen);
-                if let Some(val) = input.env.value(input.st, lc) {
-                    collect_expr_consts(input.st, val, &mut refs, &mut seen);
-                }
-                for dep in refs.drain() {
-                    if local_by_name.contains_key(&dep) {
-                        work.push(dep);
-                    } else if input.env.get(input.st, dep).is_some_and(|ec| matches!(ec.kind, Kind::Axiom))
-                        || (input.st.names.prefix(dep).is_anon() && input.st.names.last_str(dep) == Some("sorryAx"))
-                    {
-                        found.insert(crate::record::name_json(&input.st.names, dep).to_string());
+                let (local_deps, ext_axioms) = local_direct.entry(cur).or_insert_with(|| {
+                    seen_exprs.clear();
+                    refs.clear();
+                    collect_expr_consts(input.st, lc.ty, &mut refs, &mut seen_exprs);
+                    if let Some(val) = input.env.value(input.st, lc) {
+                        collect_expr_consts(input.st, val, &mut refs, &mut seen_exprs);
                     }
-                }
+                    let mut ldeps = Vec::new();
+                    let mut eax = Vec::new();
+                    for dep in refs.drain() {
+                        if local_by_name.contains_key(&dep) {
+                            ldeps.push(dep);
+                        } else {
+                            let is_ax = *ext_is_axiom.entry(dep).or_insert_with(|| {
+                                input.env.get(input.st, dep).is_some_and(|ec| matches!(ec.kind, Kind::Axiom))
+                                    || (input.st.names.prefix(dep).is_anon()
+                                        && input.st.names.last_str(dep) == Some("sorryAx"))
+                            });
+                            if is_ax {
+                                eax.push(dep);
+                            }
+                        }
+                    }
+                    (ldeps, eax)
+                });
+                found.extend(ext_axioms.iter().copied());
+                work.extend(local_deps.iter().copied());
             }
         }
-        let mut sorted: Vec<String> = found.into_iter().collect();
+        let found_names: Vec<Name> = found.into_iter().collect();
+        let mut sorted: Vec<String> = found_names
+            .iter()
+            .map(|&n| {
+                axiom_json_cache
+                    .entry(n)
+                    .or_insert_with(|| crate::record::name_json(&input.st.names, n).to_string())
+                    .clone()
+            })
+            .collect();
         sorted.sort();
-        axiom_memo.insert(c.name, sorted.clone());
+        axiom_memo.insert(c.name, found_names);
         thm_axioms.push((crate::record::name_json(&input.st.names, c.name).to_string(), sorted));
     }
 
     // 3. Hash reachable constants structurally (erasing theorem proofs only) with `pub_hash` + theorem axiom sets.
-    let mut kernel_consts: Vec<Const> = Vec::with_capacity(kernel_needed.len());
+    let mut kernel_consts: Vec<(&Const, bool)> = Vec::with_capacity(kernel_needed.len());
     for &c in input.consts {
         if !kernel_needed.contains(&c.name) {
             continue;
         }
-        if matches!(c.kind, Kind::Thm { .. }) {
-            kernel_consts.push(c.exported_axiom());
-        } else {
-            kernel_consts.push(c.clone());
-        }
+        kernel_consts.push((c, matches!(c.kind, Kind::Thm { .. })));
     }
-    kernel_consts.sort_by(|a, b| cmp_name(&input.st.names, a.name, b.name));
+    kernel_consts.sort_by(|a, b| cmp_name(&input.st.names, a.0.name, b.0.name));
     thm_axioms.sort_by(|a, b| a.0.cmp(&b.0));
-    let kernel_consts_hash = hasher.hash_public_consts(input.env, &kernel_consts, &kernel_needed);
+    let kernel_consts_hash = hasher.hash_consts(input.env, &kernel_consts, &kernel_needed);
 
     let mut h = blake3::Hasher::new_derive_key("leap interface self kernel pub v2");
     h.update(pub_hash);
