@@ -497,9 +497,13 @@ pub trait Core: 'static {
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
+    /// Replace a metavariable's direct assignment by an equivalent one (path compression).
     fn reassign_pub(&mut self, m: u32, v: Expr);
+    /// Replace a universe metavariable's assignment by an equivalent one (path compression).
     fn lreassign_pub(&mut self, m: u32, l: Level);
+    /// Current length of the metavariable undo trail.
     fn trail_len(&self) -> usize;
+    /// Expression and universe metavariables compressed since trail index `from`.
     fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>);
     fn assign(&mut self, m: u32, v: Expr);
     /// Assign after checking the candidate against the metavariable's local context and occurs check.

@@ -4440,11 +4440,6 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
     })
 }
 
-/// `instantiateMVars e` under Lean's metavariable context `mctx`, which assigns metavariables the engine leaves
-/// unassigned (values with locals it does not know): the engine's instantiation, then each application of a
-/// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
-/// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
-/// `instantiateMVars` does.
 /// Compressed assignments collected while instantiating metavariables against a Lean `MetavarContext`.
 #[derive(Default)]
 pub(super) struct Compressed {
@@ -4458,6 +4453,11 @@ impl Compressed {
     }
 }
 
+/// `instantiateMVars e` under Lean's metavariable context `mctx`, which assigns metavariables the engine leaves
+/// unassigned (values with locals it does not know): the engine's instantiation, then each application of a
+/// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
+/// one whose pending metavariable is assigned by that value with its locals the arguments, as Lean's
+/// `instantiateMVars` does.
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
     instantiate_live_mvars_mode(rt, mctx, e, lean_first, false, None)

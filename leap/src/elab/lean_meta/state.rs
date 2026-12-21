@@ -3118,7 +3118,6 @@ pub(super) fn record_compression<C: Core>(
     Ok(m)
 }
 
-
 #[cfg(test)]
 #[path = "state_tests.rs"]
 mod tests;
