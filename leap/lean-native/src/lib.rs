@@ -1057,5 +1057,346 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn native_inline_expr_ops_match_ir() {
+        let dir = std::env::temp_dir().join(format!("leap-native-expr-ops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        let mk_wrap = |name: &str, callee: &str, params: &[(bool, Obj<IrType>)], ret_ty: Obj<IrType>| -> Obj<IrDecl> {
+            let ps: Vec<_> = params.iter().enumerate()
+                .map(|(i, (borrow, ty))| Obj::<IrParam>::new(Obj::<Nat>::small(i), *borrow, ty.clone()).erase())
+                .collect();
+            let xs: Obj<Array<IrParam>> = Obj::array(ps.into_iter()).downcast().unwrap();
+            let args: Vec<_> = (0..params.len())
+                .map(|i| Obj::<IrArg>::var(Obj::<Nat>::small(i)).erase())
+                .collect();
+            let ys: Obj<Array<IrArg>> = Obj::array(args.into_iter()).downcast().unwrap();
+            let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+            let res_var = Obj::<Nat>::small(params.len());
+            let body = Obj::<IrFnBody>::vdecl(
+                res_var.clone(),
+                ret_ty.clone(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(res_var)),
+            );
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, ret_ty, body, info)
+        };
+
+        let obj = || Obj::<IrType>::object();
+        let tobj = || Obj::<IrType>::tobject();
+        let u8t = || Obj::<IrType>::uint8();
+        let erased = || Obj::<IrType>::erased();
+        let decls = vec![
+            mk_wrap("T.cleanup", "Lean.Expr.cleanupAnnotations", &[(false, obj())], obj()),
+            mk_wrap("T.consumeTypeAnn", "Lean.Expr.consumeTypeAnnotations", &[(false, obj())], obj()),
+            mk_wrap("T.consumeMData", "Lean.Expr.consumeMData", &[(true, obj())], obj()),
+            mk_wrap("T.appFnCleanup", "Lean.Expr.appFnCleanup", &[(false, obj()), (false, erased())], obj()),
+            mk_wrap("T.getAppFn", "Lean.Expr.getAppFn", &[(true, obj())], obj()),
+            mk_wrap("T.getAppFn'", "Lean.Expr.getAppFn'", &[(true, obj())], obj()),
+            mk_wrap("T.getAppNumArgs", "Lean.Expr.getAppNumArgs", &[(true, obj())], tobj()),
+            mk_wrap("T.getAppNumArgs'", "Lean.Expr.getAppNumArgs'", &[(true, obj())], tobj()),
+            mk_wrap("T.isConstOf", "Lean.Expr.isConstOf", &[(true, obj()), (true, tobj())], u8t()),
+            mk_wrap("T.isAppOf", "Lean.Expr.isAppOf", &[(true, obj()), (true, tobj())], u8t()),
+            mk_wrap("T.isAppOfArity", "Lean.Expr.isAppOfArity", &[(true, obj()), (true, tobj()), (false, tobj())], u8t()),
+            mk_wrap("T.isAppOfArity'", "Lean.Expr.isAppOfArity'", &[(true, obj()), (true, tobj()), (false, tobj())], u8t()),
+        ];
+
+        // Self-recursive definition of an inlineable Lean.Expr function must keep its tail-self loop (`br label %start`).
+        let self_rec_get_app_fn = mk_wrap("Lean.Expr.getAppFn", "Lean.Expr.getAppFn", &[(true, obj())], obj());
+        let self_rec_emitted = emit::emit_module(
+            Obj::<Name>::of_str("ModSelfRec").borrow(),
+            &[99u8; 32],
+            emit::Source::Declarations,
+            &[self_rec_get_app_fn.borrow()],
+            "leap_desc_self_rec",
+            &emit::Layout { profile: false, indirect: Default::default(), exported: Default::default() },
+        );
+        assert!(self_rec_emitted.ll.contains("br label %start"), "self-recursive getAppFn must keep tail-self jump");
+        assert!(self_rec_emitted.prims.is_empty(), "self-recursive getAppFn must not inline itself");
+
+        let min_addr = decls.iter().map(|d| d.borrow().addr()).min().unwrap();
+        let max_addr = decls.iter().map(|d| d.borrow().addr()).max().unwrap();
+        let img = (min_addr, max_addr - min_addr + 64, [88u8; 32]);
+        let layout = emit::Layout { profile: true, indirect: Default::default(), exported: Default::default() };
+        let refs: Vec<Ref<'_, IrDecl>> = decls.iter().map(Obj::borrow).collect();
+        let emitted = emit::emit_module(
+            Obj::<Name>::of_str("ModExprOps").borrow(),
+            &img.2,
+            emit::Source::Image(img.0, img.1),
+            &refs,
+            "leap_desc_expr_ops",
+            &layout,
+        );
+        assert_eq!(emitted.prims.len(), 12, "all 12 Expr forms must register check_prims rules: {:?}", emitted.prims);
+
+        let bin = tools();
+        let ll_path = dir.join("work/mod.ll");
+        let obj_path = dir.join("work/mod.o");
+        std::fs::write(&ll_path, emitted.ll).unwrap();
+        compile(&bin, &ll_path, &obj_path, false).unwrap();
+        let lib = dir.join("test_expr_ops.so");
+        link(&bin, &dir.join("work"), &["leap_desc_expr_ops".into()], &emitted.prims, &[obj_path], &lib, false).unwrap();
+
+        thread_local! {
+            static SLOW_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        }
+        let take_slow = || SLOW_CALLS.with(|c| c.replace(0));
+        let note_slow = || SLOW_CALLS.with(|c| c.set(c.get() + 1));
+
+        // Sentinel objects returned by slow-path stubs so tests can tell fast path from fallback.
+        let slow_expr = Obj::ctor(0, [Obj::<Nat>::small(999).erase()], 8);
+        let slow_expr_addr = slow_expr.borrow().addr();
+        thread_local! {
+            static SLOW_SENTINEL: std::cell::RefCell<Option<Obj>> = const { std::cell::RefCell::new(None) };
+        }
+        SLOW_SENTINEL.with(|c| *c.borrow_mut() = Some(slow_expr));
+
+        lean_rt::prim! {
+            fn stub_owned1(_rt: TestHost, _e: Obj) -> Obj {
+                SLOW_CALLS.with(|c| c.set(c.get() + 1));
+                Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
+            }
+        }
+        lean_rt::prim! {
+            fn stub_owned_erased(_rt: TestHost, _e: Obj, _h: Obj) -> Obj {
+                SLOW_CALLS.with(|c| c.set(c.get() + 1));
+                Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
+            }
+        }
+        lean_rt::prim! {
+            fn stub_borrow1(_rt: TestHost, _e: Ref<'_>) -> Obj {
+                SLOW_CALLS.with(|c| c.set(c.get() + 1));
+                Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
+            }
+        }
+        lean_rt::prim! {
+            fn stub_num_args(_rt: TestHost, _e: Ref<'_>) -> Obj<Nat> {
+                SLOW_CALLS.with(|c| c.set(c.get() + 1));
+                Ok(Obj::<Nat>::small(777))
+            }
+        }
+        lean_rt::prim! {
+            fn stub_bool_bb(_rt: TestHost, _e: Ref<'_>, _n: Ref<'_>) -> bool {
+                SLOW_CALLS.with(|c| c.set(c.get() + 1));
+                Ok(true)
+            }
+        }
+        lean_rt::prim! {
+            fn stub_bool_bbo(_rt: TestHost, _e: Ref<'_>, _n: Ref<'_>, _a: Obj) -> bool {
+                SLOW_CALLS.with(|c| c.set(c.get() + 1));
+                Ok(true)
+            }
+        }
+
+        let mut rt = Rt::new(TestHost);
+        rt.over_typed("Lean.Expr.cleanupAnnotations", stub_owned1());
+        rt.over_typed("Lean.Expr.consumeTypeAnnotations", stub_owned1());
+        rt.over_typed("Lean.Expr.consumeMData", stub_borrow1());
+        rt.over_typed("Lean.Expr.appFnCleanup", stub_owned_erased());
+        rt.over_typed("Lean.Expr.getAppFn", stub_borrow1());
+        rt.over_typed("Lean.Expr.getAppFn'", stub_borrow1());
+        rt.over_typed("Lean.Expr.getAppNumArgs", stub_num_args());
+        rt.over_typed("Lean.Expr.getAppNumArgs'", stub_num_args());
+        rt.over_typed("Lean.Expr.isConstOf", stub_bool_bb());
+        rt.over_typed("Lean.Expr.isAppOf", stub_bool_bb());
+        rt.over_typed("Lean.Expr.isAppOfArity", stub_bool_bbo());
+        rt.over_typed("Lean.Expr.isAppOfArity'", stub_bool_bbo());
+        for d in &decls {
+            rt.add_ir_decl(d.borrow());
+        }
+        rt.finish_imports();
+        let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+            "ModExprOps" => Some(ModuleSource::Image(Image { hash: img.2, begin: img.0, size: img.1 })),
+            _ => None,
+        };
+        rt.load_native(&lib, &mut src).expect("all 12 Expr prim rules must verify");
+
+        let call = |rt: &mut Rt<TestHost>, name: &str, args: Vec<lean_rt::typed::Value>| -> Obj {
+            let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+            rt.call_values(f, args).unwrap()
+        };
+        let call_word = |rt: &mut Rt<TestHost>, name: &str, args: Vec<lean_rt::typed::Value>| -> u64 {
+            let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+            rt.call_values_scalar(f, args).unwrap()
+        };
+        let vo = lean_rt::typed::Value::Obj;
+        let _ = &note_slow;
+
+        // Plain Expr constructors matching Lean.Expr layout.
+        let mk_bvar = |i: usize| Obj::ctor(0, [Obj::<Nat>::small(i).erase()], 8);
+        let mk_const = |n: Obj<Name>| Obj::ctor(4, [n.erase(), Obj::scalar(0)], 8);
+        let mk_app = |f: Obj, a: Obj| Obj::ctor(5, [f, a], 8);
+        let mk_mdata = |e: Obj| Obj::ctor(10, [Obj::scalar(0), e], 8);
+        let mk_ext = || Obj::external_word(1, 42);
+
+        let b0 = mk_bvar(0);
+        let n_foo = Obj::<Name>::of_str("Foo.bar");
+        let n_foo_fresh = Obj::<Name>::of_str("Foo.bar");
+        assert_ne!(n_foo.borrow().addr(), n_foo_fresh.borrow().addr());
+        let n_other = Obj::<Name>::of_str("Foo.baz");
+        let n_anon: Obj<Name> = Obj::scalar(0).downcast().unwrap();
+
+        let c_foo = mk_const(n_foo.clone());
+        let c_anon = mk_const(n_anon.clone());
+        let app1 = mk_app(c_foo.clone(), b0.clone());
+        let app2 = mk_app(app1.clone(), b0.clone());
+        let app3 = mk_app(app2.clone(), b0.clone());
+        let app_anon = mk_app(c_anon.clone(), b0.clone());
+        let md_b0 = mk_mdata(b0.clone());
+        let md_md_c = mk_mdata(mk_mdata(c_foo.clone()));
+        let app_md = mk_app(mk_mdata(c_foo.clone()), b0.clone());
+        let md_app2 = mk_mdata(mk_app(mk_mdata(mk_app(mk_mdata(c_foo.clone()), b0.clone())), b0.clone()));
+
+        let e_out = mk_app(mk_const(Obj::<Name>::of_str("outParam")), b0.clone());
+        let e_semi = mk_app(mk_const(Obj::<Name>::of_str("semiOutParam")), b0.clone());
+        let e_opt = mk_app(mk_app(mk_const(Obj::<Name>::of_str("optParam")), b0.clone()), b0.clone());
+        let e_auto = mk_app(mk_app(mk_const(Obj::<Name>::of_str("autoParam")), b0.clone()), b0.clone());
+        // `outParam` wrapped in `mdata` inside `app` is NOT an annotation (isOutParam uses isAppOfArity).
+        let e_app_md_out = mk_app(mk_mdata(mk_const(Obj::<Name>::of_str("outParam"))), b0.clone());
+        let ext = mk_ext();
+        let app_ext = mk_app(ext.clone(), b0.clone());
+        let app2_ext = mk_app(app_ext.clone(), b0.clone());
+        let md_ext = mk_mdata(ext.clone());
+
+        // 1. cleanupAnnotations & consumeTypeAnnotations fast paths (same pointer, 0 slow calls).
+        for e in [&b0, &c_foo, &app1, &app2, &app3, &app_anon, &e_app_md_out] {
+            let r1 = call(&mut rt, "T.cleanup", vec![vo(e.clone())]);
+            assert_eq!(r1.borrow().addr(), e.borrow().addr());
+            assert_eq!(take_slow(), 0);
+            let r2 = call(&mut rt, "T.consumeTypeAnn", vec![vo(e.clone())]);
+            assert_eq!(r2.borrow().addr(), e.borrow().addr());
+            assert_eq!(take_slow(), 0);
+        }
+        // mdata: slow for cleanupAnnotations, fast identity for consumeTypeAnnotations.
+        assert_eq!(call(&mut rt, "T.cleanup", vec![vo(md_b0.clone())]).borrow().addr(), slow_expr_addr);
+        assert_eq!(take_slow(), 1);
+        assert_eq!(call(&mut rt, "T.consumeTypeAnn", vec![vo(md_b0.clone())]).borrow().addr(), md_b0.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        // Annotations & externals: slow path for both.
+        for e in [&e_out, &e_semi, &e_opt, &e_auto, &ext, &app_ext, &app2_ext] {
+            assert_eq!(call(&mut rt, "T.cleanup", vec![vo(e.clone())]).borrow().addr(), slow_expr_addr);
+            assert_eq!(take_slow(), 1);
+            assert_eq!(call(&mut rt, "T.consumeTypeAnn", vec![vo(e.clone())]).borrow().addr(), slow_expr_addr);
+            assert_eq!(take_slow(), 1);
+        }
+
+        // 2. appFnCleanup: shared and exclusive fast paths + slow fallbacks.
+        let r_shared = call(&mut rt, "T.appFnCleanup", vec![vo(app2.clone()), vo(Obj::scalar(0))]);
+        assert_eq!(r_shared.borrow().addr(), app1.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        let excl_app = mk_app(c_foo.clone(), b0.clone());
+        let r_excl = call(&mut rt, "T.appFnCleanup", vec![vo(excl_app), vo(Obj::scalar(0))]);
+        assert_eq!(r_excl.borrow().addr(), c_foo.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        for e in [&ext, &app_ext, &mk_app(md_b0.clone(), b0.clone()), &mk_app(e_out.clone(), b0.clone())] {
+            assert_eq!(call(&mut rt, "T.appFnCleanup", vec![vo(e.clone()), vo(Obj::scalar(0))]).borrow().addr(), slow_expr_addr);
+            assert_eq!(take_slow(), 1);
+        }
+
+        // 3. consumeMData.
+        assert_eq!(call(&mut rt, "T.consumeMData", vec![vo(b0.clone())]).borrow().addr(), b0.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call(&mut rt, "T.consumeMData", vec![vo(md_md_c.clone())]).borrow().addr(), c_foo.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        for e in [&ext, &md_ext] {
+            assert_eq!(call(&mut rt, "T.consumeMData", vec![vo(e.clone())]).borrow().addr(), slow_expr_addr);
+            assert_eq!(take_slow(), 1);
+        }
+
+        // 4. getAppFn & getAppFn'.
+        assert_eq!(call(&mut rt, "T.getAppFn", vec![vo(app3.clone())]).borrow().addr(), c_foo.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call(&mut rt, "T.getAppFn", vec![vo(app_md.clone())]).borrow().addr(), app_md.borrow().field(0).addr());
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call(&mut rt, "T.getAppFn'", vec![vo(md_app2.clone())]).borrow().addr(), c_foo.borrow().addr());
+        assert_eq!(take_slow(), 0);
+        for e in [&ext, &app_ext] {
+            assert_eq!(call(&mut rt, "T.getAppFn", vec![vo(e.clone())]).borrow().addr(), slow_expr_addr);
+            assert_eq!(take_slow(), 1);
+            assert_eq!(call(&mut rt, "T.getAppFn'", vec![vo(e.clone())]).borrow().addr(), slow_expr_addr);
+            assert_eq!(take_slow(), 1);
+        }
+        assert_eq!(call(&mut rt, "T.getAppFn'", vec![vo(md_ext.clone())]).borrow().addr(), slow_expr_addr);
+        assert_eq!(take_slow(), 1);
+
+        // 5. getAppNumArgs & getAppNumArgs'.
+        assert_eq!(call(&mut rt, "T.getAppNumArgs", vec![vo(b0.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(0));
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call(&mut rt, "T.getAppNumArgs", vec![vo(app3.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(3));
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call(&mut rt, "T.getAppNumArgs", vec![vo(md_app2.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(0));
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call(&mut rt, "T.getAppNumArgs'", vec![vo(md_app2.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(2));
+        assert_eq!(take_slow(), 0);
+        for e in [&ext, &app_ext] {
+            assert_eq!(call(&mut rt, "T.getAppNumArgs", vec![vo(e.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(777));
+            assert_eq!(take_slow(), 1);
+            assert_eq!(call(&mut rt, "T.getAppNumArgs'", vec![vo(e.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(777));
+            assert_eq!(take_slow(), 1);
+        }
+        assert_eq!(call(&mut rt, "T.getAppNumArgs'", vec![vo(md_ext.clone())]).borrow().downcast::<Nat>().unwrap().small(), Some(777));
+        assert_eq!(take_slow(), 1);
+
+        // 6. isConstOf & isAppOf.
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(c_foo.clone()), vo(n_foo.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(c_foo.clone()), vo(n_foo_fresh.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(c_foo.clone()), vo(n_other.clone().erase())]), 0);
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(c_foo.clone()), vo(n_anon.clone().erase())]), 0);
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(c_anon.clone()), vo(n_anon.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(app1.clone()), vo(n_foo.clone().erase())]), 0);
+        assert_eq!(take_slow(), 0);
+        assert_eq!(call_word(&mut rt, "T.isConstOf", vec![vo(ext.clone()), vo(n_foo.clone().erase())]), 1);
+        assert_eq!(take_slow(), 1);
+
+        assert_eq!(call_word(&mut rt, "T.isAppOf", vec![vo(c_foo.clone()), vo(n_foo_fresh.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.isAppOf", vec![vo(app3.clone()), vo(n_foo_fresh.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.isAppOf", vec![vo(app3.clone()), vo(n_other.clone().erase())]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOf", vec![vo(app_md.clone()), vo(n_foo.clone().erase())]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOf", vec![vo(b0.clone()), vo(n_foo.clone().erase())]), 0);
+        assert_eq!(take_slow(), 0);
+        for e in [&ext, &app_ext] {
+            assert_eq!(call_word(&mut rt, "T.isAppOf", vec![vo(e.clone()), vo(n_foo.clone().erase())]), 1);
+            assert_eq!(take_slow(), 1);
+        }
+
+        // 7. isAppOfArity & isAppOfArity'.
+        let nat = |k: usize| vo(Obj::<Nat>::small(k).erase());
+        let big_nat = Obj::<Nat>::of_big(num_bigint::BigInt::from(1u128 << 64));
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(c_foo.clone()), vo(n_foo_fresh.clone().erase()), nat(0)]), 1);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(c_foo.clone()), vo(n_foo.clone().erase()), nat(1)]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(app3.clone()), vo(n_foo_fresh.clone().erase()), nat(3)]), 1);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(app3.clone()), vo(n_foo.clone().erase()), nat(2)]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(app3.clone()), vo(n_foo.clone().erase()), nat(4)]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(app3.clone()), vo(n_other.clone().erase()), nat(3)]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(md_app2.clone()), vo(n_foo.clone().erase()), nat(2)]), 0);
+        // App(EXTERNAL, b0) with arity 0 is immediately false without touching EXTERNAL.
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(app_ext.clone()), vo(n_foo.clone().erase()), nat(0)]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity'", vec![vo(md_app2.clone()), vo(n_foo_fresh.clone().erase()), nat(2)]), 1);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity'", vec![vo(md_app2.clone()), vo(n_foo.clone().erase()), nat(1)]), 0);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity'", vec![vo(md_app2.clone()), vo(n_other.clone().erase()), nat(2)]), 0);
+        assert_eq!(take_slow(), 0);
+        // Slow paths: big Nat arity (owned) and EXTERNAL.
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(app3.clone()), vo(n_foo.clone().erase()), vo(big_nat.clone().erase())]), 1);
+        assert_eq!(take_slow(), 1);
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity'", vec![vo(app3.clone()), vo(n_foo.clone().erase()), vo(big_nat.erase())]), 1);
+        assert_eq!(take_slow(), 1);
+        for (e, k) in [(&ext, 0), (&ext, 1), (&app_ext, 1)] {
+            assert_eq!(call_word(&mut rt, "T.isAppOfArity", vec![vo(e.clone()), vo(n_foo.clone().erase()), nat(k)]), 1);
+            assert_eq!(take_slow(), 1);
+            assert_eq!(call_word(&mut rt, "T.isAppOfArity'", vec![vo(e.clone()), vo(n_foo.clone().erase()), nat(k)]), 1);
+            assert_eq!(take_slow(), 1);
+        }
+        assert_eq!(call_word(&mut rt, "T.isAppOfArity'", vec![vo(md_ext.clone()), vo(n_foo.clone().erase()), nat(0)]), 1);
+        assert_eq!(take_slow(), 1);
+
+        assert_eq!(rt.native_ran().len(), decls.len(), "every wrapper must execute as native code");
+
+        SLOW_SENTINEL.with(|c| *c.borrow_mut() = None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
