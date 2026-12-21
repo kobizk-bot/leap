@@ -192,7 +192,7 @@ enum CompositeKey<'a> {
     App(E<'a>, E<'a>),
     Lam(E<'a>, E<'a>),
     ForallE(E<'a>, E<'a>),
-    LetE(E<'a>, E<'a>, bool),
+    LetE(E<'a>, E<'a>, E<'a>, bool),
     Proj(Ref<'a, lean::Name>, Ref<'a, lean_rt::view::Nat>, E<'a>),
 }
 
@@ -202,7 +202,10 @@ fn composite_hash<C: Core>(rt: &mut Rt<H<C>>, key: &CompositeKey<'_>) -> R<Optio
     Ok(Some(match *key {
         CompositeKey::App(f, a) => mix_hash(child_hash(rt, f)?, child_hash(rt, a)?),
         CompositeKey::Lam(ty, body) | CompositeKey::ForallE(ty, body) => mix_hash(child_hash(rt, ty)?, child_hash(rt, body)?),
-        CompositeKey::LetE(val, body, nd) => mix_hash(if nd { 17 } else { 19 }, mix_hash(child_hash(rt, val)?, child_hash(rt, body)?)),
+        CompositeKey::LetE(ty, val, body, nd) => mix_hash(
+            if nd { 17 } else { 19 },
+            mix_hash(child_hash(rt, ty)?, mix_hash(child_hash(rt, val)?, child_hash(rt, body)?)),
+        ),
         CompositeKey::Proj(type_name, idx, body) => {
             let Some(idx_u64) = idx.to_machine::<u64>() else { return Ok(None); };
             mix_hash(mix_hash(type_name.hash(), idx_u64), child_hash(rt, body)?)
@@ -219,8 +222,9 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
             CompositeKey::App(f, a) => Ok(tag == APP && r.field(0).same(f.erase()) && r.field(1).same(a.erase())),
             CompositeKey::Lam(ty, body) => Ok(tag == LAM && r.field(1).same(ty.erase()) && r.field(2).same(body.erase())),
             CompositeKey::ForallE(ty, body) => Ok(tag == FORALL && r.field(1).same(ty.erase()) && r.field(2).same(body.erase())),
-            CompositeKey::LetE(val, body, nd) => Ok(tag == LET
+            CompositeKey::LetE(ty, val, body, nd) => Ok(tag == LET
                 && (r.scalar_field::<u8>(4, 8) != 0) == nd
+                && r.field(1).same(ty.erase())
                 && r.field(2).same(val.erase())
                 && r.field(3).same(body.erase())),
             CompositeKey::Proj(type_name, idx, body) => {
@@ -246,7 +250,10 @@ fn composite_matches<C: Core>(rt: &mut Rt<H<C>>, other: E, key: &CompositeKey<'_
         (CompositeKey::App(f, a), ExprView::App(b)) => Ok(b.fn_(rt)?.same(f) && b.arg(rt)?.same(a)),
         (CompositeKey::Lam(ty, body), ExprView::Lam(b)) => Ok(b.binder_type(rt)?.same(ty) && b.body(rt)?.same(body)),
         (CompositeKey::ForallE(ty, body), ExprView::ForallE(b)) => Ok(b.binder_type(rt)?.same(ty) && b.body(rt)?.same(body)),
-        (CompositeKey::LetE(val, body, nd), ExprView::LetE(b)) => Ok(b.nondep(rt)? == nd && b.value(rt)?.same(val) && b.body(rt)?.same(body)),
+        (CompositeKey::LetE(ty, val, body, nd), ExprView::LetE(b)) => Ok(b.nondep(rt)? == nd
+            && b.type_(rt)?.same(ty)
+            && b.value(rt)?.same(val)
+            && b.body(rt)?.same(body)),
         (CompositeKey::Proj(type_name, idx, body), ExprView::Proj(b)) => {
             Ok(b.struct_(rt)?.same(body) && lean_rt::name::eq(type_name, b.type_name(rt)?) && idx.eq(b.idx(rt)?))
         }
@@ -268,12 +275,11 @@ fn lookup_composite<C: Core>(
     set: Ref<'_, AlphaSet>,
     pre_hash: Option<u64>,
     changed: bool,
-    is_let: bool,
     ckey: &CompositeKey<'_>,
 ) -> R<CompositeHit> {
-    // For non-`LetE` nodes whose children did not change and whose `pre_hash` was already checked
-    // missing in `state.set`, skip the second lookup and let the caller insert `term` directly.
-    if !changed && !is_let && let Some(h) = pre_hash {
+    // When no child changed and `pre_hash` was already checked missing in `state.set`, skip the
+    // second lookup and let the caller insert `term` directly.
+    if !changed && let Some(h) = pre_hash {
         return Ok(CompositeHit::Miss(Some(h)));
     }
     if let Some(h) = composite_hash(rt, ckey)? {
@@ -562,7 +568,7 @@ fn visit<C: Core, S: ShareState>(
         match er.obj_tag() {
             APP => is_excl(er.field(0)) || is_excl(er.field(1)),
             LAM | FORALL => is_excl(er.field(1)) || is_excl(er.field(2)),
-            LET => is_excl(er.field(2)) || is_excl(er.field(3)),
+            LET => is_excl(er.field(1)) || is_excl(er.field(2)) || is_excl(er.field(3)),
             MDATA => is_excl(er.field(1)),
             PROJ => is_excl(er.field(2)),
             _ => false,
@@ -624,7 +630,7 @@ fn visit<C: Core, S: ShareState>(
             let (old_fn, f) = child!(v.fn_(rt));
             let (old_arg, a) = child!(v.arg(rt));
             let changed = !old_fn.same(f.borrow()) || !old_arg.same(a.borrow());
-            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::App(f.borrow(), a.borrow()))?;
+            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, &CompositeKey::App(f.borrow(), a.borrow()))?;
             match hit {
                 CompositeHit::Hit(existing) => (existing, false, state),
                 CompositeHit::Miss(h) => {
@@ -637,7 +643,7 @@ fn visit<C: Core, S: ShareState>(
             let (old_ty, ty) = child!(v.binder_type(rt));
             let (old_body, body) = child!(v.body(rt));
             let changed = !old_ty.same(ty.borrow()) || !old_body.same(body.borrow());
-            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::Lam(ty.borrow(), body.borrow()))?;
+            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, &CompositeKey::Lam(ty.borrow(), body.borrow()))?;
             match hit {
                 CompositeHit::Hit(existing) => (existing, false, state),
                 CompositeHit::Miss(h) => {
@@ -656,7 +662,7 @@ fn visit<C: Core, S: ShareState>(
             let (old_ty, ty) = child!(v.binder_type(rt));
             let (old_body, body) = child!(v.body(rt));
             let changed = !old_ty.same(ty.borrow()) || !old_body.same(body.borrow());
-            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::ForallE(ty.borrow(), body.borrow()))?;
+            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, &CompositeKey::ForallE(ty.borrow(), body.borrow()))?;
             match hit {
                 CompositeHit::Hit(existing) => (existing, false, state),
                 CompositeHit::Miss(h) => {
@@ -677,7 +683,7 @@ fn visit<C: Core, S: ShareState>(
             let (old_body, body) = child!(v.body(rt));
             let changed = !old_ty.same(ty.borrow()) || !old_value.same(value.borrow()) || !old_body.same(body.borrow());
             let nondep = v.nondep(rt)?;
-            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, true, &CompositeKey::LetE(value.borrow(), body.borrow(), nondep))?;
+            let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, &CompositeKey::LetE(ty.borrow(), value.borrow(), body.borrow(), nondep))?;
             match hit {
                 CompositeHit::Hit(existing) => (existing, false, state),
                 CompositeHit::Miss(h) => {
@@ -779,7 +785,7 @@ fn visit<C: Core, S: ShareState>(
             } else {
                 let type_name = v.type_name(rt)?;
                 let idx = v.idx(rt)?;
-                let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, false, &CompositeKey::Proj(type_name, idx, body.borrow()))?;
+                let hit = lookup_composite(rt, S::set(state.borrow()), pre_hash, changed, &CompositeKey::Proj(type_name, idx, body.borrow()))?;
                 match hit {
                     CompositeHit::Hit(existing) => (existing, false, state),
                     CompositeHit::Miss(h) => {
@@ -1344,10 +1350,13 @@ mod tests {
                         act_st = next_act;
                     }
 
-                    // Two `LetE` nodes differing only in `type_`: sharing the second must return
-                    // the exact pointer of the first (for both Lean-owned `Expr`s and `K_EXPR` handles).
+                    // Lean 4.37 `alphaHash` and `alphaEq` include `LetE.type_`:
+                    // 1) Two `LetE` nodes differing only in `type_` must stay distinct and both live in `set`.
+                    // 2) A `K_EXPR` `LetE` handle with matching `type_` must hit the second canonical `LetE`.
+                    // 3) A `LetE` whose `type_` is a fresh unshared copy (type-only rewrite, with already-canonical
+                    //    `value` and `body`) must rewrite `type_` and hit the existing canonical `LetE` in `set`.
                     let level1 = constructors::mk_level_succ(rt, Obj::<lean::Level>::zero_impl()).unwrap();
-                    let sort1 = constructors::mk_sort(rt, level1).unwrap();
+                    let sort1 = constructors::mk_sort(rt, level1.clone()).unwrap();
                     let b0_1 = mk_bvar(rt, 0).unwrap();
                     let b0_2 = mk_bvar(rt, 0).unwrap();
                     let let_ty0 = mk_let(rt, name.clone(), sort.clone(), sort.clone(), b0_1, false).unwrap();
@@ -1360,18 +1369,56 @@ mod tests {
                     let StateResultView::Ok(v1_act) = r1_act.borrow().view() else { unreachable!() };
                     let first_canon = v1_act.field0().to_owned();
                     let [s1_exp, s1_act] = same_states(rt, r1_exp, r1_act);
+                    assert!(is_key(rt, s1_act.borrow().set(), first_canon.borrow()).unwrap(),
+                        "first canonical LetE must be present in state.set under its 4.37 alphaHash");
                     let r2_exp = super::super::testing::lean(rt, share, &[], (let_ty1.clone(), ctx.borrow(), s1_exp)).unwrap();
                     let r2_act = rt.call_fn(share, (let_ty1, ctx.borrow(), s1_act)).unwrap();
                     let StateResultView::Ok(v2_act) = r2_act.borrow().view() else { unreachable!() };
-                    assert!(v2_act.field0().same(first_canon.borrow()),
-                        "second LetE differing only in type_ must return the first canonical LetE");
+                    let second_canon = v2_act.field0().to_owned();
+                    assert!(!second_canon.borrow().same(first_canon.borrow()),
+                        "second LetE differing in type_ must remain distinct in Lean 4.37");
                     let [s2_exp, s2_act] = same_states(rt, r2_exp, r2_act);
+                    assert!(is_key(rt, s2_act.borrow().set(), second_canon.borrow()).unwrap(),
+                        "second canonical LetE must be present in state.set under its 4.37 alphaHash");
                     let r3_exp = super::super::testing::lean(rt, share, &[], (let_ty1_handle.clone(), ctx.borrow(), s2_exp)).unwrap();
                     let r3_act = rt.call_fn(share, (let_ty1_handle, ctx.borrow(), s2_act)).unwrap();
                     let StateResultView::Ok(v3_act) = r3_act.borrow().view() else { unreachable!() };
-                    assert!(v3_act.field0().same(first_canon.borrow()),
-                        "K_EXPR LetE handle differing only in type_ must return the first canonical LetE");
-                    let _ = same_states(rt, r3_exp, r3_act);
+                    assert!(v3_act.field0().same(second_canon.borrow()),
+                        "K_EXPR LetE handle with Type 0 must hit the second canonical LetE");
+                    let [s3_exp, s3_act] = same_states(rt, r3_exp, r3_act);
+                    // Type-only rewrite: `value` and `body` already canonical pointers from `second_canon`,
+                    // only `type_` is a freshly allocated `Sort 1` (and also tests exclusive-type fast path).
+                    let ExprView::LetE(sec_view) = second_canon.borrow().view(rt).unwrap() else { unreachable!() };
+                    let canon_val = sec_view.value(rt).unwrap().to_owned();
+                    let canon_body = sec_view.body(rt).unwrap().to_owned();
+                    let fresh_sort1 = constructors::mk_sort(rt, level1.clone()).unwrap();
+                    let let_type_only = mk_let(rt, name.clone(), fresh_sort1, canon_val.clone(), canon_body.clone(), false).unwrap();
+                    let r4_exp = super::super::testing::lean(rt, share, &[], (let_type_only.clone(), ctx.borrow(), s3_exp)).unwrap();
+                    let r4_act = rt.call_fn(share, (let_type_only, ctx.borrow(), s3_act)).unwrap();
+                    let StateResultView::Ok(v4_act) = r4_act.borrow().view() else { unreachable!() };
+                    assert!(v4_act.field0().same(second_canon.borrow()),
+                        "type-only rewrite LetE must hit the existing canonical LetE");
+                    let [s4_exp, s4_act] = same_states(rt, r4_exp, r4_act);
+                    // Exclusive fresh LetE with exclusive composite type child (not yet in set),
+                    // followed by a composite type-only rewrite whose `type_` is a fresh unshared `App`
+                    // while `value` and `body` are already canonical pointers.
+                    let fresh_ty_app = mk_app(rt, sort.clone(), constructors::mk_sort(rt, level1.clone()).unwrap()).unwrap();
+                    let let_excl_ty = mk_let(rt, name.clone(), fresh_ty_app, canon_val.clone(), canon_body.clone(), false).unwrap();
+                    let r5_exp = super::super::testing::lean(rt, share, &[], (let_excl_ty.clone(), ctx.borrow(), s4_exp)).unwrap();
+                    let r5_act = rt.call_fn(share, (let_excl_ty, ctx.borrow(), s4_act)).unwrap();
+                    let StateResultView::Ok(v5_act) = r5_act.borrow().view() else { unreachable!() };
+                    let fifth_canon = v5_act.field0().to_owned();
+                    let [s5_exp, s5_act] = same_states(rt, r5_exp, r5_act);
+                    assert!(is_key(rt, s5_act.borrow().set(), fifth_canon.borrow()).unwrap(),
+                        "exclusive-type LetE must be inserted under its 4.37 alphaHash");
+                    let fresh_ty_app2 = mk_app(rt, sort.clone(), constructors::mk_sort(rt, level1).unwrap()).unwrap();
+                    let let_comp_ty_rewrite = mk_let(rt, name_y.clone(), fresh_ty_app2, canon_val, canon_body, false).unwrap();
+                    let r6_exp = super::super::testing::lean(rt, share, &[], (let_comp_ty_rewrite.clone(), ctx.borrow(), s5_exp)).unwrap();
+                    let r6_act = rt.call_fn(share, (let_comp_ty_rewrite, ctx.borrow(), s5_act)).unwrap();
+                    let StateResultView::Ok(v6_act) = r6_act.borrow().view() else { unreachable!() };
+                    assert!(v6_act.field0().same(fifth_canon.borrow()),
+                        "composite type-only rewrite LetE must hit the existing canonical LetE");
+                    let _ = same_states(rt, r6_exp, r6_act);
                 }
             });
         }).unwrap().join().unwrap();
