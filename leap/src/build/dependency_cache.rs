@@ -483,7 +483,8 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path, make_toolchain_imag
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
 /// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone
-/// ([`super::driver::SNAPSHOT_FILES`]) and the visibility cache its producer's build added when it decodes, is
+/// ([`super::driver::SNAPSHOT_FILES`]) and the visibility cache its producer's build added when it is of the set's
+/// modules and their imports, is
 /// complete under that name, and is the snapshot of the set's modules as a build writes and loads one
 /// ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
@@ -502,12 +503,15 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {file} is not a file")); }
         if file != "snapshot.json" { files.push(file); }
     }
-    // The visibility cache the producer's build added after the seal, read as a build here reads it.
+    // The visibility cache the producer's build added after the seal, read as a build here reads it, of the set's
+    // modules and their imports.
     if let Some(at) = files.iter().position(|f| f == crate::modules::VISIBILITY_CACHE) {
         files.remove(at);
         let bytes = std::fs::read(staged.join(crate::modules::VISIBILITY_CACHE)).map_err(|e| format!("the snapshot: {e}"))?;
-        if !crate::modules::Modules::visibility_cache_decodes(&bytes) {
-            return Err(format!("the snapshot: {} does not decode", crate::modules::VISIBILITY_CACHE));
+        let imports: Vec<Vec<(u32, bool, bool, bool)>> = set.modules.iter()
+            .map(|m| m.imports.iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect()).collect();
+        if !crate::modules::Modules::visibility_cache_is_of(&bytes, &imports) {
+            return Err(format!("the snapshot: {} is not the visibility of the set's modules", crate::modules::VISIBILITY_CACHE));
         }
     }
     files.sort();

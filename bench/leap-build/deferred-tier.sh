@@ -232,10 +232,11 @@ grep -q "^downloaded what a build derived from dep's dependency set" "$work/imag
 
 # 1d. A snapshot that is not the one a build writes, the rest of the derived files good: a snapshot without nodes.bin,
 # its seal listing it no more, and one with a module-visibility.bin (the visibility cache a process adds to its snapshot
-# after its seal, which the pack carries) of junk, its seal not listing it and listing it. A get installs the image and not the snapshot, and records nothing as
+# after its seal, which the pack carries) of junk, its seal not listing it and listing it, and one of a visibility cache
+# that decodes but is of other modules than the set's. A get installs the image and not the snapshot, and records nothing as
 # had; the build makes the snapshot itself.
-# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file or sealed-extra-file); its
-# original kept beside it.
+# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file, sealed-extra-file or
+# other-set-file); its original kept beside it.
 tamper() {
   python3 - "$work/served" "$1" <<'PY'
 import hashlib, io, json, os, shutil, subprocess, sys, tarfile
@@ -264,7 +265,7 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
         if how == 'drop-nodes' and name == 'nodes.bin':
             continue
         # The producer's visibility cache, which the junk one below replaces.
-        if how in ('extra-file', 'sealed-extra-file') and name == 'module-visibility.bin':
+        if how in ('extra-file', 'sealed-extra-file', 'other-set-file') and name == 'module-visibility.bin':
             continue
         if how == 'drop-nodes' and name == 'snapshot.json':
             seal = json.loads(data)
@@ -281,6 +282,12 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
         info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
         info.size = 4
         t.addfile(info, io.BytesIO(b'junk'))
+    if how == 'other-set-file':
+        # A visibility cache that decodes, of no modules: an empty name delta and seven zero counts.
+        data = b'LMVB0001' + (8).to_bytes(4, 'little') + bytes(8 + 7 * 4)
+        info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
 packed = subprocess.run(['zstd', '-q', '-c'], input=out.getvalue(), check=True, capture_output=True).stdout
 pack_id = hashlib.sha256(packed).hexdigest()
 open(os.path.join(packs, pack_id + '.tar.zst'), 'wb').write(packed)
@@ -306,7 +313,7 @@ PY
 }
 # untamper: dep's manifest as packed.
 untamper() { for f in $(find "$work/served" -name '*.json.zst.orig'); do mv "$f" "${f%.orig}"; done; }
-for how in drop-nodes extra-file sealed-extra-file; do
+for how in drop-nodes extra-file sealed-extra-file other-set-file; do
   settle
   tamper $how
   consumer "snapshot-$how"

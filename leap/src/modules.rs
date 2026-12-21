@@ -1841,9 +1841,16 @@ impl Modules {
         Self::cached(&dir.join(VISIBILITY_CACHE), dir, names, env)
     }
 
-    /// Whether `bytes` are a visibility cache ([`VISIBILITY_CACHE`]) this binary reads.
-    pub(crate) fn visibility_cache_decodes(bytes: &[u8]) -> bool {
-        decode_flat_modules(bytes).is_some()
+    /// Whether `bytes` are a visibility cache ([`VISIBILITY_CACHE`]) this binary reads, of a snapshot of the modules
+    /// whose direct imports are `imports`: each module's, in order, as the index of an earlier module with its flags
+    /// (public, all, meta).
+    pub(crate) fn visibility_cache_is_of(bytes: &[u8], imports: &[Vec<(u32, bool, bool, bool)>]) -> bool {
+        decode_flat_modules(bytes).is_some_and(|flat| {
+            flat.imports.len() == imports.len() && flat.imports.iter().zip(imports).all(|(theirs, ours)| {
+                theirs.len() == ours.len()
+                    && theirs.iter().zip(ours).all(|(i, &(module, public, all, meta))| (i.module, i.public, i.all, i.meta) == (module, public, all, meta))
+            })
+        })
     }
     /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
     /// `modules.bin` from build-env), whose environment is `env`: read once per snapshot and binary on a machine and
