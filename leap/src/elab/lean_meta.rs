@@ -29,6 +29,9 @@ mod lcnf_types;
 mod lcnf_worklists;
 mod config;
 mod grind;
+mod guard_msgs;
+#[cfg(test)]
+pub(crate) use guard_msgs::guard_char_case;
 mod discr_tree;
 mod handles;
 mod info;
@@ -78,6 +81,8 @@ pub use env::ScopeOp;
 mod state;
 mod tactic_dispatch;
 mod syntax;
+#[cfg(test)]
+pub(crate) use syntax::syntax_visit_case;
 mod terms;
 mod keyed_decls;
 mod parser_ext;
@@ -2627,6 +2632,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         instances::register(rt);
         lsp_server::register(rt);
         grind::register(rt);
+        guard_msgs::register(rt);
         parser::register(rt);
         parser_ext::register(rt);
         trie::register(rt);

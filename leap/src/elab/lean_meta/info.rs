@@ -318,16 +318,6 @@ fn body_info_name_obj<C: Core>(rt: &mut Rt<H<C>>) -> Obj<lean::Name> {
     n
 }
 
-fn is_name_path(mut cur: Ref<'_, lean::Name>, parts: &[&[u8]]) -> bool {
-    for &part in parts.iter().rev() {
-        match cur.view() {
-            lean::NameView::Str(s) if s.str().bytes() == part => cur = s.pre(),
-            _ => return false,
-        }
-    }
-    cur.is_scalar()
-}
-
 impl Conv {
     fn new([fvar_prefix, mvar_prefix, lmvar_prefix, ngen_prefix]: [Obj<lean::Name>; 4], var_bases: [u64; 3], env: Obj, mctx: Option<Obj<MetavarContext>>, mctx_shell: Option<Shell>, live: bool, keep_var_names: bool) -> Self {
         let fvar_only_prefix = Obj::<lean::Name>::of_str("_leap_fvar");
@@ -2517,14 +2507,14 @@ fn freeze_info_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Option<Ref<'_, MetavarContex
             let ci = v.i();
             let dyn_val: Ref<'_, Prod<lean::Name, Any>> = ci.value().downcast().map_err(Trap)?;
             let type_name = dyn_val.fst();
-            let new_val = if is_name_path(type_name, &[b"Lean", b"Elab", b"Term", b"BodyInfo"]) {
+            let new_val = if syntax::is_name_path(type_name, &[b"Lean", b"Elab", b"Term", b"BodyInfo"]) {
                 let body: Ref<'_, Opt<lean::Expr>> = dyn_val.snd().downcast().map_err(Trap)?;
                 let new_body = freeze_opt_expr_in_mctx(rt, mctx, body)?;
                 if new_body.borrow().same(body) {
                     return Ok(info.to_owned());
                 }
                 Obj::pair(type_name.to_owned(), new_body.erase()).erase()
-            } else if is_name_path(type_name, &[b"Lean", b"Elab", b"InlayHint"]) {
+            } else if syntax::is_name_path(type_name, &[b"Lean", b"Elab", b"InlayHint"]) {
                 let hint: Ref<'_, lean::InlayHint> = dyn_val.snd().downcast().map_err(Trap)?;
                 let new_lctx = freeze_lctx_in_mctx(rt, mctx, hint.lctx())?;
                 let new_hint = if new_lctx.borrow().same(hint.lctx()) {

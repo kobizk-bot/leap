@@ -379,3 +379,9 @@ Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
 Lean.Elab.InfoTree.substitute as InfoTreeSubstitute
 Lean.parseImports' as ParseImports
+Lean.Syntax.find? as SyntaxFind
+Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace as GuardReveal
+Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker as GuardRemove
+Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply as GuardWhitespace
+Lean.Syntax.hasMissing as SyntaxHasMissing
+_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0 as GlobalAttributeIn
