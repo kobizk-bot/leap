@@ -14708,7 +14708,12 @@ package dep
         assert!(!abandoned_old.exists(), "abandoned build-old-* must be reclaimed");
 
         // Once the child holding the fd exits and is reaped, the next sweep must reclaim `held_legacy`.
-        drop(holder.stdin.take());
+        // Write a newline before closing so `read _` returns even if a sibling's forked child briefly holds the write end.
+        {
+            use std::io::Write as _;
+            let mut stdin = holder.stdin.take().unwrap();
+            stdin.write_all(b"\n").expect("signal fd holder");
+        }
         let status = holder.wait().expect("reap fd holder");
         assert!(status.success(), "fd holder exited with {status}");
         super::sweep_abandoned_build_dirs_in(&state);
