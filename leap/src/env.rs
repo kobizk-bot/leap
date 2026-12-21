@@ -319,6 +319,15 @@ impl Const {
     }
 }
 
+/// Lower bounds on expression IDs mentioning a Lean free variable in this store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FVarBounds {
+    /// The original declaration or any alias, for abstraction and replacement.
+    pub any: u32,
+    /// Only the aliases need translation in the original declaration's context.
+    pub aliases: u32,
+}
+
 /// Terms, levels and names, shared by the whole elaborator.
 pub struct Store {
     pub names: Names,
@@ -329,12 +338,11 @@ pub struct Store {
     /// Free variables that stand for an older one (the root): Lean declared the same ID again with another type
     /// (`replaceLocalDeclDefEq`), so abstracting either abstracts both.
     pub fvar_alias: rustc_hash::FxHashMap<u32, u32>,
-    /// Roots that currently have at least one alias, mapped to a lower bound on `Expr.0` for any node containing
-    /// that root or any of its aliases.
-    pub aliased_roots: rustc_hash::FxHashMap<u32, u32>,
+    /// Roots with at least one alias, and their bounds in this expression store.
+    pub aliased_roots: rustc_hash::FxHashMap<u32, FVarBounds>,
     /// Monotonic version incremented whenever `aliased_roots` gains a key or lowers an entry's bound.
     pub fvar_alias_ver: u64,
-    /// Append-only log of `(fvar_alias_ver, root)` events (`root == 0` forces full recomputation) for O(1) ancestor cache validation.
+    /// Context caches can skip new roots absent from the context. A zero root invalidates all contexts.
     pub aliased_root_events: Vec<(u64, u32)>,
 }
 
@@ -410,18 +418,25 @@ impl Store {
         let next = self.ex.next_local_id();
         let e_root = self.ex.find_fvar(root).map_or(next, |e| e.0);
         let e_alias = self.ex.find_fvar(alias).map_or(next, |e| e.0);
-        let lo = e_root.min(e_alias);
-        let changed = match self.aliased_roots.entry(root) {
-            std::collections::hash_map::Entry::Vacant(v) => { v.insert(lo); true }
+        let bounds = FVarBounds { any: e_root.min(e_alias), aliases: e_alias };
+        let ev_root = match self.aliased_roots.entry(root) {
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert(bounds);
+                if root <= alias { root } else { 0 }
+            }
             std::collections::hash_map::Entry::Occupied(mut o) => {
-                if lo < *o.get() { *o.get_mut() = lo; true } else { false }
+                let old = *o.get();
+                let new = FVarBounds { any: old.any.min(bounds.any), aliases: old.aliases.min(bounds.aliases) };
+                if old == new {
+                    return;
+                }
+                // A context with a replacement declaration can omit the root itself.
+                *o.get_mut() = new;
+                0
             }
         };
-        if changed {
-            self.fvar_alias_ver = self.fvar_alias_ver.wrapping_add(1);
-            let ev_root = if root <= alias { root } else { 0 };
-            self.aliased_root_events.push((self.fvar_alias_ver, ev_root));
-        }
+        self.fvar_alias_ver = self.fvar_alias_ver.wrapping_add(1);
+        self.aliased_root_events.push((self.fvar_alias_ver, ev_root));
     }
     /// Clear all free-variable aliases and their root bounds.
     pub fn clear_fvar_aliases(&mut self) {
@@ -441,8 +456,8 @@ impl Store {
         }
         if !self.fvar_alias.is_empty() {
             let root = self.fvar_root(x);
-            if let Some(&lo) = self.aliased_roots.get(&root) {
-                return lo;
+            if let Some(bounds) = self.aliased_roots.get(&root) {
+                return bounds.any;
             }
         }
         self.ex.find_fvar(x).map_or(u32::MAX, |e| e.0)

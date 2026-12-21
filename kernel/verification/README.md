@@ -8,7 +8,7 @@ The proof establishes a three-step chain:
 - **Set-theoretic model:** Under the same documented assumptions plus inaccessible cardinals (Metalean's inaccessible-cardinal axiom), when every accepted safe axiom is one of Lean's three standard axioms, [`Leap.Statement.kernel_consistent`](refinement/layered/Layered/Theorem.lean) exports a set-theoretic model (`HasSetModel`) of the accepted environment in which every derivable closed typing and equality judgment holds, so every proposition proved in that environment is true there, not just consistent.
 - **Consistency:** Under those same conditions, the accepted environment is consistent and cannot prove `False` ($\forall P : \mathrm{Prop},\, P$). Even when other declarations use `sorryAx`, every dependency-closed part using only the standard axioms remains consistent (`Leap.Statement.kernel_sound`).
 
-As a deliberate prioritization, the standalone `lean4export` NDJSON reader and export checking path sit outside the proof because we verified the typed kernel interface used by the Leap toolchain first.
+The proof covers the typed kernel interface that the Leap toolchain calls. The standalone `lean4export` NDJSON reader and its export checking path, used to compare with other checkers and in the regression suite, sit outside it.
 
 Leap's elaborator, error recovery (which can install a named axiom in place of a rejected proof), unsafe and partial definitions, completeness, performance, termination, and release-binary matching also sit outside scope. See [Assumptions and evidence](ASSUMPTIONS.md) for the full trust boundary and how to inspect a build.
 
