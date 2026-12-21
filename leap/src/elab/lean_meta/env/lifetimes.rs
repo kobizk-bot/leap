@@ -926,10 +926,10 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
 }
 
 impl Exts {
-    /// Empty sources share the preceding entry key. The immutable entry arrays remain owned by their images
+    /// Extend a fold with a nonempty array. Immutable entry arrays remain owned by their images
     /// or the build module's exported entries, independently of the cached accumulators.
-    pub(super) fn entry_key(&mut self, i: usize, parent: usize, entries: Ref<'static>, project: bool) -> usize {
-        if entries.array_size() == 0 { return parent; }
+    pub(super) fn nonempty_entry_key(&mut self, i: usize, parent: usize, entries: Ref<'static>, project: bool) -> usize {
+        debug_assert!(entries.array_size() > 0);
         let lookup = (i, parent, entries.addr());
         if self.lane_mode {
             if let Some(&key) = self.entry_key_ids.get(&lookup).or_else(|| self.lane_entry_key_ids.get(&lookup)) {
@@ -1034,7 +1034,7 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> R
                 cuts.next();
             }
             let parent = key;
-            key = rt.host.exts.entry_key(i, parent, entries, false);
+            key = rt.host.exts.nonempty_entry_key(i, parent, entries, false);
             plan.last.insert(key, reader);
             if let Some(previous) = children.insert(parent, key) && previous != key {
                 plan.checkpoints.insert(parent);
