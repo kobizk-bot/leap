@@ -1880,13 +1880,17 @@ pub(super) mod tests {
                 }
                 let request = String::from_utf8_lossy(&request).into_owned();
                 let file = dir.join(request.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/'));
-                // A file with a gate beside it (`FILE.gate`) is answered once the gate is gone.
+                // A file with a gate beside it (`FILE.gate`) is answered once the gate is gone, and missing when the gate
+                // stays for 10 s, so that a test whose download waits on its own gate fails instead of hanging.
                 let gate = PathBuf::from(format!("{}.gate", file.display()));
-                while gate.exists() { std::thread::sleep(std::time::Duration::from_millis(10)); }
+                let opened = std::time::Instant::now();
+                while gate.exists() && opened.elapsed() < std::time::Duration::from_secs(10) { std::thread::sleep(std::time::Duration::from_millis(10)); }
+                let held = gate.exists();
                 // A range request (`Range: bytes=A-B`) gets those bytes.
                 let range = request.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=").map(str::to_owned))
                     .and_then(|r| r.split_once('-').map(|(a, b)| (a.trim().parse::<usize>().unwrap(), b.trim().parse::<usize>().unwrap())));
-                let _ = match std::fs::read(&file) {
+                let read = if held { Err(std::io::ErrorKind::NotFound.into()) } else { std::fs::read(&file) };
+                let _ = match read {
                     Ok(body) if range.is_some() => {
                         let (a, b) = range.unwrap();
                         let head = format!("HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b + 1 - a);
