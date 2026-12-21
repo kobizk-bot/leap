@@ -114,6 +114,8 @@ pub fn module_code(name: Ref<'_, lean_rt::views::Name>, decls: &[Ref<'_, IrDecl>
     let emitted = emit::emit_module(name, &[0; 32], emit::Source::Declarations, decls, &symbol, &layout);
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
+    h.update(b"\0fast\0");
+    h.update(LLC_FAST.join(" ").as_bytes());
     h.update(emitted.ll.as_bytes());
     ModuleCode { key: hex(&h.finalize().as_bytes()[..16]), ll: emitted.ll, symbol, prims: emitted.prims }
 }
@@ -138,6 +140,8 @@ pub fn export_code(decls: &[Ref<'_, IrDecl>], exports: &[(Ref<'_, lean_rt::views
     let ll = emit::emit_exports(decls, exports)?;
     let mut h = blake3::Hasher::new();
     h.update(&compiler_id());
+    h.update(b"\0fast\0");
+    h.update(LLC_FAST.join(" ").as_bytes());
     h.update(ll.as_bytes());
     Ok(ExportCode { key: hex(&h.finalize().as_bytes()[..16]), ll })
 }
@@ -152,7 +156,9 @@ pub fn build_exports(code: &ExportCode, dir: &Path, lib: &Path) -> Result<(), St
     std::fs::rename(&tmp, lib).map_err(|e| e.to_string())
 }
 
-/// The object of LLVM IR `ll`, kept in `dir/objects` by `key`: compiled unless kept.
+/// The object of LLVM IR `ll` for a build-time precompiled module or export wrapper, kept in `dir/objects` by `key`:
+/// compiled unless kept. Uses direct `llc -O1` (`LLC_FAST`) rather than `opt -O3` + `llc -O3` so build-time native
+/// compilation avoids `alwaysinline` CFG expansion while preserving register allocation and `tailcc` tail calls.
 fn object(bin: &Path, ll: &str, key: &str, dir: &Path) -> Result<PathBuf, String> {
     let objects_dir = dir.join("objects");
     let work = dir.join("work");
@@ -162,7 +168,7 @@ fn object(bin: &Path, ll: &str, key: &str, dir: &Path) -> Result<PathBuf, String
     if !used(&obj) {
         let file = work.join(format!("{key}-{}.ll", std::process::id()));
         std::fs::write(&file, ll).map_err(|e| e.to_string())?;
-        compile(bin, &file, &obj, false)?;
+        compile_llc(bin, LLC_FAST, &file, &obj)?;
     }
     Ok(obj)
 }
@@ -233,6 +239,8 @@ pub fn compiler_id() -> [u8; 32] {
 
 const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
 const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+const LLC_FAST: &[&str] = &["-O1", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+const LLC_INDEX: &[&str] = &["-O0", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
 
 /// Where the toolchain's LLVM tools are, found once per process.
 /// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin`
@@ -276,6 +284,15 @@ pub fn compile(bin: &Path, ll: &Path, obj: &Path, frame_pointers: bool) -> Resul
 }
 
 
+/// Compile LLVM IR `ll` directly to `obj` with `llc` (no `opt` pass), through a temporary next to it.
+fn compile_llc(bin: &Path, flags: &[&str], ll: &Path, obj: &Path) -> Result<(), String> {
+    let tmp = obj.with_extension(format!("o.tmp{}", std::process::id()));
+    run(Command::new(bin.join("llc")).args(flags).arg(ll).arg("-o").arg(&tmp))?;
+    std::fs::rename(&tmp, obj).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(ll);
+    Ok(())
+}
+
 /// Link the index of the modules `symbols` (compiled through `work`) and their `objects` into the library `lib`,
 /// through a temporary next to it. A profiling library (`profile`) keeps its symbol table for perf; any other has none
 /// (the loader needs only the dynamic symbols), so that the file is the code and data it maps.
@@ -285,7 +302,7 @@ pub fn link(bin: &Path, work: &Path, symbols: &[String], prims: &[(String, Strin
     let ll = work.join(format!("index-{}-{n}.ll", std::process::id()));
     std::fs::write(&ll, emit::emit_index(symbols, prims)).map_err(|e| e.to_string())?;
     let index = ll.with_extension("o");
-    compile(bin, &ll, &index, false)?;
+    compile_llc(bin, LLC_INDEX, &ll, &index)?;
     let tmp = lib.with_extension(format!("so.tmp{}-{n}", std::process::id()));
     run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--gc-sections"]).args((!profile).then_some("--strip-all")).arg("-o").arg(&tmp).arg(&index).args(objects))?;
     std::fs::rename(&tmp, lib).map_err(|e| e.to_string())?;
@@ -857,6 +874,299 @@ mod tests {
         assert_eq!(res_const.borrow().str(), "after-replace", "warmed constant slot must be invalidated on replace_ir_decl");
         let cl2 = rt2.call_values(f_make2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
         assert_eq!(cl2.borrow().closure().unwrap().arity(), 3, "warmed PAP arity must be invalidated on replace_ir_decl");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_inline_int_nat_ofnat_and_string_ops_match_prims() {
+        let dir = std::env::temp_dir().join(format!("leap-native-int-str-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        let mk_wrap = |name: &str, callee: &str, params: &[(bool, Obj<IrType>)], ret_ty: Obj<IrType>| -> Obj<IrDecl> {
+            let ps: Vec<_> = params.iter().enumerate()
+                .map(|(i, (borrow, ty))| Obj::<IrParam>::new(Obj::<Nat>::small(i), *borrow, ty.clone()).erase())
+                .collect();
+            let xs: Obj<Array<IrParam>> = Obj::array(ps.into_iter()).downcast().unwrap();
+            let args: Vec<_> = (0..params.len())
+                .map(|i| Obj::<IrArg>::var(Obj::<Nat>::small(i)).erase())
+                .collect();
+            let ys: Obj<Array<IrArg>> = Obj::array(args.into_iter()).downcast().unwrap();
+            let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+            let res_var = Obj::<Nat>::small(params.len());
+            let body = Obj::<IrFnBody>::vdecl(
+                res_var.clone(),
+                ret_ty.clone(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(res_var)),
+            );
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, ret_ty, body, info)
+        };
+
+        let obj = || Obj::<IrType>::object();
+        let u8t = || Obj::<IrType>::uint8();
+        let u32t = || Obj::<IrType>::uint32();
+        let uszt = || Obj::<IrType>::usize();
+        let decls = vec![
+            mk_wrap("T.intOfNat", "Int.ofNat", &[(false, obj())], obj()),
+            mk_wrap("T.intNegSucc", "Int.negSucc", &[(false, obj())], obj()),
+            mk_wrap("T.intNatAbs", "Int.natAbs", &[(true, obj())], obj()),
+            mk_wrap("T.intNeg", "Int.neg", &[(true, obj())], obj()),
+            mk_wrap("T.intDecNonneg", "Int.decNonneg", &[(true, obj())], u8t()),
+            mk_wrap("T.intDecEq", "Int.decEq", &[(true, obj()), (true, obj())], u8t()),
+            mk_wrap("T.intDecLt", "Int.decLt", &[(true, obj()), (true, obj())], u8t()),
+            mk_wrap("T.intDecLe", "Int.decLe", &[(true, obj()), (true, obj())], u8t()),
+            mk_wrap("T.intAdd", "Int.add", &[(true, obj()), (true, obj())], obj()),
+            mk_wrap("T.intSub", "Int.sub", &[(true, obj()), (true, obj())], obj()),
+            mk_wrap("T.intMul", "Int.mul", &[(true, obj()), (true, obj())], obj()),
+            mk_wrap("T.natDecEq", "Nat.decEq", &[(true, obj()), (true, obj())], u8t()),
+            mk_wrap("T.natDecLt", "Nat.decLt", &[(true, obj()), (true, obj())], u8t()),
+            mk_wrap("T.natDecLe", "Nat.decLe", &[(true, obj()), (true, obj())], u8t()),
+            mk_wrap("T.usizeOfNatLT", "USize.ofNatLT", &[(true, obj()), (true, obj())], uszt()),
+            mk_wrap("T.usizeOfNat32", "USize.ofNat32", &[(true, obj()), (true, obj())], uszt()),
+            mk_wrap("T.strAppend", "String.append", &[(false, obj()), (true, obj())], obj()),
+            mk_wrap("T.strPush", "String.push", &[(false, obj()), (false, u32t())], obj()),
+        ];
+
+        let min_addr = decls.iter().map(|d| d.borrow().addr()).min().unwrap();
+        let max_addr = decls.iter().map(|d| d.borrow().addr()).max().unwrap();
+        let img = (min_addr, max_addr - min_addr + 64, [77u8; 32]);
+        let layout = emit::Layout { profile: true, indirect: Default::default(), exported: Default::default() };
+        let refs: Vec<Ref<'_, IrDecl>> = decls.iter().map(Obj::borrow).collect();
+        let emitted = emit::emit_module(
+            Obj::<Name>::of_str("ModIntStr").borrow(),
+            &img.2,
+            emit::Source::Image(img.0, img.1),
+            &refs,
+            "leap_desc_int_str",
+            &layout,
+        );
+        // Verify the inline LLVM paths were emitted.
+        assert!(emitted.ll.contains("@llvm.sadd.with.overflow.i32"));
+        assert!(emitted.ll.contains("@llvm.memcpy.p0.p0.i64"));
+
+        let bin = tools();
+        let ll_path = dir.join("work/mod.ll");
+        let obj_path = dir.join("work/mod.o");
+        std::fs::write(&ll_path, emitted.ll).unwrap();
+        compile(&bin, &ll_path, &obj_path, false).unwrap();
+        let lib = dir.join("test_int_str.so");
+        link(&bin, &dir.join("work"), &["leap_desc_int_str".into()], &emitted.prims, &[obj_path], &lib, false).unwrap();
+
+        let mut rt = Rt::new(TestHost);
+        lean_rt::externs::register(&mut rt);
+        for d in &decls {
+            rt.add_ir_decl(d.borrow());
+        }
+        rt.finish_imports();
+        let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+            "ModIntStr" => Some(ModuleSource::Image(Image { hash: img.2, begin: img.0, size: img.1 })),
+            _ => None,
+        };
+        rt.load_native(&lib, &mut src).unwrap();
+
+        let call = |rt: &mut Rt<TestHost>, name: &str, args: Vec<lean_rt::typed::Value>| -> Obj {
+            let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+            rt.call_values(f, args).unwrap()
+        };
+        let call_word = |rt: &mut Rt<TestHost>, name: &str, args: Vec<lean_rt::typed::Value>| -> u64 {
+            let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+            rt.call_values_scalar(f, args).unwrap()
+        };
+
+        let i = |v: i64| lean_rt::typed::Value::Obj(Obj::<lean_rt::containers::Int>::of_i64(v).erase());
+        let n = |v: u64| lean_rt::typed::Value::Obj(Obj::<Nat>::of_u64(v).erase());
+        let big_n = Obj::<Nat>::of_big(num_bigint::BigInt::from(1u128 << 64));
+        let big_n2 = Obj::<Nat>::of_big((num_bigint::BigInt::from(1u128 << 64)) + 5u64);
+        let big_i = Obj::<lean_rt::containers::Int>::of_i64(i32::MAX as i64 + 10);
+
+        let vo = lean_rt::typed::Value::Obj;
+        // Int.ofNat (small, mid 2^31 -> slow, big 2^64 -> fast identity).
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![n(0)]).borrow()), num_bigint::BigInt::from(0));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![n(i32::MAX as u64)]).borrow()), num_bigint::BigInt::from(i32::MAX));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intOfNat", vec![n(i32::MAX as u64 + 1)]).borrow()), num_bigint::BigInt::from(i32::MAX as i64 + 1));
+        let big_int_res = call(&mut rt, "T.intOfNat", vec![vo(big_n.clone().erase())]);
+        assert_eq!(big_int_res.borrow().addr(), big_n.borrow().addr(), "Int.ofNat on big Nat must reuse object");
+        assert_eq!(lean_rt::prims::num::int_big(big_int_res.borrow()), num_bigint::BigInt::from(1u128 << 64));
+
+        // Int.negSucc (0, i32::MAX -> i32::MIN, i32::MAX + 1 -> slow).
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNegSucc", vec![n(0)]).borrow()), num_bigint::BigInt::from(-1));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNegSucc", vec![n(i32::MAX as u64)]).borrow()), num_bigint::BigInt::from(i32::MIN));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNegSucc", vec![n(i32::MAX as u64 + 1)]).borrow()), num_bigint::BigInt::from(i32::MIN as i64 - 1));
+
+        // Int.natAbs & Int.neg & Int.decNonneg.
+        assert_eq!(lean_rt::prims::num::big(call(&mut rt, "T.intNatAbs", vec![i(-42)]).borrow()), num_bigint::BigInt::from(42));
+        assert_eq!(lean_rt::prims::num::big(call(&mut rt, "T.intNatAbs", vec![i(i32::MIN as i64)]).borrow()), num_bigint::BigInt::from(2147483648u64));
+        assert_eq!(lean_rt::prims::num::big(call(&mut rt, "T.intNatAbs", vec![vo(big_i.clone().erase())]).borrow()), num_bigint::BigInt::from(i32::MAX as u64 + 10));
+
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNeg", vec![i(-9)]).borrow()), num_bigint::BigInt::from(9));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNeg", vec![i(i32::MIN as i64)]).borrow()), num_bigint::BigInt::from(2147483648i64));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intNeg", vec![vo(big_i.clone().erase())]).borrow()), num_bigint::BigInt::from(-(i32::MAX as i64 + 10)));
+
+        assert_eq!(call_word(&mut rt, "T.intDecNonneg", vec![i(0)]), 1);
+        assert_eq!(call_word(&mut rt, "T.intDecNonneg", vec![i(-1)]), 0);
+        assert_eq!(call_word(&mut rt, "T.intDecNonneg", vec![i(i32::MIN as i64)]), 0);
+        assert_eq!(call_word(&mut rt, "T.intDecNonneg", vec![vo(big_i.clone().erase())]), 1);
+
+        // Int.decEq / Int.decLt / Int.decLe / Int.add / Int.sub / Int.mul.
+        assert_eq!(call_word(&mut rt, "T.intDecEq", vec![i(-5), i(-5)]), 1);
+        assert_eq!(call_word(&mut rt, "T.intDecEq", vec![i(-5), vo(big_i.clone().erase())]), 0);
+        assert_eq!(call_word(&mut rt, "T.intDecEq", vec![vo(big_i.clone().erase()), vo(big_i.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.intDecLt", vec![i(i32::MIN as i64), i(i32::MAX as i64)]), 1);
+        assert_eq!(call_word(&mut rt, "T.intDecLt", vec![i(0), i(-1)]), 0);
+        assert_eq!(call_word(&mut rt, "T.intDecLt", vec![i(0), vo(big_i.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.intDecLe", vec![i(-1), i(-1)]), 1);
+        assert_eq!(call_word(&mut rt, "T.intDecLe", vec![vo(big_i.clone().erase()), i(0)]), 0);
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intAdd", vec![i(i32::MAX as i64), i(1)]).borrow()), num_bigint::BigInt::from(i32::MAX as i64 + 1));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intSub", vec![i(i32::MIN as i64), i(1)]).borrow()), num_bigint::BigInt::from(i32::MIN as i64 - 1));
+        assert_eq!(lean_rt::prims::num::int_big(call(&mut rt, "T.intMul", vec![i(100_000), i(-100_000)]).borrow()), num_bigint::BigInt::from(-10_000_000_000i64));
+
+        // Nat.decEq / Nat.decLt / Nat.decLe with mixed small/big.
+        assert_eq!(call_word(&mut rt, "T.natDecEq", vec![n(5), vo(big_n.clone().erase())]), 0);
+        assert_eq!(call_word(&mut rt, "T.natDecEq", vec![vo(big_n.clone().erase()), vo(big_n.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.natDecLt", vec![n(5), vo(big_n.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.natDecLt", vec![vo(big_n.clone().erase()), n(5)]), 0);
+        assert_eq!(call_word(&mut rt, "T.natDecLt", vec![vo(big_n.clone().erase()), vo(big_n2.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.natDecLe", vec![n(5), vo(big_n.clone().erase())]), 1);
+        assert_eq!(call_word(&mut rt, "T.natDecLe", vec![vo(big_n.clone().erase()), n(5)]), 0);
+
+        // USize.ofNatLT / USize.ofNat32 (small and big).
+        assert_eq!(call_word(&mut rt, "T.usizeOfNatLT", vec![n(12345), n(0)]), 12345);
+        assert_eq!(call_word(&mut rt, "T.usizeOfNatLT", vec![vo(big_n2.clone().erase()), n(0)]), 5);
+        assert_eq!(call_word(&mut rt, "T.usizeOfNat32", vec![n(99), n(0)]), 99);
+
+        // String.append & String.push: grow -> in-place fast path -> shared copy -> self-append -> UTF-8.
+        let s = Obj::<Str>::string_of("hi");
+        let s = call(&mut rt, "T.strAppend", vec![vo(s.erase()), vo(Obj::<Str>::string_of(" ").erase())]);
+        let addr_after_grow = s.borrow().addr();
+        let s = call(&mut rt, "T.strAppend", vec![vo(s.erase()), vo(Obj::<Str>::string_of("α").erase())]);
+        assert_eq!(s.borrow().str(), "hi α");
+        assert_eq!(s.borrow().downcast::<Str>().unwrap().char_count(), 4);
+        // Push ASCII in place (reusing spare capacity from growth) and non-ASCII via slow path.
+        let s = call(&mut rt, "T.strPush", vec![vo(s.erase()), lean_rt::typed::Value::Scalar(b'!' as u64)]);
+        assert_eq!(s.borrow().str(), "hi α!");
+        assert_eq!(s.borrow().downcast::<Str>().unwrap().char_count(), 5);
+        assert_eq!(s.borrow().addr(), addr_after_grow, "in-place append/push should reuse exclusive buffer");
+        let s = call(&mut rt, "T.strPush", vec![vo(s.erase()), lean_rt::typed::Value::Scalar('λ' as u64)]);
+        assert_eq!(s.borrow().str(), "hi α!λ");
+        assert_eq!(s.borrow().downcast::<Str>().unwrap().char_count(), 6);
+        // Self-append (`s ++ s`) must not alias memcpy.
+        let s_dup = s.clone();
+        let s_self = call(&mut rt, "T.strAppend", vec![vo(s.erase()), vo(s_dup.clone())]);
+        assert_eq!(s_self.borrow().str(), "hi α!λhi α!λ");
+        assert_eq!(s_dup.borrow().str(), "hi α!λ");
+        // Tracked fileName observation on inline String.append and String.push.
+        let tracked = Obj::<Str>::string_of("f.lean");
+        rt.track_file_name(tracked.borrow().addr());
+        let _ = call(&mut rt, "T.strAppend", vec![vo(Obj::<Str>::string_of("pre:").erase()), vo(tracked.clone().erase())]);
+        assert!(rt.clear_file_name(), "inline String.append must observe tracked fileName");
+        let tracked_push = call(&mut rt, "T.strAppend", vec![vo(Obj::<Str>::string_of("g").erase()), vo(Obj::<Str>::string_of(".lean").erase())]);
+        let tracked_push_addr = tracked_push.borrow().addr();
+        rt.track_file_name(tracked_push_addr);
+        let pushed_tracked = call(&mut rt, "T.strPush", vec![vo(tracked_push), lean_rt::typed::Value::Scalar(b'!' as u64)]);
+        assert_eq!(pushed_tracked.borrow().addr(), tracked_push_addr, "inline String.push should run in place");
+        assert!(rt.clear_file_name(), "inline String.push must observe tracked fileName");
+
+        assert_eq!(rt.native_ran().len(), decls.len(), "every wrapper must execute as native code");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn precompiled_module_fast_codegen_preserves_tail_calls_and_exports() {
+        use lean_rt::views::{IrAlt, IrCtorInfo};
+
+        let dir = std::env::temp_dir().join(format!("leap-native-fast-precompile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // Tail-recursive countdown: `def T.countdown (n : Nat) : Nat := if n == 0 then 0 else T.countdown (n - 1)`.
+        // Running 250_000 iterations verifies `LLC_FAST` (`llc -O1` without `opt`) preserves `tailcc` TCO.
+        let p0 = Obj::<IrParam>::new(Obj::<Nat>::small(0), false, Obj::<IrType>::object()).erase();
+        let params: Obj<Array<IrParam>> = Obj::array([p0].into_iter()).downcast().unwrap();
+        let v0 = || Obj::<IrArg>::var(Obj::<Nat>::small(0)).erase();
+        let v1 = || Obj::<IrArg>::var(Obj::<Nat>::small(1)).erase();
+        let v3 = || Obj::<IrArg>::var(Obj::<Nat>::small(3)).erase();
+        let v4 = || Obj::<IrArg>::var(Obj::<Nat>::small(4)).erase();
+        let zero_args: Obj<Array<IrArg>> = Obj::array([v0(), v1()].into_iter()).downcast().unwrap();
+        let sub_args: Obj<Array<IrArg>> = Obj::array([v0(), v3()].into_iter()).downcast().unwrap();
+        let rec_args: Obj<Array<IrArg>> = Obj::array([v4()].into_iter()).downcast().unwrap();
+        let false_info = Obj::<IrCtorInfo>::new(
+            Obj::<Name>::of_str("Bool.false"),
+            Obj::<Nat>::small(0),
+            Obj::<Nat>::small(0),
+            Obj::<Nat>::small(0),
+            Obj::<Nat>::small(0),
+        );
+        let true_info = Obj::<IrCtorInfo>::new(
+            Obj::<Name>::of_str("Bool.true"),
+            Obj::<Nat>::small(1),
+            Obj::<Nat>::small(0),
+            Obj::<Nat>::small(0),
+            Obj::<Nat>::small(0),
+        );
+        // False branch: v3 := 1; v4 := Nat.sub v0 v3; v5 := T.countdown v4; ret v5
+        let rec_branch = Obj::<IrFnBody>::vdecl(
+            Obj::<Nat>::small(3),
+            Obj::<IrType>::object(),
+            Obj::<IrExpr>::lit(Obj::<IrLitVal>::num_(Obj::<Nat>::small(1))),
+            Obj::<IrFnBody>::vdecl(
+                Obj::<Nat>::small(4),
+                Obj::<IrType>::object(),
+                Obj::<IrExpr>::fap(Obj::<Name>::of_str("Nat.sub"), sub_args),
+                Obj::<IrFnBody>::vdecl(
+                    Obj::<Nat>::small(5),
+                    Obj::<IrType>::object(),
+                    Obj::<IrExpr>::fap(Obj::<Name>::of_str("T.countdown"), rec_args),
+                    Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(5))),
+                ),
+            ),
+        );
+        let done_branch = Obj::<IrFnBody>::ret(Obj::<IrArg>::var(Obj::<Nat>::small(1)));
+        let alts: Obj<Array<IrAlt>> = Obj::array([
+            Obj::<IrAlt>::ctor_(false_info, rec_branch).erase(),
+            Obj::<IrAlt>::ctor_(true_info, done_branch).erase(),
+        ].into_iter()).downcast().unwrap();
+        let body = Obj::<IrFnBody>::vdecl(
+            Obj::<Nat>::small(1),
+            Obj::<IrType>::object(),
+            Obj::<IrExpr>::lit(Obj::<IrLitVal>::num_(Obj::<Nat>::small(0))),
+            Obj::<IrFnBody>::vdecl(
+                Obj::<Nat>::small(2),
+                Obj::<IrType>::uint8(),
+                Obj::<IrExpr>::fap(Obj::<Name>::of_str("Nat.decEq"), zero_args),
+                Obj::<IrFnBody>::case(Obj::<Name>::of_str("Bool"), Obj::<Nat>::small(2), Obj::<IrType>::uint8(), alts),
+            ),
+        );
+        let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+        let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+        let decl = Obj::<IrDecl>::fdecl(Obj::<Name>::of_str("T.countdown"), params, Obj::<IrType>::object(), body, info);
+
+        let mod_name = Obj::<Name>::of_str("ModFastPrecompile");
+        let code = module_code(mod_name.borrow(), &[decl.borrow()], Default::default());
+        let lib = dir.join("mod.so");
+        build_module(&code, &dir, &lib).unwrap();
+
+        let exp_name = Obj::<Name>::of_str("T.countdown");
+        let exp = export_code(&[decl.borrow()], &[(exp_name.borrow(), "test_fast_countdown".into())]).unwrap();
+        let exp_lib = dir.join("mod.exports.so");
+        build_exports(&exp, &dir, &exp_lib).unwrap();
+        assert!(exp_lib.is_file());
+
+        let mut rt = Rt::new(TestHost);
+        lean_rt::externs::register(&mut rt);
+        rt.add_ir_decl(decl.borrow());
+        rt.finish_imports();
+        let mut src = |n: Ref<'_, Name>| (lean_rt::name::to_string(n) == "ModFastPrecompile").then_some(ModuleSource::Declarations);
+        let loaded = rt.load_native(&lib, &mut src).unwrap();
+        assert_eq!(loaded.functions, 1);
+
+        let f = rt.fun_id_of(exp_name.borrow());
+        let out = rt.call_values(f, vec![lean_rt::typed::Value::Obj(Obj::<Nat>::of_u64(250_000).erase())]).unwrap();
+        assert_eq!(out.borrow().downcast::<Nat>().unwrap().small(), Some(0));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

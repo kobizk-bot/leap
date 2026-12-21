@@ -2604,7 +2604,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     // The positions that can have entries: images in `present` imported with data, images imported without data
     // (when the images' IR has `name`), build modules imported without data (for `EntrySource::Declarations`), and
     // the sparse non-empty `build_entries`.
-    let has_ir_ext = rt.host.im.ir_entry_directory().is_ok_and(|d| d.contains_key(name));
+    let has_ir_ext = rt.host.im.has_ir_extension(name).unwrap_or(false);
     let view = imported(rt, module)?;
     let n_srcs = view.srcs.len();
     let mut img_at: Vec<(usize, usize, bool)> = Vec::new();
@@ -4737,7 +4737,7 @@ fn has_lean_async(env: Env<'_>) -> bool {
     env.full() && !async_consts::reports_no_states(env)
 }
 
-pub(super) use compiler::SimpDeclCacheEntry;
+pub(super) use compiler::{InlineDeclLookup, SimpDeclCacheEntry};
 
 pub(super) fn simp_decl_cache_begin<C: Core>(
     rt: &mut Rt<H<C>>,
@@ -4748,25 +4748,36 @@ pub(super) fn simp_decl_cache_begin<C: Core>(
     let module = rt.elab().module;
     let exts_ver = exts_version(checked_env.exts())?;
     let checked_ver = checked_exts_version(rt, checked_env.get())?;
-    let key = (
+    let recording = checked_env.is_recording_deps();
+    let env_key = (
         module,
         checked_env.epoch(),
         checked_env.scope(),
         exts_ver,
         checked_ver,
         checked_env.exporting(),
-        phase,
-        small_threshold,
+        recording,
     );
-    let hit = rt
+    let decl_key = (env_key, phase, small_threshold);
+    let decl_hit = rt
         .host
         .exts
         .compiler_entries
-        .simp_decl_cache_matches(key)
+        .simp_decl_cache_matches(decl_key)
         .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
-    if !hit {
+    let env_hit = rt
+        .host
+        .exts
+        .compiler_entries
+        .simp_env_cache_matches(env_key)
+        .is_some_and(|stamp| same_built_state_opt(rt, checked_env.get(), stamp));
+    if !decl_hit {
         let stamp = try_built_state_stamp(rt, checked_env.get());
-        rt.host.exts.compiler_entries.simp_decl_cache_reset(key, stamp);
+        rt.host.exts.compiler_entries.simp_decl_cache_reset(decl_key, stamp);
+    }
+    if !env_hit {
+        let stamp = try_built_state_stamp(rt, checked_env.get());
+        rt.host.exts.compiler_entries.simp_env_cache_reset(env_key, stamp);
     }
     Ok(())
 }
@@ -4784,6 +4795,21 @@ pub(super) fn simp_decl_cache_insert<C: Core>(
     entry: SimpDeclCacheEntry,
 ) {
     rt.host.exts.compiler_entries.simp_decl_cache_insert(name, entry);
+}
+
+pub(super) fn impl_by_cache_get<C: Core>(
+    rt: &Rt<H<C>>,
+    name: Ref<'_, lean::Name>,
+) -> Option<Option<Obj<lean::Name>>> {
+    rt.host.exts.compiler_entries.impl_by_cache_get(name)
+}
+
+pub(super) fn impl_by_cache_insert<C: Core>(
+    rt: &mut Rt<H<C>>,
+    name: Obj<lean::Name>,
+    val: Option<Obj<lean::Name>>,
+) {
+    rt.host.exts.compiler_entries.impl_by_cache_insert(name, val);
 }
 
 pub(super) fn to_lcnf_flags_begin<C: Core>(rt: &mut Rt<H<C>>, checked_env: Env<'_>) -> R<()> {
@@ -6056,7 +6082,7 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name)
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     // By name, for every extension the images hold entries of: one a module's header registers is registered only
     // in the lane that builds the module, at an index of its own.
-    let names: Vec<String> = rt.host.im.entry_directory().map_err(|e| Trap(e.to_string()))?.keys().map(|n| n.to_string()).collect();
+    let names = rt.host.im.extension_names().map_err(|e| Trap(e.to_string()))?;
     for name in names {
         image_entry_table(rt, &name)?;
     }
@@ -10038,6 +10064,16 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
     let ext_id = rt.host.exts.artifacts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.artifacts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
+    let d = lookup_ir_decl(decls, n)?;
+    let decl_name = NameRef::from_any(d.field(0));
+    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+    }
+    Some(d)
+}
+
+/// Search a module's sorted `declMapExt` entries without retaining any references to the image.
+pub(super) fn lookup_ir_decl<'a>(decls: Ref<'a>, n: Ref<'_>) -> Option<Ref<'a>> {
     let (mut lo, mut hi) = (0, decls.array_size());
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -10048,14 +10084,35 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
         }
     }
     let d = (lo < decls.array_size()).then(|| decls.array_get(lo))?;
-    let decl_name = NameRef::from_any(d.field(0));
-    if decl_name != NameRef::from_any(n) {
+    if NameRef::from_any(d.field(0)) != NameRef::from_any(n) {
         return None;
     }
-    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
-        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
-    }
     Some(d)
+}
+
+/// The defining module's own compiled functions, including private helpers and their bodies.
+pub(super) fn module_functions<C: Core>(rt: &mut Rt<H<C>>, definer: Name) -> Option<Ref<'static>> {
+    let text = rt.elab().m.st_ref().names.display(definer).to_string();
+    let ext = "Lean.IR.declMapExt";
+    if let Some(&i) = module_indices(rt).get(&text) {
+        return Images::ir_decls(&rt.host.im.modules()[i]).map(|ds| ds.erase());
+    }
+    module_ir_entries(rt, &text, ext)
+}
+
+/// The two views of a provider a downstream compiler can see, even if the current
+/// importer only sees its exported entries. Map only this module's parts.
+pub(super) fn provider_entries<C: Core>(rt: &mut Rt<H<C>>, definer: Name, ext: &str) -> Result<[Ref<'static>; 2], String> {
+    let text = rt.elab().m.st_ref().names.display(definer).to_string();
+    if let Some(&i) = module_indices(rt).get(&text) {
+        let parts = match rt.host.im.cold_olean_for(i, ext) {
+            Some(parts) => parts,
+            None => rt.host.im.olean(i).map_err(|e| e.to_string())?,
+        };
+        return Ok([0, 2].map(|j| Images::entries(parts[j].root(), ext).unwrap_or_else(empty_array)));
+    }
+    let id = *rt.host.exts.artifacts.module_names.ids.get(text.as_str()).ok_or("no local compiler data")?;
+    Ok([false, true].map(|private| module_entries(rt, id, private, ext)))
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.

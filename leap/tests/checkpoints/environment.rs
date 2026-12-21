@@ -1201,7 +1201,7 @@ initialize rootCheckedMutex : Std.Mutex (Option Bool) ← Std.Mutex.new none
 def rulesLinter : Linter where
   name := `Dep.Rules.rulesLinter
   run := fun stx => do
-    if Parser.isTerminalCommand stx then return
+    if Parser.isTerminalCommand stx || stx.isOfKind ``Lean.Parser.Command.«set_option» then return
     let fn ← getFileName
     let fp : System.FilePath := fn
     let some depDir := fp.parent.bind (·.parent) | return
@@ -1225,7 +1225,13 @@ initialize addLinter rulesLinter
 end Dep.Rules
 "#;
 
+    // The first command leaves a code-quality task in the frontend.
+    // The header linter observes the file name on the next command.
     let dep_linted_user = r#"import Dep.Rules.Linter
+
+set_option pp.universes true
+
+/-! A module with a header linter. -/
 
 def lintedVal : Nat := 11
 "#;
@@ -1392,6 +1398,18 @@ def escapeVal : Nat := 3
 
     let log = fs::read_to_string(ws1.join(".lake/leap/build.log")).unwrap();
     assert!(log.contains("linter worker: App.UseMemo:0"), "the silent write must reach the command worker:\n{log}");
+
+    let mut rules_read = false;
+    for entry in fs::read_dir(leap_home.join(".cache/leap/index")).unwrap() {
+        let row: serde_json::Value = serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
+        for read in row["reads"].as_array().into_iter().flatten() {
+            if read["path"].as_str().is_some_and(|p| p.ends_with("/config/rules.json")) {
+                assert_eq!(read["kind"], "parent_rel", "{read}");
+                rules_read = true;
+            }
+        }
+    }
+    assert!(rules_read, "the header linter must read config/rules.json");
 
     // 2. Fresh worktree wt2-longer verifies Dep.LintedUser's linter and reuses every Dep module, building none.
     let out2 = run_build(&ws2, &["App.Use"]);
@@ -2444,12 +2462,12 @@ fn disk_full_in_raw_header_cleans_up_the_cli_directory() {
     cmd.arg0("leap").args(["env", "lean", "Example.lean"]).current_dir(dir)
         .env("HOME", dir).env("TMPDIR", &temp).env("LEAP_TOOLCHAIN", toolchain_set())
         .env("LEAP_BUILD_CACHE", dir.join("snapshots")).env("LEAP_NATIVE", "off")
-        .env("LD_PRELOAD", shim).env("FULL_PATH", ".tmp/set-data.json");
+        .env("LD_PRELOAD", shim).env("FULL_PATH", ".tmp/set-data.bin");
     let output = run_fixture_command(&mut cmd);
     let text = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{text}");
     assert_eq!(text.lines().filter(|l| l.starts_with("error:")).count(), 1, "{text}");
-    assert!(text.contains(".tmp/set-data.json") && text.contains("No space left on device"), "{text}");
+    assert!(text.contains(".tmp/set-data.bin") && text.contains("No space left on device"), "{text}");
     assert!(!std::fs::read_dir(&temp).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"leap-raw-header-")));
 }
 
@@ -2528,7 +2546,7 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     for (i, (target, code, diagnostic)) in [
         (".tmp/kernel.image", 1, "error: prepare dependency kernel image"),
         (".tmp/sections.bin", 1, "error: prepare dependency kernel image"),
-        (".tmp/set-data.json", 1, "error: prepare dependency snapshot"),
+        (".tmp/set-data.bin", 1, "error: prepare dependency snapshot"),
         ("kernel", 0, "warning: write cache"),
         ("kernel-without-marker", 0, "warning: write cache"),
         ("kernel-then-claim", 1, "error: write module claim"),

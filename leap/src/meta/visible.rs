@@ -984,10 +984,9 @@ impl Meta {
         self.synth.change_view(m);
     }
 
-    /// Lightweight `enter_module` used when the build zygote restores a finished artifact: updates
-    /// `modules.current`, `loaded`, `visible`, and warms `info.views.project_views` for forked lanes,
-    /// while skipping elaboration-only work (`import_rank`, repeated-constant resolution, `import_all_modules`,
-    /// `set_instance_view`, `initialize_instance_view`, and `synth`).
+    /// Set the zygote's current module. Artifact restore computes visibility on demand.
+    /// Before a parallel source fork, warm the import view so lanes can share its prefixes.
+    /// The lane still computes import ranks, resolves repeated constants and activates instances.
     pub fn enter_module_for_restore(&mut self, module: Name, warm_views: bool) {
         self.simp_entries.clear();
         self.settle_record_layers();

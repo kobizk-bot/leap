@@ -137,7 +137,7 @@ impl Source {
 pub(super) struct Observations {
     io: Option<Box<lean_rt::prims::io::Observed>>,
     file_name: bool,
-    file_log: super::FileNameLog,
+    file_log: super::FileNameObservations,
     externs: Vec<u32>,
 }
 
@@ -146,7 +146,7 @@ impl Observations {
         let io = rt.io.take_observed().filter(|o| !o.is_empty()).map(Box::new);
         let file_name = rt.file_name_observed();
         if file_name { rt.set_file_name_observed(false); }
-        let file_log = std::mem::take(&mut rt.host.file_name_log);
+        let file_log = std::mem::take(&mut rt.host.file_name_log).reader_observations();
         Self { io, file_name, file_log, externs: rt.externs_reached.drain().collect() }
     }
 
@@ -154,7 +154,7 @@ impl Observations {
         if let Some(io) = self.io && let Some(module) = rt.io.observed.as_mut() {
             module.extend_from(*io);
         }
-        rt.host.file_name_log.extend(self.file_log);
+        rt.host.file_name_log.observations.extend(self.file_log);
         if self.file_name { rt.set_file_name_observed(true); }
         // Shared imports give externs the same function numbers.
         rt.externs_reached.extend(self.externs);

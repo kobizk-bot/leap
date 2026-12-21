@@ -215,7 +215,7 @@ pub(super) fn build_lanes(
     preloaded: (
         super::deps::DependencySet,
         Layout,
-        Option<(super::plan::Plan, Option<std::collections::HashMap<String, String>>)>,
+        Option<(super::plan::Plan, super::plan::RunPlanMeta)>,
     ),
 ) -> i32 {
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -243,7 +243,7 @@ fn build_with(
     preloaded: Option<(
         super::deps::DependencySet,
         Layout,
-        Option<(super::plan::Plan, Option<std::collections::HashMap<String, String>>)>,
+        Option<(super::plan::Plan, super::plan::RunPlanMeta)>,
     )>,
 ) -> Option<i32> {
     let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, startup_only, run_main, app_path } = targets;
@@ -354,7 +354,9 @@ fn build_with(
     let deps = out.join("deps");
     output::create_dir_all(&deps);
     let _set_reader_lease = super::deps::acquire_reader_lease(&set.dir);
-    let (settings, leap_only, olean_only, skip_precompile, mut native_keys) = match inputs {
+    #[derive(serde::Deserialize)]
+    struct Precompile { precompile: bool }
+    let (settings, plan_precompiled, leap_only, olean_only, skip_precompile, mut native_keys) = match inputs {
         super::Inputs::Stock { project, .. } => {
             let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
             let mut settings = super::options::resolve(project, lake_workspace, &targets);
@@ -364,16 +366,22 @@ fn build_with(
                     settings.insert(m.to_owned(), row);
                 }
             }
-            (settings, false, false, rustc_hash::FxHashSet::default(), std::collections::HashMap::new())
+            let plan_precompiled: Vec<String> = settings
+                .iter()
+                .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
+                .map(|(m, _)| m.clone())
+                .collect();
+            (settings, plan_precompiled, false, false, rustc_hash::FxHashSet::default(), std::collections::HashMap::new())
         }
         super::Inputs::Plan { plan, .. } => {
-            let (rows, precomputed_native_keys) = loaded_plan
+            let (rows, run_meta) = loaded_plan
                 .take()
-                .unwrap_or_else(|| super::plan::Plan::load_with_native_keys(plan));
-            let resolved = rows.resolve_natives_for_run_with(plan, precomputed_native_keys);
+                .unwrap_or_else(|| super::plan::Plan::load_for_run(plan));
+            let resolved = rows.resolve_natives_for_run_with(plan, run_meta.native_keys);
             crate::elab::lean_meta::precompiled::set_natives(resolved.files);
+            let plan_precompiled = rows.precompiled_modules(&run_meta.precompiled_deps);
             let buildable: rustc_hash::FxHashSet<&str> = layout.names[full_deps..].iter().map(String::as_str).collect();
-            (rows.settings_for(&buildable), rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
+            (rows.settings_for(&buildable), plan_precompiled, rows.leap_only, rows.olean_only, resolved.unverified_modules, resolved.fingerprints)
         }
     };
     let mut settings = share_settings(settings);
@@ -461,8 +469,6 @@ fn build_with(
     if stripe.is_some() && order.is_empty() { return None; }
     // Restrict eager precompiled native installation to modules actually reachable from this build's
     // targets (`run_main` keeps full set scope since programs may dynamically import any set module).
-    #[derive(serde::Deserialize)]
-    struct Precompile { precompile: bool }
     let reachable_names: Option<rustc_hash::FxHashSet<String>> = run_main.is_none().then(|| {
         let reachable = layout.reachable(&order);
         layout
@@ -473,11 +479,12 @@ fn build_with(
             .map(|(_, name)| name.clone())
             .collect()
     });
-    crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
-        .filter(|(m, row)| !skip_precompile.contains(m.as_str())
-            && reachable_names.as_ref().is_none_or(|allowed| allowed.contains(m.as_str()))
-            && serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
-        .map(|(m, _)| m.clone()));
+    crate::elab::lean_meta::precompiled::set_precompiled(
+        plan_precompiled
+            .into_iter()
+            .filter(|m| !skip_precompile.contains(m.as_str())
+                && reachable_names.as_ref().is_none_or(|allowed| allowed.contains(m.as_str()))),
+    );
     crate::elab::lean_meta::precompiled::set_startup_scope(reachable_names.clone());
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
@@ -642,7 +649,7 @@ fn build_with(
         }
     }
     startup_phase("artifact store", &mut phase);
-    let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(cache_lease.path.join(SET_DATA)).expect("the set's module data"))
+    let set_data = super::deps::SetModuleData::read_bin(&cache_lease.path.join(SET_DATA))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     if let Some(placed) = pending_live_ws_placed.take()
@@ -951,7 +958,7 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, supervised: recovery.active(), reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
+    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, supervised: recovery.active(), reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_helpers: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     let defer_dep_parsers = lanes.is_some() && parser_cache.is_none() && !toolchain;
@@ -1959,8 +1966,8 @@ fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mu
 }
 
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
-/// in the set's order.
-pub(super) const SET_DATA: &str = "set-data.json";
+/// in the set's order (`LSDT0001`).
+pub(super) const SET_DATA: &str = "set-data.bin";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 /// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
@@ -2117,8 +2124,7 @@ fn load_snapshot(base_dir: &Path, prefix: &[SnapshotModule]) -> Option<LoadedBas
             return None;
         }
     }
-    let set_data: Vec<super::deps::SetModuleData> =
-        serde_json::from_slice(&std::fs::read(base_dir.join(SET_DATA)).ok()?).ok()?;
+    let set_data = super::deps::SetModuleData::read_bin(&base_dir.join(SET_DATA)).ok()?;
     if set_data.len() != prefix.len() {
         return None;
     }
@@ -2541,7 +2547,7 @@ fn deps_snapshot_with_hook(
             )?;
         }
         drop(base_lease_guard);
-        write_snapshot_file(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data"))?;
+        write_snapshot_file(temp.join(SET_DATA), super::deps::SetModuleData::encode_bin(&set_data))?;
         if !lossy_modules.is_empty() {
             write_snapshot_file(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")?;
         }
@@ -3487,6 +3493,8 @@ pub(super) struct Cx {
     /// function (none for one it has no compiled code of), read once per import for the functions asked; or why that
     /// build is not read.
     pub(super) stock_ir_heads: FxHashMap<Name, Result<FxHashMap<Name, Option<Head>>, String>>,
+    /// Each helper's immediate dependencies or mismatch, independent of the consumer's import view.
+    pub(super) stock_helpers: FxHashMap<(Name, Name, HelperPhase), Result<Vec<Name>, String>>,
     /// Stock's builds of imports leap built whose auxiliary definitions were compared ([`stock_olean`]), by import, or
     /// why one is not read.
     pub(super) stock_oleans: FxHashMap<Name, Result<crate::elab::lean_meta::StockOlean, String>>,
@@ -4460,7 +4468,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
     entries
 }
 
-use crate::elab::lean_meta::lint_worker;
+use crate::elab::lean_meta::{HelperPhase, StockCode, lint_worker};
 
 struct ProofCommand {
     proof: crate::elab::lean_meta::proof_worker::Pending,
@@ -5143,6 +5151,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
 {
     let mod_name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     let ours = cx.e.m.modules.as_ref().expect("the build's modules").index(mod_name).expect("a project module");
+    let revision = cx.e.m.env.revision();
     let stand_in_mod = enter_stand_in(cx, m, start);
     let attempt = (|| -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError> {
         let files = crate::elab::lean_meta::StockFiles::of(olean).map_err(OleanError::retryable)?;
@@ -5199,8 +5208,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     let retryable = matches!(attempt, Err(OleanError::Retryable { .. }));
     if retryable || (attempt.is_ok() && rollback_after_store) {
         crate::elab::lean_meta::drop_records(m);
-        forget_since(&mut cx.e.m, start);
-        cx.e.m.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in_mod, ours, start);
+        rollback_olean(&mut cx.e.m, revision, start, stand_in_mod, ours);
         if retryable {
             enter_module(cx, m);
         }
@@ -5211,6 +5219,19 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
         cx.e.m.entries_changed();
     }
     attempt
+}
+
+/// A conversion may shadow a realization in an unrelated module. Restore the exact
+/// index the lane inherited so the next sibling can adopt its imports' realizations.
+/// `install_stand_in` restores the recursion tables separately.
+fn rollback_olean(meta: &mut crate::meta::Meta, revision: usize, start: usize, stand_in: u32, ours: u32) {
+    meta.env.select(revision);
+    for i in start..meta.env.len() {
+        let n = meta.env.name_at(i);
+        meta.env.unlist(n, |j| j < start);
+    }
+    meta.kernel_pending.clear();
+    meta.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in, ours, start);
 }
 
 fn olean_fault_matches(phase: &str, module: &str) -> bool {
@@ -5244,15 +5265,11 @@ fn olean_error_fault(phase: &str, module: &str) -> Result<(), String> {
 /// theirs, and an auxiliary definition only when it is stock's ([`same_auxiliaries`]).
 ///
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
-/// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
-/// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary or is stock's, its reduced-arity form (`_redArg`) or a
-/// boxed form of either ([`compiled_form`]), which leap's build of the import compiled to the interface stock's build of it did, which stock compiled the
-/// call against ([`same_interfaces`]). A function their compiler made otherwise (`_lambda_N`, `_closed_N`, a
-/// specialization `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and named apart. Its compiler data
-/// (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
-/// same: what it names of an import leap built is a declaration of that import that is not auxiliary or is stock's, or
-/// a reduced-arity or boxed form of one at stock's interface.
+/// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]).
+/// For a declaration and its reduced-arity and boxed forms, check the interface ([`same_interfaces`]) and any
+/// auxiliary definition. For a compiler-generated helper, even the same name and interface can denote another
+/// function. Require identical IR and check all its callees by the same rule. For helpers in the
+/// module's LCNF and specialisation cache, check the earlier compiler phases and their dependencies too.
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
@@ -5282,10 +5299,10 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
         let modules = meta.modules.as_ref().expect("the build's modules");
         modules.name(modules.of_const(i))
     };
+    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
     {
         let meta = &cx.e.m;
         let names = &meta.st.names;
-        let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
         let exprs = stock.consts.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten()
             .chain(stock.wf.iter().flat_map(|(_, w)| [w.ty, w.value]))
             .chain(stock.structural.iter().flat_map(|(_, s)| [s.ty, s.value]));
@@ -5306,52 +5323,83 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
     let test_use = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
     // The functions of imports leap built whose interface its calls need, with the import.
     let mut calls: Vec<(Name, Name)> = Vec::new();
-    for &f in stock.ir_uses.iter().chain(&test_use) {
-        if own_ir.contains(&f) { continue; }
-        let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, f)? else {
-            return Err(format!("its compiled code calls {}, which none of its imports defines", cx.e.m.st.names.display(f)));
-        };
-        if !theirs.contains(&definer) { continue; }
-        let meta = &cx.e.m;
-        let names = &meta.st.names;
-        let decl = compiled_declaration(names, f);
-        if !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
-            return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
-                names.display(f), names.display(definer)));
-        }
-        if super::equiv::auxiliary(names, decl) {
-            auxiliaries.push((definer, decl, true, format!("its compiled code calls {}", names.display(f))));
-        }
-        calls.push((definer, f));
-    }
-    // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,
-    // reusing a specialisation): what it names that an import leap built defines is a declaration of that import that is
-    // not auxiliary, not a function its compiler made, or a reduced-arity or boxed form of one at stock's interface.
-    // A body's or specialisation's name no import defines leap's compiler would call by it; a key's, which no key of
-    // leap's names, matches none (`ToExpr`'s markers among them).
-    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+    let mut ir: Vec<_> = stock.ir_uses.iter().chain(&test_use).copied().filter(|f| !own_ir.contains(f)).collect();
     let (bodies, keys) = &stock.compiler_uses;
-    for (&n, in_key) in bodies.iter().map(|n| (n, false)).chain(keys.iter().map(|n| (n, true))) {
-        if own.contains(&n) || own_ir.contains(&n) { continue; }
-        let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, n)? else {
-            if in_key { continue; }
-            return Err(format!("its compiler data names {}, which none of its imports defines", cx.e.m.st.names.display(n)));
-        };
-        if !theirs.contains(&definer) { continue; }
-        let meta = &cx.e.m;
-        let names = &meta.st.names;
-        let decl = compiled_declaration(names, n);
-        if !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
-            return Err(format!("its compiler data names {}, which leap's compiler made in {}: stock's may be another",
-                names.display(n), names.display(definer)));
+    // A specialisation key also contains markers with no declaration. An unknown
+    // marker cannot match. A real use takes precedence over a marker.
+    let mut todo: Vec<_> = keys.iter().map(|&n| (n, true)).chain(bodies.iter().map(|&n| (n, false)))
+        .filter(|(n, _)| !own.contains(n) && !own_ir.contains(n)).collect();
+    let mut provider: Option<StockCode> = None;
+    for phase in [HelperPhase::Lcnf, HelperPhase::Ir] {
+        let compiler = phase == HelperPhase::Lcnf;
+        if !compiler { todo.extend(ir.drain(..).map(|f| (f, false))); }
+        let mut seen = FxHashSet::default();
+        while !todo.is_empty() {
+            let mut asked: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
+            while let Some((f, in_key)) = todo.pop() {
+                if seen.contains(&f) { continue; }
+                let decl = compiled_declaration(&cx.e.m.st.names, f);
+                let how = if compiler { "its compiler data names" } else { "its compiled code calls" };
+                if cx.set_renamed_stock.contains(&decl) || cx.set_renamed_stock.contains(&f) {
+                    return Err(format!("{how} {}, which leap's build of its imports names apart", cx.e.m.st.names.display(f)));
+                }
+                let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, f)? else {
+                    if in_key { continue; }
+                    return Err(format!("{how} {}, which none of its imports defines", cx.e.m.st.names.display(f)));
+                };
+                seen.insert(f);
+                if !theirs.contains(&definer) { continue; }
+                let meta = &cx.e.m;
+                let names = &meta.st.names;
+                if meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
+                    if super::equiv::auxiliary(names, decl) {
+                        auxiliaries.push((definer, decl, true, format!("{how} {}", names.display(f))));
+                    }
+                    // LCNF can name a declaration without compiled code.
+                    if !compiler || decl != f { calls.push((definer, f)); }
+                    continue;
+                }
+                // Follow the LCNF graph before the IR graph. Each helper the compiler
+                // can inline must also agree at runtime, even if not called directly.
+                if compiler { ir.push(f); }
+                asked.entry(definer).or_default().push(f);
+            }
+            let current = provider.as_ref().and_then(|p| asked.remove_entry(&p.definer));
+            for (definer, functions) in current.into_iter().chain(asked) {
+                let missing: Vec<_> = functions.iter().copied().filter(|&f| !cx.stock_helpers.contains_key(&(definer, f, phase))).collect();
+                if !missing.is_empty() {
+                    let checked = provider_code(&mut provider, cx, &sources, definer, phase)
+                        .and_then(|code| code.helpers(&mut cx.e, &missing))
+                        .unwrap_or_else(|e| vec![Err(e); missing.len()]);
+                    for (f, result) in missing.into_iter().zip(checked) {
+                        cx.stock_helpers.insert((definer, f, phase), result);
+                    }
+                }
+                for f in functions {
+                    let deps = cx.stock_helpers[&(definer, f, phase)].as_ref().map_err(|e| {
+                        let names = &cx.e.m.st.names;
+                        format!("its compiled code calls {}, which leap's compiler made in {}: {e}", names.display(f), names.display(definer))
+                    })?;
+                    todo.extend(deps.iter().map(|&n| (n, false)));
+                }
+            }
         }
-        if super::equiv::auxiliary(names, decl) {
-            auxiliaries.push((definer, decl, true, format!("its compiler data names {}", names.display(n))));
-        }
-        if decl != n { calls.push((definer, n)); }
+        if compiler { provider = None; }
     }
     same_auxiliaries(cx, &sources, &theirs, auxiliaries)?;
-    same_interfaces(cx, &sources, &calls)
+    same_interfaces(cx, &sources, &calls, provider)
+}
+
+/// Reuse the current provider for further calls in a helper chain and its interfaces.
+/// Release it before reading the next provider, even if the next read fails.
+fn provider_code<'a>(provider: &'a mut Option<StockCode>, cx: &Cx, sources: &FxHashMap<Name, &std::path::Path>,
+    definer: Name, phase: HelperPhase) -> Result<&'a StockCode, String>
+{
+    if provider.as_ref().is_none_or(|p| p.definer != definer) {
+        *provider = None;
+        *provider = Some(StockCode::read(&stock_files(cx, sources, definer)?, definer, phase)?);
+    }
+    Ok(provider.as_ref().expect("loaded provider"))
 }
 
 /// That each auxiliary definition `decl` of an import leap built (`definer`, of `theirs`) that the module takes (`how`)
@@ -5480,16 +5528,19 @@ fn stock_differs(st: &crate::env::Store, stock: &crate::env::Const, ours: &crate
 /// records the source as it is (Lake's build of the module took it as up to date with it), read once per lane.
 fn stock_olean(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, definer: Name) -> Result<crate::elab::lean_meta::StockOlean, String> {
     if let Some(read) = cx.stock_oleans.get(&definer) { return read.clone(); }
-    let module = cx.e.m.st.names.display(definer).to_string();
-    let file = sources[&definer];
-    let read = match crate::build::plan::lake_olean(&module, file) {
-        Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
-            crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::StockOlean::read(&files)),
-        Some(_) => Err("its build's trace does not record its source as it is".into()),
-        None => Err(format!("its source is not at the path of {module}")),
-    };
+    let read = stock_files(cx, sources, definer).and_then(|files| crate::elab::lean_meta::StockOlean::read(&files));
     cx.stock_oleans.insert(definer, read.clone());
     read
+}
+
+fn stock_files(cx: &Cx, sources: &FxHashMap<Name, &std::path::Path>, definer: Name) -> Result<crate::elab::lean_meta::StockFiles, String> {
+    let module = cx.e.m.st.names.display(definer).to_string();
+    let file = sources[&definer];
+    match crate::build::plan::lake_olean(&module, file) {
+        Some(olean) if crate::build::plan::source_traced(&module, file, &olean) => crate::elab::lean_meta::StockFiles::of(&olean),
+        Some(_) => Err("its build's trace does not record its source as it is".into()),
+        None => Err(format!("its source is not at the path of {module}")),
+    }
 }
 
 /// Where stock's term `a` and leap's `b` differ apart from their binders' names and kinds and their metadata, as Lean's
@@ -5583,8 +5634,8 @@ fn show(h: Option<&Head>) -> String {
 /// did ([`same_sig`]), which stock compiled the module's calls against, and of a reduced-arity form that reads an
 /// argument ([`reads_no_argument`]), kept the same parameters ([`same_mask`]). Stock's build of an import is its `.olean` beside its source `sources[definer]`, whose
 /// trace records the source as it is (Lake's build of the module took it as up to date with it), read once per import
-/// and lane for the functions asked of it ([`crate::elab::lean_meta::stock_ir_heads`]).
-fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, calls: &[(Name, Name)]) -> Result<(), String> {
+/// and lane for the functions asked of it ([`StockCode::heads`]).
+fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, calls: &[(Name, Name)], mut provider: Option<StockCode>) -> Result<(), String> {
     // The gate's import without stock's compiled code of `LEAP_TEST_STOCK_IR_DROP` (which only its test sets): a call of
     // it is refused.
     let dropped = std::env::var("LEAP_TEST_STOCK_IR_DROP").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
@@ -5611,17 +5662,12 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
             if !known { asked.entry(*definer).or_default().push(n); }
         }
     }
-    for (definer, mut names) in asked {
+    let current = provider.as_ref().and_then(|p| asked.remove_entry(&p.definer));
+    for (definer, mut names) in current.into_iter().chain(asked) {
         names.sort_unstable();
         names.dedup();
-        let module = cx.e.m.st.names.display(definer).to_string();
-        let file = sources[&definer];
-        let read = match crate::build::plan::lake_olean(&module, file) {
-            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
-                crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
-            Some(_) => Err("its build's trace does not record its source as it is".into()),
-            None => Err(format!("its source is not at the path of {module}")),
-        };
+        let read = provider_code(&mut provider, cx, sources, definer, HelperPhase::Ir)
+            .and_then(|code| code.heads(&mut cx.e, &names));
         match read {
             Ok(heads) => { cx.stock_ir_heads.entry(definer).or_insert_with(|| Ok(FxHashMap::default())).as_mut().expect("read").extend(names.into_iter().zip(heads)); }
             Err(e) => { cx.stock_ir_heads.insert(definer, Err(e)); }
@@ -6414,6 +6460,46 @@ mod tests {
         assert_eq!(ids(&removed), [2]);
         assert!(super::export_module_uses(&mut normal, uses(), false, |_| unreachable!()).is_empty());
         assert_eq!(ids(&normal), [1, 1, 2]);
+    }
+
+    #[test]
+    fn rolling_back_a_sibling_preserves_imported_realizations() {
+        use crate::modules::{Exported, Modules};
+        let mut meta = crate::meta::Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
+        let provider = meta.st.names.of("Provider");
+        let sibling = meta.st.names.of("Sibling");
+        let consumer = meta.st.names.of("Consumer");
+        let mut modules = Modules::empty();
+        let base = modules.add_module(provider, &[], true);
+        let ours = modules.add_module(sibling, &[], true);
+        modules.add_module(consumer, &[(base, true, true, false)], true);
+        meta.modules = Some(modules);
+
+        let eq = Const { name: name(&mut meta.st, "f.eq_1"), lparams: vec![], ty: meta.st.prop(),
+            kind: Kind::Thm { value: meta.st.prop().into(), all: Block::Alone }, unsafe_: false };
+        meta.enter_module_for_stand_in(provider);
+        meta.add_const(eq.clone(), Exported::AsIs);
+        let original = meta.env.index_of(eq.name).unwrap();
+
+        // One conversion lane processes two independent modules. Only the second imports Provider.
+        let start = meta.env.len();
+        let revision = meta.env.revision();
+        meta.enter_module_for_stand_in(sibling);
+        let stand_in = meta.modules.as_mut().unwrap().stand_in(ours);
+        meta.modules.as_mut().unwrap().current = Some(stand_in);
+        meta.enter_stand_in_view();
+        assert!(meta.adopt_stand_in_const(&eq, Exported::AsIs, false).unwrap().is_none());
+        meta.add_const(eq.clone(), Exported::AsIs);
+        let local = meta.st.names.of("SiblingOnly");
+        meta.add_const(Const { name: local, ..eq.clone() }, Exported::AsIs);
+        assert_ne!(meta.env.index_of(eq.name), Some(original));
+        super::rollback_olean(&mut meta, revision, start, stand_in, ours);
+        assert!(meta.env.index_of(local).is_none());
+        assert!(!meta.env.is_repeated(eq.name));
+
+        meta.enter_module_for_stand_in(consumer);
+        let adopted = meta.adopt_stand_in_const(&eq, Exported::AsIs, false).unwrap().expect("the imported realization");
+        assert_eq!(adopted.index, original);
     }
 
     #[test]

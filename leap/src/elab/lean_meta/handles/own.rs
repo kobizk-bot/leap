@@ -256,7 +256,7 @@ impl Published {
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.is_scalar() { return Some(true); }
+        if o.is_scalar() || images.contains(o.addr()) { return Some(true); }
         let fields = match o.graph_node() {
             lean_rt::obj::GraphNode::Compound(fields) => {
                 if fields.is_empty() { return Some(true); }
@@ -279,7 +279,7 @@ impl Published {
         let addr = o.addr();
         let rc = o.ref_count();
         if rc.unsigned_abs() != 1 {
-            if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
+            if rc == 0 && persistent.contains(addr) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
             if self.unstable.contains(&addr) { return Some(false); }
         }
@@ -293,7 +293,7 @@ impl Published {
         }
         let mut all_ok = true;
         for &field in fields {
-            if field.is_scalar() { continue; }
+            if field.is_scalar() || images.contains(field.addr()) { continue; }
             match self.immutable_fresh_rec(field, false, depth + 1, images, persistent) {
                 Some(true) => {}
                 Some(false) => all_ok = false,
@@ -427,7 +427,7 @@ impl Published {
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.same(prior) || o.is_scalar() { return Some(true); }
+        if o.same(prior) || o.is_scalar() || images.contains(o.addr()) { return Some(true); }
         if prior.is_scalar() {
             return self.immutable_fresh_rec(o, is_root, depth, images, persistent);
         }
@@ -452,7 +452,7 @@ impl Published {
         let addr = o.addr();
         let rc = o.ref_count();
         if rc.unsigned_abs() != 1 {
-            if rc == 0 && (images.contains(addr) || persistent.contains(addr)) { return Some(true); }
+            if rc == 0 && persistent.contains(addr) { return Some(true); }
             if self.contains_id(o.id()) { return Some(true); }
             if self.unstable.contains(&addr) { return Some(false); }
         }
@@ -468,7 +468,7 @@ impl Published {
         let same_tag = o.tag() == prior.tag();
         let mut all_ok = true;
         for (index, &field) in fields.iter().enumerate() {
-            if field.is_scalar() || field.same(prior) { continue; }
+            if field.is_scalar() || field.same(prior) || images.contains(field.addr()) { continue; }
             let old = prior_fields.get(index).copied().unwrap_or(Ref::scalar(0));
             if field.same(old) { continue; }
             if prior_fields.len() <= 4 && prior_fields.iter().any(|&pf| field.same(pf)) { continue; }

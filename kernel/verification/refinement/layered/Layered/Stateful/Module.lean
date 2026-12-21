@@ -39763,9 +39763,9 @@ private theorem enumeratedSliceAll {T P : Type} {pred : core.ops.function.FnMut 
 private theorem bootstrapLayoutAccepted {s : parse.Input}
     {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize}
     {reg : alloc.vec.Vec U8}
-    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s sections toolchain = .ok (.Ok reg)) :
     parse.views.bootstrap.Input.bootstrap_layout_writable s sections = .ok true := by
-  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry_head at call
   obtain ⟨b, checked, call⟩ := bind_eq_ok call
   cases b with
   | true => exact checked
@@ -39904,13 +39904,13 @@ private theorem identitiesReadArtifacts
     (sections : Slice (U32 × Array U8 32#usize)) :
     ∀ (iter : core.slice.iter.Iter (U32 × Array U8 32#usize)) (s : parse.Input)
       (toolchain : Array U8 32#usize) (writer : parse.artifact.wire.Writer) (magic : Slice U8) output,
-      parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0 sections iter s toolchain writer magic =
+      parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0 sections iter s toolchain writer magic =
         .ok output →
       registryEncoded output →
       ∀ p ∈ sliceRest iter,
         ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) ∧
           installed.hash = p.2 ∧ installed.toolchain = toolchain := by
-  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+  partial_induct parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
   intro loop ih iter s toolchain writer magic output call good p member
   beta_reduce at call
   obtain ⟨⟨o, iter'⟩, next, call⟩ := bind_eq_ok call
@@ -39963,12 +39963,12 @@ private theorem identitiesReadArtifacts
 
 private theorem bootstrapSectionArtifacts {s : parse.Input}
     {sections : Slice (U32 × Array U8 32#usize)} {toolchain : Array U8 32#usize} {reg : alloc.vec.Vec U8}
-    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s sections toolchain = .ok (.Ok reg)) :
     ∀ p ∈ sections.val,
       ∃ installed, lookupArtifactMap s.views.artifacts p.1 = .ok (some installed) ∧
         installed.hash = p.2 ∧ installed.toolchain = toolchain := by
   have layout := bootstrapLayoutAccepted call
-  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry at call
+  unfold parse.artifact.io.bootstrap.encode_bootstrap_registry_head at call
   rw [layout, bind_ok] at call
   simp only [↓reduceIte, lift, bind_ok] at call
   iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
@@ -40048,7 +40048,7 @@ private theorem registryCoversModules {s : parse.Input} {k : Model.KM} {g : RepG
     {sections : Slice (U32 × Array U8 32#usize)}
     (hrep : RepM s k g ctr) {toolchain : Array U8 32#usize}
     {reg : alloc.vec.Vec U8}
-    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry s sections toolchain = .ok (.Ok reg)) :
+    (call : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s sections toolchain = .ok (.Ok reg)) :
     ∀ idx, (k.artifactOf idx).isSome →
       ∃ (ord : Nat) (hord : ord < sections.val.length),
         UInt32.ofNat (sections.val[ord]'hord).1.val = idx := by
@@ -40112,7 +40112,7 @@ theorem repM_bootstrap_views {s : parse.Input} {k : Model.KM} {g : RepGhost} {ct
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s rawSecs rawTc = .ok (.Ok reg)) :
     Layered.Check.BootstrapViewsOK s rawSecs := by
   obtain ⟨owned, _, ordinals⟩ := bootstrapSectionOrdinals (bootstrapLayoutAccepted hreg)
   have noUnowned := hrep.views.ownersMatch.1.mp owned
@@ -40467,14 +40467,14 @@ private theorem loadedBootstrapBytes {all : Slice U8} {d : Directory} {img : fla
   rw [content, MultiProcess.bytesOfU8List]
   exact Option.some.inj written
 
-/-- Bootstrap registry encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry`):
-serializes `s`'s module views and artifact registry for `(sections, toolchain)` without
+/-- Bootstrap registry head encoder (`parse.artifact.io.bootstrap.encode_bootstrap_registry_head`):
+serializes `s`'s module views and artifact registry head for `(sections, toolchain)` without
 mutating `s`, establishing `Model.NoUnowned k ∧ Model.SectionsMatch k secs tc`. -/
 theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {rawSecs : Slice (U32 × Array Std.U8 32#usize)} {rawTc : Array Std.U8 32#usize}
     {reg : alloc.vec.Vec Std.U8}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k)
-    (hcall : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg)) :
+    (hcall : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s rawSecs rawTc = .ok (.Ok reg)) :
     Model.NoUnowned k ∧
     Model.SectionsMatch k
       (rawSecs.val.map fun p => (UInt32.ofNat p.1.val, MultiProcess.digestOfArray p.2))
@@ -40522,9 +40522,10 @@ theorem encode_bootstrap_registry_sim {s : parse.Input} {k : Model.KM} {g : RepG
 
 /-- Snapshot writer (`Layered.Check.encodeReply r` on `ByteBuf`), on the one
 call the kernel makes (`snapshot::write_bootstrap`): universally quantified over every 10-bit `PtrEqReplies`
-record `r`, the registry `encode_bootstrap_registry` returns, encoded at `BOOTSTRAP_SOURCE` from a quiescent
+record `r`, the registry head `encode_bootstrap_registry_head` returns together with the streamed module
+bytes `tailBytes` from `stream_bootstrap_modules`, encoded at `BOOTSTRAP_SOURCE` from a quiescent
 `RepM` input by either the fresh or the extending path, certifies any `Loaded all d img` (as produced by
-`flat_image_load_run`) over `buf.bytes` to satisfy `ImageEncodesInput img s (bytesOfU8List reg.val)`. -/
+`flat_image_load_run`) over `buf.bytes` to satisfy `ImageEncodesInput img s (bytesOfU8List (reg.val ++ tailBytes))`. -/
 theorem snapshot_encode_sim
     (hkey : SortUnstableByKeyLaw) (hsort : SortUnstableByLaw)
     {s : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
@@ -40532,15 +40533,17 @@ theorem snapshot_encode_sim
     {reg : alloc.vec.Vec Std.U8}
     {r : Layered.Check.PtrEqReplies} {ioErr : core.io.error.Error} {buf : ByteBuf}
     (hrep : RepM s k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry s rawSecs rawTc = .ok (.Ok reg))
+    (hreg : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s rawSecs rawTc = .ok (.Ok reg))
     (hcall : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
+      s (alloc.vec.Vec.deref reg) rawSecs snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
     {all : Slice U8} {fp : U64} {d : Directory} {img : flat.Image}
     (bytes : MultiProcess.bytesOfU8List all.val = buf.bytes)
     (fingerprint : _root_.flat.fingerprint = .ok fp)
     (settledDecls : loadDirectory (formatOf snapshot.BOOTSTRAP_SOURCE fp) (bytesOf all) = .ok d)
     (image : Loaded all d img) :
-    ImageEncodesInput img s (MultiProcess.bytesOfU8List reg.val) := by
+    ∃ tailBytes : List U8,
+      StreamModulesTail s rawSecs tailBytes ∧
+      ImageEncodesInput img s (MultiProcess.bytesOfU8List (reg.val ++ tailBytes)) := by
   obtain ⟨sameBytes, length⟩ := sinkBytesOfBacking bytes
   have accepted' : loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp)
       (bytesOfL buf.sink.bytes) = .ok d := by rw [← sameBytes]; exact settledDecls
@@ -40552,13 +40555,13 @@ theorem snapshot_encode_sim
     exact dirChecks_of_loadDirectory accepted'
   obtain ⟨hstore, hbase⟩ := repM_writer_inputs hrep
   have hviews := repM_bootstrap_views hrep hinv hq hreg
-  obtain ⟨d', V, R, acceptedWriter, projection, derived, _, tables, rows, sections, _⟩ :=
+  obtain ⟨d', V, R, tailBytes, acceptedWriter, projection, derived, _, tables, rows, sections, _, htail⟩ :=
     Layered.Check.writeBootstrapDecodes_proved hkey hsort r _ _ ByteBuf.sink s rawSecs rawTc reg
       ByteBuf.empty buf (byteBuf_sinkFollows ioErr) fingerprint hstore hviews hbase hreg hcall checks
   have sameDir := Except.ok.inj (accepted'.symm.trans acceptedWriter)
   subst d'
   rw [← sameBytes] at projection derived tables sections
-  refine ⟨⟨all, _, d, V, image, projection, derived, tables, ?_, sections⟩,
+  refine ⟨tailBytes, htail, ⟨all, _, d, V, image, projection, derived, tables, ?_, sections⟩,
     loadedBootstrapBytes image sections.bootstrap⟩
   rw [rows.registry]
   exact rows
@@ -50214,21 +50217,22 @@ private theorem loadedBootstrapHeaderCount {img : flat.Image} {s s' : parse.Inpu
 private theorem loadedSectionCountMatches {img : flat.Image} {s₀ s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {secsW secsL : Slice (U32 × BootstrapDigest)} {tcW tcL : BootstrapDigest}
-    {reg : alloc.vec.Vec U8}
+    {reg : alloc.vec.Vec U8} {tailBytes : List U8}
     (hkey : SortUnstableByKeyLaw)
     (hrep : RepM s₀ k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ secsW tcW = .ok (.Ok reg))
-    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List reg.val))
+    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s₀ secsW tcW = .ok (.Ok reg))
+    (htail : StreamModulesTail s₀ secsW tailBytes)
+    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List (reg.val ++ tailBytes)))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
     secsL.val.length = secsW.val.length := by
   obtain ⟨bs, bootRead, wire⟩ := image.bootstrapEq
   have loader := (loadedBootstrapHeaderCount bootRead dec).2
   have views := repM_bootstrap_views hrep hinv hq enc
   obtain ⟨ids, owners, modules, layout, lengths, _, _, _, _, fits, _⟩ :=
-    encodeBootstrapLayoutSpec s₀ secsW tcW reg hkey views enc
+    encodeBootstrapLayout_of_head_and_tail hkey views enc htail
   let pre := bootMagic ++ MultiProcess.bytesOfU8List tcW.val
   have preLen : pre.length = bootMagic.length + 32 := by simp [pre, MultiProcess.bytesOfU8List, tcW.property]
-  change MultiProcess.bytesOfU8List reg.val = bootLayout (MultiProcess.bytesOfU8List tcW.val) ids
+  change MultiProcess.bytesOfU8List (reg.val ++ tailBytes) = bootLayout (MultiProcess.bytesOfU8List tcW.val) ids
     (owners.map fun (t : Nat × Nat × Nat) => (t.2.1, t.2.2)) modules at layout
   rw [wire, layout] at loader
   have writer :
@@ -50323,20 +50327,21 @@ private theorem loadedBootstrapHeader {img : flat.Image} {s s' : parse.Input}
 private theorem loadedToolchainMatches {img : flat.Image} {s₀ s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {secsW secsL : Slice (U32 × BootstrapDigest)} {tcW tcL : BootstrapDigest}
-    {reg : alloc.vec.Vec U8}
+    {reg : alloc.vec.Vec U8} {tailBytes : List U8}
     (hkey : SortUnstableByKeyLaw)
     (hrep : RepM s₀ k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ secsW tcW = .ok (.Ok reg))
-    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List reg.val))
+    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s₀ secsW tcW = .ok (.Ok reg))
+    (htail : StreamModulesTail s₀ secsW tailBytes)
+    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List (reg.val ++ tailBytes)))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
     MultiProcess.digestOfArray tcL = MultiProcess.digestOfArray tcW := by
   obtain ⟨bs, bootRead, wire⟩ := image.bootstrapEq
   have loader := loadedBootstrapHeader bootRead dec
   have views := repM_bootstrap_views hrep hinv hq enc
   obtain ⟨ids, owners, modules, layout, _⟩ :=
-    encodeBootstrapLayoutSpec s₀ secsW tcW reg hkey views enc
+    encodeBootstrapLayout_of_head_and_tail hkey views enc htail
   have tcLen : (MultiProcess.bytesOfU8List tcW.val).length = 32 := by simp [MultiProcess.bytesOfU8List, tcW.property]
-  change MultiProcess.bytesOfU8List reg.val = _ at layout
+  change MultiProcess.bytesOfU8List (reg.val ++ tailBytes) = _ at layout
   rw [wire, layout] at loader
   have writer :
       List.take 32 (List.drop bootMagic.length
@@ -50366,11 +50371,12 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
     {img : flat.Image} {s₀ s s' : parse.Input}
     {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {secsW secsL : Slice (U32 × BootstrapDigest)} {tcW tcL : BootstrapDigest}
-    {reg : alloc.vec.Vec U8}
+    {reg : alloc.vec.Vec U8} {tailBytes : List U8}
     (hkey : SortUnstableByKeyLaw)
     (hrep : RepM s₀ k g ctr) (hinv : Model.KM.Inv k) (hq : k.Quiescent)
-    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ secsW tcW = .ok (.Ok reg))
-    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List reg.val))
+    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s₀ secsW tcW = .ok (.Ok reg))
+    (htail : StreamModulesTail s₀ secsW tailBytes)
+    (image : ImageEncodesInput img s₀ (MultiProcess.bytesOfU8List (reg.val ++ tailBytes)))
     (dec : parse.artifact.io.bootstrap.decode_bootstrap_registry s img secsL tcL = .ok (.Ok (), s')) :
     secsL = secsW ∧ MultiProcess.digestOfArray tcL = MultiProcess.digestOfArray tcW ∧ BootstrapCoreKept s s' ∧
       ∃ (owners : Slice U32) (rg : core.ops.range.Range Usize) (count : Usize) (seenInit seenOut : Slice U64),
@@ -50381,10 +50387,10 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
             (bytemuck.anybitpattern.AnyBitPattern.Blanket U32.Insts.BytemuckPodPod) rawOwners = .ok owners ∧
           rawOwners.val.length = count.val * 8 := by
   obtain ⟨boot, bootRead, wire⟩ := image.bootstrapEq
-  have sectionsCount := loadedSectionCountMatches hkey hrep hinv hq enc image dec
+  have sectionsCount := loadedSectionCountMatches hkey hrep hinv hq enc htail image dec
   have views := repM_bootstrap_views hrep hinv hq enc
   obtain ⟨ids, triples, modules, layout, idLength, moduleLen, _, _, _, fits, ownerFits, _, atIndex⟩ :=
-    encodeBootstrapLayoutSpec s₀ secsW tcW reg hkey views enc
+    encodeBootstrapLayout_of_head_and_tail hkey views enc htail
   have count : secsL.val.length = ids.length := sectionsCount.trans idLength.symm
   have fields (i : Nat) (hi : i < ids.length) :
       ∃ (hw : i < secsW.val.length) (art : parse.artifact.Installed),
@@ -50435,7 +50441,7 @@ private theorem bootstrapReplayOfWriter (w64 : System.Platform.numBits = 64)
   have sameSections : secsL = secsW := by
     apply Slice.ext
     exact (List.map_inj_right (fun _ _ h => bootstrapSectionIdentityInjective h)).mp (idsAgree.symm.trans tagIdx)
-  have sameToolchain := loadedToolchainMatches hkey hrep hinv hq enc image dec
+  have sameToolchain := loadedToolchainMatches hkey hrep hinv hq enc htail image dec
   have anchor (data : Slice U8) (loaded : flat.Image.bootstrap img = .ok data) :
       ModuleCodec.remainingBytes reader = (MultiProcess.bytesOfU8List data.val).drop (data.val.length - reader.remaining.val.length) := by
     cases Result.ok_injective (loaded.symm.trans bootRead)
@@ -51151,7 +51157,7 @@ private theorem bootstrapSectionKeys
     {old : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat}
     {secs : Slice (U32 × BootstrapDigest)} {tc : BootstrapDigest} {reg : alloc.vec.Vec U8}
     (rep : RepM old k g ctr)
-    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry old secs tc = .ok (.Ok reg)) :
+    (enc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head old secs tc = .ok (.Ok reg)) :
     (secs.val.map Prod.fst).Nodup ∧ secs.val.length = k.artifacts.length ∧ Model.NoUnowned k ∧
     (∀ idx : U32, idx ∈ secs.val.map Prod.fst ↔ (k.artifactOf (UInt32.ofNat idx.val)).isSome) := by
   obtain ⟨noUnowned, len, atOrd⟩ := bootstrapSectionOrdinals (bootstrapLayoutAccepted enc)
@@ -51669,9 +51675,9 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     {threads : NonZeroUsize} (isRoot : Bool) {own : Option InputId}
     {q rest : Leap.Host.Cursor Leap.Statement.pureSignature}
     (hrep₀ : RepM s₀ k₀ g₀ ctr₀) (hinv₀ : Model.KM.Inv k₀) (hq₀ : k₀.Quiescent)
-    (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry s₀ rawSecsW rawTcW = .ok (.Ok reg))
+    (hregEnc : parse.artifact.io.bootstrap.encode_bootstrap_registry_head s₀ rawSecsW rawTcW = .ok (.Ok reg))
     (himgEnc : Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      s₀ (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
+      s₀ (alloc.vec.Vec.deref reg) rawSecsW snapshot.BOOTSTRAP_SOURCE ByteBuf.empty = .ok (.Ok buf))
     (hback : BackingBytes backing buf.bytes)
     (hlegal : Leap.Host.AllReplies (Leap.Host.PureRun.LegalReply Leap.Statement.pureClosures own) q)
     (hload : ((if isRoot then Leap.Host.Twin.Body.Kernel.snapshot.load_bootstrap_mapped_root
@@ -51692,7 +51698,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
     ⟨img', allImg, fpImg, dImg, himgEq, hbytesImg, hfpImg, hdirImg, hloadedImg⟩
   · cases herr
   cases core.result.Result.Ok.inj himgEq
-  have encoded := snapshot_encode_sim hkey hsort hrep₀ hinv₀ hq₀ hregEnc himgEnc hbytesImg hfpImg hdirImg hloadedImg
+  obtain ⟨tailBytes, htailBytes, encoded⟩ := snapshot_encode_sim hkey hsort hrep₀ hinv₀ hq₀ hregEnc himgEnc hbytesImg hfpImg hdirImg hloadedImg
   have loaded := from_image_sim w64 hsize hsizeUsize hrep₀ encoded hq1 fromImage
   obtain ⟨init, ctxSeed, genSeed, made, inputShape, plainSeed, journal, written⟩ := loaded.seed
   have inputViews : input.views = init.views := by rw [inputShape]
@@ -51716,7 +51722,7 @@ theorem load_bootstrap_mapped_sim (w64 : System.Platform.numBits = 64)
       hq2 registryRun
   obtain ⟨sectionsEq, toolchainEq, core, mapping, range, count, seenInit, seenOut, replay,
     boot, rawOwners, bootRead, ownerSlice, ownerCast, ownerLength⟩ :=
-    bootstrapReplayOfWriter w64 hkey hrep₀ hinv₀ hq₀ hregEnc encoded registryCall
+    bootstrapReplayOfWriter w64 hkey hrep₀ hinv₀ hq₀ hregEnc htailBytes encoded registryCall
   have start := bootstrapSeedRegistry (image := img) (seen := seenInit) (k := k₀)
     (inputViews.symm ▸ NewRootSimProof.M6DSBatch14.inputDefaultViews made)
   subst rawSecsL

@@ -1,3 +1,5 @@
+import Lean
+
 /-! The import leap builds; the gate converts the other modules over it (the mixing rule). -/
 
 @[noinline] def scale (k n : Nat) : Nat := k * n + 1
@@ -12,9 +14,20 @@ def lenA {α : Type} : List α → Nat
   | [] => 0
   | _ :: xs => lenA xs + 1
 
+-- Compile an alternative body for the same specialisation in the mismatch case.
+elab "wrapElem" : term => do
+  let stx ← if (← IO.getEnv "MIX_OTHER_BODY").isSome then `(fun x : Nat => some (x + 1)) else `(@some Nat)
+  Lean.Elab.Term.elabTerm stx none
+
 /-- Specialises `List.mapM.loop` at `some` in this module's compiled code (`List.mapM.loop._at_.wrapAll.spec_0`),
 which an importer that specialises it the same way calls (the specialisation cache, `specCacheExt`). -/
-def wrapAll (xs : List Nat) : Option (List Nat) := xs.mapM some
+def wrapAll (xs : List Nat) : Option (List Nat) := xs.mapM wrapElem
+
+/-- The specialisation of outerMap calls the recursive specialisation of List.mapM.loop. -/
+@[specialize] def outerMap (f : Nat → Option Nat) (xs : List Nat) : Option (List Nat) :=
+  xs.mapM f
+
+def nestedWrap (xs : List Nat) := outerMap wrapElem xs
 
 /-- Its `_redArg` form keeps `a`, `k` (unboxed) and `b`, and drops `α`, the instance and `_skipped`, between kept ones. -/
 @[noinline] def pick {α : Type} [Inhabited α] (a : α) (_skipped : Nat) (k : UInt8) (b : α) : α := if k = 0 then a else b

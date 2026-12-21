@@ -3469,11 +3469,27 @@ impl<H: Host> Rt<H> {
         r
     }
 
-    /// Call one-shot initializer `f`: when it runs interpreted from IR with no cached code yet, execute its
-    /// decoded/loaded `Prog` on the stack and drop it right away instead of leaking it permanently.
+    /// Call one-shot initializer `f`: dispatch compiled image/native initializers directly without
+    /// materializing `self.fns[f]` or allocating an `Entry` chunk, and when an initializer runs
+    /// interpreted from IR with no cached code yet, execute its decoded `Prog` on the stack and drop it.
     fn call_oneshot_init(&mut self, f: u32, args: &[u64]) -> R<u64> {
         #[cfg(not(feature = "rc-check"))]
         if !self.trace && self.profile.is_none() && self.learning.is_none() {
+            if !args.is_empty() && self.fns.quick_is_pure_ir(f as usize) == Some(true) {
+                let native = self.fns.quick_native(f as usize).or_else(|| {
+                    self.resolve_image_native(f)
+                        .filter(|&(_, has_params)| has_params)
+                        .map(|(n, _)| n)
+                });
+                if let Some(n) = native {
+                    let metered = self.meter_switch(1);
+                    let base = self.frames.len();
+                    let r = self.call_native(n, args);
+                    self.unwind_frames(base, r.is_err());
+                    self.meter_switch(metered);
+                    return r;
+                }
+            }
             let fun = &self.fns[f as usize];
             if matches!(fun.kind, Kind::Ir)
                 && fun.code.is_none()
@@ -3811,11 +3827,11 @@ impl<H: Host> Rt<H> {
     unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
         if self.file_name_ptr != 0 {
             match bi {
-                Bi::StrEq => {
+                Bi::StrEq | Bi::StrAppend => {
                     self.observe_str(a[0] as usize);
                     self.observe_str(a[1] as usize);
                 }
-                Bi::StrAtEnd | Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::BytesSize { string: true } => {
+                Bi::StrPush | Bi::StrAtEnd | Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::BytesSize { string: true } => {
                     self.observe_str(a[0] as usize);
                 }
                 Bi::NameStr => {
@@ -3827,6 +3843,8 @@ impl<H: Host> Rt<H> {
         // SAFETY: caller guarantees `a` holds valid live Lean values matching `bi`'s ABI.
         unsafe {
             Ok(match bi {
+                Bi::StrAppend => Some(Obj::from_word(a[0]).cast::<crate::view::Str>().push_str(Ref::from_word(a[1]).cast()).into_raw() as u64),
+                Bi::StrPush => Some(Obj::from_word(a[0]).cast::<crate::view::Str>().push_char(char::from_u32(a[1] as u32).unwrap_or('\u{fffd}')).into_raw() as u64),
                 Bi::ExprApp => Some(self.expr_app(Obj::from_word(a[0]), Obj::from_word(a[1]))?.into_raw() as u64),
                 Bi::ExprCleanup => Some(self.cleanup_annotations(Obj::from_word(a[0]))?.into_raw() as u64),
                 Bi::ExprHash => Some(self.expr_data(Ref::from_word(a[0]))? as u32 as u64),
