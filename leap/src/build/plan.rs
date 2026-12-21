@@ -50,6 +50,10 @@ pub struct Plan {
     /// Lake's `ws.serverOptions` (`ws.root.moreServerOptions`) for files outside declared libs.
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "rootServerOptions")]
     pub root_server_options: Option<Box<RawValue>>,
+    /// BLAKE3 digest of the serialized `plan.json` bytes this plan was loaded from or written to.
+    /// Cleared whenever the plan is mutated in place so fast dependency-memo lookups never observe stale hashes.
+    #[serde(skip)]
+    pub(crate) source_hash: Option<crate::artifact::Hash>,
 }
 
 /// One library's linked native inputs, persisted in `.lake/leap/natives.json` and embedded in a build's plan.
@@ -421,6 +425,7 @@ impl PlanBin {
             root_lean_args: self.root_lean_args,
             more_global_server_args: self.more_global_server_args,
             root_server_options: self.root_server_options.map(RawValue::from_string).transpose()?,
+            source_hash: None,
         })
     }
 }
@@ -941,6 +946,7 @@ impl Plan {
         if had_defines {
             m.skip_stock_olean = true;
         }
+        self.source_hash = None;
         had_defines
     }
 }
@@ -2221,6 +2227,7 @@ fn resolve_from_meta_with_kept(
         root_lean_args: meta.root_lean_args,
         more_global_server_args: meta.more_global_server_args,
         root_server_options: meta.root_server_options.filter(|so| so.get() != "[]"),
+        source_hash: None,
     };
     Ok((plan, ScannedHeaders { taken: scan_started, files: read_files, captured }))
 }
@@ -3092,6 +3099,7 @@ mod tests {
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
+            source_hash: None,
         };
         let r_unv = plan.resolve_natives_for_run(&plan_path);
         assert!(r_unv.files.is_empty());
@@ -3244,6 +3252,7 @@ mod tests {
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
+            source_hash: None,
         };
         let rows = vec![mk_row("Base", "h_base_1"), mk_row("Left", "h_left_1"), mk_row("Right", "h_right_1")];
         let mut verified: rustc_hash::FxHashSet<(String, String)> = Default::default();
@@ -3302,6 +3311,7 @@ mod tests {
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
+            source_hash: None,
         };
         let mut big_ver = rustc_hash::FxHashSet::default();
         big_ver.insert(("r".into(), "N0".into()));
@@ -3438,6 +3448,7 @@ mod tests {
             root_lean_args: s(&["-DmaxHeartbeats=33333"]),
             more_global_server_args: s(&["-DmaxHeartbeats=15000"]),
             root_server_options: Some(server_opts),
+            source_hash: None,
         };
 
         let settings = plan.settings();
@@ -4424,6 +4435,7 @@ mod tests {
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
+            source_hash: None,
         };
         let decoded = Plan::from_bin(&plan.to_bin()).expect("Plan::from_bin must round-trip standalone natives");
         assert_eq!(decoded.natives.len(), 3);
@@ -4503,6 +4515,7 @@ mod tests {
             root_lean_args: Vec::new(),
             more_global_server_args: Vec::new(),
             root_server_options: None,
+            source_hash: None,
         };
         let full_resolved = full.resolve_natives_for_run(std::path::Path::new("/tmp/full.bin"));
         assert!(full_resolved.fingerprints.contains_key("Ws.Leaf"));
