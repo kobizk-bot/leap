@@ -1361,6 +1361,22 @@ impl Exprs {
         }
     }
 
+    /// A node with a private child cannot occur in the published index,
+    /// even if the child has been persisted by this reader.
+    fn may_be_inherited(&self, lv: &LevelStore, n: &Node) -> bool {
+        let shared = |x| self.is_stable(Expr(x));
+        match n.tag & 0xff {
+            T_SORT => lv.is_stable(crate::level::Level(n.a)),
+            T_CONST => lv.list_is_stable(crate::level::Levels(n.b)),
+            T_APP => shared(n.a) && shared(n.b),
+            T_LAM | T_PI => shared(n.b) && shared(n.c),
+            T_LET => shared(n.b) && shared(n.c) && shared(n.d),
+            T_PROJ => shared(n.c),
+            T_MDATA => shared(n.b),
+            _ => true,
+        }
+    }
+
     /// Whether `n` can be a node of the base (all its parts are).
     #[inline]
     fn may_be_base(&self, n: &Node) -> bool {
@@ -1662,7 +1678,8 @@ impl Exprs {
             Persisted(usize),
         }
         let persist_start = self.persist_start();
-        if let Some(p) = &self.prefix && let Some(e) = p.find(self.base_len, h, &n) {
+        if let Some(p) = &self.prefix && self.may_be_inherited(lv, &n)
+            && let Some(e) = p.find(self.base_len, h, &n) {
             if e.0 >= persist_start {
                 self.note_persisted_use((e.0 - persist_start) as usize);
             }

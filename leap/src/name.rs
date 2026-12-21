@@ -101,10 +101,14 @@ pub(crate) enum NameComponent<'a> {
     Num(u64),
 }
 
-/// Only the empty reservations survive a reader's job. All indices,
-/// including cached name hashes, are relative to one published prefix.
+/// A reader can keep spellings and hashes only across extensions
+/// of the same immutable name prefix. Private IDs expire with the job.
 #[derive(Default)]
 pub(crate) struct NameBuffers {
+    owner: std::sync::Weak<RwLock<HashTable<Name>>>,
+    prefix_len: usize,
+    of_map: crate::shared::LaneMap<Box<str>, Name>,
+    hashes: LeanHashPages,
     nodes: MapVec<BNode>,
     depth: MapVec<u32>,
     syms: StrTable,
@@ -115,7 +119,13 @@ impl Names {
         self.nodes.truncate(0);
         self.depth.truncate(0);
         self.syms.truncate(0);
-        NameBuffers { nodes: self.nodes, depth: self.depth, syms: self.syms }
+        let owner = Arc::downgrade(&self.prefix.as_ref().expect("reader name prefix").map);
+        let mut hashes = self.lean_hashes.into_inner();
+        hashes.truncate(self.first_name);
+        NameBuffers {
+            owner, prefix_len: self.first_name, of_map: self.of_map, hashes,
+            nodes: self.nodes, depth: self.depth, syms: self.syms,
+        }
     }
 }
 
@@ -123,6 +133,12 @@ impl PublishedNames {
     /// All ids up to this boundary are identical in both runtimes. Later
     /// interning happens in a private suffix, even if the owner kept growing.
     pub(crate) fn branch(self, buffers: NameBuffers) -> Names {
+        let (of_map, hashes) = if buffers.prefix_len <= self.nodes.as_slice().len()
+            && buffers.owner.ptr_eq(&Arc::downgrade(&self.map)) {
+            (buffers.of_map, buffers.hashes)
+        } else {
+            Default::default()
+        };
         Names {
             base: self.base.clone(),
             zygote_map: self.zygote_map.clone(),
@@ -135,9 +151,9 @@ impl PublishedNames {
             syms: buffers.syms,
             map: Default::default(),
             str_map: Default::default(),
-            of_map: Default::default(),
+            of_map,
             zygote_lean_hashes: Default::default(),
-            lean_hashes: Default::default(),
+            lean_hashes: std::cell::RefCell::new(hashes),
         }
     }
 
@@ -191,6 +207,14 @@ struct LeanHashPages {
 }
 
 impl LeanHashPages {
+    fn truncate(&mut self, len: usize) {
+        self.pages.truncate(len.div_ceil(LEAN_HASH_PAGE_LEN));
+        let offset = len & LEAN_HASH_PAGE_MASK;
+        if offset != 0 && let Some(Some(page)) = self.pages.get_mut(len >> LEAN_HASH_PAGE_SHIFT) {
+            page[offset..].fill(0);
+        }
+    }
+
     #[inline(always)]
     fn get(&self, id: u32) -> u64 {
         let idx = id as usize;
@@ -408,6 +432,9 @@ impl Names {
         let same = |&id: &Name| self.node(id).matches(pre, p);
         self.zygote_map.find(hash, same).copied().or_else(|| {
             let prefix = self.prefix.as_ref()?;
+            if !self.is_stable(pre) || matches!(p, Part::Str(s) if (s as usize) >= self.first_symbol) {
+                return None;
+            }
             prefix.map.read().unwrap().find(hash, |id| (id.0 as usize) < self.first_name && same(id)).copied()
         })
     }
@@ -469,7 +496,7 @@ impl Names {
         for c in s.split('.') {
             n = self.str(n, c);
         }
-        self.of_map.insert(s.into(), n);
+        if self.is_stable(n) { self.of_map.insert(s.into(), n); }
         n
     }
     #[inline]
@@ -1260,6 +1287,37 @@ mod publication_tests {
         assert_eq!(names.find_sym("scratch"), None);
         drop(names);
         work.join().unwrap();
+    }
+
+    #[test]
+    fn a_reader_keeps_hashes_and_spellings_only_for_the_same_name_prefix() {
+        let mut owner = Names::new();
+        let base = owner.of("base");
+        let earlier = owner.publish();
+        let mut reader = owner.publish().branch(Default::default());
+        let hash = reader.lean_hash(base);
+        let private = reader.of("private");
+        let private_hash = reader.lean_hash(private);
+        let buffers = reader.into_buffers();
+        let added = owner.of("added");
+        assert_eq!(private, added);
+        let mut reader = owner.publish().branch(buffers);
+        assert_eq!(reader.lean_hash(base), hash);
+        assert_ne!(reader.of("private"), added);
+        assert_eq!(reader.of("added"), added);
+        assert_eq!(reader.lean_hash(added), owner.lean_hash(added));
+        assert_ne!(reader.lean_hash(added), private_hash);
+
+        let mut reader = earlier.branch(reader.into_buffers());
+        assert_eq!(reader.of("different"), added);
+        assert_ne!(reader.of("added"), added);
+        reader.of("base");
+        reader.lean_hash(base);
+        let mut other = Names::new();
+        assert_eq!(other.of("other"), base);
+        let mut reader = other.publish().branch(reader.into_buffers());
+        assert_eq!(reader.lean_hash(base), other.lean_hash(base));
+        assert_ne!(reader.of("base"), base);
     }
 
     #[test]
