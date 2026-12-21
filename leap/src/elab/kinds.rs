@@ -406,4 +406,12 @@ kinds! {
     tactic_left = "Lean.Parser.Tactic.left",
     tactic_right = "Lean.Parser.Tactic.right",
     tactic_cases = "Lean.Parser.Tactic.cases",
+    tactic_solve_by_elim = "Lean.Parser.Tactic.solveByElim",
+    tactic_apply_assumption = "Lean.Parser.Tactic.applyAssumption",
+    tactic_apply_rules = "Lean.Parser.Tactic.applyRules",
+    solve_by_elim_args = "Lean.Parser.Tactic.SolveByElim.args",
+    solve_by_elim_arg = "Lean.Parser.Tactic.SolveByElim.arg",
+    solve_by_elim_star = "Lean.Parser.Tactic.SolveByElim.star",
+    solve_by_elim_erase = "Lean.Parser.Tactic.SolveByElim.erase",
+    solve_by_elim_using = "Lean.Parser.Tactic.SolveByElim.using_",
 }
