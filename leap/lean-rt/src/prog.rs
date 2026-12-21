@@ -951,21 +951,28 @@ impl Fl<'_> {
                 if n == 0 && self.jp_at[*j as usize] == NONE {
                     self.join_point(*j);
                 } else {
-                    let at = self.op(Op::Unreachable);
-                    let to = self.join_point(*j);
-                    self.p.ops[at as usize] = match n {
-                        0 => Op::Jump { to },
+                    // Reclaim `args` before emitting `join_point` so no zero-arg op inside the join point
+                    // can record an `a` past the truncated end of `self.p.args`.
+                    let inline_move = match n {
                         1 if let (Some(x), Some(y)) = (u16_opt(self.p.args[a as usize]), u16_opt(self.p.args[a as usize + 1])) => {
-                            if a as usize + 2 == self.p.args.len() { self.p.args.truncate(a as usize); }
-                            Op::MoveJump { to, x, y }
+                            self.p.args.truncate(a as usize);
+                            Some((x, y, None))
                         }
                         2 if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
                             u16_opt(self.p.args[a as usize]), u16_opt(self.p.args[a as usize + 1]),
                             u16_opt(self.p.args[a as usize + 2]), u16_opt(self.p.args[a as usize + 3]),
                         ) => {
-                            if a as usize + 4 == self.p.args.len() { self.p.args.truncate(a as usize); }
-                            Op::Move2Jump { to, x0, y0, x1, y1 }
+                            self.p.args.truncate(a as usize);
+                            Some((x0, y0, Some((x1, y1))))
                         }
+                        _ => None,
+                    };
+                    let at = self.op(Op::Unreachable);
+                    let to = self.join_point(*j);
+                    self.p.ops[at as usize] = match (n, inline_move) {
+                        (0, _) => Op::Jump { to },
+                        (_, Some((x, y, None))) => Op::MoveJump { to, x, y },
+                        (_, Some((x0, y0, Some((x1, y1))))) => Op::Move2Jump { to, x0, y0, x1, y1 },
                         _ if let Some(n16) = u16_opt(n) => Op::Jmp { to, a, n: n16 },
                         _ => self.wide(WideOp::Jmp { to, a, n }),
                     };
@@ -1508,6 +1515,44 @@ mod tests {
             assert_eq!(frame[p.nvars as usize - 1], bx(0) as u64);
         }
         assert_eq!(&frame[..2], &[22, 11]);
+    }
+
+    #[test]
+    fn move_jump_to_fresh_zero_arg_op_join_point_keeps_args_in_bounds() {
+        for n_moves in [1usize, 2] {
+            let params: Vec<Param> = (0..n_moves)
+                .map(|i| Param { x: (i + 2) as u32, borrow: false, ty: Ty::U64 })
+                .collect();
+            let jmp_args: Vec<Arg> = (0..n_moves).map(|i| Arg::Var(i as u32)).collect();
+            let code = Code {
+                params: (0..n_moves as u32).collect(),
+                nvars: 6,
+                body: Block { instrs: vec![], term: Box::new(Term::Jmp(0, jmp_args)) },
+                jps: vec![JoinPoint {
+                    params,
+                    body: Block {
+                        // A scalar-only constructor has `size == 0` and records `a = args.len()` without pushing.
+                        instrs: vec![Instr::VDecl(
+                            5,
+                            Ty::Object,
+                            Expr::Ctor(CtorInfo { cidx: 0, size: 0, usize: 0, ssize: 8 }, vec![]),
+                        )],
+                        term: Box::new(Term::Ret(Arg::Var(5))),
+                    },
+                }],
+            };
+            let p = flatten(1, code, &|_| None);
+            if n_moves == 1 {
+                assert!(matches!(p.ops[0], Op::MoveJump { .. }));
+            } else {
+                assert!(matches!(p.ops[0], Op::Move2Jump { .. }));
+            }
+            for op in &p.ops {
+                if let Op::Ctor { a, size, .. } | Op::CtorRet { a, size, .. } = *op {
+                    assert!(a as usize + size as usize <= p.args.len(), "op {op:?} exceeds args len {}", p.args.len());
+                }
+            }
+        }
     }
 
     #[test]
