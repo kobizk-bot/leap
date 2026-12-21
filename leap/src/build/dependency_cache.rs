@@ -483,7 +483,7 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path, make_toolchain_imag
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
 /// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone
-/// ([`super::driver::SNAPSHOT_FILES`]), is
+/// ([`super::driver::SNAPSHOT_FILES`]) and the visibility cache its producer's build added when it decodes, is
 /// complete under that name, and is the snapshot of the set's modules as a build writes and loads one
 /// ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
@@ -501,6 +501,14 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         let file = entry.file_name().to_string_lossy().into_owned();
         if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {file} is not a file")); }
         if file != "snapshot.json" { files.push(file); }
+    }
+    // The visibility cache the producer's build added after the seal, read as a build here reads it.
+    if let Some(at) = files.iter().position(|f| f == crate::modules::VISIBILITY_CACHE) {
+        files.remove(at);
+        let bytes = std::fs::read(staged.join(crate::modules::VISIBILITY_CACHE)).map_err(|e| format!("the snapshot: {e}"))?;
+        if !crate::modules::Modules::visibility_cache_decodes(&bytes) {
+            return Err(format!("the snapshot: {} does not decode", crate::modules::VISIBILITY_CACHE));
+        }
     }
     files.sort();
     let mut expected: Vec<String> = super::driver::SNAPSHOT_FILES.iter().map(|f| f.to_string()).collect();
@@ -1048,11 +1056,18 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<DerivedFiles, St
         let files = IMAGE_FILES.iter().map(PathBuf::from).filter(|f| dir.join(f).is_file()).collect();
         (dir, files)
     });
-    // The snapshot's sealed files alone: the caches a process adds to it later are this machine's.
+    // The snapshot's sealed files, and the visibility cache the first process loading it added
+    // ([`crate::modules::VISIBILITY_CACHE`]), which its directory keys by the set and the binary: the other caches a
+    // process adds to it are this machine's.
     let snapshot_name = super::cache::dependency_set(set);
     let rel = Path::new("snapshots").join(&snapshot_name);
+    let visibility = cache.join(&rel).join(crate::modules::VISIBILITY_CACHE).is_file();
     let snapshot = super::cache::sealed_files(&cache.join(&rel), &snapshot_name).map_err(|e| format!("{}: {e}", rel.display()))?
-        .map(|mut files| { files.sort(); files.into_iter().map(|f| rel.join(f)).collect() });
+        .map(|mut files| {
+            if visibility { files.push(crate::modules::VISIBILITY_CACHE.into()); }
+            files.sort();
+            files.into_iter().map(|f| rel.join(f)).collect()
+        });
     Ok(DerivedFiles { image, snapshot })
 }
 

@@ -203,8 +203,10 @@ print(f'{sum(whole(h) for h in hashes)} of {len(hashes)}')
 PY
 }
 
-# 1. The shipped image: a build that reads no proof fetches nothing.
+# 1. The shipped image: a build that reads no proof fetches nothing. The snapshot came with the visibility cache the
+# producer's build added to it, which this build reads rather than makes.
 consumer image
+ls "$HOME"/.cache/leap/snapshots/*/module-visibility.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its visibility cache"
 before=$(partial)
 stop
 leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "image: the build over the shipped image failed with the server down"; }
@@ -229,8 +231,8 @@ grep -q "^downloaded what a build derived from dep's dependency set" "$work/imag
   || { cat "$work/image-evicted-get.log" >&2; fail "image: a get did not bring the derived files the cache let go"; }
 
 # 1d. A snapshot that is not the one a build writes, the rest of the derived files good: a snapshot without nodes.bin,
-# its seal listing it no more, and one with module-visibility.bin (which a process adds to its snapshot after its seal)
-# of junk, its seal not listing it and listing it. A get installs the image and not the snapshot, and records nothing as
+# its seal listing it no more, and one with a module-visibility.bin (the visibility cache a process adds to its snapshot
+# after its seal, which the pack carries) of junk, its seal not listing it and listing it. A get installs the image and not the snapshot, and records nothing as
 # had; the build makes the snapshot itself.
 # tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file or sealed-extra-file); its
 # original kept beside it.

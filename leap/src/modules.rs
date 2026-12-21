@@ -1722,6 +1722,10 @@ struct FlatModules {
     adopted_bits: Vec<u64>,
 }
 
+/// The file of a dependency snapshot's directory that caches its modules' visibility ([`Modules::load_cached`]),
+/// which the first process loading the snapshot writes after its seal.
+pub(crate) const VISIBILITY_CACHE: &str = "module-visibility.bin";
+
 fn decode_flat_modules(bytes: &[u8]) -> Option<FlatModules> {
     let mut cur = bytes.strip_prefix(MODULE_VIS_FLAT_MAGIC)?;
     fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
@@ -1834,7 +1838,12 @@ fn decode_flat_modules(bytes: &[u8]) -> Option<FlatModules> {
 impl Modules {
     /// Dependency visibility cached inside the build's binary- and input-keyed snapshot lease.
     pub(crate) fn load_cached(dir: &Path, names: &mut Names, env: &Env) -> Modules {
-        Self::cached(&dir.join("module-visibility.bin"), dir, names, env)
+        Self::cached(&dir.join(VISIBILITY_CACHE), dir, names, env)
+    }
+
+    /// Whether `bytes` are a visibility cache ([`VISIBILITY_CACHE`]) this binary reads.
+    pub(crate) fn visibility_cache_decodes(bytes: &[u8]) -> bool {
+        decode_flat_modules(bytes).is_some()
     }
     /// The modules of the snapshot in `dir` (`modules.txt`, `imports.txt` and `visibility.jsonl` from the export,
     /// `modules.bin` from build-env), whose environment is `env`: read once per snapshot and binary on a machine and
