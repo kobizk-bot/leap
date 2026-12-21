@@ -335,8 +335,8 @@ tamper junk-parser-plan
 consumer snapshot-junk-parser-plan
 ! grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-junk-parser-plan-get.log" \
   || { cat "$work/snapshot-junk-parser-plan-get.log" >&2; fail "junk-parser-plan: a get refused the snapshot"; }
-plan=$(ls "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin)
-[ "$(cat "$plan")" = junk ] || fail "junk-parser-plan: the get did not install the plan as the pack holds it"
+plan=$(grep -lx junk "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin || true)
+[ -n "$plan" ] || fail "junk-parser-plan: the get did not install the plan as the pack holds it"
 leap build Root > "$work/snapshot-junk-parser-plan.log" 2>&1 || { cat "$work/snapshot-junk-parser-plan.log" >&2; fail "junk-parser-plan: the build over a junk parser plan failed"; }
 [ "$(cat "$plan")" != junk ] || fail "junk-parser-plan: the build did not make the plan again"
 untamper
