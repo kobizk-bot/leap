@@ -12578,8 +12578,14 @@ pub(super) fn get_parser_categories<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>
     let persistent_ext = pext_ref.field(1);
     let env = Env::resolve(rt, env_obj)?;
     let scoped_state = persistent_state_default_in(rt, persistent_ext, env)?;
-    let parser_state = scoped_state.borrow().field(0).field(0).field(0);
-    Ok(parser_state.field(1).to_owned())
+    let parser_state = scoped_state
+        .borrow()
+        .field(0)
+        .field(0)
+        .field(0)
+        .downcast::<lean::ParserExtensionState>()
+        .map_err(Trap)?;
+    Ok(parser_state.categories().to_owned().erase())
 }
 
 pub(super) fn est_value_obj_pub<C: Core>(rt: &mut Rt<H<C>>, out: Obj, what: &str) -> R<Obj> {
