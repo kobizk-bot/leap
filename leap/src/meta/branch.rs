@@ -40,7 +40,7 @@ struct FreeVar {
     bi: BI,
     nondep: bool,
     home: Ctx,
-    inst: bool,
+    inst_class: Option<u32>,
     kind: FreeVarKind,
 }
 
@@ -107,7 +107,7 @@ impl BranchContext {
                 bi: d.bi,
                 nondep: d.nondep,
                 home: d.home,
-                inst: d.inst,
+                inst_class: d.inst_class.map(|n| roots.name(n)),
                 kind: match d.kind {
                     LocalKind::Default => FreeVarKind::Default,
                     LocalKind::ImplDetail => FreeVarKind::ImplDetail,
@@ -229,7 +229,7 @@ impl BranchContext {
                     bi: d.bi,
                     nondep: d.nondep,
                     home: d.home,
-                    inst: d.inst,
+                    inst_class: d.inst_class.map(|n| names[n as usize]),
                     kind: match d.kind {
                         FreeVarKind::Default => LocalKind::Default,
                         FreeVarKind::ImplDetail => LocalKind::ImplDetail,
@@ -252,7 +252,7 @@ impl BranchContext {
             let max_root = if i == 0 {
                 0
             } else {
-                if (last_inst == Ctx(i as u32)) != m.fvars[fvar as usize].inst
+                if (last_inst == Ctx(i as u32)) != m.fvars[fvar as usize].inst_class.is_some()
                     || custom_inst_ctxs.contains(&prev.0)
                 {
                     custom_inst_ctxs.insert(i as u32);

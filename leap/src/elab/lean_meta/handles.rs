@@ -2557,14 +2557,26 @@ pub(super) fn undeclared_fvar<C: Core>(h: &mut MetaHost<C>, id: Ref<lean_rt::vie
 
 /// The engine's metavariable for Lean's `id`, which the metavariable context the engine has seen does not declare
 /// (Lean code made it since): undeclared until a sync does (`state::sync`).
-fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref<lean_rt::views::Name>) -> Expr {
+pub(super) fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref<lean_rt::views::Name>) -> (u32, Expr) {
     let name = native_name_ref(h, id);
     let e = h.elab_held().m.undeclared_mvar(name);
     let m = match h.elab_held().m.st_ref().get(e) { E::MVar(m) => m, _ => unreachable!("a metavariable") };
     let key = NameKey::of(id);
     h.hs.mvar_name.insert(m, key.clone());
     h.hs.bind_lean_mvar(key, m, false);
-    e
+    (m, e)
+}
+
+/// A universe can occur in an expression or assignment before its declaration reaches the engine.
+pub(super) fn undeclared_lmvar<C: Core>(h: &mut MetaHost<C>, id: Ref<lean_rt::views::Name>) -> (u32, Level) {
+    let lean_name = native_name_ref(h, id);
+    let order = lmvar_order(h, lean_name);
+    let l = h.elab_held().m.undeclared_lmvar(order);
+    let LNode::MVar(m) = h.elab_held().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
+    let key = NameKey::of(id);
+    h.hs.lmvar_name.insert(m, key.clone());
+    super::state::bind_level(h, key, m);
+    (m, l)
 }
 
 // The memo stays with its owned objects on Handles so rebinding during this walk also discards earlier conversions.
@@ -2627,7 +2639,7 @@ fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
             match h.hs.metavariable_names.exprs.get(&NameRef(id)) {
                 Some(&m) => h.elab_held().m.st().mvar(m),
                 None if h.hs.known_only => return trap(UNKNOWN),
-                None => undeclared_mvar(h, id),
+                None => undeclared_mvar(h, id).1,
             }
         }
         tags::SORT => {
@@ -2854,17 +2866,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
                     h.elab_held().m.st().lv.param(n)
                 }
                 None if h.hs.known_only => return trap(UNKNOWN),
-                // One Lean code made since the engine last saw its metavariable context: undeclared until a sync declares it.
-                None => {
-                    let lean_name = native_name_ref(h, id);
-                    let order = lmvar_order(h, lean_name);
-                    let l = h.elab_held().m.undeclared_lmvar(order);
-                    let LNode::MVar(m) = h.elab_held().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
-                    let key = NameKey::of(id);
-                    h.hs.lmvar_name.insert(m, key.clone());
-                    super::state::bind_level(h, key, m);
-                    l
-                }
+                None => undeclared_lmvar(h, id).1,
             }
         }
         t => return trap(format!("an object with tag {t} as a level")),

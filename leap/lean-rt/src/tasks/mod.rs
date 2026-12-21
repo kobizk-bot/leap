@@ -205,16 +205,10 @@ impl Tasks {
         }
         self.event_completions.clear();
         let s = &mut self.sched;
-        for (i, f) in s.fibers.iter_mut().enumerate() {
-            if i != s.current && i != 0 && f.is_some() {
-                // Its frames hold references that are never released: the fiber never runs again.
-                let f = f.take().unwrap();
-                if let Some(stack) = f.stack {
-                    stack.release();
-                    let mut interp = f.ctx.stack;
-                    interp.release();
-                    s.pool.push((stack, interp));
-                }
+        for i in 1..s.fibers.len() {
+            // Its frames hold references that are never released: the fiber never runs again.
+            if i != s.current && let Some(f) = s.fibers[i].take() && let Some(stack) = f.stack {
+                s.recycle(stack, f.ctx.stack);
             }
         }
         s.runnable.clear();
@@ -227,6 +221,16 @@ impl Tasks {
 // Fibers.
 
 impl Scheduler {
+    /// Only the stack the next spawn will pop keeps any pages, even after a burst of tasks.
+    fn recycle(&mut self, stack: fiber::Stack, mut interp: crate::interp::Stack) {
+        if let Some((idle, _)) = self.pool.last() {
+            idle.release(false);
+        }
+        stack.release(true);
+        interp.release();
+        self.pool.push((stack, interp));
+    }
+
     /// Queue fiber `f` to run, at the back or (`front`) the front, unless it is queued already.
     fn queue(&mut self, f: usize, front: bool) {
         let fb = self.fibers[f].as_mut().unwrap();
@@ -307,10 +311,7 @@ fn resumed<H: Host>(rt: &mut Rt<H>) {
         s.runnable.retain(|&x| x != i);
         if let Some(f) = s.fibers[i].take() {
             let stack = f.stack.expect("a finished fiber's own stack");
-            stack.release();
-            let mut interp = f.ctx.stack;
-            interp.release();
-            s.pool.push((stack, interp));
+            s.recycle(stack, f.ctx.stack);
         }
     }
     if let Some(p) = s.panic.take() {

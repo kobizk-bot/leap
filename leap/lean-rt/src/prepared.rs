@@ -41,6 +41,7 @@ struct Entry {
     ops: Vec<Op>,
     args: Vec<u32>,
     tables: Vec<u32>,
+    wide: Vec<WideOp>,
     nvars: u32,
     np: u32,
     erased: bool,
@@ -297,24 +298,34 @@ impl Store {
     }
 }
 
-/// The function id field of an operation, if it has one.
-fn fid_of(op: &mut Op) -> Option<&mut u32> {
-    match op {
-        Op::Fap { f, .. } | Op::IncFap { f, .. } | Op::TailAdd { f, .. }
-        | Op::Pap { f, .. } | Op::Constant { f, .. } | Op::Bi { f, .. } | Op::RefRead { f, .. }
-        | Op::RefWrite { f, .. } | Op::ArrayGet { f, .. } | Op::Bi2 { f, .. } | Op::BiCase { f, .. } | Op::Tail { f, .. } => Some(f),
-        _ => None,
+/// Visit every function id stored in `ops`, `args` (`TailAdd`), `tables` (`BiCase`), and `wide`.
+fn visit_fids_mut(ops: &mut [Op], args: &mut [u32], tables: &mut [u32], wide: &mut [WideOp], mut visit: impl FnMut(&mut u32)) {
+    for op in ops {
+        match op {
+            Op::Fap { f, .. } | Op::IncFap { f, .. } | Op::Pap { f, .. } | Op::Constant { f, .. }
+            | Op::Bi { f, .. } | Op::RefRead { f, .. } | Op::RefWrite { f, .. }
+            | Op::ArrayGet { f, .. } | Op::Bi2 { f, .. } | Op::Tail { f, .. } => visit(f),
+            Op::BiCase { t, .. } => visit(&mut tables[*t as usize + 2]),
+            Op::TailAdd { a, n, .. } => visit(&mut args[*a as usize + 2 * (*n as usize)]),
+            Op::Wide { idx } => match &mut wide[*idx as usize] {
+                WideOp::Fap { f, .. } | WideOp::Pap { f, .. } | WideOp::Tail { f, .. }
+                | WideOp::Constant { f, .. } | WideOp::Bi { f, .. } => visit(f),
+                _ => {}
+            },
+            _ => {}
+        }
     }
 }
 
-/// Patch literal word `w` of `op` in place.
-#[inline(always)]
-fn patch_val(op: &mut Op, w: u8, val: u64) {
-    match (op, w) {
-        (Op::Val { v, .. } | Op::ValRet { v }, 0) => *v = val,
-        (Op::ValPair { first, .. }, 0) => *first = val,
-        (Op::ValPair { second, .. }, 1) => *second = val,
-        _ => unreachable!("invalid prepared literal word index"),
+/// The relocatable 64-bit literal word of operation `op` (and `wide`), if any.
+fn val_of_mut<'a>(op: &'a mut Op, wide: &'a mut [WideOp]) -> Option<&'a mut u64> {
+    match op {
+        Op::Val { v, .. } | Op::ValRet { v } => Some(v),
+        Op::Wide { idx } => match &mut wide[*idx as usize] {
+            WideOp::Val { v, .. } => Some(v),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -404,14 +415,17 @@ impl<H: Host> Rt<H> {
         let e: Entry = bincode::deserialize(&file.raw[vs as usize..ve as usize]).ok()?;
         let lits: Vec<u64> = e.lits.iter().map(|&(d, off)| begins[d as usize].map(|b| (b + off as usize) as u64)).collect::<Option<_>>()?;
         let mut ops = e.ops;
-        for &(k, w, l) in &e.vals {
-            patch_val(&mut ops[k as usize], w, lits[l as usize]);
-        }
-        for op in &mut ops {
-            if let Some(g) = fid_of(op) {
-                *g = self.prepared_fid(i, *g);
+        let mut args = e.args;
+        let mut tables = e.tables;
+        let mut wide = e.wide;
+        for &(k, _w, l) in &e.vals {
+            if let Some(v) = val_of_mut(&mut ops[k as usize], &mut wide) {
+                *v = lits[l as usize];
             }
         }
+        visit_fids_mut(&mut ops, &mut args, &mut tables, &mut wide, |g| {
+            *g = self.prepared_fid(i, *g);
+        });
         for &k in &e.decoded {
             let g = self.prepared_fid(i, k);
             let (_, is_extern, is_prim, _) = self.fns.quick_slot_meta(g as usize);
@@ -420,7 +434,7 @@ impl<H: Host> Rt<H> {
             }
         }
         self.prepared.as_mut().unwrap().hits += 1;
-        Some(Prog { ops, args: e.args, tables: e.tables, nvars: e.nvars, np: e.np, erased: e.erased })
+        Some(Prog { ops, args, tables, wide, nvars: e.nvars, np: e.np, erased: e.erased })
     }
 
     /// The function id of callee `k` of image `i`'s file, resolved on first use.
@@ -453,17 +467,18 @@ impl<H: Host> Rt<H> {
         }
         let Some(i) = self.prepared_image(f) else { return };
         let mut ops = p.ops.clone();
+        let mut args = p.args.clone();
+        let mut tables = p.tables.clone();
+        let mut wide = p.wide.clone();
         let mut callees: Vec<u32> = Vec::new();
         let mut index: FxHashMap<u32, u32> = FxHashMap::default();
         let mut callee = |g: u32, callees: &mut Vec<u32>| *index.entry(g).or_insert_with(|| {
             callees.push(g);
             callees.len() as u32 - 1
         });
-        for op in &mut ops {
-            if let Some(g) = fid_of(op) {
-                *g = callee(*g, &mut callees);
-            }
-        }
+        visit_fids_mut(&mut ops, &mut args, &mut tables, &mut wide, |g| {
+            *g = callee(*g, &mut callees);
+        });
         let decoded: Vec<u32> = decoded.iter().map(|&g| callee(g, &mut callees)).collect();
         let st = self.prepared.as_ref().unwrap();
         let mut images: Vec<u32> = vec![i];
@@ -482,27 +497,14 @@ impl<H: Host> Rt<H> {
         let lit_index: FxHashMap<u64, u32> = lits.iter().enumerate().map(|(l, &o)| (o as u64, l as u32)).collect();
         let mut vals = Vec::new();
         for (k, op) in ops.iter_mut().enumerate() {
-            match op {
-                Op::Val { v, .. } | Op::ValRet { v } => {
-                    if let Some(&l) = lit_index.get(v) {
-                        vals.push((k as u32, 0, l));
-                        *v = 0;
-                    }
-                }
-                Op::ValPair { first, second, .. } => {
-                    if let Some(&l) = lit_index.get(first) {
-                        vals.push((k as u32, 0, l));
-                        *first = 0;
-                    }
-                    if let Some(&l) = lit_index.get(second) {
-                        vals.push((k as u32, 1, l));
-                        *second = 0;
-                    }
-                }
-                _ => {}
+            if let Some(v) = val_of_mut(op, &mut wide)
+                && let Some(&l) = lit_index.get(v)
+            {
+                vals.push((k as u32, 0, l));
+                *v = 0;
             }
         }
-        let entry = Entry { decoded, lits: lit_rows, vals, ops, args: p.args.clone(), tables: p.tables.clone(), nvars: p.nvars, np: p.np, erased: p.erased };
+        let entry = Entry { decoded, lits: lit_rows, vals, ops, args, tables, wide, nvars: p.nvars, np: p.np, erased: p.erased };
         let pending = Pending { name: encode_name(self.fns.imported_name(f as usize)), images, callees, entry };
         let st = self.prepared.as_mut().unwrap();
         st.recorded += 1;
@@ -546,11 +548,9 @@ impl<H: Host> Rt<H> {
                         file.names.len() as u32 - 1
                     })
                 }).collect();
-                for op in &mut p.entry.ops {
-                    if let Some(g) = fid_of(op) {
-                        *g = names[*g as usize];
-                    }
-                }
+                visit_fids_mut(&mut p.entry.ops, &mut p.entry.args, &mut p.entry.tables, &mut p.entry.wide, |g| {
+                    *g = names[*g as usize];
+                });
                 for d in &mut p.entry.decoded {
                     *d = names[*d as usize];
                 }
@@ -640,16 +640,16 @@ mod tests {
     }
 
     #[test]
-    fn patch_val_updates_all_literal_ops() {
+    fn val_of_mut_updates_all_literal_ops() {
+        let mut wide = vec![WideOp::Val { x: 0, v: 0 }];
         let mut v1 = Op::Val { x: 0, v: 0 };
-        patch_val(&mut v1, 0, 111);
+        *val_of_mut(&mut v1, &mut wide).unwrap() = 111;
         assert!(matches!(v1, Op::Val { v: 111, .. }));
         let mut v2 = Op::ValRet { v: 0 };
-        patch_val(&mut v2, 0, 222);
+        *val_of_mut(&mut v2, &mut wide).unwrap() = 222;
         assert!(matches!(v2, Op::ValRet { v: 222 }));
-        let mut v3 = Op::ValPair { x: 0, first: 0, y: 1, second: 0 };
-        patch_val(&mut v3, 0, 333);
-        patch_val(&mut v3, 1, 444);
-        assert!(matches!(v3, Op::ValPair { first: 333, second: 444, .. }));
+        let mut v3 = Op::Wide { idx: 0 };
+        *val_of_mut(&mut v3, &mut wide).unwrap() = 333;
+        assert!(matches!(wide[0], WideOp::Val { v: 333, .. }));
     }
 }

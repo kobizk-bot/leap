@@ -163,6 +163,18 @@ impl Meta {
         r
     }
 
+    /// `inferConstType` and `checkConstant` report the same errors, including
+    /// the offending expression with the caller's pretty-printing options.
+    #[cold]
+    pub(super) fn invalid_constant(&mut self, e: Expr, c: Name) -> Ex {
+        if self.find(c).is_some() {
+            return Ex::error(self.message_from_parts(vec!["incorrect number of universe levels ".into(), e.into()]));
+        }
+        let text = format!("Unknown constant `{}`", self.st.names.display(c));
+        let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
+        Ex::error(super::ErrMsg::deferred_throw(text, msg))
+    }
+
     pub fn infer(&mut self, e: Expr) -> R<Expr> {
         // `inferType`'s `withIncRecDepth`.
         self.with_inc_rec_depth(|me| me.infer_go(e))
@@ -179,7 +191,7 @@ impl Meta {
             }
         };
         match node {
-            E::BVar(_) => err("unexpected bound variable"),
+            E::BVar(_) => Err(Ex::error(self.message_from_parts(vec!["unexpected bound variable ".into(), e.into()]))),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
                 Some(y) => {
@@ -213,10 +225,7 @@ impl Meta {
                 let n = self.k.string;
                 Ok(self.st.cnst(n, &[]))
             }
-            E::Const(c, us) => match self.instantiate_type(c, us) {
-                Some(t) => Ok(t),
-                None => err(format!("unknown constant {}", self.st.names.display(c))),
-            },
+            E::Const(c, us) => self.instantiate_type(c, us).ok_or_else(|| self.invalid_constant(e, c)),
             _ => {
                 if !self.cache_infer_type {
                     return self.with_infer_type_config(|m| m.infer_core(e));
@@ -324,28 +333,29 @@ impl Meta {
         }
     }
 
-    pub fn infer_app(&mut self, f: Expr, args: &[Expr]) -> R<Expr> {
-        // When `f` is a polymorphic constant whose instantiated type is not cached, peel `Pi` binders
-        // directly off the raw `c.ty` so discarded binder domains never run `instantiate_lparams`.
-        let mut ps: SmallVec<[Name; 8]> = SmallVec::new();
-        let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
-        // The head's inferType enters one level even if its type is already known.
-        let mut ft = self.with_inc_rec_depth(|m| {
+    /// `inferAppType` infers the head at its own recursion depth. For a polymorphic
+    /// constant, delay substitution until the arguments have consumed its binders.
+    fn infer_app_head(&mut self, f: Expr, ps: &mut SmallVec<[Name; 8]>, levels: &mut SmallVec<[Level; 8]>) -> R<Expr> {
+        self.with_inc_rec_depth(|m| {
             let E::Const(c, us) = m.st.get(f) else { return m.infer_go(f) };
-            if let Some(&cached) = m.syntactic.const_type.get(&(c, us)) {
+            if us != crate::level::Levels(0) && let Some(&cached) = m.syntactic.const_type.get(&(c, us)) {
                 return Ok(cached);
             }
-            let Some(ci) = m.find(c) else { return m.infer_go(f) };
-            if !ci.lparams.is_empty() {
-                let levels = m.st.lv.list_get(us);
-                if ci.lparams.len() != levels.len() {
-                    return m.infer_go(f);
-                }
-                ps.extend_from_slice(&ci.lparams);
-                usv.extend_from_slice(levels);
+            let Some(ci) = m.find(c) else { return Err(m.invalid_constant(f, c)) };
+            let args = m.st.lv.list_get(us);
+            if ci.lparams.len() != args.len() {
+                return Err(m.invalid_constant(f, c));
             }
+            ps.extend_from_slice(&ci.lparams);
+            levels.extend_from_slice(args);
             Ok(ci.ty)
-        })?;
+        })
+    }
+
+    pub fn infer_app(&mut self, f: Expr, args: &[Expr]) -> R<Expr> {
+        let mut ps = SmallVec::new();
+        let mut usv = SmallVec::new();
+        let mut ft = self.infer_app_head(f, &mut ps, &mut usv)?;
         let mut j = 0;
         for i in 0..args.len() {
             match self.st.get(ft) {
@@ -431,31 +441,9 @@ impl Meta {
     fn infer_app_inst(&mut self, body: Expr, xs: &[Expr]) -> R<Expr> {
         let (raw_f, raw_args) = self.st.app_args(body);
         let f = self.st.instantiate_rev(raw_f, xs);
-        let mut ps: SmallVec<[Name; 8]> = SmallVec::new();
-        let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
-        let mut ft = if let E::Const(c, us) = self.st.get(f) {
-            if let Some(&cached) = self.syntactic.const_type.get(&(c, us)) {
-                cached
-            } else if let Some(ci) = self.find(c) {
-                let raw_ty = ci.ty;
-                if ci.lparams.is_empty() {
-                    raw_ty
-                } else {
-                    let lv_list = self.st.lv.list_get(us);
-                    if ci.lparams.len() == lv_list.len() {
-                        ps.extend_from_slice(&ci.lparams);
-                        usv.extend_from_slice(lv_list);
-                        raw_ty
-                    } else {
-                        self.infer(f)?
-                    }
-                }
-            } else {
-                self.infer(f)?
-            }
-        } else {
-            self.infer(f)?
-        };
+        let mut ps = SmallVec::new();
+        let mut usv = SmallVec::new();
+        let mut ft = self.infer_app_head(f, &mut ps, &mut usv)?;
         let placeholder = self.st.sort(Level(0));
         let mut inst_args: SmallVec<[Option<Expr>; 8]> = smallvec::smallvec![None; raw_args.len()];
         let mut used: SmallVec<[bool; 8]> = SmallVec::new();
@@ -627,7 +615,9 @@ impl Meta {
                     _ => break,
                 }
             }
-            let ty = if !xs.is_empty() && matches!(self.st.get(body), E::App(..)) {
+            // Only a body with loose variables needs the delayed substitution.
+            // A closed application can already have an inferred type in the cache.
+            let ty = if !xs.is_empty() && !self.st.ex.closed(body) && matches!(self.st.get(body), E::App(..)) {
                 self.with_inc_rec_depth(|me| {
                     me.sync_reducibility();
                     me.with_infer_type_config(|m| m.infer_app_inst(body, &xs))
@@ -1106,7 +1096,7 @@ impl Meta {
     /// A local declaration that is not registered as a local instance.
     pub fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         let id = self.fvars.len() as u32;
-        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst: false, kind: super::LocalKind::Default });
+        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst_class: None, kind: super::LocalKind::Default });
         let c = self.push_node_pub(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;

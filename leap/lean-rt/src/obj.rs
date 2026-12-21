@@ -1379,6 +1379,24 @@ impl Obj {
             drop(self);
         }
     }
+    /// Transfer this closure's captured arguments into uninitialized storage `dst` (`dst.len() == fixed`), consuming `self`.
+    #[inline]
+    pub fn take_closure_captures_uninit(self, dst: &mut [std::mem::MaybeUninit<u64>]) {
+        let (_, args) = self.borrow().closure_parts().expect("a closure");
+        assert_eq!(dst.len(), args.len(), "closure capture slice length");
+        if self.is_exclusive() {
+            for (slot, &arg) in dst.iter_mut().zip(args) {
+                slot.write(arg.addr() as u64);
+            }
+            self.del();
+        } else {
+            for (slot, &arg) in dst.iter_mut().zip(args) {
+                arg.retain_n(1);
+                slot.write(arg.addr() as u64);
+            }
+            drop(self);
+        }
+    }
     /// Append `extra` owned arguments to closure `self`, consuming `self` and producing a new undersaturated closure.
     #[inline]
     pub fn extend_closure(self, mut extra: impl ExactSizeIterator<Item = Obj>) -> Obj {
@@ -2645,6 +2663,12 @@ pub(crate) fn inc_n(o: O, n: u32) {
     Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).retain_n(n);
 }
 
+#[cold]
+#[inline(never)]
+fn increase_shared(h: &Header, n: u32) {
+    h.rc.fetch_sub(n as i32, Ordering::Relaxed);
+}
+
 #[inline(always)]
 fn increase_count(h: &Header, n: u32) {
     let count = h.rc.load(Ordering::Relaxed);
@@ -2652,7 +2676,7 @@ fn increase_count(h: &Header, n: u32) {
         // A positive count is owned by this thread.
         h.rc.store(count + n as i32, Ordering::Relaxed);
     } else if count < 0 {
-        h.rc.fetch_sub(n as i32, Ordering::Relaxed);
+        increase_shared(h, n);
     }
 }
 
@@ -2668,6 +2692,12 @@ fn release_obj(o: O) {
     }
 }
 
+#[cold]
+#[inline(never)]
+fn release_shared(h: &Header) -> bool {
+    h.rc.fetch_add(1, Ordering::AcqRel) == -1
+}
+
 /// Release one edge to a heap object and report whether its final owner released it.
 #[inline(always)]
 fn release_ref(h: &Header) -> bool {
@@ -2678,7 +2708,7 @@ fn release_ref(h: &Header) -> bool {
         h.rc.store(count - 1, Ordering::Relaxed);
         return false;
     }
-    count < 0 && h.rc.fetch_add(1, Ordering::AcqRel) == -1
+    count < 0 && release_shared(h)
 }
 
 /// Share `o` and everything it reaches between threads (`lean_mark_mt`): their counts become atomic. The traversal
@@ -3265,37 +3295,51 @@ fn release_ctor_children(fields: &[Ref<'_>], mut on_dead: impl FnMut(O)) {
     }
 }
 
+struct Releases {
+    pending: Vec<O>,
+    draining: bool,
+}
+
+thread_local! {
+    static RELEASES: std::cell::RefCell<Releases> = const {
+        std::cell::RefCell::new(Releases { pending: Vec::new(), draining: false })
+    };
+}
+
 #[cold]
 #[inline(never)]
-fn push_overflow(overflow: &mut Vec<O>, c: O) {
-    overflow.push(c);
+fn spill_release(c: O) {
+    RELEASES.with(|cell| cell.borrow_mut().pending.push(c));
+}
+
+#[cold]
+#[inline(never)]
+fn spill_all(o: O, extra: &[O]) {
+    RELEASES.with(|cell| {
+        let pending = &mut cell.borrow_mut().pending;
+        if !extra.is_empty() {
+            pending.extend_from_slice(extra);
+        }
+        pending.push(o);
+    });
 }
 
 /// # Safety
 /// The final reference to heap object `o` has just been released; no other references to `o` remain.
-unsafe fn destroy(mut o: O) {
-    struct Releases {
-        pending: Vec<O>,
-        draining: bool,
-    }
-    thread_local! {
-        static RELEASES: std::cell::UnsafeCell<Releases> = const {
-            std::cell::UnsafeCell::new(Releases { pending: Vec::new(), draining: false })
-        };
-    }
+#[inline(never)]
+unsafe fn destroy(o: O) {
     // Constructors, strings, scalar arrays, closures, and arrays have no finalizer: drain them on an uninitialized
-    // stack buffer with a single hoisted `with_free` lookup unless an object with a finalizer/cell protocol is reached.
-    let mut stack = [std::mem::MaybeUninit::<O>::uninit(); 64];
-    let mut len: usize = 0;
-    let mut overflow: Vec<O> = Vec::new();
-    let rem = with_free(|free| {
-        // SAFETY: `o` and every object pushed onto `stack`/`overflow` have zero remaining references and no
-        // finalizer; `stack[..len]` is initialized; `with_free` ends before any finalizer in `RELEASES` runs.
+    // stack buffer local to `with_free` unless an object with a finalizer/cell protocol is reached or the buffer spills.
+    let needs_drain = with_free(|free| {
+        let mut o = o;
+        let mut stack = [std::mem::MaybeUninit::<O>::uninit(); 64];
+        let mut len: usize = 0;
+        let mut spilled = false;
+        // SAFETY: `o` and every dead child pushed onto `stack` or spilled to `RELEASES` have zero remaining
+        // references; `stack[..len]` is initialized; `with_free` ends before any finalizer in `RELEASES` runs.
         unsafe {
             loop {
-                if is_scalar(o) {
-                    return Some(o);
-                }
+                debug_assert!(!is_scalar(o) && !o.is_null());
                 let h = &*o;
                 let tag = h.tag;
                 let size = h.heap_size() as usize;
@@ -3311,11 +3355,29 @@ unsafe fn destroy(mut o: O) {
                                 stack[len].write(c);
                                 len += 1;
                             } else {
-                                push_overflow(&mut overflow, c);
+                                spilled = true;
+                                spill_release(c);
                             }
                         });
                     }
-                    if size > 0 {
+                    if size > 0 && size <= SMALL {
+                        #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                        {
+                            let c = (size + 7) >> 3;
+                            *(o as *mut *mut u8) = free.heads[c];
+                            free.heads[c] = o as *mut u8;
+                            if !next.is_null() {
+                                o = next;
+                                continue;
+                            }
+                            if len > 0 {
+                                len -= 1;
+                                o = stack[len].assume_init();
+                                continue;
+                            }
+                            return spilled;
+                        }
+                        #[cfg(any(feature = "rc-check", feature = "heap-check"))]
                         Some(size)
                     } else {
                         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
@@ -3334,7 +3396,8 @@ unsafe fn destroy(mut o: O) {
                                 stack[len].write(c);
                                 len += 1;
                             } else {
-                                push_overflow(&mut overflow, c);
+                                spilled = true;
+                                spill_release(c);
                             }
                         });
                     }
@@ -3351,7 +3414,8 @@ unsafe fn destroy(mut o: O) {
                                 stack[len].write(c);
                                 len += 1;
                             } else {
-                                push_overflow(&mut overflow, c);
+                                spilled = true;
+                                spill_release(c);
                             }
                         });
                     }
@@ -3387,64 +3451,131 @@ unsafe fn destroy(mut o: O) {
                         o = stack[len].assume_init();
                         continue;
                     }
-                    if let Some(prev) = overflow.pop() {
-                        o = prev;
-                        continue;
-                    }
-                    return None;
+                    return spilled;
                 }
-                return Some(o);
+                let extra = std::slice::from_raw_parts(stack.as_ptr() as *const O, len);
+                spill_all(o, extra);
+                return true;
             }
         }
     });
-    let Some(mut o) = rem else { return };
+    if !needs_drain {
+        return;
+    }
+    drain_releases();
+}
+
+#[cold]
+#[inline(never)]
+fn drain_releases() {
     RELEASES.with(|cell| {
-        let releases = cell.get();
-        // SAFETY: `RELEASES` is thread-local; `stack[..len]` is initialized; no Rust reference into `RELEASES`
-        // spans `free_cell(o)` (which may run an external finalizer that reenters `destroy`).
-        unsafe {
-            if len > 0 {
-                let pending = &mut (*releases).pending;
-                pending.reserve(len + overflow.len());
-                for slot in &stack[..len] {
-                    pending.push(slot.assume_init());
-                }
-            }
-            if !overflow.is_empty() {
-                (*releases).pending.extend_from_slice(&overflow);
-            }
-            if (*releases).draining {
-                (*releases).pending.push(o);
+        {
+            let mut releases = cell.borrow_mut();
+            if releases.draining || releases.pending.is_empty() {
                 return;
             }
-            (*releases).draining = true;
+            releases.draining = true;
+        }
+        // SAFETY: every object in `RELEASES.pending` has zero remaining references; `with_free` and `RefCell` borrows
+        // always end before `free_cell(fin)` (which may run an external finalizer that reenters `destroy`).
+        unsafe {
             loop {
-                let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                if let Some((h, fields)) = r.ctor_header_and_fields() {
-                    let sz = h.heap_size() as usize;
-                    if sz > 0 && sz <= SMALL {
-                        let mut next: O = std::ptr::null_mut();
-                        release_ctor_children(fields, |c| {
-                            if next.is_null() { next = c; } else { (*releases).pending.push(c); }
-                        });
-                        raw_free(o, sz, None);
-                        if !next.is_null() {
-                            o = next;
-                            continue;
-                        }
-                    } else {
-                        release_children(o, &mut (*releases).pending);
-                        free_cell(o);
+                let mut stack = [std::mem::MaybeUninit::<O>::uninit(); 64];
+                let mut len = {
+                    let mut releases = cell.borrow_mut();
+                    let take = releases.pending.len().min(64);
+                    let split = releases.pending.len() - take;
+                    for (i, &p) in releases.pending[split..].iter().enumerate() {
+                        stack[i].write(p);
                     }
-                } else {
-                    release_children(o, &mut (*releases).pending);
+                    releases.pending.truncate(split);
+                    take
+                };
+                if len == 0 {
+                    cell.borrow_mut().draining = false;
+                    return;
+                }
+                let fin: Option<O> = with_free(|free| {
+                    len -= 1;
+                    let mut o = stack[len].assume_init();
+                    loop {
+                        let h = &*o;
+                        let tag = h.tag;
+                        let size = h.heap_size() as usize;
+                        let mut next: O = std::ptr::null_mut();
+                        let free_sz = if tag <= MAX_CTOR_TAG {
+                            let n = h.other as usize;
+                            if n != 0 {
+                                let fields = std::slice::from_raw_parts((o as *const Ref<'_>).add(1), n);
+                                release_ctor_children(fields, |c| {
+                                    if next.is_null() {
+                                        next = c;
+                                    } else if len < 64 {
+                                        stack[len].write(c);
+                                        len += 1;
+                                    } else {
+                                        cell.borrow_mut().pending.push(c);
+                                    }
+                                });
+                            }
+                            if size > 0 && size <= SMALL {
+                                #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                                {
+                                    let c = (size + 7) >> 3;
+                                    *(o as *mut *mut u8) = free.heads[c];
+                                    free.heads[c] = o as *mut u8;
+                                    if !next.is_null() { o = next; continue; }
+                                    if len > 0 { len -= 1; o = stack[len].assume_init(); continue; }
+                                    return None;
+                                }
+                                #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                                Some(size)
+                            } else {
+                                Some(Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).cell_size())
+                            }
+                        } else {
+                            let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
+                            if tag == STRING || tag == SCALAR_ARRAY || (tag == EXTERNAL && h.other == EXTERNAL_FIELDS) {
+                                Some(r.cell_size())
+                            } else if tag == ARRAY {
+                                let elems = r.array_parts().expect("array").1;
+                                release_ctor_children(elems, |c| {
+                                    if next.is_null() { next = c; }
+                                    else if len < 64 { stack[len].write(c); len += 1; }
+                                    else { cell.borrow_mut().pending.push(c); }
+                                });
+                                Some(r.cell_size())
+                            } else if tag == CLOSURE {
+                                let elems = r.closure_parts().expect("closure").1;
+                                release_ctor_children(elems, |c| {
+                                    if next.is_null() { next = c; }
+                                    else if len < 64 { stack[len].write(c); len += 1; }
+                                    else { cell.borrow_mut().pending.push(c); }
+                                });
+                                Some(r.cell_size())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(sz) = free_sz {
+                            raw_free(o, sz, Some(free));
+                            if !next.is_null() { o = next; continue; }
+                            if len > 0 { len -= 1; o = stack[len].assume_init(); continue; }
+                            return None;
+                        }
+                        if len > 0 {
+                            let extra = std::slice::from_raw_parts(stack.as_ptr() as *const O, len);
+                            cell.borrow_mut().pending.extend_from_slice(extra);
+                        }
+                        return Some(o);
+                    }
+                });
+                if let Some(o) = fin {
+                    release_children(o, &mut cell.borrow_mut().pending);
                     // External finalizers may call dec. No borrow of the work list spans this call.
                     free_cell(o);
                 }
-                let Some(next) = (*releases).pending.pop() else { break; };
-                o = next;
             }
-            (*releases).draining = false;
         }
     })
 }
@@ -3674,6 +3805,46 @@ mod tests {
         assert!(first.borrow().is_task_shared_cell());
         assert!(matches!(task.borrow().task_try_publish_local(second.clone()), TaskLocalPublish::AlreadyResolved));
         assert!(!second.borrow().is_task_shared_cell());
+    }
+
+    #[test]
+    fn drain_releases_wide_array_with_reentrant_finalizers() {
+        use std::rc::Rc;
+        use std::cell::Cell;
+
+        struct CountDrop {
+            drops: Rc<Cell<usize>>,
+            reenter: bool,
+        }
+        impl Drop for CountDrop {
+            fn drop(&mut self) {
+                self.drops.set(self.drops.get() + 1);
+                if self.reenter {
+                    // Re-entrantly trigger another wide spill (> 64 children) inside a finalizer.
+                    let inner: Vec<Obj> = (0..90)
+                        .map(|i| Obj::ctor(0, [Obj::string(&format!("re-{i}")), Obj::scalar(i)], 0))
+                        .collect();
+                    drop(Obj::array(inner.into_iter()));
+                }
+            }
+        }
+
+        let drops = Rc::new(Cell::new(0usize));
+        let mut elems = Vec::with_capacity(220);
+        let mut expected_drops = 0usize;
+        for i in 0..220 {
+            if i % 17 == 0 {
+                expected_drops += 1;
+                elems.push(Obj::external_owned(99, CountDrop { drops: Rc::clone(&drops), reenter: i % 34 == 0 }));
+            } else if i % 3 == 0 {
+                elems.push(Obj::ctor(0, [Obj::string(&format!("elem-{i}")), Obj::ctor(1, [], 0)], 0));
+            } else {
+                elems.push(Obj::closure_of(i as u32, 2, vec![Obj::ctor(0, [Obj::scalar(i)], 0)]));
+            }
+        }
+        let wide = Obj::array(elems.into_iter());
+        drop(wide);
+        assert_eq!(drops.get(), expected_drops);
     }
 
     #[test]

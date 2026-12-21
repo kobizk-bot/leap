@@ -1051,3 +1051,8 @@ fn lazy_imported_parsers_match_stock_when_forced() {
 fn bare_delayed_pending_compression_normalizes_in_pass1() {
     check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
 }
+
+#[test]
+fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
+}
