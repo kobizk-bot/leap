@@ -2533,8 +2533,8 @@ fn deps_snapshot_with_hook(
             crate::env::save_lazy_deps(temp, &st.names, env_names, &spec)?
         };
         drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format));
-        info.save_snapshot_view(&st.names, from_added.zip(from_inst), temp, stamp)?;
-        drop(st);
+        let crate::env::Store { names, .. } = st;
+        info.save_snapshot_view(names, from_added.zip(from_inst), temp, stamp)?;
         if let Some(meta) = &base_prefix_meta {
             write_snapshot_file(
                 temp.join(BASE_PREFIX_META),

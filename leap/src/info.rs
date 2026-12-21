@@ -2109,20 +2109,22 @@ impl Info {
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
         self.save_inner(dir, stamp, false)
     }
-    /// Prepare a full dependency-snapshot view and write `elab.bin`, `simp.bin`, and `inst.bin` in `dir`,
-    /// consuming `self` so the partial reducibility view (without `red.entries`) cannot be queried or passed
-    /// to plain [`Info::save`].
+    /// Prepare a full dependency-snapshot view using `names` (dropped before writing `elab.bin` so
+    /// snapshot-save peak memory does not overlap with `Names`), then write `elab.bin`, `simp.bin`,
+    /// and `inst.bin` in `dir`, consuming `self` so the partial reducibility view (without `red.entries`)
+    /// cannot be queried or passed to plain [`Info::save`].
     ///
     /// Requires `self.added` to contain `Added::Red` entries in non-decreasing `source_order` (checked by
     /// `save_elab` when skipping `red.entries` diffing).
     pub fn save_snapshot_view(
         mut self,
-        names: &Names,
+        names: Names,
         from: Option<(usize, usize)>,
         dir: &std::path::Path,
         stamp: u64,
     ) -> std::io::Result<()> {
-        self.prepare_snapshot_view(names, from);
+        self.prepare_snapshot_view(&names, from);
+        drop(names);
         self.save_inner(dir, stamp, true)
     }
     fn save_inner(&self, dir: &std::path::Path, stamp: u64, full_red_from_added: bool) -> std::io::Result<()> {
