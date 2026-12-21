@@ -192,7 +192,8 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
-            if self.m.find(name).is_some() {
+            if let Some(decl) = self.m.find(name).cloned() {
+                self.warn_if_realization_uses_sorry(&decl)?;
                 self.replay_found_realization(name);
                 return Ok(Some(name));
             }
@@ -665,7 +666,6 @@ impl<C: Core> Elab<C> {
                 self.info.enabled = info_enabled;
                 r?;
                 for &eq in &eqs {
-                    self.replay_realization_of(eq);
                     if let Some(made) = self.realization_of(eq) {
                         for &n in made.iter() {
                             if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
@@ -675,6 +675,7 @@ impl<C: Core> Elab<C> {
                             self.replayed.push(n);
                         }
                     }
+                    self.replay_realization_of(eq);
                     self.note_realized(eq);
                     self.aux_name_idx += 1;
                 }
