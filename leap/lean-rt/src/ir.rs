@@ -203,6 +203,20 @@ enum Parts {
     Lasting(Ref<'static>),
 }
 
+/// Read `fdecl.info.sorryDep?` directly from an untyped `IrDecl` object without validating `IrFnBody`.
+/// Callers must pass only an already-admitted `IrDecl` from a mapped image or validated `Head`.
+#[inline]
+pub(crate) fn sorry_dep_raw(d: Ref<'_>) -> Option<String> {
+    if d.is_scalar() || d.obj_tag() != 0 {
+        return None;
+    }
+    let sorry = d.field(4).field(0);
+    if sorry.is_scalar() {
+        return None;
+    }
+    Some(crate::name::to_string(sorry.field(0).downcast::<lean::Name>().expect("sorry_dep Name")))
+}
+
 impl DeclHead {
     /// The signature of a declaration the host implements, named `name`.
     pub fn new(name: Ref<'static, lean::Name>, params: Vec<Param>, ret: Ty, ext: Option<Vec<String>>) -> Self {
@@ -238,9 +252,13 @@ impl DeclHead {
 
     /// The `sorry` dependency recorded in `fdecl.info.sorryDep?`, if any.
     pub fn sorry_dep(&self) -> Option<String> {
-        match self.decl()?.view() {
-            IrDeclView::Fdecl(x) => x.info().sorry_dep().get().map(crate::name::to_string),
-            IrDeclView::Extern(_) => None,
+        match &self.parts {
+            Parts::Given { .. } => None,
+            Parts::Held(d) => match d.borrow().view() {
+                IrDeclView::Fdecl(x) => x.info().sorry_dep().get().map(crate::name::to_string),
+                IrDeclView::Extern(_) => None,
+            },
+            Parts::Lasting(d) => sorry_dep_raw(*d),
         }
     }
 
@@ -300,7 +318,7 @@ fn ty_code(t: Ty) -> u8 {
     TYS.iter().position(|&u| u == t).expect("an IR type") as u8
 }
 
-fn ty_of_code(c: u8) -> Ty {
+pub(crate) fn ty_of_code(c: u8) -> Ty {
     TYS[c as usize]
 }
 
@@ -428,6 +446,18 @@ impl Head {
                     BoxedHeadSource::Image(d) => d.tag() != 0,
                 }
             }
+        }
+    }
+
+    #[inline]
+    pub fn sorry_dep(&self) -> Option<String> {
+        match &self.repr {
+            HeadRepr::Packed { decl, .. } => sorry_dep_raw(*decl),
+            HeadRepr::Boxed(b) => match &b.source {
+                BoxedHeadSource::Given => None,
+                BoxedHeadSource::Held(d) => sorry_dep_raw(d.borrow().erase()),
+                BoxedHeadSource::Image(d) => sorry_dep_raw(d.erase()),
+            },
         }
     }
 
@@ -978,8 +1008,12 @@ mod tests {
 
         let culprit = Obj::<lean::Name>::of_str("Test.hasSorry");
         let dirty = Obj::<lean::IrDecl>::fdecl(
-            name, params, ret, body, Obj::<lean::IrDeclInfo>::new(Obj::some(culprit), Obj::small(0), Obj::small(0)),
+            name.clone(), params.clone(), ret.clone(), body, Obj::<lean::IrDeclInfo>::new(Obj::some(culprit), Obj::small(0), Obj::small(0)),
         );
         assert_eq!(decode_head(dirty.borrow()).sorry_dep().as_deref(), Some("Test.hasSorry"));
+        assert_eq!(sorry_dep_raw(clean.borrow().erase()), None);
+        assert_eq!(sorry_dep_raw(dirty.borrow().erase()).as_deref(), Some("Test.hasSorry"));
+        let ext = Obj::<lean::IrDecl>::extern_(name, params, ret, Obj::list_of(std::iter::empty()));
+        assert_eq!(sorry_dep_raw(ext.borrow().erase()), None);
     }
 }

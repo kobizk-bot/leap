@@ -4868,7 +4868,7 @@ theorem store_default_quiet {p : Nat} {tls : ThreadLocal p} :
       sparse_bytes := 0#usize, lists := alloc.vec.Vec.new _, lists_bytes := 0#usize,
       list1 := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
       list2 := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
-      list_ids := emptyHashMap _ _, nats := alloc.vec.Vec.new _, nat_ids := emptyHashMap _ _,
+      list_ids := emptyHashMap _ _, nats := alloc.vec.Vec.new _, nats_bytes := 0#usize, nat_ids := emptyHashMap _ _,
       substs := alloc.vec.Vec.new _, locals := alloc.vec.Vec.new _, neus := ii1,
       heads := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
       vars := { slots := alloc.vec.Vec.new _, len := 0#usize, limit := 0#usize, shift := 64#u32, filler := 0#u32 },
@@ -4927,18 +4927,18 @@ theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.siz
               (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit))
               (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
             (core.iter.traits.iterator.IteratorSliceIter (table.Table Unit)))
-          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+          (nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
             (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault))
         ⟨⟨some ⟨some ⟨a1.to_slice, 0⟩, ⟨a2.to_slice, 0⟩⟩, ⟨a3.to_slice, 0⟩⟩, ()⟩ 0#usize = Result.ok n := by
     intro a1 a2 a3
     obtain ⟨sz, hsz⟩ := hsize (table.Slot Unit)
     have hstep : ∀ (t : table.Table Unit),
-        nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
+        nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
           (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault () t =
           Result.ok (Usize.wrapping_mul t.len sz, ()) := by
       intro t
-      unfold nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
-        nbe.Store.live_size.table table.Table.live_size
+      unfold nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize.call_mut
+        nbe.Store.table_live_size.table table.Table.live_size
       rw [hsz, bind_ok]; simp [bind_ok]
     -- Unfold 7 steps of sumLoop (6 elements + final none) directly!
     have hlen1 : a1.to_slice.val.length = 2 := by simp [Array.to_slice]
@@ -4954,15 +4954,15 @@ theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.siz
         (it it' : I) (t : table.Table Unit) (acc : Usize),
         IT.next it = Result.ok (some t, it') →
         StdModel.sumLoop (StdModel.mapIterator IT
-          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+          (nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
             (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault)) ⟨it, ()⟩ acc =
         StdModel.sumLoop (StdModel.mapIterator IT
-          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+          (nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
             (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault)) ⟨it', ()⟩
           (Usize.wrapping_add acc (Usize.wrapping_mul t.len sz)) := by
       intro I IT it it' t acc hn
       have hmn : StdModel.mapNext IT
-          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+          (nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
             (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault) ⟨it, ()⟩ =
           Result.ok (some (Usize.wrapping_mul t.len sz), ⟨it', ()⟩) := by
         unfold StdModel.mapNext
@@ -4977,7 +4977,7 @@ theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.siz
         (it it' : I) (acc : Usize),
         IT.next it = Result.ok (none, it') →
         StdModel.sumLoop (StdModel.mapIterator IT
-          (nbe.Store.live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
+          (nbe.Store.table_live_size.table.Insts.CoreOpsFunctionFnMutTupleShared0TableUsize
             (BuiltinCopy Unit) Tuple.Insts.CoreDefaultDefault)) ⟨it, ()⟩ acc = Result.ok acc := by
       intro I IT it it' acc hn
       rw [StdModel.sumLoop.eq_def]
@@ -5037,19 +5037,24 @@ theorem nbe_store_live_size_ok (hsize : ∀ T : Type, ∃ n, _root_.core.mem.siz
   have hszEx : ∃ szFn : Type → Usize, ∀ T : Type, _root_.core.mem.size_of T = Result.ok (szFn T) :=
     ⟨fun T => (hsize T).choose, fun T => (hsize T).choose_spec⟩
   obtain ⟨szFn, hsz⟩ := hszEx
+  have htable : ∃ i, nbe.Store.table_live_size s = Result.ok i := by
+    unfold nbe.Store.table_live_size
+    simp only [nbe.Store.table_live_size.map, nbe.Store.table_live_size.vec, nbe.Store.table_live_size.table,
+      table.Table.live_size, nbe.env_index.IdIndex.live_size,
+      std.collections.hash.map.HashMap.len,
+      core.slice.Slice.iter, core.iter.traits.iterator.Iterator.chain.default,
+      core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain',
+      core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map,
+      core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum,
+      SharedArray.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter,
+      Usize.Insts.CoreIterTraitsAccumSumUsize.sum,
+      hb, hal, hsz, lift, bind_ok]
+    erw [hnsum]
+    simp only [bind_ok]
+    exact ⟨_, rfl⟩
+  obtain ⟨i, hi⟩ := htable
   unfold nbe.Store.live_size
-  simp only [nbe.Store.live_size.map, nbe.Store.live_size.vec, nbe.Store.live_size.table,
-    table.Table.live_size, nbe.env_index.IdIndex.live_size,
-    std.collections.hash.map.HashMap.len,
-    core.slice.Slice.iter, core.iter.traits.iterator.Iterator.chain.default,
-    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.chain',
-    core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.map,
-    core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.sum,
-    SharedArray.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter,
-    Usize.Insts.CoreIterTraitsAccumSumUsize.sum,
-    hb, hal, hsz, lift, bind_ok]
-  erw [hnsum]
-  simp only [bind_ok]
+  rw [hi, bind_ok]
   exact ⟨_, rfl⟩
 
 /-! ### Concrete `nbe.Engine` Sort checking -/

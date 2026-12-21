@@ -732,6 +732,40 @@ impl<H: Host> ImportedFunctions<H> {
     }
 
     #[inline(always)]
+    fn quick_code(&self, id: usize) -> Option<&'static crate::prog::Prog> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].code,
+            ImportedStorage::Mapped { chunks, .. } => {
+                chunks[id / FN_CHUNK].get().and_then(|c| c[id % FN_CHUNK].code)
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn quick_return_type(&self, id: usize) -> Option<crate::ir::Ty> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::return_type),
+            ImportedStorage::Mapped { src, .. } => src.quick_ret_code(id).map(crate::ir::ty_of_code),
+        }
+    }
+
+    #[inline(always)]
+    fn quick_arity(&self, id: usize) -> Option<usize> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::params_len),
+            ImportedStorage::Mapped { src, .. } => src.quick_arity(id),
+        }
+    }
+
+    #[inline]
+    fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().and_then(Head::sorry_dep),
+            ImportedStorage::Mapped { src, .. } => src.quick_sorry_dep(id),
+        }
+    }
+
+    #[inline(always)]
     fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
         match &self.storage {
             ImportedStorage::Eager(fns) => fun_slot_meta(&fns[id]),
@@ -890,7 +924,7 @@ impl<H: Host> Functions<H> {
     /// The name of function `id` of the imported directory. While the rest of the imports load over a restored prefix
     /// directory, before [`Functions::finish_imports`], the directory's functions are still added ones.
     #[inline(always)]
-    pub(crate) fn imported_name(&self, id: usize) -> Ref<'static, crate::views::Name> {
+    pub fn imported_name(&self, id: usize) -> Ref<'static, crate::views::Name> {
         let n = self.imported.len();
         if id < n {
             self.imported.name_at(id)
@@ -915,7 +949,7 @@ impl<H: Host> Functions<H> {
     }
 
     #[inline(always)]
-    pub(crate) fn has_head(&self, id: usize) -> bool {
+    pub fn has_head(&self, id: usize) -> bool {
         let n = self.imported.len();
         if id < n {
             if !self.is_changed(id) {
@@ -976,6 +1010,62 @@ impl<H: Host> Functions<H> {
             }
         } else {
             self.added[id - n].native
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn quick_code(&self, id: usize) -> Option<&'static crate::prog::Prog> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_code(id)
+            } else {
+                self.changed[&(id as u32)].code
+            }
+        } else {
+            self.added[id - n].code
+        }
+    }
+
+    #[inline(always)]
+    pub fn quick_return_type(&self, id: usize) -> Option<crate::ir::Ty> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_return_type(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().map(Head::return_type)
+            }
+        } else {
+            self.added[id - n].head.as_ref().map(Head::return_type)
+        }
+    }
+
+    #[inline(always)]
+    pub fn quick_arity(&self, id: usize) -> Option<usize> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_arity(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().map(Head::params_len)
+            }
+        } else {
+            self.added[id - n].head.as_ref().map(Head::params_len)
+        }
+    }
+
+    #[inline]
+    pub fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_sorry_dep(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().and_then(Head::sorry_dep)
+            }
+        } else {
+            self.added[id - n].head.as_ref().and_then(Head::sorry_dep)
         }
     }
 
@@ -3041,7 +3131,7 @@ impl<H: Host> Rt<H> {
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
-        self.fns[f as usize].head.as_ref().map(|h| h.params_len())
+        self.fns.quick_arity(f as usize)
     }
 
     /// Call function `f` with arguments the caller keeps: those `f` takes owned are retained for it.
@@ -3429,7 +3519,7 @@ impl<H: Host> Rt<H> {
         if self.inits.contains_key(&f) {
             return Ok(self.initialized_constant(f)?.map(|v| {
                 // The constant table keeps its own lifetime; initialization returns an owned token.
-                if self.fns[f as usize].head.as_ref().unwrap().ret_is_obj() {
+                if self.fns.quick_return_type(f as usize).unwrap().is_obj() {
                     // SAFETY: the initialized constant's owned return reference.
                     drop(unsafe { Obj::from_word(v) });
                 }
@@ -3509,19 +3599,19 @@ impl<H: Host> Rt<H> {
             }
             // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
             // initialization unboxes it.
-            let ret = self.fns[f as usize].head.as_ref().unwrap().return_type();
+            let ret = self.fns.quick_return_type(f as usize).unwrap();
             if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar_ref(&ret, a.borrow()) }
         } else if !self.trace
-            && let Some(n) = self.fns[f as usize].native.or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
+            && let Some(n) = self.fns.quick_native(f as usize).or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
         {
             self.call_native(n, &[])?
-        } else if let Some(code) = self.fns[f as usize].code {
+        } else if let Some(code) = self.fns.quick_code(f as usize) {
             self.enter(f, code, &[])?
         } else {
             let prog = self.code(f);
             self.enter(f, &prog, &[])?
         };
-        let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret_is_obj();
+        let ret_obj = self.fns.quick_return_type(f as usize).unwrap().is_obj();
         let mut shared = false;
         if ret_obj && v != 0 && v & 1 == 0 {
             // SAFETY: the constant's non-scalar object value, owned until marked persistent below.
@@ -6975,6 +7065,161 @@ mod tests {
         let arg = Obj::scalar(42);
         let out = rt.call(caller, &[arg.into_raw() as u64, closure.into_raw() as u64]).unwrap();
         assert_eq!(out, Obj::scalar(42).into_raw() as u64);
+    }
+
+    #[test]
+    fn interp_array_set_and_get_oob_match_stock_stderr() {
+        use crate::typed::Erased;
+        thread_local! {
+            static STDERR_LINES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+            static PUT_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        crate::prim! {
+            fn mock_put_str(_rt, s: Obj, _w: Erased) -> Obj {
+                STDERR_LINES.with(|lines| lines.borrow_mut().push(s.borrow().str().to_string()));
+                Ok(Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0)], 0))
+            }
+        }
+        crate::prim! {
+            fn mock_of_handle(_rt, _h: Obj) -> Obj {
+                let put = Obj::closure_of(PUT_ID.with(|p| p.get()), 2, Vec::new());
+                Ok(Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), put], 0))
+            }
+        }
+        crate::prim! {
+            fn mock_set_if_in_bounds(_rt, _t: Erased, arr: Obj<crate::view::Array<Any>>, i: Ref, v: Obj) -> Obj<crate::view::Array<Any>> {
+                Ok(arr.set(i.index(), v))
+            }
+        }
+
+        let mut rt = Rt::new(TestHost);
+        crate::externs::register(&mut rt);
+        let put = mock_put_str::<TestHost>();
+        rt.prim("Test.mockPutStr", put.imp, crate::interp::Own::Typed(put.sig));
+        let of_h = mock_of_handle::<TestHost>();
+        rt.prim("IO.FS.Stream.ofHandle", of_h.imp, crate::interp::Own::Typed(of_h.sig));
+        let set_if = mock_set_if_in_bounds::<TestHost>();
+        rt.prim("Array.setIfInBounds", set_if.imp, crate::interp::Own::Typed(set_if.sig));
+        let intern_fn = |rt: &mut Rt<TestHost>, name: &str| rt.fun_id_of(Obj::<crate::views::Name>::of_str(name).persist());
+        PUT_ID.with(|p| p.set(intern_fn(&mut rt, "Test.mockPutStr")));
+        let of_h_name = Obj::<crate::views::Name>::of_str("IO.FS.Stream.ofHandle").persist();
+        let of_h_id = rt.fun_id_of(of_h_name);
+        rt.fns[of_h_id as usize].head = Some(DeclHead::new(
+            of_h_name,
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }],
+            Ty::Object,
+            None,
+        ).into());
+
+        let bi_lookup = |rt: &Rt<TestHost>, id: u32| crate::prog::builtin(&rt.name_of(id));
+        let install_wrapper = |rt: &mut Rt<TestHost>, wrapper: &str, callee: &str, params: Vec<Param>, args: Vec<Arg>| -> u32 {
+            let cid = rt.fun_id_of(Obj::<crate::views::Name>::of_str(callee).persist());
+            let wname = Obj::<crate::views::Name>::of_str(wrapper).persist();
+            let wid = rt.fun_id_of(wname);
+            let nvars = params.len() as u32 + 1;
+            let pvars: Vec<u32> = (0..params.len() as u32).collect();
+            rt.fns[wid as usize].head = Some(DeclHead::new(wname, params, Ty::Object, None).into());
+            let code = Code {
+                params: pvars,
+                nvars,
+                body: Block {
+                    instrs: vec![Instr::VDecl(nvars - 1, Ty::Object, Expr::Fap(cid, args))],
+                    term: Box::new(Term::Ret(Arg::Var(nvars - 1))),
+                },
+                jps: vec![],
+            };
+            let prog = Box::leak(Box::new(flatten(wid, code, &|id| bi_lookup(rt, id))));
+            assert!(prog.ops.iter().any(|op| matches!(op, crate::prog::Op::Bi { .. })), "{wrapper} must lower to Op::Bi");
+            rt.fns[wid as usize].kind = Kind::Ir;
+            rt.fns[wid as usize].code = Some(prog);
+            rt.entry[wid as usize] = Entry::Ir(prog);
+            wid
+        };
+
+        let set_bang = install_wrapper(
+            &mut rt, "Test.callSetBang", "Array.set!",
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: false, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+        let set_if_fn = install_wrapper(
+            &mut rt, "Test.callSetIf", "Array.setIfInBounds",
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: false, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+        let get_owned = install_wrapper(
+            &mut rt, "Test.callGetOwned", "Array.get!Internal",
+            vec![Param { x: 0, borrow: true, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: true, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+        let get_borrowed = install_wrapper(
+            &mut rt, "Test.callGetBorrowed", "Array.get!InternalBorrowed",
+            vec![Param { x: 0, borrow: true, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: true, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+
+        let take_lines = || STDERR_LINES.with(|lines| std::mem::take(&mut *lines.borrow_mut()));
+        let big = Obj::<crate::view::Nat>::of_big(num_bigint::BigInt::from(1u128 << 100)).erase();
+
+        // 1. Array.set! in-bounds: updates silently.
+        let _ = take_lines();
+        let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+        let out = obj_word(rt.call(set_bang, &[arr.into_raw() as u64, bx(1) as u64, Obj::string("c").into_raw() as u64]).unwrap());
+        assert!(take_lines().is_empty());
+        assert_eq!(out.borrow().array_get(1).str(), "c");
+        drop(out);
+
+        // 2. Array.set! OOB (small and big Nat): prints stock error, returns array unchanged, drops v.
+        for idx_word in [bx(5) as u64, big.borrow().addr() as u64] {
+            let _ = take_lines();
+            let v_keep = Obj::string("dropme");
+            let v_arg = v_keep.clone();
+            let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+            let out = obj_word(rt.call(set_bang, &[arr.into_raw() as u64, idx_word, v_arg.into_raw() as u64]).unwrap());
+            assert_eq!(take_lines(), ["Error: index out of bounds\n"]);
+            assert_eq!(out.borrow().array_size(), 2);
+            assert_eq!(out.borrow().array_get(0).str(), "a");
+            assert_eq!(out.borrow().array_get(1).str(), "b");
+            assert_eq!(v_keep.borrow().ref_count(), 1, "OOB set! must drop v");
+            drop(out);
+        }
+
+        // 3. Array.setIfInBounds OOB (small and big Nat): silent no-op, drops v.
+        for idx_word in [bx(5) as u64, big.borrow().addr() as u64] {
+            let _ = take_lines();
+            let v_keep = Obj::string("dropme");
+            let v_arg = v_keep.clone();
+            let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+            let out = obj_word(rt.call(set_if_fn, &[arr.into_raw() as u64, idx_word, v_arg.into_raw() as u64]).unwrap());
+            assert!(take_lines().is_empty());
+            assert_eq!(out.borrow().array_size(), 2);
+            assert_eq!(v_keep.borrow().ref_count(), 1, "OOB setIfInBounds must drop v");
+            drop(out);
+        }
+
+        // 4. Array.get!Internal and Array.get!InternalBorrowed OOB (small and big Nat): both print stock error.
+        let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+        let def = Obj::string("def");
+        // In-bounds borrowed: silent and returns element without bumping RC.
+        let _ = take_lines();
+        let inb = rt.call(get_borrowed, &[def.borrow().addr() as u64, arr.borrow().addr() as u64, bx(1) as u64]).unwrap();
+        assert!(take_lines().is_empty());
+        assert_eq!(inb, arr.borrow().array_get(1).addr() as u64);
+        assert_eq!(arr.borrow().array_get(1).ref_count(), 1);
+
+        for idx_word in [bx(5) as u64, big.borrow().addr() as u64] {
+            let _ = take_lines();
+            let got = obj_word(rt.call(get_owned, &[def.borrow().addr() as u64, arr.borrow().addr() as u64, idx_word]).unwrap());
+            assert_eq!(take_lines(), ["Error: index out of bounds\n"]);
+            assert_eq!(got.borrow().str(), "def");
+            drop(got);
+            assert_eq!(def.borrow().ref_count(), 1);
+
+            let _ = take_lines();
+            let got_b = rt.call(get_borrowed, &[def.borrow().addr() as u64, arr.borrow().addr() as u64, idx_word]).unwrap();
+            assert_eq!(take_lines(), ["Error: index out of bounds\n"]);
+            assert_eq!(got_b, def.borrow().addr() as u64);
+            assert_eq!(def.borrow().ref_count(), 1, "borrowed OOB get! must not bump default RC");
+        }
     }
 
 }

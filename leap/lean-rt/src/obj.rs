@@ -2650,17 +2650,28 @@ static IMMUTABLE_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static IMMUTABLE_MAX: AtomicUsize = AtomicUsize::new(0);
 static IMMUTABLE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-#[derive(Clone, Copy)]
+const SPAN_CACHE_LEN: usize = 16;
+
 struct ImmutableSpanCache {
-    epoch: u64,
-    next: u8,
-    entries: [(usize, usize, bool); 4],
+    epoch: std::cell::Cell<u64>,
+    next: std::cell::Cell<u8>,
+    last: std::cell::Cell<u8>,
+    entries: [std::cell::Cell<(usize, usize, bool)>; SPAN_CACHE_LEN],
+}
+
+impl ImmutableSpanCache {
+    const fn new() -> Self {
+        Self {
+            epoch: std::cell::Cell::new(0),
+            next: std::cell::Cell::new(0),
+            last: std::cell::Cell::new(0),
+            entries: [const { std::cell::Cell::new((0, 0, false)) }; SPAN_CACHE_LEN],
+        }
+    }
 }
 
 thread_local! {
-    static IMMUTABLE_SPAN_CACHE: std::cell::Cell<ImmutableSpanCache> = const {
-        std::cell::Cell::new(ImmutableSpanCache { epoch: 0, next: 0, entries: [(0, 0, false); 4] })
-    };
+    static IMMUTABLE_SPAN_CACHE: ImmutableSpanCache = const { ImmutableSpanCache::new() };
 }
 
 /// Register a mapped compacted region `[begin, begin + size)` as persistent/immutable.
@@ -2690,7 +2701,7 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
-/// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
+/// Per-traversal immutable-range membership checker backed by a 16-entry TLS span cache, avoiding
 /// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
 pub(crate) struct SpanLookup<'a> {
     min: usize,
@@ -2708,7 +2719,18 @@ impl SpanLookup<'_> {
         let max = IMMUTABLE_MAX.load(Ordering::Acquire);
         let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
         let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
-        Self { min, max, epoch, lo: 0, hi: 0, imm: false, guard: None }
+        let (lo, hi, imm) = if epoch != 0 {
+            IMMUTABLE_SPAN_CACHE.with(|cache| {
+                if cache.epoch.get() == epoch {
+                    cache.entries[cache.last.get() as usize].get()
+                } else {
+                    (0, 0, false)
+                }
+            })
+        } else {
+            (0, 0, false)
+        };
+        Self { min, max, epoch, lo, hi, imm, guard: None }
     }
 
     #[inline(always)]
@@ -2724,25 +2746,39 @@ impl SpanLookup<'_> {
 
     #[cold]
     fn lookup_miss(&mut self, addr: usize) -> bool {
-        let mut cache = IMMUTABLE_SPAN_CACHE.get();
-        if cache.epoch == self.epoch {
-            for &(lo, hi, imm) in &cache.entries {
-                if addr >= lo && addr < hi {
-                    self.lo = lo;
-                    self.hi = hi;
-                    self.imm = imm;
-                    return imm;
+        let hit = IMMUTABLE_SPAN_CACHE.with(|cache| {
+            if cache.epoch.get() == self.epoch {
+                for (i, slot) in cache.entries.iter().enumerate() {
+                    let (lo, hi, imm) = slot.get();
+                    if addr >= lo && addr < hi {
+                        cache.last.set(i as u8);
+                        return Some((lo, hi, imm));
+                    }
+                }
+            } else {
+                cache.epoch.set(self.epoch);
+                cache.next.set(0);
+                cache.last.set(0);
+                for slot in &cache.entries {
+                    slot.set((0, 0, false));
                 }
             }
-        } else {
-            cache = ImmutableSpanCache { epoch: self.epoch, next: 0, entries: [(0, 0, false); 4] };
+            None
+        });
+        if let Some((lo, hi, imm)) = hit {
+            self.lo = lo;
+            self.hi = hi;
+            self.imm = imm;
+            return imm;
         }
         let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         let (lo, hi, imm) = range_span(guard, self.min, self.max, addr);
-        let slot = (cache.next as usize) & 3;
-        cache.entries[slot] = (lo, hi, imm);
-        cache.next = ((slot + 1) & 3) as u8;
-        IMMUTABLE_SPAN_CACHE.set(cache);
+        IMMUTABLE_SPAN_CACHE.with(|cache| {
+            let slot = (cache.next.get() as usize) & (SPAN_CACHE_LEN - 1);
+            cache.entries[slot].set((lo, hi, imm));
+            cache.next.set(((slot + 1) & (SPAN_CACHE_LEN - 1)) as u8);
+            cache.last.set(slot as u8);
+        });
         self.lo = lo;
         self.hi = hi;
         self.imm = imm;
@@ -3127,39 +3163,18 @@ unsafe fn destroy(mut o: O) {
                             }
                         });
                     }
-                    if size > 0 && size <= SMALL {
-                        #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
-                        {
-                            let c = (size + 7) >> 3;
-                            *(o as *mut *mut u8) = free.heads[c];
-                            free.heads[c] = o as *mut u8;
-                            if !next.is_null() {
-                                o = next;
-                                continue;
-                            }
-                            if len > 0 {
-                                len -= 1;
-                                o = stack[len].assume_init();
-                                continue;
-                            }
-                            if let Some(prev) = overflow.pop() {
-                                o = prev;
-                                continue;
-                            }
-                            return None;
-                        }
-                        #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                    if size > 0 {
                         Some(size)
                     } else {
                         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
                         Some(r.cell_size())
                     }
-                } else {
-                    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                    if tag == STRING || tag == SCALAR_ARRAY || (tag == EXTERNAL && h.other == EXTERNAL_FIELDS) {
-                        Some(r.cell_size())
-                    } else if tag == ARRAY {
-                        let elems = r.array_parts().expect("array").1;
+                } else if tag == ARRAY {
+                    let ah = &*(o as *const ArrayHeader);
+                    let n = ah.size;
+                    let cap = ah.capacity;
+                    if n != 0 {
+                        let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
                         release_ctor_children(elems, |c| {
                             if next.is_null() {
                                 next = c;
@@ -3170,25 +3185,46 @@ unsafe fn destroy(mut o: O) {
                                 push_overflow(&mut overflow, c);
                             }
                         });
-                        Some(r.cell_size())
-                    } else if tag == CLOSURE {
-                        let elems = r.closure_parts().expect("closure").1;
-                        release_ctor_children(elems, |c| {
-                            if next.is_null() {
-                                next = c;
-                            } else if len < 64 {
-                                stack[len].write(c);
-                                len += 1;
-                            } else {
-                                push_overflow(&mut overflow, c);
-                            }
-                        });
-                        Some(r.cell_size())
-                    } else {
-                        None
                     }
+                    Some(24 + 8 * cap)
+                } else if tag == CLOSURE {
+                    let ch = &*(o as *const ClosureHeader);
+                    let n = ch.fixed as usize;
+                    if n != 0 {
+                        let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                    }
+                    Some(24 + 8 * n)
+                } else if tag == STRING {
+                    let sh = &*(o as *const StringHeader);
+                    Some(align8(32 + sh.capacity))
+                } else if tag == SCALAR_ARRAY {
+                    let ah = &*(o as *const ArrayHeader);
+                    Some(align8(24 + ((h.other & !LINEAR_MARK) as usize) * ah.capacity))
+                } else if tag == EXTERNAL && h.other == EXTERNAL_FIELDS {
+                    Some(align8(size))
+                } else {
+                    None
                 };
                 if let Some(sz) = free_sz {
+                    #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                    if sz <= SMALL {
+                        let c = (sz + 7) >> 3;
+                        *(o as *mut *mut u8) = free.heads[c];
+                        free.heads[c] = o as *mut u8;
+                    } else {
+                        raw_free(o, sz, Some(free));
+                    }
+                    #[cfg(any(feature = "rc-check", feature = "heap-check"))]
                     raw_free(o, sz, Some(free));
                     if !next.is_null() {
                         o = next;
@@ -4294,6 +4330,45 @@ impl<T> Obj<crate::view::Array<T>> {
         let (_, init, _) = self.array_parts_mut();
         // SAFETY: `Obj<T>` is `#[repr(transparent)]` over `O`, and every initialized element of `Array<T>` is an owned `T`.
         unsafe { std::slice::from_raw_parts_mut(init.as_mut_ptr() as *mut Obj<T>, init.len()) }
+    }
+    /// Replace element `i` with `v` when `i < len`, copying only the other elements if the array is shared
+    /// (avoiding a redundant retain+drop on the overwritten element and any temporary `empty_array` swap).
+    #[inline]
+    pub(crate) fn array_set(mut self, i: usize, v: Obj<T>) -> Self {
+        let r = self.borrow().erase();
+        let (ah, elems) = r.array_parts().expect("an array");
+        let n = ah.size;
+        if i >= n {
+            return self;
+        }
+        let marked = ah.header.other & LINEAR_MARK != 0;
+        if self.is_exclusive() {
+            let (_, init, _) = self.array_parts_mut();
+            let old = std::mem::replace(&mut init[i], v.into_raw());
+            drop(Obj::<T>(old, std::marker::PhantomData));
+            self
+        } else {
+            if marked {
+                report_nonlinear("array marked by `Array.markLinear`");
+            }
+            let mut dst = Self::array_with_capacity(n);
+            {
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
+                if marked { dst_ah.header.other |= LINEAR_MARK; }
+                for (slot, &e) in dst_spare[..i].iter_mut().zip(&elems[..i]) {
+                    e.retain_n(1);
+                    slot.write(e.0);
+                }
+                dst_spare[i].write(v.into_raw());
+                for (slot, &e) in dst_spare[i + 1..n].iter_mut().zip(&elems[i + 1..n]) {
+                    e.retain_n(1);
+                    slot.write(e.0);
+                }
+                dst_ah.size = n;
+            }
+            drop(self);
+            dst
+        }
     }
     /// Append `v` in place when exclusive.
     pub(crate) fn array_push(self, v: Obj<T>) -> Self {
