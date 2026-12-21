@@ -810,6 +810,37 @@ pub(crate) fn artifact_hash(id: u32) -> crate::artifact::Hash {
     artifact_table().lock().expect("artifact table").hashes[id as usize]
 }
 
+/// Count distinct lanes that had to map each inherited constant section themselves.
+/// A lane reports at most once per module. Charge one page per miss towards copying
+/// the section into the shared arena, and require reuse even for a single page.
+#[derive(Default)]
+pub(crate) struct ConstantDemand(Vec<usize>);
+
+impl ConstantDemand {
+    fn record(&mut self, module: usize, bytes: usize) -> bool {
+        if module >= self.0.len() { self.0.resize(module + 1, 0); }
+        let count = &mut self.0[module];
+        *count += 1;
+        *count == bytes.div_ceil(4096).max(2)
+    }
+
+    /// The report is only a hint. Match it against the parent's own artifact before
+    /// opening anything and leave the normal lazy read in charge of any cache error.
+    pub(crate) fn absorb(&mut self, env: &Env, misses: Vec<(u32, crate::artifact::Hash)>) {
+        if misses.is_empty() || crate::elab::lean_meta::region_packs_off() { return; }
+        for (index, hash) in misses {
+            if index as usize >= env.mapped_len() { continue; }
+            let m = env.mapped_module(index);
+            if m.artifact != hash || m.mapped.get().is_some() || !self.record(index as usize, m.len) { continue; }
+            if let Ok(section) = map_constants(&m.path, m.offset, m.len, &m.artifact)
+                && matches!(section.slice, MappedSlice::Arena(_))
+            {
+                let _ = m.mapped.set(section);
+            }
+        }
+    }
+}
+
 /// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
 type LaneMemos = std::cell::RefCell<rustc_hash::FxHashMap<u32, Box<crate::build::const_section::DecodeMemo>>>;
 
@@ -1854,6 +1885,17 @@ impl Env {
     pub(crate) fn mapped_module(&self, m: u32) -> &MappedModule {
         &self.mapped[m as usize]
     }
+    /// Only decodes of inherited modules can benefit later forks. An arena hit
+    /// already uses the zygote's mapping and needs no report.
+    pub(crate) fn lane_constant_misses(&self, inherited: usize) -> Vec<(u32, crate::artifact::Hash)> {
+        let Some(memos) = &self.lane_memos else { return Vec::new() };
+        memos.borrow().keys().filter_map(|&index| {
+            if index as usize >= inherited { return None; }
+            let module = self.mapped_module(index);
+            matches!(module.mapped.get()?.slice, MappedSlice::Mmap { .. }).then_some((index, module.artifact))
+        }).collect()
+    }
+
     /// The number of mapped modules.
     pub(crate) fn mapped_len(&self) -> usize {
         self.mapped.len()
@@ -3163,6 +3205,18 @@ mod structural_source_tests {
     }
 
     #[test]
+    fn constant_demand_promotes_once_after_reuse_covers_the_section() {
+        let mut demand = ConstantDemand::default();
+        assert!(!demand.record(3, 10));
+        assert!(!demand.record(1, 8193));
+        assert!(demand.record(3, 10));
+        assert!(!demand.record(3, 10));
+        assert!(!demand.record(1, 8193));
+        assert!(demand.record(1, 8193));
+        assert!(!demand.record(1, 8193));
+    }
+
+    #[test]
     fn lazy_deps_snapshot_decodes_constants_and_proofs_on_demand() {
         let mut st = Store::empty();
         let u = st.names.of("u");
@@ -3242,7 +3296,10 @@ mod structural_source_tests {
         // into the inherited `AtomicPtr`/`OnceLock` slot arrays.
         let (st3, mut env3, _) = load_in(&snap_dir, Some(&store_dir));
         env3.layer_for_lane();
+        assert!(env3.lane_constant_misses(1).is_empty());
         let c_a = env3.get(&st3, a_name).unwrap();
+        assert!(env3.lane_constant_misses(0).is_empty());
+        assert_eq!(env3.lane_constant_misses(1), vec![(0, hash)]);
         assert_eq!(c_a.name, a_name);
         assert!(env3.imported.get_if_decoded(0).is_none(), "lane decode must not write inherited OnceLock");
         assert!(std::ptr::eq(c_a, env3.get(&st3, a_name).unwrap()));
