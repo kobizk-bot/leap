@@ -584,6 +584,10 @@ pub enum Op {
     Unreachable,
     /// A closure application whose result is returned directly.
     TailAp { x: u32, c: u32, a: u32, n: u32 },
+    /// Retain a value before a direct call.
+    IncFap { x: u32, f: u32, a: u32, n: u32, value: u32, count: u32 },
+    /// Load a small literal into `z`, add it to `y` at word width, then move the self call's arguments.
+    TailAdd { x: u32, y: u32, z: u32, step: u32, f: u32, a: u32, n: u32 },
 }
 
 /// A flattened function body.
@@ -661,7 +665,16 @@ impl Fl<'_> {
                         && matches!(returned, Some(Arg::Var(r)) if r == x)
                     {
                         let (a, n) = self.moves(ys.iter().enumerate().map(|(i, y)| (i as u32, y)));
-                        self.op(Op::TailSelf { a, n });
+                        // A loop's index update and back edge must belong to this same block.
+                        if let [.., Op::Val { x: lit, v }, Op::Bi2 { x, bi: Bi::Add(64), y, z, n: 2, f }] =
+                            self.p.ops[start as usize..]
+                            && lit == z && let Ok(step) = u32::try_from(v)
+                        {
+                            self.p.ops.pop();
+                            self.replace_last(Op::TailAdd { x, y, z, step, f, a, n });
+                        } else {
+                            self.op(Op::TailSelf { a, n });
+                        }
                         return start;
                     }
                     let tail = k + 1 == n && matches!(returned, Some(Arg::Var(r)) if r == x);
@@ -672,7 +685,7 @@ impl Fl<'_> {
                     {
                         self.replace_last(Op::ProjPair { first: [prior, field, source], second: [*x, *i, *y] });
                     } else if matches!(e, Expr::Lit(_) | Expr::Ctor(_, _)) && !tail {
-                        self.vdecl(*x, ty, e, false);
+                        self.vdecl(start, *x, ty, e, false);
                         let end = self.p.ops.len();
                         if end >= start as usize + 2
                             && let (Op::Val { x, v: first }, Op::Val { x: y, v: second }) = (self.p.ops[end - 2], self.p.ops[end - 1])
@@ -681,7 +694,7 @@ impl Fl<'_> {
                             self.replace_last(Op::ValPair { x, y, first, second });
                         }
                     } else {
-                        self.vdecl(*x, ty, e, tail);
+                        self.vdecl(start, *x, ty, e, tail);
                     }
                 }
                 Instr::Set(x, i, y) => {
@@ -864,7 +877,7 @@ impl Fl<'_> {
         s
     }
 
-    fn vdecl(&mut self, x: u32, ty: &Ty, e: &Expr, tail: bool) {
+    fn vdecl(&mut self, start: u32, x: u32, ty: &Ty, e: &Expr, tail: bool) {
         let o = match e {
             Expr::Ctor(info, ys) => {
                 if info.size == 0 && info.usize == 0 && info.ssize == 0 {
@@ -903,7 +916,14 @@ impl Fl<'_> {
                     Some(bi) => Op::Bi { x, bi, a, n: ys.len() as u32, f: *g },
                     None if ys.is_empty() => Op::Constant { x, f: *g },
                     None if tail => Op::Tail { x, f: *g, a, n: ys.len() as u32 },
-                    None => Op::Fap { x, f: *g, a, n: ys.len() as u32 },
+                    None => {
+                        let n = ys.len() as u32;
+                        if let Some(Op::Inc { x: value, n: count }) = self.last(start) {
+                            self.replace_last(Op::IncFap { x, f: *g, a, n, value, count });
+                            return;
+                        }
+                        Op::Fap { x, f: *g, a, n }
+                    }
                 }
             }
             Expr::Pap(g, ys) => {
