@@ -2,7 +2,7 @@ import Lean
 
 open Lean Meta Simp
 
-/-- Native `let_expr`-based simprocs (`reduceIte`, `reduceDIte`, `reduceCtorEq`, `USize.reduceToNat`,
+/- Native `let_expr`-based simprocs (`reduceIte`, `reduceDIte`, `reduceCtorEq`, `USize.reduceToNat`,
 `Nat.reducePow`, `Int.reduceNeg`, ...) match through outer `MData` annotations, matching stock Lean. -/
 #eval show MetaM Unit from do
   let m : MData := ({} : KVMap).insert `save_info (.ofBool true)
