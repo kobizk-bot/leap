@@ -457,6 +457,7 @@ theorem CleanHead.mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat 
   | .const _ _ _, h => h
   | .proj _ _ _, ⟨h1, h2⟩ => ⟨h1, CleanVal.mono_free hsub h2⟩
   | .stuck _, h => CleanVal.mono_free hsub h
+  | .letVal _ _, ⟨hv, hty⟩ => ⟨CleanVal.mono_free hsub hv, CleanVal.mono_free hsub hty⟩
 
 theorem CleanVal.mono_free {W : World} {S_new : U32 → Bool} {F₁ F₂ : Nat → Prop}
     (hsub : ∀ i, F₁ i → F₂ i) : ∀ {v : CVal}, CleanVal W S_new F₁ v → CleanVal W S_new F₂ v

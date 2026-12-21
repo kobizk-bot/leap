@@ -68,6 +68,12 @@ theorem head_eq_true {a b : nbe.Head}
   · simp only [lift] at h
     have h1' : _ = _ := of_decide_eq_true (by simpa [core.cmp.impls.PartialEqU32.eq] using Result.ok_injective h)
     subst h1'; rfl
+  · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    cases b1
+    · simp at h
+    · have h1 := v_eq_true hb1
+      have h2 := v_eq_true h
+      subst h1; subst h2; rfl
   · simp only [lift, bind_ok] at h
     split at h
     · rename_i h1

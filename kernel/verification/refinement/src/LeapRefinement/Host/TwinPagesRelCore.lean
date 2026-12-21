@@ -523,6 +523,7 @@ derive_pages_rel_body Leap.Host.Twin.Body.Kernel.scope_backend.Storage.free_vari
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.scope_backend.Storage.node
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.scope_backend.Storage.construct
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.term.Terms.node
+derive_pages_rel_body Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.term.Terms.level
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.nbe.Engine.export_level
 derive_pages_rel_body Leap.Host.Twin.Body.Kernel.nbe.Engine.quote.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Fail.call_once_loop0

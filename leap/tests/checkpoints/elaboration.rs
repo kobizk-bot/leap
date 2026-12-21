@@ -832,6 +832,23 @@ fn decide_utf8_length_and_prefix() {
     check_project(&[("CompPoly", include_str!("../fixtures/decide_utf8.lean"))]);
 }
 
+/// `elabAppArgs` enables `resultIsOutParamSupport` only when `Lean.Internal.coeM` is in scope, matching
+/// stock Lean's expected-type propagation of `@&` (`borrowed`) metadata in prelude modules.
+#[test]
+fn result_out_param_support_requires_coe_m() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/out_param_coe_m_prelude.lean")),
+        ("CompPoly", include_str!("../fixtures/out_param_coe_m_check.lean")),
+    ]);
+}
+
+/// Native `let_expr`-based simprocs (`reduceIte`, `reduceDIte`, `reduceCtorEq`, `USize.reduceToNat`,
+/// `Nat.reducePow`, etc.) clean up annotations (`MData`), while `isAppOfArity` simprocs preserve outer `MData`.
+#[test]
+fn native_simprocs_match_mdata_like_stock() {
+    check_project(&[("Aeneas", include_str!("../fixtures/simproc_mdata.lean"))]);
+}
+
 #[test]
 fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
     check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);

@@ -3263,6 +3263,7 @@ private theorem cleanHead_false (W : World) :
   | .const _ _ _ => rfl
   | .proj _ _ recv => ⟨rfl, cleanVal_false W recv⟩
   | .stuck fn => cleanVal_false W fn
+  | .letVal v ty => ⟨cleanVal_false W v, cleanVal_false W ty⟩
 
 private theorem cleanSpine_false (W : World) :
     ∀ sp : List CVal, CleanSpine W (fun _ => false) (fun _ => True) sp
@@ -3295,6 +3296,7 @@ private theorem maskHead_false_eq (W : World) :
   | .const _ _ _ => rfl
   | .proj _ _ recv => by simp [maskHead, maskVal_false_eq W recv]
   | .stuck fn => by simp [maskHead, maskVal_false_eq W fn]
+  | .letVal v ty => by simp [maskHead, maskVal_false_eq W v, maskVal_false_eq W ty]
 
 private theorem maskSpine_false_eq (W : World) :
     ∀ sp : List CVal, maskSpine W (fun _ => false) (fun _ => True) sp = sp
