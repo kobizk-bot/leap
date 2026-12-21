@@ -3851,7 +3851,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 }
             }
             let a_lean = lean_term(rt, a_nat)?;
-            let a_new = self.visit(rt, a_lean.borrow(), false)?;
+            let (a_p1, _) = pass1_direct(rt, a_lean.borrow(), self.p1, false, false)?;
+            let a_new = self.visit(rt, a_p1.borrow(), false)?;
             if !a_new.borrow().same(a_lean.borrow())
                 && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
             {
@@ -6769,6 +6770,46 @@ mod tests {
                     let lhs = pa2.arg(rt).unwrap().to_owned();
                     assert!(lhs.borrow().same(rhs.borrow()),
                         "5h.4: repeated lift of compound substituted value must be ptrEq");
+
+                    // 5h.5: normalize_unresolvable_pending must run pass1_direct before pass2 visit
+                    // so direct-assigned mvars inside an unresolvable pending value are instantiated
+                    // alongside nested delayed assignments before native write-back.
+                    let prop_nat = rt.elab().m.st.prop();
+                    let one_lvl = rt.elab().m.st.lv.succ(crate::level::Level(0));
+                    let ty0 = rt.elab().m.st.sort(one_lvl);
+                    let d1_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let p_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let d2_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let p2_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let q_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let u_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let mvid = |e: crate::expr::Expr, rt: &Rt<H<Native>>| match rt.host.elab_ref().m.st.get(e) {
+                        crate::expr::E::MVar(id) => id,
+                        _ => unreachable!(),
+                    };
+                    let (d1_id, p_id, d2_id, p2_id, q_id) = (
+                        mvid(d1_e, rt), mvid(p_e, rt), mvid(d2_e, rt), mvid(p2_e, rt), mvid(q_e, rt),
+                    );
+                    let fv_y = rt.elab().m.st.fvar(202);
+                    rt.elab().m.assign(q_id, prop_nat);
+                    rt.elab().m.assign(p2_id, fv_y);
+                    rt.elab().m.assign_delayed(d2_id, vec![202], p2_id);
+                    let d2_prop = rt.elab().m.st.app(d2_e, prop_nat);
+                    let q_u = rt.elab().m.st.app(q_e, u_e);
+                    let p_val = rt.elab().m.st.app(d2_prop, q_u);
+                    rt.elab().m.assign(p_id, p_val);
+                    rt.elab().m.assign_delayed(d1_id, vec![201], p_id);
+                    let mc5 = super::state::initial(rt, &[d1_e, p_e, d2_e, p2_e, q_e, u_e]).unwrap();
+                    let d1_app_nat = rt.elab().m.st.app(d1_e, prop_nat);
+                    let d1_app_lean = lean_term(rt, d1_app_nat).unwrap();
+                    let _ = instantiate_live_mvars(rt, mc5.borrow(), d1_app_lean.borrow()).unwrap();
+                    let prop_u = rt.elab().m.st.app(prop_nat, u_e);
+                    let expected_p = rt.elab().m.st.app(prop_nat, prop_u);
+                    assert_eq!(
+                        rt.elab().m.assignment(p_id),
+                        Some(expected_p),
+                        "5h.5: normalize_unresolvable_pending must instantiate both direct and delayed mvars"
+                    );
                 }
 
                 rt.elab().m.restore(snap_5g);
