@@ -47,7 +47,7 @@ pub(in crate::elab) struct Input {
 }
 
 pub(crate) struct Pending {
-    pub(in crate::elab) index: usize,
+    pub(crate) index: usize,
     pub(crate) kernel_position: usize,
     pub(crate) header_records: usize,
     pub(crate) header_revision: usize,
@@ -56,11 +56,27 @@ pub(crate) struct Pending {
     limit: crate::kernel::worker::CheckLimit,
     owner: Rc<Owner>,
     tasks_before: usize,
-    result: command_runtime::Reply<(Output, env::reader::Returned)>,
+    result: Completion,
+}
+
+/// The native declarations must be installed before a declaration
+/// attribute can query the kernel. The task log and trees still belong
+/// to the enclosing command, reported at its position in the file.
+enum Completion {
+    Waiting(command_runtime::Reply<(Output, env::reader::Returned)>),
+    Installed(Box<Report>),
+}
+
+struct Report {
+    finished: Finished,
+    tasks: Option<super::LeanSnapshotTasks>,
+    trees: Vec<Obj<lean_rt::views::InfoTree>>,
+    goals_accomplished: bool,
 }
 
 pub(crate) struct Published {
     pub(crate) constants: Vec<Const>,
+    pub(crate) records: Vec<Record>,
     /// A declaration seen by the owner can still be awaiting submission
     /// in an attribute or a later command. Its first use owns the check.
     pub(crate) reused: Vec<Reused>,
@@ -246,15 +262,19 @@ impl Realized {
                 made.push(e.effects.consts.pop().expect("published realization"));
             }
         }
-        Ok(Published { constants: made, reused, no_index: Vec::new() })
+        Ok(Published { constants: made, reused, no_index: Vec::new(), records: Vec::new() })
     }
 
-    fn install(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint, terms: &TermRoots, values: &[Obj]) -> Result<()> {
+    fn install(self, e: &mut Elab<Native>, mut lint: Option<&mut PendingCommandLint>, terms: &TermRoots, values: &[Obj]) -> Result<()> {
         use crate::elab::{Realization, RealizationRecord};
         for (i, branch, private) in self.names {
             let n = terms.names[i];
-            lint.frame.linter_realized.insert(n);
-            for command in [&mut e.command, &mut lint.command] {
+            if let Some(lint) = &mut lint {
+                lint.frame.linter_realized.insert(n);
+            } else {
+                e.unlinted_realizations.insert(n);
+            }
+            for command in std::iter::once(&mut e.command).chain(lint.as_deref_mut().map(|l| &mut l.command)) {
                 // A memo survives backtracking independently of branch
                 // membership. Replaying a dropped installation in a proof
                 // makes it visible on that proof's branch alone.
@@ -277,7 +297,7 @@ impl Realized {
             let realization = Realization {
                 consts: memo.constants.into_iter().map(|i| terms.names[i]).collect(), records: records.into(),
             };
-            for command in [&mut e.command, &mut lint.command] {
+            for command in std::iter::once(&mut e.command).chain(lint.as_deref_mut().map(|l| &mut l.command)) {
                 if command.realized_by.contains_key(&key) { continue; }
                 command.realized_consts.extend(realization.consts.iter().copied());
                 command.realized_by.insert(key, realization.clone(), memo.task.map(|i| values[i].clone()));
@@ -317,7 +337,7 @@ impl Compilation {
         Self { groups, inlines, implementations }
     }
 
-    fn finish(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint, terms: &TermRoots, made: &[Const]) -> Result<()> {
+    fn finish(self, e: &mut Elab<Native>, lint: Option<&mut PendingCommandLint>, terms: &TermRoots, made: &[Const]) -> Result<()> {
         if self.groups.is_empty() && self.inlines.is_empty() && self.implementations.is_empty() { return Ok(()); }
         // If two proofs realized the same declaration against the same
         // snapshot, only its first publication applies compiler attributes
@@ -334,6 +354,13 @@ impl Compilation {
             .map(|(i, k, b)| (terms.names[i], k, b)).collect();
         let implemented = self.implementations.into_iter().filter(|(i, _)| published(&terms.names[*i]))
             .map(|(i, j)| (terms.names[i], terms.names[j])).collect();
+        let Some(lint) = lint else {
+            // Still in the declaring command, before its compiler phase.
+            e.compile_queue.extend(groups);
+            e.inline_marks.extend(inline);
+            e.implemented_by.extend(implemented);
+            return Ok(());
+        };
         let queue = std::mem::replace(&mut e.compile_queue, groups);
         let marks = std::mem::replace(&mut e.inline_marks, inline);
         let implementations = std::mem::replace(&mut e.implemented_by, implemented);
@@ -435,10 +462,10 @@ impl Effects {
         Ok(Self { realized, compilation, declarations, checks, aux, main })
     }
 
-    fn install(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint, index: usize, owner: &Owner,
+    fn install(self, e: &mut Elab<Native>, mut lint: Option<&mut PendingCommandLint>, index: usize, owner: &Owner,
         limit: crate::kernel::worker::CheckLimit, returned: Values) -> Result<(Published, Vec<Obj>, Option<SendObjs>)> {
         let name = owner.name;
-        let Published { mut constants, reused, mut no_index } = self.realized.install_constants(e)?;
+        let Published { mut constants, reused, mut no_index, mut records } = self.realized.install_constants(e)?;
         let terms = self.declarations.terms.replay(&mut e.m.st);
         constants.reserve(self.aux.len() + 1);
         let mut aux = self.declarations.entries.iter().zip(self.aux);
@@ -459,11 +486,11 @@ impl Effects {
             if let Some(r) = a.reference {
                 let r = r.replay(&mut e.m.st);
                 e.command.decl_refs.insert(n, r.clone());
-                lint.command.decl_refs.insert(n, r);
+                if let Some(lint) = &mut lint { lint.command.decl_refs.insert(n, r); }
             }
             if a.suppressed {
                 e.command.suppressed_decls.insert(n);
-                lint.command.suppressed_decls.insert(n);
+                if let Some(lint) = &mut lint { lint.command.suppressed_decls.insert(n); }
             }
             let export = if private && !a.realized { Exported::Absent } else { entry.exported };
             if let Some(refusal) = a.refusal {
@@ -496,18 +523,21 @@ impl Effects {
                 constants[position] = axiom;
             }
         }
+        let checks = match &mut lint {
+            Some(lint) => &mut lint.decl_kernel,
+            None => &mut e.decl_kernel,
+        };
         for (i, check) in self.checks {
-            lint.decl_kernel.insert(terms.names[i], crate::elab::DeclKernelPos {
+            checks.insert(terms.names[i], crate::elab::DeclKernelPos {
                 async_check: true, task_logs_at: 0, marker_id: check.marker_id, seq: check.seq,
                 msg_pos: check.msg_pos,
                 inherited_log: check.inherited.map(|i| values[i].clone().downcast().map(super::LeanMessageLog)).transpose()?,
             });
         }
-        self.realized.install(e, lint, &terms, &values)?;
+        self.realized.install(e, lint.as_deref_mut(), &terms, &values)?;
         let branch: std::sync::Arc<[Name]> = constants.iter().map(|c| c.name).collect();
         e.command.proof_branches.insert(name, branch.clone());
-        lint.command.proof_branches.insert(name, branch.clone());
-        lint.frame.all.extend(branch.iter().copied().filter(|n| *n != name));
+        if let Some(lint) = &mut lint { lint.command.proof_branches.insert(name, branch); }
         for raw in &self.declarations.records {
             let record = Record::from_value(&mut e.m.st.names, raw)?;
             // A declaration registration travels with its installation.
@@ -519,7 +549,7 @@ impl Effects {
                 // entry. The first request in source order still owns the
                 // position of the exported map or tag registration.
                 if record.declaration_key().is_some() || matches!(record, Record::Reducibility { scope: None, .. }) {
-                    e.module_records.push(record);
+                    records.push(record);
                 }
                 continue;
             }
@@ -527,13 +557,13 @@ impl Effects {
                 let key = (module, exported, meta);
                 let start = owner.job.frame.command.mod_uses();
                 e.command.mod_uses.merge_proof(key, name, start);
-                lint.command.mod_uses.merge_proof(key, name, start);
+                if let Some(lint) = &mut lint { lint.command.mod_uses.merge_proof(key, name, start); }
                 e.m.log_entry(&record);
                 e.m.meta_env_modified();
             } else {
                 e.m.add_entry(&record);
             }
-            e.module_records.push(record);
+            records.push(record);
         }
         self.compilation.finish(e, lint, &terms, &constants)?;
         // The header and its attributes were indexed by the owner at
@@ -543,7 +573,7 @@ impl Effects {
             let keys = e.no_index_records(n).map_err(|ex| e.failure_text(ex))?;
             no_index.extend(keys);
         }
-        Ok((Published { constants, reused, no_index }, values, shared))
+        Ok((Published { constants, reused, no_index, records }, values, shared))
     }
 }
 
@@ -603,7 +633,7 @@ impl Input {
         e.info.proof_epoch = Some(epoch);
         Ok((proof, Pending {
             index, name, limit, kernel_position, header_records, header_revision, owner, goals_accomplished: None,
-            tasks_before: self.tasks_before, result,
+            tasks_before: self.tasks_before, result: Completion::Waiting(result),
         }))
     }
 }
@@ -821,43 +851,74 @@ impl Output {
 }
 
 impl Pending {
-    pub(crate) fn ready(&mut self) -> bool { self.result.ready() }
+    pub(crate) fn ready(&mut self) -> bool {
+        match &mut self.result {
+            Completion::Waiting(reply) => reply.ready(),
+            Completion::Installed(_) => true,
+        }
+    }
 
-    pub(crate) fn finish(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint) -> Result<Finished> {
-        let release = self.result.release();
-        let (output, returned) = match self.result.finish(e) {
+    pub(in crate::elab) fn before_attributes<C: Core>(self, e: &mut Elab<C>) -> Result<Self> {
+        let e = (e as &mut dyn std::any::Any).downcast_mut::<Elab<Native>>().expect("native proof owner");
+        let Completion::Waiting(reply) = self.result else { unreachable!("attributes applied once") };
+        let report = Self::publish(e, reply, None, &self.owner, self.index, self.limit)?;
+        if let Some(kernel) = &mut e.m.kernel {
+            kernel.order_proof(&e.m.env, self.index, &report.finished.published.constants);
+        }
+        Ok(Self { result: Completion::Installed(Box::new(report)), ..self })
+    }
+
+    /// When the command is still live its linter will capture the new
+    /// entries. Otherwise update the command's frozen view as well.
+    fn publish(
+        e: &mut Elab<Native>, reply: command_runtime::Reply<(Output, env::reader::Returned)>,
+        lint: Option<&mut PendingCommandLint>, owner: &Owner, index: usize, limit: crate::kernel::worker::CheckLimit,
+    ) -> Result<Report> {
+        let release = reply.release();
+        let (output, returned) = match reply.finish(e) {
             Ok((output, values)) => (output, Values::Reader(values)),
             Err(command_runtime::Decline::Retired(_)) => {
                 let mut layer = Meta::<Native>::enter(e).ok_or("no proof runtime")?;
                 // Remove the job from the owner queue before resuming.
                 // A captured command can itself quiesce the other readers.
-                if self.owner.completed.borrow().is_none() {
+                if owner.completed.borrow().is_none() {
                     Owners::resume(&mut layer.rt).map_err(|Trap(t)| t)?;
                 }
                 drop(layer);
-                let (output, values) = self.owner.completed.borrow_mut().take().expect("resumed proof")?;
+                let (output, values) = owner.completed.borrow_mut().take().expect("resumed proof")?;
                 (output, Values::Local(values))
             }
-            Err(d) => return Err(format!("proof of {}: {d}", e.m.st.names.display(self.name))),
+            Err(d) => return Err(format!("proof of {}: {d}", e.m.st.names.display(owner.name))),
         };
-        // Kernel additions made by attributes come after the proof even
-        // when they have already finished elaborating on the owner.
-        let attributes = e.m.kernel_pending.split_off(self.kernel_position);
-        let (constants, values, shared) = output.effects.install(e, lint, self.index, &self.owner, self.limit, returned)?;
-        e.m.kernel_pending.extend(attributes);
-        if let Some(tasks) = output.messages.read(&values)?.snapshot_tasks {
+        let (published, values, shared) = output.effects.install(e, lint, index, owner, limit, returned)?;
+        let tasks = output.messages.read(&values)?.snapshot_tasks;
+        let trees = output.trees.into_iter().map(|i| values[i].clone().downcast()).collect::<Result<Vec<_>>>()?;
+        let recycle = shared.map(|roots| Recycle { release, roots: Some(roots) });
+        Ok(Report { finished: Finished { published, recycle }, tasks, trees, goals_accomplished: output.goals_accomplished })
+    }
+
+    pub(crate) fn finish(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint) -> Result<Finished> {
+        let Report { finished, tasks, trees, goals_accomplished } = match self.result {
+            Completion::Waiting(reply) => {
+                let later = e.m.kernel_pending.split_off(self.kernel_position);
+                let result = Self::publish(e, reply, Some(lint), &self.owner, self.index, self.limit);
+                e.m.kernel_pending.extend(later);
+                result?
+            }
+            Completion::Installed(report) => *report,
+        };
+        lint.frame.all.extend(finished.published.constants.iter().map(|c| c.name).filter(|n| *n != self.name));
+        if let Some(tasks) = tasks {
             let outer = lint.messages.snapshot_tasks.take();
             let mut all: Vec<_> = outer.iter().flat_map(|t| (0..t.len()).map(|i| t.get_owned(i))).collect();
             let at = self.tasks_before;
             all.splice(at..at, (0..tasks.len()).map(|i| tasks.get_owned(i)));
             lint.messages.snapshot_tasks = Some(super::LeanSnapshotTasks::from_vec(all));
         }
-        let trees = output.trees.into_iter().map(|i| values[i].clone().downcast()).collect::<Result<Vec<_>>>()?;
         lint.info.finish_proof(trees)?;
-        if output.goals_accomplished {
+        if goals_accomplished {
             lint.frame.goals_accomplished = self.goals_accomplished;
         }
-        let recycle = shared.map(|roots| Recycle { release, roots: Some(roots) });
-        Ok(Finished { published: constants, recycle })
+        Ok(finished)
     }
 }

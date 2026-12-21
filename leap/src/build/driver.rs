@@ -4602,6 +4602,7 @@ impl Proofs {
             let mut records = records.into_iter();
             e.module_records.extend(records.by_ref().take(proof.header_records));
             let mut outer = std::mem::replace(&mut e.m.kernel_pending, kernel);
+            let signature = proof.index;
             let header = proof.header_revision;
             let before = crate::elab::lean_meta::record_revision();
             let finished = proof.finish(e, &mut lint.lint).map_err(|reason| lint.report.failure(reason))?;
@@ -4609,6 +4610,7 @@ impl Proofs {
             self.resumed += usize::from(finished.recycle.is_none());
             let mut result = finished.published;
             lint.recycle = finished.recycle;
+            e.module_records.append(&mut result.records);
             e.module_records.extend(records);
             e.module_records.extend(result.no_index);
             // Realizations race with attributes and later headers. Use
@@ -4645,6 +4647,9 @@ impl Proofs {
                 };
                 if pending_check { e.m.kernel_pending.insert(from, name); }
                 result.constants.insert(position, declaration);
+            }
+            if let Some(kernel) = &mut e.m.kernel {
+                kernel.order_proof(&e.m.env, signature, &result.constants);
             }
             let added = result.constants.len() - 1;
             for next in &mut self.pending { next.at += added; }

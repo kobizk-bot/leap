@@ -1111,6 +1111,16 @@ impl BuildKernel {
         }
     }
 
+    /// A theorem reserves its slot before the proof adds its auxiliaries.
+    /// The kernel consumes them in the order of the completed declaration.
+    pub(crate) fn order_proof(&mut self, env: &Env, signature: usize, constants: &[Const]) {
+        match self {
+            Self::Background(w) => w.kept.order_proof(env, signature, constants),
+            #[cfg(test)]
+            Self::Local(_) => {}
+        }
+    }
+
     /// Bind a checked declaration to the installation its publisher just added, only when the published
     /// constant matches the checked constant. On mismatch, retract the stale tentative layer so the published
     /// constant is checked normally.
@@ -3237,6 +3247,9 @@ struct Kept {
     tentative: Vec<Layer>,
     /// Monotonic identifier for tentative layers and layer mutations.
     next_layer_id: u64,
+    /// Replay keys for proof groups whose allocation and declaration
+    /// order differ. Each key belongs to an immutable installation.
+    proof_order: FxHashMap<usize, (usize, usize)>,
     /// Retracted or deferred declarations, waiting for a view that selects their installation.
     parked: FxHashSet<Installation>,
 }
@@ -3344,6 +3357,15 @@ impl Kept {
         }))
     }
 
+    fn order_proof(&mut self, env: &Env, signature: usize, constants: &[Const]) {
+        if constants.len() < 2 { return; }
+        for (rank, c) in constants.iter().enumerate() {
+            if let Some(i) = env.index_of(c.name) && i >= signature {
+                self.proof_order.entry(i).or_insert((signature, rank));
+            }
+        }
+    }
+
     fn with_parked<'c, 'e>(
         &self, st: &'e Store, env: Declarations<'e>, cs: &'c [&'e Const],
     ) -> std::borrow::Cow<'c, [&'e Const]> {
@@ -3360,7 +3382,10 @@ impl Kept {
         pending.extend(self.parked.iter().filter_map(|&Installation { name, index }| {
             (env.index_of(name) == Some(index)).then(|| env.env.at(st, index))
         }));
-        pending.sort_by_key(|c| env.index_of(c.name).unwrap_or(usize::MAX));
+        pending.sort_by_key(|c| {
+            let i = env.index_of(c.name).unwrap_or(usize::MAX);
+            self.proof_order.get(&i).copied().unwrap_or((i, 0))
+        });
         pending.dedup_by_key(|c| c.name);
         std::borrow::Cow::Owned(pending)
     }
@@ -3385,6 +3410,7 @@ impl Kept {
         self.fallbacks.clear();
         self.preliminary_only.clear();
         self.parked.clear();
+        self.proof_order.clear();
     }
     fn commit_module(&mut self) {
         self.module.take().expect("active module");
@@ -3394,6 +3420,7 @@ impl Kept {
         self.fallbacks.clear();
         self.preliminary_only.clear();
         self.parked.clear();
+        self.proof_order.clear();
     }
     fn rollback_module(&mut self) {
         for k in self.module.take().expect("active module") { self.confirmed.remove(&k); }
@@ -3403,6 +3430,7 @@ impl Kept {
         self.preliminary_only.clear();
         self.tentative.clear();
         self.parked.clear();
+        self.proof_order.clear();
     }
     /// A batch the worker installed as a tentative layer: what the environment has is confirmed by position, the
     /// rest once it is published.
@@ -6309,6 +6337,27 @@ mod tests {
     /// A check confirms the constant it checked, never another constant of the same name: a candidate checked while
     /// the name is the environment's earlier constant confirms nothing of it, and the axiom the kernel holds for a
     /// refused installation confirms the axiom, not the refused declaration the environment keeps.
+    #[test]
+    fn retracted_proofs_keep_auxiliaries_before_the_reserved_signature() {
+        let mut st = Store::empty();
+        let ty = st.prop();
+        let mut decl = |n: &str| Const { name: st.names.of(n), lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let [a, b, x, y] = ["a", "b", "x", "y"].map(&mut decl);
+        let env = Env::new(vec![a.clone(), b.clone(), x.clone(), y.clone()]);
+        let mut kept = Kept::default();
+        kept.begin_module();
+        kept.order_proof(&env, 0, &[x.clone(), a.clone(), y.clone()]);
+        kept.parked.insert(Installation { index: 1, name: b.name });
+        let cs = [&x, &a, &y];
+        let replay = kept.with_parked(&st, (&env).into(), &cs);
+        assert!(replay.iter().map(|c| c.name).eq([x.name, a.name, y.name, b.name]));
+        kept.parked.extend([0, 2, 3].map(|index| Installation { name: env.name_at(index), index }));
+        let replay = kept.with_parked(&st, (&env).into(), &[]);
+        assert!(replay.iter().map(|c| c.name).eq([x.name, a.name, y.name, b.name]));
+        kept.rollback_module();
+        assert!(kept.proof_order.is_empty());
+    }
+
     #[test]
     fn confirmations_follow_the_checked_constant() {
         let mut st = Store::empty();

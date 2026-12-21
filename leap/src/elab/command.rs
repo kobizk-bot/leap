@@ -784,7 +784,14 @@ impl<C: Core> Elab<C> {
     /// builtin macros of a `declaration` or `mutual` command (their expansions' scopes are its).
     fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool, schedule: Schedule<'_, C>) -> R<()> {
         let readers = match schedule {
-            Schedule::Theorem { readers, .. } if stx.node_kind() == Some(self.k.declaration) => Some(readers),
+            Schedule::Theorem { readers, finish } if stx.node_kind() == Some(self.k.declaration) => {
+                // An attribute can synchronously add a declaration that
+                // refers to any earlier theorem, including a private one.
+                if stx.args()[0].args().get(1).is_some_and(|attrs| !attrs.args().is_empty()) {
+                    finish(self)?;
+                }
+                Some(readers)
+            }
             _ => {
                 schedule.ordered(self)?;
                 None
@@ -1283,9 +1290,11 @@ impl<C: Core> Elab<C> {
                 self.supersede_hidden_names(&[name])?;
                 let index = self.m.engine().add_theorem_signature(signature, exported, proof);
                 assert_eq!(index, pending.index);
-                self.scheduled_proof = Some(pending);
                 self.effects.consts.push(self.m.env().at_eager(index).clone());
                 self.m.set_hidden(&[]);
+                self.scheduled_proof = Some(if group.members.iter().any(|(_, attrs)| !attrs.is_empty()) {
+                    pending.before_attributes(self).map_err(Ex::error)?
+                } else { pending });
                 return self.finish_file_groups(std::slice::from_ref(cmd), &[name], &[example], reference,
                     true, vec![group]);
             }
