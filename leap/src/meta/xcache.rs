@@ -126,12 +126,12 @@ impl XCache {
     }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
-        self.map.clear();
-        self.shapes.clear();
-        self.shape_info.clear();
+        crate::shared::clear_map(&mut self.map);
+        crate::shared::clear_map(&mut self.shapes);
+        crate::shared::clear_vec(&mut self.shape_info);
         self.shape_generation += 1;
-        for b in &mut self.inst_blocks { b.clear(); }
-        for s in &mut self.shaped { s.clear(); }
+        for b in &mut self.inst_blocks { crate::shared::clear_map(b); }
+        for s in &mut self.shaped { crate::shared::clear_map(s); }
     }
 }
 
@@ -1109,4 +1109,17 @@ mod invalidation_tests {
         kept.sort();
         assert_eq!(kept, [1, 2]);
     }
+    #[test]
+    fn xcache_clear_answers_releases_oversized_tables() {
+        let mut c = XCache::default();
+        c.map.reserve(10_000);
+        c.shapes.reserve(20_000);
+        c.shape_info.reserve(20_000);
+        assert!(c.map.capacity() >= 10_000);
+        c.clear_answers();
+        assert_eq!(c.map.capacity(), 0);
+        assert_eq!(c.shapes.capacity(), 0);
+        assert_eq!(c.shape_info.capacity(), 0);
+    }
+
 }

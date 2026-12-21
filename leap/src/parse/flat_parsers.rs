@@ -181,7 +181,8 @@ pub(super) struct FlatU32Kv {
 pub(super) struct FlatNode {
     pub(super) tag: u8,
     pub(super) flags: u8,
-    pub(super) _pad: u16,
+    /// One certifies that no cached node takes its parser info from this node.
+    pub(super) info_root: u16,
     pub(super) a: u32,
     pub(super) b: u32,
     pub(super) c: u32,
@@ -1684,7 +1685,7 @@ fn encode_node(
     name_pool: &mut Vec<u32>,
     pinfo_pool: &mut PInfoPool,
 ) -> FlatNode {
-    let mk = |tag: u8, flags: u8, a: u32, b: u32, c: u32, d: u32, e: u32| FlatNode { tag, flags, _pad: 0, a, b, c, d, e };
+    let mk = |tag: u8, flags: u8, a: u32, b: u32, c: u32, d: u32, e: u32| FlatNode { tag, flags, info_root: 0, a, b, c, d, e };
     match v {
         PView::Hole(n) => mk(N_HOLE, 0, n.0, 0, 0, 0, 0),
         PView::Alias(q) => mk(N_ALIAS, 0, q, 0, 0, 0, 0),
@@ -1846,13 +1847,21 @@ pub(super) fn write_parsers_with(
     // 1. Graph nodes (preserving live P::Lean handles for caller).
     let total_nodes = ps.g.total_zygote_nodes();
     let mut flat_nodes = Vec::with_capacity(total_nodes);
+    let mut roots = vec![true; total_nodes];
     let mut live_lean_handles = FxHashMap::default();
     for id in 0..total_nodes as Pid {
         let view = ps.g.node_view(id);
         if let PView::Lean(h, _, _) = view {
             live_lean_handles.insert(id, h);
         }
+        for child in Graph::info_children(view).into_iter().flatten() {
+            roots[child as usize] = false;
+        }
         flat_nodes.push(encode_node(view, &mut strs, &mut str_ranges, &mut name_pool, &mut pinfo_pool));
+    }
+
+    for (node, root) in flat_nodes.iter_mut().zip(roots) {
+        node.info_root = u16::from(root);
     }
 
     // 2. Graph infos (retained declaration infos).
