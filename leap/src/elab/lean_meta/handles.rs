@@ -263,6 +263,13 @@ pub struct Handles {
     slots: Vec<Slot>,
     entries: Vec<Option<ExternalEntry>>,
     free_lasting_slots: Vec<usize>,
+    /// Number of lasting slots inherited from the zygote (`layer_for_lane`): the sweep does not
+    /// scan or free inherited slots.
+    zygote_entries_len: usize,
+    /// Lane lasting handles surviving the last sweep; doubling bounds intra-module sweep cost.
+    lasting_live: usize,
+    /// Lasting handle allocations since the last sweep.
+    lasting_since_sweep: usize,
     /// The handles of ended declarations that Lean values still hold, with the fields they lent: released once their
     /// holders are ([`Handles::sweep_retired`]).
     retired: Vec<ExternalEntry>,
@@ -532,6 +539,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.local);
         self.term_front.clear();
         crate::shared::clear_map(&mut self.local_lv);
+        self.sweep_lasting();
         self.expr_data_cache.clear();
         crate::shared::clear_map(&mut self.level_data_cache);
         crate::shared::clear_map(&mut self.name_hash_cache);
@@ -841,20 +849,53 @@ impl Handles {
         }
         self.until_collection -= 1;
     }
+    /// Isolate zygote-inherited lasting handle tables for a forked lane so intra-module sweeps
+    /// and new lasting allocations do not CoW-dirty zygote slots or persistent address bitmaps.
+    pub(super) fn layer_for_lane(&mut self) {
+        self.durable.layer_for_lane();
+        self.zygote_entries_len = self.entries.len();
+        self.lasting_live = 0;
+        self.lasting_since_sweep = 0;
+        // Forget inherited free slot indices without touching the zygote Vec buffer so new
+        // lasting slots append to lane-owned tail entries instead of dirtying zygote pages.
+        let inherited_free = std::mem::take(&mut self.free_lasting_slots);
+        std::mem::forget(inherited_free);
+    }
+    /// Release unused lane-allocated lasting handles between declarations once enough have accumulated,
+    /// using doubling over surviving lane handles to keep per-declaration sweep cost amortized O(1).
+    fn sweep_lasting(&mut self) {
+        if self.lasting_since_sweep < self.lasting_live.max(2048) { return; }
+        self.collect_lasting_from(self.zygote_entries_len);
+        self.lasting_live = self.entries[self.zygote_entries_len..].iter().filter(|e| e.is_some()).count();
+        self.lasting_since_sweep = 0;
+    }
     /// Saved Lean values own their handles independently of the cache. Release unread projected fields
     /// when a module ends, following newly unreferenced children without revisiting retained graphs.
     pub(super) fn collect_lasting(&mut self) {
+        self.collect_lasting_from(self.zygote_entries_len);
+        self.lasting_live = self.entries[self.zygote_entries_len..].iter().filter(|e| e.is_some()).count();
+        self.lasting_since_sweep = 0;
+    }
+    fn collect_lasting_from(&mut self, start: usize) {
         self.applications.clear();
+        self.term_front.clear();
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         self.release_retired();
         // The declaration's ids of terms made lasting (`make_lasting`) still find their handles.
-        let pinned: FxHashSet<usize> = self.local.values().chain(self.local_lv.values()).copied().filter(|&d| d & LOCAL == 0).collect();
+        let pinned: FxHashSet<usize> = if self.local.is_empty() && self.local_lv.is_empty() {
+            FxHashSet::default()
+        } else {
+            self.local.values().chain(self.local_lv.values()).copied().filter(|&d| d & LOCAL == 0).collect()
+        };
         let unused = |entry: &Option<ExternalEntry>| entry.as_ref().is_some_and(ExternalEntry::is_unused);
         loop {
-            let mut todo: Vec<usize> = self.entries.iter().enumerate()
-                .filter_map(|(i, entry)| (unused(entry) && !pinned.contains(&i)).then_some(i)).collect();
+            let mut todo: Vec<usize> = self.entries[start..].iter().enumerate()
+                .filter_map(|(offset, entry)| {
+                    let i = start + offset;
+                    (unused(entry) && !pinned.contains(&i)).then_some(i)
+                }).collect();
             while let Some(i) = todo.pop() {
-                if !unused(&self.entries[i]) || pinned.contains(&i) { continue; }
+                if i < start || !unused(&self.entries[i]) || pinned.contains(&i) { continue; }
                 let id = self.slots[i].id;
                 let mut entry = self.entries[i].take().expect("an unused handle");
                 let expr = external_handle(entry.object()).is_some_and(|(k, _)| k == K_EXPR);
@@ -866,7 +907,7 @@ impl Handles {
                     while let Some(child) = children_to_release.pop() {
                         if child.is_scalar() { continue; }
                         match kind_of(child) {
-                            Some((K_EXPR | K_LEVEL, slot)) => if let HandleSlot::Global(j) = slot { todo.push(j); },
+                            Some((K_EXPR | K_LEVEL, slot)) => if let HandleSlot::Global(j) = slot && j >= start { todo.push(j); },
                             _ if child.is_sole_reference() => children_to_release.extend(child.children()),
                             _ => {}
                         }
@@ -967,6 +1008,7 @@ impl Handles {
     fn new_slot(&mut self, lasting: bool, id: u32, tag: usize, entry: impl FnOnce(&mut Self, usize) -> ExternalEntry) -> usize {
         let s = Slot { id, tag: tag as u8, data: None };
         let d = if lasting {
+            self.lasting_since_sweep += 1;
             if let Some(i) = self.free_lasting_slots.pop() {
                 self.slots[i] = s;
                 i
@@ -3792,5 +3834,43 @@ mod tests {
                 }
             });
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn layer_for_lane_sweeps_unused_lane_lasting_handles_and_preserves_zygote() {
+        let mut h = Handles::default();
+        // Create two zygote lasting slots, then free one so `free_lasting_slots` is non-empty before fork.
+        let z0 = new_handle(&mut h, K_EXPR, 10, true, tags::BVAR);
+        let z1 = new_handle(&mut h, K_EXPR, 11, true, tags::BVAR);
+        let keep_z0 = h.entry(z0).object().to_owned();
+        h.collect_lasting();
+        assert!(h.entries[z0].is_some());
+        assert!(h.entries[z1].is_none());
+        assert_eq!(h.free_lasting_slots, vec![z1]);
+        // Drop external ref to z0 so z0 is unused in the zygote; lane sweep must still leave it untouched.
+        drop(keep_z0);
+        h.layer_for_lane();
+        assert_eq!(h.zygote_entries_len, 2);
+        assert!(h.free_lasting_slots.is_empty());
+        // Lane allocations append after zygote slots, never reusing z1.
+        let lane_keep = new_handle(&mut h, K_EXPR, 100, true, tags::BVAR);
+        assert!(lane_keep >= 2);
+        let external_ref = h.entry(lane_keep).object().to_owned();
+        for id in 101..(101 + 2050u32) {
+            let slot = new_handle(&mut h, K_EXPR, id, true, tags::BVAR);
+            assert!(slot >= 2);
+        }
+        // `end_declaration` sweeps unreferenced lane lasting handles while preserving `z0` and `lane_keep`.
+        h.end_declaration();
+        assert!(h.entries[z0].is_some(), "zygote slot must not be touched by lane sweep");
+        assert!(h.entries[lane_keep].is_some(), "referenced lane handle must survive");
+        assert_eq!(h.lasting_live, 1);
+        assert_eq!(h.free_lasting_slots.len(), 2050);
+        // Next lane allocation reuses a freed lane slot (>= 2) instead of growing `entries`.
+        let entries_len = h.entries.len();
+        let reused = new_handle(&mut h, K_EXPR, 9999, true, tags::BVAR);
+        assert!(reused >= 2);
+        assert_eq!(h.entries.len(), entries_len);
+        drop(external_ref);
     }
 }
