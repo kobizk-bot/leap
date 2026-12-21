@@ -767,6 +767,13 @@ fn library_search_reuses_the_imported_tree_across_queries() {
     check_project(&[("CompPoly", include_str!("../fixtures/library_search_queries.lean"))]);
 }
 
+/// `solve_by_elim` matches stock Lean on elaborating failing lemma terms, `(config := ...)` resetting
+/// earlier options, scope-dependent enum names like bare `default`, and multiple `@[symm]` lemmas.
+#[test]
+fn solve_by_elim_edge_cases_match_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/solve_by_elim_edge_cases.lean"))]);
+}
+
 /// Native `with_reducible_and_instances`, `with_implicit`, `with_unfolding_all`, `with_unfolding_none`,
 /// `with_annotate_state`, and `end_local_scope` match stock Lean across nested scopes.
 #[test]

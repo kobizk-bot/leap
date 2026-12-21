@@ -698,6 +698,15 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_case || k == kk.tactic_case_prime {
             return self.tac_case(stx, goals, k == kk.tactic_case);
         }
+        if k == kk.tactic_solve_by_elim {
+            return self.tac_solve_by_elim(stx, goals);
+        }
+        if k == kk.tactic_apply_assumption {
+            return self.tac_apply_assumption(stx, goals);
+        }
+        if k == kk.tactic_apply_rules {
+            return self.tac_apply_rules(stx, goals);
+        }
         if k == kk.tactic_fail {
             return self.tac_fail(stx, goals);
         }
