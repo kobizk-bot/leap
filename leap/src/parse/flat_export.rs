@@ -336,15 +336,19 @@ impl FlatExport {
         let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
         let flat = Self { inner: Arc::new(Self::validate(mmap).ok()?) };
         let delta: NameDelta = bincode::deserialize(flat.bytes(SEC_NAMES)).ok()?;
-        let builtin = flat.bytes(SEC_BUILTIN);
-        if !delta.fits(names)
-            || !flat.bounds_valid(names.len() + delta.len())
-            || (!builtin.is_empty() && serde_json::from_slice::<serde_json::Value>(builtin).is_err())
-        {
+        let builtin = serde_json::from_slice::<serde_json::Value>(flat.bytes(SEC_BUILTIN)).ok()?;
+        if !delta.fits(names) || !flat.bounds_valid(names.len() + delta.len()) || !Self::builtin_valid(&builtin) {
             return None;
         }
         delta.restore(names);
         Some(flat)
+    }
+
+    /// Whether `builtin` is a builtin state a parser replay reads (`Parsers::new`): an object whose `inits` and `kinds`
+    /// are arrays of names, each an array of string and natural-number components.
+    fn builtin_valid(builtin: &serde_json::Value) -> bool {
+        let name = |v: &serde_json::Value| v.as_array().is_some_and(|parts| parts.iter().all(|p| p.is_string() || p.is_u64()));
+        ["inits", "kinds"].iter().all(|key| builtin.get(key).and_then(|v| v.as_array()).is_some_and(|names| names.iter().all(name)))
     }
 
     /// Whether every module name, import target, string and name reference of the export lies in bounds, its names
@@ -417,7 +421,8 @@ impl FlatExport {
                 }
             }
         }
-        true
+        // Each module is found under its own name: a lookup by name reaches every row it holds.
+        (0..mods.len()).all(|i| self.lookup(self.mod_name(i)) == Some(i))
     }
 
     /// Fallibly open a base snapshot's flat parser export and materialize its builtin JSON and defined modules
@@ -451,13 +456,8 @@ impl FlatExport {
         if !mid_delta.prefixes_valid(base_env_names) || !export_delta.prefixes_valid(orig_first) {
             return None;
         }
-        let builtin_raw = flat.bytes(SEC_BUILTIN);
-        let builtin: serde_json::Value = if builtin_raw.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_slice(builtin_raw).ok()?
-        };
-        if !flat.bounds_valid(orig_total) {
+        let builtin: serde_json::Value = serde_json::from_slice(flat.bytes(SEC_BUILTIN)).ok()?;
+        if !flat.bounds_valid(orig_total) || !Self::builtin_valid(&builtin) {
             return None;
         }
         let mods = flat.mods();
@@ -774,7 +774,7 @@ mod tests {
                 entries: vec![(None, Entry::Token("tokB".into()))],
             },
         );
-        let builtin = serde_json::json!({"tokens": []});
+        let builtin = serde_json::json!({"tokens": [], "inits": [], "kinds": []});
 
         let flat_a = write_export_with(&path, &names, first, &builtin, &mods_a, || {
             let _ = write_export(&path, &names, first, &builtin, &mods_b);
@@ -833,7 +833,7 @@ mod tests {
                 ],
             },
         );
-        let builtin = serde_json::json!({"tokens": ["x"]});
+        let builtin = serde_json::json!({"tokens": ["x"], "inits": [["Base", "init"]], "kinds": [["Base", "kind", 1]]});
         let _flat = write_export(&path, &base_names, first_export, &builtin, &mods);
 
         // Extend base names with unrelated workspace names BEFORE remapping.
@@ -885,6 +885,26 @@ mod tests {
             assert!(FlatExport::open(&bad, &mut names).is_none(), "{what}");
             assert_eq!(names.len(), first_export, "{what}");
         }
+        // A builtin state a replay cannot read (its `inits` renamed, keeping the length), and a module the table no
+        // longer finds under its name, each read as none too.
+        let original = std::fs::read(&path).unwrap();
+        let renamed = dir.join("renamed.bin");
+        let at = original.windows(7).position(|w| w == b"\"inits\"").expect("the builtin's inits");
+        let mut bytes = original.clone();
+        bytes[at + 1] = b'x';
+        std::fs::write(&renamed, &bytes).unwrap();
+        let mut names = table(&[]);
+        assert!(FlatExport::open(&renamed, &mut names).is_none(), "a builtin without inits");
+        assert_eq!(names.len(), first_export);
+        let hdr: Header = *bytemuck::from_bytes(&original[..std::mem::size_of::<Header>()]);
+        let [off, len] = [hdr.sections[SEC_MOD_TABLE][0] as usize, hdr.sections[SEC_MOD_TABLE][1] as usize];
+        let mut bytes = original.clone();
+        for slot in bytes[off..off + len].chunks_exact_mut(4) { slot.copy_from_slice(&u32::MAX.to_le_bytes()); }
+        let unfound = dir.join("unfound.bin");
+        std::fs::write(&unfound, &bytes).unwrap();
+        let mut names = table(&[]);
+        assert!(FlatExport::open(&unfound, &mut names).is_none(), "a module its table does not find");
+        assert_eq!(names.len(), first_export);
         let mut taken = table(&["Mid.Ns.MyParser"]);
         let taken_len = taken.len();
         assert!(FlatExport::open(&path, &mut taken).is_none(), "an export of names the table has");

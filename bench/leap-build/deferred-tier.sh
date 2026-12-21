@@ -338,7 +338,7 @@ consumer snapshot-junk-parser-plan
 plan=$(grep -lx junk "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin || true)
 [ -n "$plan" ] || fail "junk-parser-plan: the get did not install the plan as the pack holds it"
 leap build Root > "$work/snapshot-junk-parser-plan.log" 2>&1 || { cat "$work/snapshot-junk-parser-plan.log" >&2; fail "junk-parser-plan: the build over a junk parser plan failed"; }
-[ "$(cat "$plan")" != junk ] || fail "junk-parser-plan: the build did not make the plan again"
+[ "$(head -c 8 "$plan")" = LEAPEXP1 ] || fail "junk-parser-plan: the build did not make the plan again"
 untamper
 
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
