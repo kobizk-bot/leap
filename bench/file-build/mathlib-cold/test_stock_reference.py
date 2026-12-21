@@ -39,7 +39,7 @@ class StockReference(unittest.TestCase):
         (build / "status.jsonl").write_text("".join(json.dumps({"module": n, "status": "built"}) + "\n" for n in built))
         out = root / f"out-{workspace}"
         stock_reference.main(build, shared, str(mathlib_parser), "f/f", out)
-        return {json.loads(l)["module"]: json.loads(l)["messages"] for l in (out / "messages.jsonl").open()}
+        return {r["module"]: r["messages"] for r in map(json.loads, (out / "messages.jsonl").read_text().splitlines())}
 
     def test_workspaces_on_one_mathlib_pin_get_their_own_messages_and_others_the_shared_ones(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -81,7 +81,7 @@ class StockReference(unittest.TestCase):
                                                         for n in ("Mathlib.A", "Mathlib.B", "MathFin.C")))
             out = root / "out"
             stock_reference.main(build, shared, str(mathlib_parser), "f/f", out)
-            messages = {json.loads(l)["module"]: json.loads(l)["messages"] for l in (out / "messages.jsonl").open()}
+            messages = {r["module"]: r["messages"] for r in map(json.loads, (out / "messages.jsonl").read_text().splitlines())}
             self.assertEqual(messages, {"Mathlib.A": ["workspace A"], "Mathlib.B": ["shared B"], "MathFin.C": ["workspace C"]})
             # Mathlib's declarations stay the shared reference's, the workspace's own module its own.
             self.assertEqual([(out / "modules" / f"{i}.bin").read_text() for i in range(3)],

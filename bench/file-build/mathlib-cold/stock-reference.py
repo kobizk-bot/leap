@@ -83,9 +83,9 @@ def main(build, shared, mathlib_parser, expected_format, out):
             (meta / f"{index}.jsonl").symlink_to(ref.meta / f"{source}.jsonl")
             print(ref.visibility[source], file=visibility)
             parser.write(ref.parser[name])
-            rows = project.messages if project is not None and name in project.messages else ref.messages
-            if name in rows:
-                messages.write(rows[name])
+            message_rows = project.messages if project is not None and name in project.messages else ref.messages
+            if name in message_rows:
+                messages.write(message_rows[name])
 
     module_list = "".join(f"{name}\n" for name in names)
     (modules / "modules.txt").write_text(module_list)
