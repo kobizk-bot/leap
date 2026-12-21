@@ -435,6 +435,9 @@ pub struct PendingModuleColdEntries {
 /// Extensions separated into `Section::ColdEntries` so hot meta/tactic reads do not fault
 /// compiler LCNF or LSP/documentation pages.
 ///
+/// This classification is part of the artifact format (`build::format_fixtures::entries` pins one
+/// extension per branch so reclassifying an extension moves `FORMAT_DIGEST`).
+///
 /// `SPEC_CACHE_EXT` is intentionally excluded: its entries are small `(Expr, Name)` pairs folded
 /// across all private imports by `specCacheExt.getState`, so storing it in `Section::ColdEntries`
 /// forces every lane that compiles a definition to map hundreds of cold LCNF/docstring sections.
@@ -452,7 +455,6 @@ pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
                     | "Lean.Meta.completionBlackListExt"
             ))
 }
-
 
 pub(crate) const SPEC_CACHE_EXT: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
 

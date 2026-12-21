@@ -50,7 +50,14 @@ fn entries() {
         mk_ext("Lean.Meta.simpExtension", 1),
         mk_ext(crate::elab::lean_meta::SPEC_CACHE_EXT, 2),
         mk_ext("Lean.Compiler.LCNF.monoExt", 3),
-        mk_ext("Lean.IR.declMapExt", 4),
+        mk_ext("_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt", 4),
+        mk_ext("Lean.Compiler.inlineAttrs", 5),
+        mk_ext("Lean.declRangeExt", 6),
+        mk_ext("Lean.docStringExt", 7),
+        mk_ext("_private.Lean.DocString.Extension.0.Lean.moduleDocExt", 8),
+        mk_ext("Lean.versoDocStringExt", 9),
+        mk_ext("Lean.Meta.completionBlackListExt", 10),
+        mk_ext("Lean.IR.declMapExt", 11),
     ].into_iter());
     let (hot, cold, _, decl_map) = crate::elab::lean_meta::split_entries(ext_entries.borrow(), true);
     let split = Obj::ctor(0, [hot, cold.unwrap_or_else(|| Obj::scalar(0)), decl_map.unwrap_or_else(|| Obj::scalar(0))], 0);

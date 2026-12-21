@@ -1050,14 +1050,17 @@ mod tests {
                         let Src::Image(image) = src else { continue };
                         let Some((ir_entries, exported_entries)) = single_module_imported_entries(rt, module, envext, i).unwrap() else { continue };
                         for entries in [ir_entries, exported_entries].into_iter().flatten() {
-                            if entries.array_size() == 0 { continue; }
-                            let entry = entries.array_get(0);
-                            let signature = if sig { entry } else { entry.field(0) };
-                            let name = signature.field(0);
-                            rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
-                            names.push((name.to_owned(), Some(entry.to_owned())));
+                            let sz = entries.array_size();
+                            if sz == 0 { continue; }
+                            for idx in [0, sz / 2, sz - 1] {
+                                let entry = entries.array_get(idx);
+                                let signature = if sig { entry } else { entry.field(0) };
+                                let name = signature.field(0);
+                                rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
+                                names.push((name.to_owned(), Some(entry.to_owned())));
+                            }
                         }
-                        if names.len() >= 40 { break; }
+                        if names.len() >= 120 { break; }
                     }
                     assert!(!names.is_empty(), "{ext_name}");
                     let local = Obj::<lean::Name>::of_str("CompilerLookup.local").erase();
