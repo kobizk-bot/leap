@@ -272,6 +272,20 @@ impl Images {
     /// The images of modules `roots` and their imports, a module `provided` gives taken from it. The images keep the
     /// roots' names, which therefore live for the process.
     pub fn imported(search: Vec<PathBuf>, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Self, region::Error> {
+        let mut name_buf = String::new();
+        Self::imported_by_name(search, roots, &mut |n| {
+            crate::name::write_to_str(n, &mut name_buf);
+            provided(&name_buf)
+        })
+    }
+
+    /// Like [`Images::imported`], passing each module's persistent [`crate::views::Name`] directly to `provided` so
+    /// callers with an interned address-to-name table avoid converting every module name back to text.
+    pub fn imported_by_name(
+        search: Vec<PathBuf>,
+        roots: &[Ref<'static, crate::views::Name>],
+        provided: &mut dyn FnMut(Ref<'static, crate::views::Name>) -> Option<Provided>,
+    ) -> Result<Self, region::Error> {
         let mut images = Self::new(search);
         let modules = images.read_imports(roots, provided)?;
         let mapped = Arc::get_mut(&mut images.mapped).expect("unpublished images");
@@ -716,10 +730,12 @@ impl Images {
 
     /// Load the IR of `roots` and everything they import, in import order (dependencies first), a module `provided`
     /// gives taken from it.
-    fn read_imports(&self, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
+    fn read_imports(&self, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(Ref<'static, crate::views::Name>) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
         let mut modules = Vec::new();
         let mut seen = NameSet::default();
-        let mut name_buf = String::new();
+        // Every root and mapped/interned import name is an immutable process-lifetime object, so remembering
+        // already-seen `Name` addresses skips `NameKey` hashing and `Name` shape downcasts on repeated edges.
+        let mut seen_addrs: rustc_hash::FxHashSet<usize> = Default::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
         type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<ProvidedCold>, bool)>);
         let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
@@ -728,10 +744,11 @@ impl Images {
                 Some(x) => x,
                 None => {
                     if !seen.insert(NameKey::of(n)) {
+                        seen_addrs.insert(n.addr());
                         continue;
                     }
-                    crate::name::write_to_str(n, &mut name_buf);
-                    let given = provided(&name_buf);
+                    seen_addrs.insert(n.addr());
+                    let given = provided(n);
                     let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
                         Some((ir, path)) => (ir, None, path),
                         None => {
@@ -754,8 +771,13 @@ impl Images {
             let imports = ir.root().field(module_data::IMPORTS);
             let next_import = (next..imports.array_size()).find_map(|i| {
                 let raw = imports.array_get(i).field(0);
-                // Already-seen import names in admitted images skip a redundant `Name` shape downcast.
+                let addr = raw.addr();
+                // Already-seen import names in admitted images skip `NameKey` hashing and `Name` shape downcasts.
+                if seen_addrs.contains(&addr) {
+                    return None;
+                }
                 if seen.contains(&crate::name::AnyNameRef(raw)) {
+                    seen_addrs.insert(addr);
                     return None;
                 }
                 let m = raw.downcast::<crate::views::Name>().expect("import module name");
@@ -1016,5 +1038,51 @@ mod tests {
         // Querying the corrupted extension fails cleanly on lazy decode.
         assert!(images.extension_entries("badExt").is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn imported_by_name_deduplicates_diamond_imports_across_shared_and_distinct_names() {
+        let dir = std::env::temp_dir().join(format!("leap-diamond-imports-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let empty = || Obj::array(std::iter::empty());
+        let mk_import = |n: Ref<'static, crate::views::Name>| Obj::ctor(0, [n.to_owned().erase()], 3);
+        let mk_region = |name: &str, base: usize, imps: &[Ref<'static, crate::views::Name>]| {
+            let imports = Obj::array(imps.iter().map(|&n| mk_import(n)));
+            let root = Obj::ctor(0, [imports, empty(), empty(), empty(), empty()], 1);
+            let region = region::compact(root.borrow(), base, &mut |_| unreachable!()).unwrap();
+            let path = dir.join(name);
+            std::fs::write(&path, region.bytes).unwrap();
+            region::read(&path, &[]).unwrap()
+        };
+        let a = Obj::<crate::views::Name>::of_str("A").persist();
+        let b = Obj::<crate::views::Name>::of_str("B").persist();
+        let c = Obj::<crate::views::Name>::of_str("C").persist();
+        let d_shared = Obj::<crate::views::Name>::of_str("D").persist();
+        let d_other = Obj::<crate::views::Name>::of_str("D").persist();
+        assert_ne!(d_shared.addr(), d_other.addr());
+
+        // C imports D via a distinct `Name` object, while B imports `d_shared` twice (covering both `seen_addrs` and `seen`).
+        let reg_d = mk_region("D", 0x5a79_0000_0000, &[]);
+        let reg_b = mk_region("B", 0x5a79_0001_0000, &[d_shared, d_shared]);
+        let reg_c = mk_region("C", 0x5a79_0002_0000, &[d_other]);
+        let reg_a = mk_region("A", 0x5a79_0003_0000, &[b, c]);
+
+        let by_name = |name: &str| {
+            let reg = match name {
+                "A" => reg_a,
+                "B" => reg_b,
+                "C" => reg_c,
+                "D" => reg_d,
+                other => panic!("unexpected module {other}"),
+            };
+            Some(Provided { ir: Some(reg), olean: [reg; 3], cold_olean: None, path: dir.join(name) })
+        };
+        let im_str = Images::imported(vec![dir.clone()], &[a, a], &mut |s| by_name(s)).unwrap();
+        let im_name = Images::imported_by_name(vec![dir.clone()], &[a, a], &mut |n| by_name(&crate::name::to_string(n))).unwrap();
+        let order = |im: &Images| im.modules().iter().map(|m| crate::name::to_string(m.name)).collect::<Vec<_>>();
+        assert_eq!(order(&im_str), vec!["D", "B", "C", "A"]);
+        assert_eq!(order(&im_name), order(&im_str));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

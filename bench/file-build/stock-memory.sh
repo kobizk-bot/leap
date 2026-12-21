@@ -36,7 +36,7 @@ for i in $(seq "$rounds"); do
   ln -s "$project/.lake/packages" "$build/.lake/packages"
   sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null
   (cd "$build" && XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$round/.peak SAMPLER=$here/../cgroup-anon-peak.py \
-    taskset -c 0-7 /usr/bin/systemd-run --user --slice-inherit --scope -q --collect -p MemoryAccounting=yes bash -c \
+    taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$here/../../leap/target/release/leap-elab" measure-memory "$round" "$HOME/.elan/bin/lake" --old --no-cache build) > "$round/memory.log" 2>&1
