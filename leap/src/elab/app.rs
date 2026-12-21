@@ -550,8 +550,10 @@ impl<C: Core> Elab<C> {
         for c in self.m.env().since(self.m.st_ref(), consts0) {
             if let crate::env::Kind::Def { value, .. } = c.kind {
                 added.push((c.name, c.lparams.clone(), value));
-            } else if let crate::env::Kind::Thm { ref value, .. } = c.kind {
-                added.push((c.name, c.lparams.clone(), self.m.thm_value(value)));
+            } else if let crate::env::Kind::Thm { ref value, .. } = c.kind
+                && let Some(proof) = self.m.thm_value(value)
+            {
+                added.push((c.name, c.lparams.clone(), proof));
             }
         }
         self.restore_command_aux_commits(s.command_aux_commits);

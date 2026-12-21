@@ -129,7 +129,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.const_value(&c);
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
             let (value, kind) = match c.kind {
-                Kind::Thm { value, .. } => (self.m.thm_value(&value), super::decl::AuxKind::Thm),
+                Kind::Thm { value, .. } => (self.m.thm_value(&value).ok_or_else(|| crate::meta::Ex::error("unfinished realized theorem"))?, super::decl::AuxKind::Thm),
                 Kind::Def { value, hints, .. } => (value, super::decl::AuxKind::Def(hints)),
                 _ => return err("a realized constant is a theorem or a definition"),
             };

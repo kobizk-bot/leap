@@ -94,6 +94,7 @@ pub(crate) struct Reused {
 }
 
 pub(crate) struct Finished {
+    pub(crate) refused_result: bool,
     pub(crate) published: Published,
     /// Only a completion produced by the reader returns roots to it.
     pub(crate) recycle: Option<Recycle>,
@@ -637,15 +638,15 @@ impl Input {
         let epoch = self.frame.info_epoch;
         let job = Arc::new(Job { frame: self.frame, body });
         let owner = Rc::new(Owner {
-            name, job: Arc::clone(&job), roots: self.roots, proof: proof.clone(),
+            name, job: Arc::clone(&job), roots: self.roots, proof: proof.clone(), verify: lane.verify,
             header: e.m.engine().kernel_pending.clone(),
             options: options::SavedOptions::capture(), completed: RefCell::default(),
         });
         let result = lane.submit_then(self.version, move |e, values| {
-            job.read(e, values, self.options.install()).map_err(command_runtime::Decline::Unexpected)
+            job.read(e, values, self.options.install())
         }, move |response| match response {
             Ok((output, _)) => writer.finish(output.take_proof()),
-            Err(command_runtime::Decline::Retired(_)) => writer.request_owner(),
+            Err(command_runtime::Decline::Retired(_) | command_runtime::Decline::Capture(_)) => writer.request_owner(),
             Err(_) => drop(writer),
         }).map_err(|d| d.to_string())?;
         let mut layer = Meta::<C>::enter(e).ok_or("no proof runtime")?;
@@ -683,14 +684,15 @@ impl Job {
         Ok(())
     }
 
-    fn read(&self, e: &mut Elab<Native>, values: Vec<Obj>, options: options::SavedOptions) -> Result<(Output, env::reader::Returned)> {
+    fn read(&self, e: &mut Elab<Native>, values: Vec<Obj>, options: options::SavedOptions)
+        -> std::result::Result<(Output, env::reader::Returned), command_runtime::Decline> {
         self.setup(e, &values)?;
         let mut layer = Meta::<Native>::enter(e).ok_or("no proof runtime")?;
         env::with_reader_context(&mut layer.rt, values[self.frame.frozen].borrow(),
             |rt| {
                 let (out, roots) = self.run(rt, &options).map_err(Trap)?;
                 let data = env::reader::Returned::capture(rt, &roots, &values, self.frame.frozen);
-                Ok(data.map(|v| (out, v)))
+                Ok(data.map(|v| (out, v)).map_err(command_runtime::Decline::Capture))
             },
         ).map_err(|Trap(t)| t)?
     }
@@ -730,6 +732,7 @@ impl Job {
 /// source-order turn to submit the check.
 struct Owner {
     name: Name,
+    verify: bool,
     job: Arc<Job>,
     header: crate::shared::Shared<Vec<Name>>,
     roots: Vec<env::State>,
@@ -739,14 +742,6 @@ struct Owner {
 }
 
 impl Owner {
-    fn needs_owner<C: Core>(&self, rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>) -> bool {
-        let active = rt.tasks.is_active();
-        rt.tasks.set_active(false);
-        let needs_owner = self.proof.needs_owner();
-        rt.tasks.set_active(active);
-        needs_owner
-    }
-
     fn resolve(&self, rt: &mut Runtime) -> Result<()> {
         if let Some(result) = self.completed.borrow().as_ref() {
             return result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -803,13 +798,65 @@ impl Owner {
     }
 }
 
+/// While elaborating a later command the driver's queue owns the
+/// earlier commands. An effect or full lookup can finish that prefix at
+/// the point of demand, using the same publication and kernel ordering
+/// as an ordinary command boundary. The loan is exclusive, so a resumed
+/// proof cannot recursively drain its successors.
+pub(crate) enum Prefix {
+    Proofs,
+    Commands,
+}
+
+impl leap_sys::lent::Family for Prefix {
+    type Value<'a> = dyn FnMut(&mut Elab<Native>, Prefix) -> crate::meta::R<()> + 'a;
+}
+
+thread_local! {
+    static PREFIX: leap_sys::lent::LentSlot<Prefix> = Default::default();
+}
+
+pub(crate) fn with_prefix<T>(
+    finish: &mut dyn FnMut(&mut Elab<Native>, Prefix) -> crate::meta::R<()>,
+    f: impl FnOnce() -> T,
+) -> T {
+    PREFIX.with(|slot| slot.lend(finish, f))
+}
+
+pub(in crate::elab) fn before_command<C: Core>(e: &mut Elab<C>) -> crate::meta::R<()> {
+    let e = (e as &mut dyn std::any::Any).downcast_mut::<Elab<Native>>().expect("native proof owner");
+    PREFIX.with(|slot| slot.with(|finish| finish(e, Prefix::Commands))).expect("the command's completion queue")
+}
+
 #[derive(Default)]
 pub(super) struct Owners(std::collections::VecDeque<Weak<Owner>>);
+
+pub(in crate::elab) fn resolve_nested<C: Core>(e: &mut Elab<C>, n: Name) {
+    if !e.m.env().has_pending_theorems() || e.m.st_ref().names.is_reader()
+        || e.m.env().index_of(n).is_some() || e.m.env().proof_parent(e.m.st_ref(), n).is_none()
+    {
+        return;
+    }
+    if let Some(mut layer) = Meta::<C>::enter(e) {
+        // The driver retains any error from completing the prefix. Name
+        // resolution itself reports candidates, including on failure.
+        let _ = Owners::nested(&mut layer.rt, n);
+    }
+}
 
 impl Owners {
     fn add(&mut self, owner: &Rc<Owner>) {
         while self.0.front().is_some_and(|job| job.strong_count() == 0) { self.0.pop_front(); }
         self.0.push_back(Rc::downgrade(owner));
+    }
+
+    /// A prefix lookup needs the branch even when an exact lookup only
+    /// wants a signature. Do this before borrowing the native name index.
+    pub(super) fn nested<C: Core>(
+        rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>, name: Name,
+    ) -> lean_rt::interp::R<()> {
+        if rt.host.proofs.0.is_empty() || rt.host.elab_ref().m.env().index_of(name).is_some() { return Ok(()); }
+        Self::demand(rt, name, false)
     }
 
     /// The public view of a theorem can be just an axiom. Neither it nor
@@ -825,8 +872,25 @@ impl Owners {
             None if let Some((parent, _)) = m.env().proof_parent(m.st_ref(), name) => parent,
             _ => return Ok(()),
         };
-        let Some(job) = rt.host.proofs.0.iter().filter_map(Weak::upgrade).find(|j| j.name == name) else { return Ok(()) };
-        if job.needs_owner(rt) { Self::resume(rt)?; }
+        // Release the queue entry before publication. Only the active
+        // declaration can still own a pending proof after the prefix.
+        let interrupted = rt.host.proofs.0.iter().filter_map(Weak::upgrade)
+            .find(|j| j.name == name).is_some_and(|job| job.proof.needs_owner());
+        if interrupted { Self::resume(rt)?; }
+        Ok(())
+    }
+
+    /// The kernel is sequential even when elaboration can use just a
+    /// signature. Submit the preceding commands while still in the live
+    /// branch, before the query selects a saved view of its environment.
+    pub(super) fn submit_prefix<C: Core>(
+        rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>,
+    ) -> lean_rt::interp::R<()> {
+        if rt.host.proofs.0.is_empty() || !rt.host.elab_ref().m.env().has_pending_theorems() { return Ok(()); }
+        let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
+        if rt.elab().m.in_realization() { return Ok(()); }
+        PREFIX.with(|slot| slot.with(|finish| finish(rt.elab(), Prefix::Proofs)))
+            .transpose().map_err(|_| Trap("could not finish the preceding proofs".into()))?;
         Ok(())
     }
 
@@ -836,10 +900,14 @@ impl Owners {
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>,
     ) -> lean_rt::interp::R<()> {
         if rt.host.proofs.0.is_empty() { return Ok(()); }
+        Self::submit_prefix(rt)?;
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
-        while let Some(weak) = rt.host.proofs.0.pop_front() {
-            let Some(job) = weak.upgrade() else { continue };
-            if job.needs_owner(rt) { job.resolve(rt).map_err(Trap)?; }
+        // A body requested by its own declaration is not in the queue
+        // yet. Its enclosing command still owns its effects and receipts.
+        if let Some(job) = rt.host.proofs.0.iter().find_map(Weak::upgrade)
+            && job.proof.needs_owner()
+        {
+            job.resolve(rt).map_err(Trap)?;
         }
         Ok(())
     }
@@ -896,15 +964,17 @@ impl Pending {
         lint: Option<&mut PendingCommandLint>, owner: &Owner, index: usize, limit: crate::kernel::worker::CheckLimit,
     ) -> Result<Report> {
         let release = reply.release();
-        let (output, returned) = match reply.finish(e) {
+        let response = reply.finish(e);
+        let refused_result = matches!(response, Err(command_runtime::Decline::Capture(_)));
+        let (output, returned) = match response {
             Ok((output, values)) => (output, Values::Reader(values)),
-            Err(command_runtime::Decline::Retired(_)) => {
+            Err(command_runtime::Decline::Retired(_) | command_runtime::Decline::Capture(_))
+                if !refused_result || !owner.verify => {
                 let mut layer = Meta::<Native>::enter(e).ok_or("no proof runtime")?;
-                // Remove the job from the owner queue before resuming.
-                // A captured command can itself quiesce the other readers.
-                if owner.completed.borrow().is_none() {
-                    Owners::resume(&mut layer.rt).map_err(|Trap(t)| t)?;
-                }
+                // The driver publishes only the front command. Its
+                // successors cannot query the kernel until this check
+                // has been submitted.
+                owner.resolve(&mut layer.rt)?;
                 drop(layer);
                 let (output, values) = owner.completed.borrow_mut().take().expect("resumed proof")?;
                 (output, Values::Local(values))
@@ -915,7 +985,7 @@ impl Pending {
         let tasks = output.messages.read(&values)?.snapshot_tasks;
         let trees = output.trees.into_iter().map(|i| values[i].clone().downcast()).collect::<Result<Vec<_>>>()?;
         let recycle = shared.map(|roots| Recycle { release, roots: Some(roots) });
-        Ok(Report { finished: Finished { published, recycle }, tasks, trees, goals_accomplished: output.goals_accomplished })
+        Ok(Report { finished: Finished { published, recycle, refused_result }, tasks, trees, goals_accomplished: output.goals_accomplished })
     }
 
     pub(crate) fn finish(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint) -> Result<Finished> {

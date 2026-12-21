@@ -173,6 +173,7 @@ struct File {
 }
 
 struct Reader {
+    verify: bool,
     released: Receiver<SendObjs>,
     file: File,
     engine: EnvironmentReader,
@@ -192,6 +193,7 @@ impl Drop for JobCount {
 
 /// The owner thread alone can release its runtime's gate.
 pub(crate) struct Lane {
+    pub(in crate::elab) verify: bool,
     workers: Vec<Worker>,
     shared_refs: Arc<lean_rt::interp::SharedRefState>,
     owner: std::marker::PhantomData<std::rc::Rc<()>>,
@@ -294,10 +296,10 @@ impl Lane {
     pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
 
     pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, Decline> {
-        Self::pool(e, 1)
+        Self::pool(e, 1, true)
     }
 
-    pub(crate) fn pool(e: &mut Elab<NativeMeta>, width: usize) -> Result<Self, Decline> {
+    pub(crate) fn pool(e: &mut Elab<NativeMeta>, width: usize, verify: bool) -> Result<Self, Decline> {
         assert!(width > 0);
         let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
         let shared_refs = runtime.shared_refs();
@@ -326,7 +328,7 @@ impl Lane {
             };
             let (release, released) = channel();
             let start = CommandWorker::launch_native(runtime, move || Reader {
-                file, engine: Default::default(), released,
+                file, engine: Default::default(), released, verify,
             })?;
             Ok((start, release))
         }).collect::<Result<Vec<_>, _>>().and_then(|starts| {
@@ -337,7 +339,7 @@ impl Lane {
         rt.tasks.set_active(active);
         let workers = started?;
         rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
-        Ok(Self { workers, shared_refs, owner: std::marker::PhantomData })
+        Ok(Self { verify, workers, shared_refs, owner: std::marker::PhantomData })
     }
 
     pub(super) fn submit<T: Send + 'static>(
@@ -391,8 +393,8 @@ impl Reader {
         {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            if state.interrupted() {
-                return (Observations::default(), Err(Decline::Retired("command reader interrupted".into())));
+            if let Some(reason) = state.interruption() {
+                return (Observations::default(), Err(Decline::Retired(reason.into())));
             }
             layer.rt.tasks.set_active(true);
         }
@@ -431,10 +433,11 @@ impl Reader {
         // example, `fail_if_success decide +kernel`). Only the owning
         // runtime has the ordered kernel. Discard the whole attempt,
         // even if Lean caught the error or otherwise returned success.
-        if e.m.kernel_missed {
-            job.interrupt();
-            output = Err(Decline::Retired("command needs a kernel query".into()));
-        }
+        if e.m.kernel_missed { job.interrupt("command needs a kernel query"); }
+        // A dependent proof may have been awaiting a result that cannot
+        // cross runtimes. Invalidate it before waking it. Only the job
+        // that interrupted the pool can report the original refusal.
+        let refused = matches!(output, Err(Decline::Capture(_))) && job.interrupt("result capture refused");
         let observations = {
             let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             // The producer can still own the same trees. A sweep on each
@@ -452,8 +455,7 @@ impl Reader {
             handles.retire_reader_private(rt.host.elab_ref().m.st_ref());
             rt.host.hs = handles;
         }
-        if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker")
-            || std::env::var("LEAP_TEST_PROOF_WORKERS").is_ok_and(|mode| mode != "auto") {
+        if self.verify {
             let layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             env::reader::verify(&layer.rt);
         }
@@ -461,8 +463,11 @@ impl Reader {
         {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            if state.interrupted() && !matches!(output, Err(Decline::Retired(_))) {
-                output = Err(Decline::Retired("reader side effect".into()));
+            if let Some(reason) = state.interruption() {
+                if self.verify { eprintln!("command reader retired: {reason}"); }
+                if !refused {
+                    output = Err(Decline::Retired(reason.into()));
+                }
             }
             job.finish(output.is_ok());
             layer.rt.tasks.set_active(false);
@@ -532,6 +537,54 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn refused_result_interrupts_the_reader_before_naming_a_proof_ready() {
+        use super::{Decline, Lane, Meta, NativeMeta, Version, env};
+        use crate::elab::Elab;
+        use crate::env::{Env, Store};
+        use lean_rt::obj::Obj;
+        use std::sync::Arc;
+
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut main = Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let module = main.m.st.names.of("RefusedResult");
+            main.module = module;
+            main.m.st.set_checkpoint();
+            {
+                let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+                super::super::set_source_file(&mut layer.rt, "RefusedResult.lean",
+                    super::super::persistent_source("import Lean")).unwrap();
+            }
+            let lane = Lane::pool(&mut main, 1, true).unwrap();
+            // Both inputs are admitted before the first reader can refuse.
+            let [first, next] = std::array::from_fn(|_| {
+                let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+                let rt = &mut layer.rt;
+                let frozen = env::freeze_current(rt, module).unwrap();
+                let mut roots = env::reader::Roots::default();
+                roots.add(frozen.borrow());
+                Version::capture(rt, frozen.borrow(), &mut roots).unwrap().prepare(rt).unwrap()
+            });
+            let gate = Arc::clone(&lane.shared_refs);
+            let result = lane.submit_then(first, |e, values| {
+                let mut layer = Meta::<NativeMeta>::enter(e).unwrap();
+                let cell = Obj::new_cell(Obj::scalar(0));
+                let mut output = env::reader::Roots::default();
+                output.add(cell.borrow());
+                env::reader::Returned::capture(&mut layer.rt, &output, &values, 0)
+                    .map(drop).map_err(Decline::Capture)
+            }, move |response| {
+                assert!(matches!(response, Err(Decline::Capture(_))));
+                assert_eq!(gate.interruption(), Some("result capture refused"));
+            }).unwrap();
+            let skipped = lane.submit(next, |_, _| Ok(())).unwrap();
+            assert!(matches!(result.finish(&mut main), Err(Decline::Capture(_))));
+            assert!(matches!(skipped.finish(&mut main), Err(Decline::Retired(_))));
+        }).unwrap().join().unwrap();
     }
 
     /// Lazy value roots ([`super::super::lazy_value`]) are read the same in the runtime that made them and in another:

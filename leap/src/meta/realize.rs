@@ -509,6 +509,8 @@ impl Meta {
         self.local = env.local.environment();
     }
 
+    pub(crate) fn in_realization(&self) -> bool { self.realization_parent.is_some() }
+
     pub fn fork_realization(&mut self, env: &Environment) -> Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let empty_env = self.realization_envs.pop().unwrap_or_else(|| Env::new(Vec::new()));

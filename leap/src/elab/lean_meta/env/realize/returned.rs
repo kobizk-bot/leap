@@ -10,6 +10,7 @@ enum Binding {
     Expr(usize),
     Level(usize),
     Part(Arc<Extension>, usize),
+    Saved(Arc<Declaration>),
     Input(usize),
     ProofEnvironment {
         input: usize,
@@ -130,6 +131,9 @@ impl Returned {
                     return Err("result closed over a private runtime constant".into());
                 }
             }
+            if let Some(saved) = o.external::<SavedRealization>() {
+                return Ok(Access::Handle(Binding::Saved(Arc::clone(&saved.get().version))));
+            }
             let Some((kind, data)) = o.external_word() else { return Ok(Access::Inspect) };
             let binding = match kind & 0xff {
                 handles::K_EXPR | handles::K_LEVEL => {
@@ -161,6 +165,13 @@ impl Returned {
                 Binding::Level(i) => handles::level(&mut rt.host, roots.levels[*i]).erase(),
                 Binding::Part(version, slot) => rt.host.exts.published_extensions.installed.get(version)
                     .ok_or("missing command input version")?[*slot].clone().into_obj(),
+                Binding::Saved(version) => {
+                    let slot = version.original.ok_or("missing saved realization slot")?;
+                    let (original, _, _) = rt.host.exts.published_declarations.published.get(&slot)
+                        .filter(|(_, key, _)| Arc::ptr_eq(key, version))
+                        .ok_or("missing saved realization")?;
+                    original.clone().into_obj()
+                }
                 Binding::Input(i) => inputs[*i].clone().into_obj(),
                 Binding::ProofEnvironment { input, names, extensions } => {
                     let env = inputs[*input].ref_handle();

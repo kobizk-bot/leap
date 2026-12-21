@@ -81,20 +81,27 @@ impl Proof {
         (proof.clone(), ProofWriter(proof))
     }
 
+    fn attempt(&self) -> &Attempt {
+        self.0.get().unwrap_or_else(|| lean_rt::interp::wait_for_command(|| self.0.wait()))
+    }
+
     pub(crate) fn needs_owner(&self) -> bool {
-        matches!(self.0.wait(), Attempt::Owner(value) if value.get().is_none())
+        matches!(self.attempt(), Attempt::Owner(value) if value.get().is_none())
     }
 
     pub(crate) fn finish_on_owner(&self, value: Option<ProofValue>) {
-        let Attempt::Owner(cell) = self.0.wait() else { unreachable!("proof already completed") };
+        let Attempt::Owner(cell) = self.attempt() else { unreachable!("proof already completed") };
         assert!(cell.set(value).is_ok(), "one owner per task");
     }
 
-    fn result(&self, reader: bool) -> Option<&ProofValue> {
-        match self.0.wait() {
+    /// Only a mutable command boundary can resume work. An immutable
+    /// probe sees the completed branch, never an unfinished owner's
+    /// value. Speculative readers leave on interruption before the owner
+    /// writes the cell and discard all observations of this attempt.
+    fn result(&self) -> Option<&ProofValue> {
+        match self.attempt() {
             Attempt::Complete(value) => value.as_ref(),
-            Attempt::Owner(_) if reader => None,
-            Attempt::Owner(cell) => cell.get().expect("owner resolves the proof before reading its value").as_ref(),
+            Attempt::Owner(cell) => cell.get().and_then(Option::as_ref),
         }
     }
 
@@ -1713,27 +1720,30 @@ impl Env {
         Some(if i < count { self.tables.imported.lparam_count(i) } else { self.consts.lparam_count(i - count) })
     }
 
-    /// Resolve a theorem's proof term, decoding from its mapped artifact on first access.
+    /// Resolve a proof term, decoding a mapped artifact on first access.
+    /// A declaration whose interrupted proof still needs the owner has
+    /// only a signature. Mutable callers demand the body before this read.
     #[inline]
-    pub fn thm_value(&self, st: &Store, value: &LazyExpr) -> Expr {
+    pub fn thm_value(&self, st: &Store, value: &LazyExpr) -> Option<Expr> {
         match *value {
-            LazyExpr::Ready(e) => e,
-            LazyExpr::Mapped { module, node } => self.decode_lazy_expr(st, module, node),
+            LazyExpr::Ready(e) => Some(e),
+            LazyExpr::Mapped { module, node } => Some(self.decode_lazy_expr(st, module, node)),
             LazyExpr::Pending(i) => self.proof_value(st, i, true),
         }
     }
 
     #[cold]
-    fn proof_value(&self, st: &Store, i: usize, projection: bool) -> Expr {
+    fn proof_value(&self, st: &Store, i: usize, projection: bool) -> Option<Expr> {
         let Some(p) = self.consts.pending.get(&(i - self.imported_len())) else {
-            return self.at_eager(i).ready_value().expect("finished theorem");
+            return self.at_eager(i).ready_value();
         };
-        if let Some(terms) = p.proof.result(st.names.is_reader()) {
+        if let Some(terms) = p.proof.result() {
             if projection && let Some(nested) = &terms.nested {
                 self.read_realizations(st, i, &nested.realizations);
             }
-            return terms.value.read(st).exprs[0];
+            return Some(terms.value.read(st).exprs[0]);
         }
+        if !st.names.is_reader() && p.proof.needs_owner() { return None; }
         // An abandoned branch keeps the signature for elaboration. The
         // kernel never sees the fallback, as for an inline proof failure.
         use crate::build::const_section::{InternSink, SharedStoreSink};
@@ -1747,14 +1757,14 @@ impl Env {
         let sorry = sink.intern_node(Node::of(E::Const(sorry, zero)));
         let tt = sink.intern_node(Node::of(E::Const(tt, nil)));
         let f = sink.intern_node(Node::of(E::App(sorry, p.signature.ty)));
-        sink.intern_node(Node::of(E::App(f, tt)))
+        Some(sink.intern_node(Node::of(E::App(f, tt))))
     }
 
     /// Finalize the one slot allocated by the signature. Versions which
     /// already hold it keep their own relative view of the same proof.
     pub(crate) fn complete_proof(&mut self, st: &Store, i: usize) -> bool {
         let local = i - self.imported_len();
-        let value = self.proof_value(st, i, false);
+        let value = self.proof_value(st, i, false).expect("only completed proofs enter the kernel queue");
         let pending = self.consts.pending.remove(&local).expect("pending theorem");
         self.consts.views.remove(&local);
         let mut c = pending.signature.clone();
@@ -1786,7 +1796,7 @@ impl Env {
     pub fn value(&self, st: &Store, c: &Const) -> Option<Expr> {
         match &c.kind {
             Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
-            Kind::Thm { value, .. } => Some(self.thm_value(st, value)),
+            Kind::Thm { value, .. } => self.thm_value(st, value),
             _ => None,
         }
     }
@@ -1851,9 +1861,9 @@ impl Env {
         }).min_by_key(|&(_, i, _)| i)
     }
 
-    pub(crate) fn proof_declarations(&self, st: &Store, i: usize) -> Option<Arc<crate::branch_terms::BranchDeclarations>> {
+    pub(crate) fn proof_declarations(&self, i: usize) -> Option<Arc<crate::branch_terms::BranchDeclarations>> {
         let p = self.pending_signature(i)?;
-        p.proof.result(st.names.is_reader())?.nested.clone()
+        p.proof.result()?.nested.clone()
     }
 
     /// Lean's AsyncConsts.findRec? follows only branches whose user
@@ -1886,7 +1896,7 @@ impl Env {
     pub(crate) fn nested_constant(&self, st: &Store, index: usize, n: Name, public: bool) -> Option<&Const> {
         let local = index - self.imported_len();
         let pending = self.consts.pending.get(&local)?;
-        let packet = pending.proof.result(st.names.is_reader())?.nested.as_ref()?;
+        let packet = pending.proof.result()?.nested.as_ref()?;
         let declarations = self.consts.views[&local].nested.get_or_init(|| {
             let roots = packet.terms.read(st);
             packet.entries.iter().map(|d| NestedConstant {
@@ -3153,7 +3163,7 @@ fn write_const(w: &mut W, env: &Env, st: &Store, c: &Const) {
         }
         Kind::Thm { value, all } => {
             w.u32(2);
-            w.u32(env.thm_value(st, value).0);
+            w.u32(env.thm_value(st, value).expect("completed theorem in snapshot").0);
             w.block(all);
         }
         Kind::Opaque { value, all } => {
@@ -3335,6 +3345,35 @@ mod structural_source_tests {
         let expr::E::Const(actual, _) = reader_store.get(read) else { panic!("proof term") };
         assert_ne!(actual, other_name);
         assert_eq!(reader_store.names.display(actual), "proof");
+    }
+
+    #[test]
+    fn an_interrupted_proof_keeps_its_signature_until_the_owner_completes_it() {
+        let mut st = Store::empty();
+        let name = st.names.of("interrupted");
+        let nested = st.names.of("interrupted.helper");
+        let ty = st.prop();
+        let ty = st.persist(ty).unwrap();
+        let mut env = Env::new(Vec::new());
+        let (proof, writer) = Proof::channel();
+        let i = env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+        }, Some(proof.clone()));
+        writer.request_owner();
+        let c = env.get(&st, name).unwrap();
+        assert_eq!(c.ty, ty);
+        assert!(env.value(&st, c).is_none());
+        assert!(env.nested_constant(&st, i, nested, false).is_none());
+        assert!(!env.is_commit_abandoned(i));
+        proof.finish_on_owner(Some(ProofValue {
+            value: crate::branch_terms::BranchTerms::relative(&st, &crate::branch_terms::TermRoots {
+                exprs: vec![ty], ..Default::default()
+            }), nested: None,
+        }));
+        assert_eq!(env.value(&st, c), Some(ty));
+        assert!(env.complete_proof(&st, i));
+        assert_eq!(env.len(), 1);
     }
 
     #[test]

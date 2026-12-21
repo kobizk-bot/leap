@@ -124,7 +124,9 @@ enum ExtensionRoot {
 /// The reader can open a version even if intervening commands ran locally.
 struct Declaration {
     fragment: std::sync::Mutex<Fragment>,
-    saved: bool,
+    /// The input slot of a lazy realization in the owner's table. The
+    /// slot stays live through the last reader and every returned graph.
+    original: Option<usize>,
 }
 
 /// An entry in Lean's private localRealizationCtxMap is a three-field
@@ -155,9 +157,15 @@ pub(in crate::elab::lean_meta) fn realization_field<'a, C: Core>(
     let saved = object.external::<SavedRealization>().expect("a saved realization").get();
     if saved.value.get().is_none() {
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a command reader");
-        let mut reader = Reader { rt, contexts: Default::default(), versions: Default::default() };
-        reader.declaration(&saved.version).map_err(Trap)?;
-        let installed = reader.rt.host.exts.published_declarations.installed.get(&saved.version)
+        // This projection belongs to the immutable fragment, even if a
+        // later command was the first one to demand it. Its constants must
+        // keep their epochs alive past the end of that command.
+        let local = rt.host.exts.reader_live_epochs.take();
+        let projected = Reader { rt, contexts: Default::default(), versions: Default::default() }
+            .declaration(&saved.version);
+        rt.host.exts.reader_live_epochs = local;
+        projected.map_err(Trap)?;
+        let installed = rt.host.exts.published_declarations.installed.get(&saved.version)
             .expect("projected realization");
         saved.value.get_or_init(|| installed[0].clone());
     }
@@ -185,7 +193,9 @@ type RealizationMap = lean::TreeImpl<lean::Name, Any>;
 impl DeclarationCache {
     fn trim(&mut self) {
         if self.published.len() > self.live + self.live / 2 {
-            self.published.retain(|_, (o, _, _)| !o.ref_handle().is_sole_reference());
+            self.published.retain(|_, (o, version, _)| {
+                !o.ref_handle().is_sole_reference() || version.original.is_some() && Arc::strong_count(version) > 1
+            });
             self.live = self.published.len();
         }
     }
@@ -204,6 +214,7 @@ impl DeclarationCache {
         for (_, cell) in self.memos.values.values() {
             cell.ref_handle().set_local_ref(Obj::<RealizationMap>::leaf().erase());
         }
+        self.installed.sweep();
         self.memos.sweep();
         self.contexts.sweep();
     }
@@ -424,7 +435,7 @@ impl<C: Core> Writer<'_, C> {
         self.captured = captured;
         let version = Arc::new(Declaration {
             fragment: std::sync::Mutex::new(Fragment { resources, values }),
-            saved,
+            original: saved.then(|| roots.values[0].addr()),
         });
         let published = &mut self.rt.host.exts.published_declarations.published;
         for (i, root) in roots.values.iter().enumerate() {
@@ -512,7 +523,7 @@ impl<C: Core> Writer<'_, C> {
             return Ok(Access::Shared);
         }
         if matches!(kind, ObjKind::Ctor(_)) && let Some((_, version, index)) = rt.host.exts.published_declarations.published.get(&o.addr()) {
-            if version.saved {
+            if version.original.is_some() {
                 debug_assert_eq!(*index, 0);
                 return Ok(Access::Handle(Handle::Saved(version.clone())));
             }
@@ -923,6 +934,7 @@ pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     let exts = &mut rt.host.exts;
     exts.reader_live_epochs = None;
     exts.published_declarations.finish();
+    exts.published_extensions.sweep();
     exts.module_idx_memo = None;
     exts.public_axioms.clear();
     exts.realizations.imported.clear();
@@ -1018,7 +1030,7 @@ mod tests {
             main.m.st.set_checkpoint();
             let c = Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
             main.m.add_const(c.clone(), Exported::AsIs);
-            let (image, native) = {
+            let (image, native, saved) = {
                 let mut layer = Layer::<Meta>::enter(&mut main).unwrap();
                 let rt = &mut layer.rt;
                 let frozen = freeze_current(rt, module).unwrap();
@@ -1028,8 +1040,21 @@ mod tests {
                 let term = lean_meta::info::frozen_term(rt, handle.clone()).unwrap();
                 assert!(term.borrow().same(handle.borrow()));
                 roots.add(term.borrow().erase());
+                // A lazy entry can be projected during a later job. Keep
+                // the epoch distinct from the command's own constants.
+                let constants = constants_object(&rt.host.exts, 7, &Bindings::default());
+                let entry = Obj::ctor(0, [constants, Obj::scalar(0), Obj::scalar(0)], 0);
+                let mut fragment = Roots::default();
+                fragment.add(entry.borrow());
+                Writer {
+                    rt, header: None, refused: Default::default(), interactive: &roots.interactive,
+                    seen_extensions: Default::default(), visiting: Default::default(),
+                    captured: Default::default(), resources: Vec::new(),
+                }.fragment(&fragment, true).unwrap();
+                let saved = entry.borrow().addr();
+                roots.add(Obj::ctor(0, [entry], 0).borrow());
                 let image = Image::capture(rt, &mut roots).unwrap();
-                (image, publish_environment(rt, frozen.borrow()).unwrap())
+                (image, publish_environment(rt, frozen.borrow()).unwrap(), saved)
             };
             let worker = CommandWorker::start_native(runtime, fresh).unwrap();
             let next = main.m.st.names.of("ReaderTest.next");
@@ -1054,10 +1079,38 @@ mod tests {
                     assert!(super::super::super::Env::of(env.ref_handle()).unwrap().full());
                     Ok(())
                 }, |_, _| {}).unwrap();
+                let entry = values[2].borrow().field(0);
+                assert!(!rt.host.exts.live_epochs.borrow().contains_key(&7));
+                let constants = realization_field(rt, entry, 0).unwrap();
+                assert_eq!(constants_ref(constants).epoch_scope, 7);
+                assert!(!rt.host.exts.reader_live_epochs.as_ref().unwrap().borrow().contains_key(&7));
+                let mut output = Roots::default();
+                output.add(entry);
+                let returned = Returned::capture(rt, &output, &values, 0).unwrap();
+                drop(output);
+                drop(values);
+                finish(rt);
+                assert!(rt.host.exts.live_epochs.borrow().contains_key(&7));
                 drop(layer);
                 reader.release(e.m);
+                returned
             }).unwrap();
-            result.wait().unwrap();
+            let returned = result.wait().unwrap();
+            drop(worker);
+            let mut layer = Layer::<Meta>::enter(&mut main).unwrap();
+            let cache = &mut layer.rt.host.exts.published_declarations;
+            // Only the result graph holds the slot open on behalf of the reader.
+            assert!(cache.published[&saved].0.ref_handle().is_sole_reference());
+            cache.live = 0;
+            cache.trim();
+            let (values, _) = returned.install(&mut layer.rt, &[]).unwrap();
+            assert_eq!(values[0].borrow().addr(), saved);
+            drop(values);
+            let cache = &mut layer.rt.host.exts.published_declarations;
+            cache.live = 0;
+            cache.trim();
+            assert!(!cache.published.contains_key(&saved));
+            drop(layer);
             assert!(main.m.find(next).is_some());
         }).unwrap().join().unwrap();
     }
