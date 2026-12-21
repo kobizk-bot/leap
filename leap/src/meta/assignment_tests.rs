@@ -734,6 +734,11 @@ fn undeclare_mvar_and_lmvar_assignability_and_lsolve_errors() {
     assert!(m.is_lassignable(uid));
 
     let before = m.point();
+    // The diagnostic name of an undeclared variable can coincide with its user name.
+    m.undeclare_mvar(id, uname);
+    assert_eq!(m.find_user_mvar(uname), None);
+    m.goto_point(&before);
+    assert_eq!(m.find_user_mvar(uname), Some(id));
     let diag = m.st.names.str(Name::ANON, "_erased_goal");
     m.undeclare_mvar(id, diag);
     m.redeclare_lmvar(uid, u32::MAX);
