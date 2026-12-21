@@ -1836,6 +1836,7 @@ pub(super) fn write_parsers_with(
     after_rename: impl FnOnce(),
 ) -> (FlatParsers, FxHashMap<Pid, u32>) {
     ps.g.retain_decl_infos();
+    ps.g.shrink_to_fit();
 
     let mut strs = StrPool::new();
     let mut str_ranges: Vec<FlatStr> = Vec::new();
