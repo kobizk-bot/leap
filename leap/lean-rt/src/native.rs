@@ -240,7 +240,7 @@ pub struct State {
     checked_prims: rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>,
     pub trap: Option<Trap>,
     /// The native code of a module compiled from its declarations whose function has no declaration yet, by function.
-    pending_named: rustc_hash::FxHashMap<u32, (NativeFn, bool)>,
+    pub(crate) pending_named: rustc_hash::FxHashMap<u32, (NativeFn, bool)>,
     /// Slots resolved during this process (`(desc_addr, slot_k, fn_id + 1)`), so `save_resolved_slots`
     /// and `learned_slots`/`absorb_slots` work cleanly even when a child lazily initializes tables after `fork`.
     newly_resolved: Vec<(usize, u32, u32)>,

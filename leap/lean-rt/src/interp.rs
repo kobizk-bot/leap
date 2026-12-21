@@ -909,7 +909,6 @@ impl<H: Host> Functions<H> {
     }
 
     fn install_mapped(&mut self, src: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
-        debug_assert!(self.is_empty() || self.len() == src.len());
         let n = src.len();
         let nchunks = n.div_ceil(FN_CHUNK);
         let chunks = (0..nchunks).map(|_| std::sync::OnceLock::new()).collect();
@@ -1549,7 +1548,7 @@ pub enum SharedRefRole { Owner, Reader }
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
-    signature_errors: Vec<String>,
+    pub(crate) signature_errors: Vec<String>,
     /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
     pub(crate) calls: Vec<u32>,
     linked: std::cell::OnceCell<LinkDirectory>,
@@ -2739,9 +2738,35 @@ impl<H: Host> Rt<H> {
         registered: FxHashMap<u32, (Kind<H>, bool)>,
     ) {
         debug_assert!(self.fns.is_empty() || self.fns.len() == rows.len());
+        self.install_mapped_imports_unchecked(rows, registered);
+    }
+
+    fn install_mapped_imports_unchecked(&mut self, rows: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
         self.by_name = Default::default();
         self.entry.resize_slow(rows.len());
         self.fns.install_mapped(rows, registered);
+    }
+
+    /// Install a lazy directory that extends the one installed, whose functions keep their IDs: nothing has changed
+    /// or added a function since.
+    pub(crate) fn extend_mapped_imports(
+        &mut self,
+        rows: crate::load::MappedRows,
+        registered: FxHashMap<u32, (Kind<H>, bool)>,
+    ) {
+        assert!(self.fns.added.is_empty() && self.fns.changed.is_empty() && self.fns.len() <= rows.len(),
+            "extending an imported directory that changed");
+        self.install_mapped_imports_unchecked(rows, registered);
+    }
+
+    /// Whether the imports can link into a directory without a function of their own each ([`crate::load::load`]): no
+    /// function is registered yet, and adding a declaration has no effect beyond its function (no native code waits for
+    /// one by name, and this process learns none).
+    pub(crate) fn links_directory_privately(&self) -> bool {
+        self.fns.added.is_empty() && self.fns.changed.is_empty() && self.by_name.is_empty()
+            && self.inherited_by_name.is_empty() && self.linked.get().is_none() && self.learning.is_none()
+            && self.signature_errors.is_empty()
+            && self.native.as_ref().is_none_or(|st| st.pending_named.is_empty())
     }
 
     /// Keep the names registered so far as the inherited ones, which a forked process reads but does not write: its
