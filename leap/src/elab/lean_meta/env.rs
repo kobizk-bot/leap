@@ -8505,7 +8505,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         Ok(next_state) => { parser_state = Some(next_state); continue; }
                         Err(s) => {
                             let beta = cached.clone().into_obj();
-                            let next_raw = rt.apply_obj(add.clone(), [s.erase(), beta])?;
+                            let next_raw: Obj = rt.apply_obj(add.clone(), [s.erase(), beta])?;
                             if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
                             parser_state = Some(next_raw.downcast::<lean::ParserExtensionState>().map_err(Trap)?);
                             continue;

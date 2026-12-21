@@ -591,8 +591,7 @@ fn build_with(
             && deferred_dep_replay.is_none()
             && let Ok(kernel) = kernel_worker.as_mut()
         {
-            let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), is_module);
-            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, unexposed_defs, &graph, cache_source) {
+            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, unexposed_defs, is_module, cache_source) {
                 early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 deferred_dep_replay = Some(replay);
                 pending_live_ws_placed = None;

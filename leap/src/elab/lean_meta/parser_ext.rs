@@ -490,9 +490,8 @@ pub(super) fn add_decoded_parser_direct_typed<C: Core>(
                 parser,
                 prio.to_owned(),
             );
-            rt.apply_obj(add.clone(), [state.erase(), entry.erase()])?
-                .downcast::<ParserExtensionState>()
-                .map_err(Trap)
+            let next_raw: Obj = rt.apply_obj(add.clone(), [state.erase(), entry.erase()])?;
+            next_raw.downcast::<ParserExtensionState>().map_err(Trap)
         }
     }
 }
@@ -1490,7 +1489,7 @@ impl FastParserDecoder {
 
         let cache_key = compute_disk_ft_cache_key(&const_first, &unary_rules, &binary_rules, &implemented_by);
         let cache_path = super::parser_ft_cache_dir().map(|dir| {
-            dir.join(format!("parser-ft-{}.bin", crate::artifact::hex(&cache_key[..8])))
+            dir.join(format!("parser-ft-{}.bin", lean_rt::native::hex(&cache_key[..8])))
         });
         let disk_cache = cache_path
             .as_ref()
@@ -2133,10 +2132,10 @@ pub(super) fn add_parser_entry_typed<C: Core>(
     let typed_entry = entry.downcast::<ParserExtensionEntry>().map_err(Trap)?;
     match add_entry_core(state, typed_entry, Some(seen))? {
         Ok(next) => Ok(next),
-        Err(state) => rt
-            .apply_obj(add.clone(), [state.erase(), entry.to_owned()])?
-            .downcast::<ParserExtensionState>()
-            .map_err(Trap),
+        Err(state) => {
+            let next_raw: Obj = rt.apply_obj(add.clone(), [state.erase(), entry.to_owned()])?;
+            next_raw.downcast::<ParserExtensionState>().map_err(Trap)
+        }
     }
 }
 
