@@ -263,8 +263,8 @@ pub struct Handles {
     slots: Vec<Slot>,
     entries: Vec<Option<ExternalEntry>>,
     free_lasting_slots: Vec<usize>,
-    /// Number of lasting slots inherited from the zygote (`layer_for_lane`): lane sweeps only
-    /// inspect slots at or above this index so inherited pages are never CoW-dirtied.
+    /// Number of lasting slots inherited from the zygote (`layer_for_lane`): the sweep does not
+    /// scan or free inherited slots.
     zygote_entries_len: usize,
     /// Lane lasting handles surviving the last sweep; doubling bounds intra-module sweep cost.
     lasting_live: usize,

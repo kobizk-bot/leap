@@ -1857,6 +1857,17 @@ mod invalidation_tests {
         assert_eq!(std::mem::size_of::<Vec<XEntry>>(), 24);
         assert!(std::mem::size_of::<XEntry>() <= 128, "XEntry grew to {}", std::mem::size_of::<XEntry>());
         assert!(std::mem::size_of::<super::RelevantEntry>() <= 160, "RelevantEntry grew to {}", std::mem::size_of::<super::RelevantEntry>());
+        let mut c = XCache::default();
+        c.map.reserve(10_000);
+        c.relevant.reserve(10_000);
+        c.shapes.reserve(20_000);
+        c.shape_info.reserve(20_000);
+        assert!(c.map.capacity() >= 10_000 && c.relevant.capacity() >= 10_000);
+        c.clear_answers();
+        assert_eq!(c.map.capacity(), 0);
+        assert_eq!(c.relevant.capacity(), 0);
+        assert_eq!(c.shapes.capacity(), 0);
+        assert_eq!(c.shape_info.capacity(), 0);
     }
 
 }
