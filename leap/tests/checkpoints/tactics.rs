@@ -472,6 +472,20 @@ fn simp_callbacks_record_no_simp_set_extension() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_simp_callback_sets.lean"))]);
 }
 
+/// A `simp` callback's entry `MetavarContext` stays pinned across periodic `Sync::collect_versions()`
+/// sweeps when Lean derives and restores a newer context (e.g. `withoutModifyingElabMetaStateWithInfo`).
+#[test]
+fn simp_callback_checkpoint_survives_version_collection() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_version_gc.lean"))]);
+}
+
+/// Callback and frame `MetavarContext` floors prevent rollback below entry across erasures, replacements,
+/// delayed unshadowing, declaration removal, depth drops, error exits, and instantiation path compression.
+#[test]
+fn mctx_floor_reconciles_mutations_and_compression() {
+    check_project(&[("CompPoly", include_str!("../fixtures/mctx_floor_reconcile.lean"))]);
+}
+
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
 /// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
 /// instance, though its instance search names a metavariable as the first run named another.
@@ -744,4 +758,11 @@ fn simp_erase_uses_the_registered_set() {
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/simp_erase_sets.lean")),
         ("CompPoly", include_str!("../fixtures/simp_erase_set_use.lean")),
     ]);
+}
+
+/// Repeated library searches preserve candidate order and append the local star lemmas once per query.
+/// Later batches use the first query’s environment across rollbacks and realizations.
+#[test]
+fn library_search_reuses_the_imported_tree_across_queries() {
+    check_project(&[("CompPoly", include_str!("../fixtures/library_search_queries.lean"))]);
 }

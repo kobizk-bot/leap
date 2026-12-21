@@ -557,6 +557,9 @@ Leap.replaceSnapshotTasks as replace_snapshot_tasks
 Leap.unmatchedMarkerIds as unmatched_marker_ids
 Leap.methodSpecsEntries as method_specs_entries
 Leap.registerPersistentExtension._redArg as register_persistent_extension
+Leap.extendLibraryTree as extend_library_tree
+Lean.Meta.LibrarySearch.libSearchFindDecls as library_search_find_decls
+Leap.logLibraryFailures as log_library_failures
 Leap.scopeExposes as scope_exposes
 Leap.guardedCommand as guarded_command
 Leap.collectGuardedCommand as collect_guarded_command

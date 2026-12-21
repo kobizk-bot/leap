@@ -811,7 +811,7 @@ impl Meta {
                 self.st.cnst(c, &v)
             }
             E::MVar(m) => {
-                if let Some(v) = self.assignment(m) {
+                if let Some(v) = self.assignment_here(m) {
                     return self.abst_go(v, emap, lmap, fvars, lparams, seen);
                 }
                 if self.mvars[m as usize].depth != self.depth {
@@ -820,7 +820,7 @@ impl Meta {
                 if let Some(&x) = emap.get(&m) {
                     return Ok(x);
                 }
-                let t = self.mvar_ty(m);
+                let t = self.mvar_ty_here(m);
                 let t = self.instantiate_mvars(t);
                 let t = self.abst_go(t, emap, lmap, fvars, lparams, seen)?;
                 let n = self.mvars[m as usize].user_name;
@@ -1031,7 +1031,14 @@ impl Meta {
         if let Some(v) = self.caches.inst_pos.get(&t) {
             return Ok(v.clone());
         }
-        let saved = self.lctx;
+        let out = self.scoped(|m| m.inst_binder_positions_core(t))?;
+        if self.reduction_complete() {
+            self.caches.inst_pos.insert(t, out.clone());
+        }
+        Ok(out)
+    }
+
+    fn inst_binder_positions_core(&mut self, t: Expr) -> R<Vec<u32>> {
         let mut out = Vec::new();
         let mut xs = Vec::new();
         let mut cur = t;
@@ -1062,8 +1069,6 @@ impl Meta {
             }
             cur = w;
         }
-        self.lctx = saved;
-        self.caches.inst_pos.insert(t, out.clone());
         Ok(out)
     }
 

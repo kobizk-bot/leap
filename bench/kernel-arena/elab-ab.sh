@@ -162,7 +162,7 @@ run_one() {
   PEAK="$peak_out" SAMPLER="$sampler" XDG_RUNTIME_DIR="/run/user/$(id -u)" \
     RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
     LEAP_LOG_STARTUP=1 LEAP_BUILD_CACHE="$work/cache-$side" LEAP_TOOLCHAIN="$s/deps/leap/$tc_name" LEAP_LEAN_PATH="$lean_path" \
-    taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    taskset -c 0-7 /usr/bin/systemd-run --user --slice-inherit --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      perf stat -x, -e instructions:u,task-clock -o "$1" -- env HOME="$3" /usr/bin/time -f "TIME %e %M" -o "$2" "${@:4}"
      status=$?

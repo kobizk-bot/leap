@@ -13,6 +13,7 @@
 # reason: As approved in #288, the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
 # reason: As approved in #294, the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
 # reason: As approved in #333, the borrowed find?, hasMissing and global attribute searches share one SyntaxVisit per syntax node examined, including the match (lab/ideas/heartbeats.md, rules 2–4).
+# reason: approved in #317 on next. rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
 # reason: approved in #328 on next. The frontend formats trace.Elab.info after the command sample, when Lean.Language.Lean reports the finished info tree. In-command traces and diagnostics still count toward elaboration (lab/ideas/heartbeats.md, G2).
 # reason: approved in #365 on next. A fiber switch transfers the whole counter and preserves the task's fractional native work in its registers. Only a public set clears the fraction (lab/ideas/heartbeats.md, rules 1, 5 and 6).
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
