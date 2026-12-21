@@ -1559,7 +1559,10 @@ mod tests {
             el.m.assign(id, prop);
             el.log_at(&Syntax::missing(), Severity::Error, expected).unwrap();
             el.log_at(&Syntax::missing(), Severity::Error, actual).unwrap();
-            let errors = el.command_logged_errors();
+            let first = el.messages.iter().next().unwrap().clone();
+            let (errors, rendered_at_end) = el.report_command(|_| first.text.get().is_some());
+            assert!(!rendered_at_end);
+            assert_eq!(first.text(), errors[0]);
             assert_eq!(errors.len(), 2);
             assert!(errors[0].contains("invalid projection"), "{}", errors[0]);
             assert_eq!(errors[0], errors[1]);

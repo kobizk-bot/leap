@@ -7728,7 +7728,7 @@ impl<C: Core> Elab<C> {
                                 }
                             }
                             let exp_res = elab.log_refused_exponents_list(refused_exponents);
-                            let (msgs, mut extra_errors) = elab.finish_command_log();
+                            let (msgs, mut extra_errors, ()) = elab.finish_command_log(|_| ());
                             if let Err(e) = exp_res {
                                 extra_errors.push(format!("exponent warnings: {e:?}"));
                             }

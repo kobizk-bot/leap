@@ -1953,20 +1953,43 @@ fn command_status(errors: &[String]) -> &'static str {
 /// the native callbacks it makes, the native work units per path, the times Lean code took an object's address
 /// (`obj::addr_uses`), and whether the command elaborates under `Elab.async` (its proofs and linters in tasks of their
 /// own, which its heartbeats do not include). A command's last end adds how it ended (`command_status`).
-fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
-    let heartbeats = m.heartbeats();
-    let [meta_native, meta_ir] = meta_instructions();
-    let units = crate::units::PATHS.iter().zip(crate::units::by_path())
-        .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
-    let (phase, status) = match at {
-        Boundary::Begin => ("begin", String::new()),
-        Boundary::End => ("end", String::new()),
-        Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
-    };
-    let clock = monotonic_now();
-    eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {} elab_async {}{status}", clock.tv_sec, clock.tv_nsec,
-        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
+struct CommandProfile {
+    clock: libc::timespec,
+    instructions: u64,
+    raw: u64,
+    heartbeats: u64,
+    meta: [u64; 2],
+    units: [u64; crate::units::PATHS.len()],
+    addr_uses: u64,
+    elab_async: bool,
+}
+
+fn profile_command(m: &mut crate::meta::Meta) -> CommandProfile {
+    CommandProfile {
+        clock: monotonic_now(),
+        instructions: crate::instr::count(),
+        raw: crate::instr::raw(),
+        heartbeats: m.heartbeats(),
+        meta: meta_instructions(),
+        units: crate::units::by_path(),
+        addr_uses: lean_rt::obj::addr_uses(),
+        elab_async: m.opts.elab_async,
+    }
+}
+
+impl CommandProfile {
+    fn emit(self, module: &str, line: usize, k: usize, at: Boundary<'_>) {
+        let Self { clock, instructions, raw, heartbeats, meta: [meta_native, meta_ir], units, addr_uses, elab_async } = self;
+        let units = crate::units::PATHS.iter().zip(units)
+            .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
+        let (phase, status) = match at {
+            Boundary::Begin => ("begin", String::new()),
+            Boundary::End => ("end", String::new()),
+            Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
+        };
+        eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {instructions} raw {raw} heartbeats {heartbeats} \
+            meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {addr_uses} elab_async {elab_async}{status}", clock.tv_sec, clock.tv_nsec);
+    }
 }
 
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
@@ -3942,7 +3965,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
-            if profiling { profile_command(m, cmd_line, k, Boundary::Begin, &mut e.m); }
+            if profiling { profile_command(&mut e.m).emit(m, cmd_line, k, Boundary::Begin); }
             let meta0 = meta_instructions();
             let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
@@ -3968,7 +3991,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             } else { r };
             stages.elaborated(i0, meta0, workers0);
             // The last handler's command ends after its linters and the snapshot tasks its messages wait for.
-            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, k, Boundary::End, &mut e.m); }
+            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(&mut e.m).emit(m, cmd_line, k, Boundary::End); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
             if let Err(x) = r.or_else(|x| match x.into_caught() {
@@ -4112,9 +4135,17 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         e.effects.consts = cmd_consts;
                         r
                     });
-                    if linted.is_ok() { errors = e.command_logged_errors(); }
+                    // Match stock's sample immediately after elabCommandAtFrontend. The status needs
+                    // the rendered errors, but rendering the final log is the frontend's work.
+                    let sample = |meta: &mut crate::meta::Meta| profiling.then(|| profile_command(meta));
+                    let end;
+                    if linted.is_ok() {
+                        (errors, end) = e.report_command(sample);
+                    } else {
+                        end = sample(&mut e.m);
+                    }
                     stages.elaborated(i0, meta0, workers0);
-                    if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
+                    if let Some(end) = end { end.emit(m, cmd_line, k, Boundary::Last(&errors)); }
                     if let Err(x) = linted {
                         let reason = message(e, x);
                         return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });

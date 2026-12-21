@@ -395,7 +395,7 @@ mod tests {
                 promise
             };
             e.log_parse_error(0, None, "earlier error".to_owned()).unwrap();
-            let (messages, extra) = e.finish_command_log();
+            let (messages, extra, ()) = e.finish_command_log(|_| ());
             assert!(extra.is_empty());
             e.reserve_deferred_messages();
             let output = Output::finish(&mut e, messages, vec!["failed snapshot".into()]).unwrap();
