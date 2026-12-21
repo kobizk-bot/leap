@@ -867,6 +867,29 @@ mod tests {
         assert!(FlatExport::try_materialize_remapped(&path, base_env_names, [0x99u8; 32], &mut clean_names).is_none());
         assert_eq!(clean_names.len(), len_before, "failed validation must not mutate names");
 
+        // `open` reads an export whole or not at all: over the table it was written from it reads, and one that does
+        // not validate, one cut short and one whose names the table has already each leave the table as it was.
+        let table = |extra: &[&str]| {
+            let mut names = Names::try_open_base(&dir).unwrap();
+            for n in ["Mid.Ns"].iter().chain(extra) { let _ = names.of(n); }
+            names
+        };
+        let mut good = table(&[]);
+        assert_eq!(good.len(), first_export);
+        assert!(FlatExport::open(&path, &mut good).is_some());
+        assert_eq!(good.display(Name(first_export as u32)), "Mid.Ns.MyParser");
+        for (what, bytes) in [("junk", b"junk".to_vec()), ("cut", std::fs::read(&path).unwrap()[..64].to_vec())] {
+            let bad = dir.join(format!("{what}.bin"));
+            std::fs::write(&bad, bytes).unwrap();
+            let mut names = table(&[]);
+            assert!(FlatExport::open(&bad, &mut names).is_none(), "{what}");
+            assert_eq!(names.len(), first_export, "{what}");
+        }
+        let mut taken = table(&["Mid.Ns.MyParser"]);
+        let taken_len = taken.len();
+        assert!(FlatExport::open(&path, &mut taken).is_none(), "an export of names the table has");
+        assert_eq!(taken.len(), taken_len);
+
         let mut alt_names = Names::new();
         let _ = alt_names.of("Other.Cat");
         assert_eq!(alt_names.len(), base_env_names);
