@@ -4005,7 +4005,7 @@ impl Meta {
     fn redeclare_mvar_decl(&mut self, m: u32, d: MVarDecl) {
         let (lctx, user_name) = (d.lctx, d.user_name);
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
-        if old.user_name != user_name || !old.declared() {
+        if old.user_name != user_name || old.declared() != (lctx != UNDECLARED) {
             if old.declared() && !old.user_name.is_anon() {
                 self.user_names.remove(&old.user_name);
             }
