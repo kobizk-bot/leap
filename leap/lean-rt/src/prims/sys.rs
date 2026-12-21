@@ -60,8 +60,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        rt.check_shared_ref_read(r)?;
+    pub(crate) fn ref_get(_rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
         Ok(r.read_ref_cell(false))
     }
 }
@@ -106,7 +105,6 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        rt.check_shared_ref_read(r)?;
         rt.check_shared_ref_write(r)?;
         rt.note_ref_before_write(r);
         let value = r.read_ref_cell(true);

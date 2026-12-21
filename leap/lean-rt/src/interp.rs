@@ -1813,25 +1813,16 @@ impl<H: Host> Rt<H> {
         Ok(())
     }
 
-    pub(crate) fn check_shared_ref_read(&self, reference: Ref<'_>) -> R<()> {
-        if reference.is_shared_cell()
-            && let Some((state, SharedRefRole::Reader)) = &self.shared_refs
-            && state.interrupted() && state.contains(reference.addr()) {
-            return trap("command reader's initialized references changed");
-        }
-        Ok(())
-    }
-
+    // An interrupted job's result is discarded, but its remaining
+    // reads still have the original initialized graph. The owner waits
+    // for every admitted job before any mutation, including a take.
     /// A reader may evaluate an initialized thunk in its own runtime.
     /// The owner can publish a result containing private handles only
     /// after every reader has released the initialized graph.
     pub(crate) fn reader_forces_locally(&mut self, thunk: Ref<'_>) -> R<bool> {
         let Some((state, role)) = &self.shared_refs else { return Ok(false) };
         if !state.contains(thunk.addr()) { return Ok(false); }
-        if *role == SharedRefRole::Reader {
-            self.check_shared_ref_read(thunk)?;
-            return Ok(true);
-        }
+        if *role == SharedRefRole::Reader { return Ok(true); }
         self.check_shared_ref_write(thunk)?;
         Ok(false)
     }
@@ -4179,7 +4170,6 @@ impl<H: Host> Rt<H> {
                     #[cfg(not(feature = "rc-check"))]
                     if inline {
                         let r = ref_at!(reference);
-                        self.check_shared_ref_read(r)?;
                         if take {
                             self.check_shared_ref_write(r)?;
                             self.note_ref_before_write(r);
@@ -5542,6 +5532,18 @@ mod tests {
             assert!(thunk.borrow().thunk_value_ref().is_none());
             job.finish(true);
         }
+        // An unrelated job can retire the pool while a primitive is
+        // running. Its sibling must still be able to read the graph.
+        let running = state.begin_job().unwrap();
+        let other = state.begin_job().unwrap();
+        other.interrupt();
+        other.finish(false);
+        assert!(state.begin_job().is_none());
+        let local = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();
+        assert!(local.borrow().same(cell.borrow()));
+        assert!(thunk.borrow().thunk_value_ref().is_none());
+        assert!(rt.check_shared_ref_write(cell.borrow()).is_err());
+        running.finish(false);
         rt.clear_shared_refs();
         rt.set_shared_refs(state.clone(), SharedRefRole::Owner);
         let published = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();
