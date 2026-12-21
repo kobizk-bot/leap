@@ -2498,17 +2498,19 @@ fn direct_mvar_val<C: Core>(
             let mvar_expr = rt.elab().m.st().mvar(mid);
             let (val_native, mut has_del) = rt.elab().m.instantiate_direct_pass1(mvar_expr);
             let mut head = lean_term(rt, val_native)?;
+            let mut changed = val_native != raw_val;
             if (!ctx.e_assign_empty || !ctx.l_assign_empty || !ctx.d_assign_empty)
                 && (expr_flags(rt, head.borrow())? >> 41) & 3 != 0
             {
                 let (h2, d2) = pass1_direct(rt, head.borrow(), ctx, false, false)?;
-                if !h2.borrow().same(head.borrow())
-                    && let Some(comp) = ctx.compressed.as_deref_mut()
-                {
-                    comp.exprs.push((name.to_owned(), h2.clone()));
+                if !h2.borrow().same(head.borrow()) {
+                    changed = true;
                 }
                 head = h2;
                 has_del |= d2;
+            }
+            if changed && let Some(comp) = ctx.compressed.as_deref_mut() {
+                comp.exprs.push((name.to_owned(), head.clone()));
             }
             return Ok(Some((head, has_del)));
         }
