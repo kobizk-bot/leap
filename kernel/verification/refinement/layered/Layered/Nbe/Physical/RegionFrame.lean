@@ -172,7 +172,7 @@ theorem truncate_to_frame {base : nbe.Store} {e out : nbe.Engine} {f : nbe.regio
     out = { e with s := { e.s with
       vals := base.vals, spines := base.spines, spine_args := base.spine_args,
       envs := base.envs, frame_values := base.frame_values, nats := base.nats,
-      substs := base.substs, closed := out.s.closed } } := by
+      nats_bytes := f.nats_bytes_mark, substs := base.substs, closed := out.s.closed } } := by
   unfold nbe.region.Engine.truncate_to_frame at call
   obtain ⟨_, closed, call⟩ := bind_eq_ok call
   obtain ⟨_, vals, call⟩ := bind_eq_ok call
