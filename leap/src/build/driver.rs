@@ -427,7 +427,7 @@ fn build_with(
         };
         let mut precomputed = super::checkpoint::precompute_user_cache(&layout, &selected, &ci);
         if super::checkpoint::has_ws_kernel_candidates(cache_source)
-            && let Some(dep_sections) = try_read_dep_kernel_sections(&set, cache_source)
+            && let Some(dep_sections) = try_read_dep_kernel_sections(&set.key(), set.modules.len(), cache_source)
                 .or_else(|| is_ws_set.then(|| expected_ws_dep_kernel_sections(&set, cache_source)).flatten())
             && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
                 cache_source,
@@ -2737,10 +2737,11 @@ impl KernelImagePrep {
 }
 
 pub(super) fn try_read_dep_kernel_sections(
-    set: &super::deps::DependencySet,
+    set_key: &crate::artifact::Hash,
+    module_count: usize,
     source: &Path,
 ) -> Option<Vec<(u32, crate::artifact::Hash)>> {
-    let key = KernelImageKeys::dependencies().key(&set.key());
+    let key = KernelImageKeys::dependencies().key(set_key);
     let (dir, _lease) = if let Some(lease) = super::cache::Lease::try_acquire_bundled(&key) {
         (lease.path.clone(), None)
     } else {
@@ -2750,7 +2751,7 @@ pub(super) fn try_read_dep_kernel_sections(
     };
     let bytes = std::fs::read(dir.join(KERNEL_SECTIONS_FILE)).ok()?;
     let secs = decode_kernel_sections(&bytes)?;
-    (secs.len() == set.modules.len()).then_some(secs)
+    (secs.len() == module_count).then_some(secs)
 }
 
 /// Build the expected kernel section replay order for `placed` over an optional base prefix replay order

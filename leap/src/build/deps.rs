@@ -467,6 +467,119 @@ pub(crate) const fn import_flags_str(public: bool, all: bool, meta: bool) -> &'s
     }
 }
 
+/// Lightweight metadata for a [`DependencySet`] loaded from `format`, `modules.txt`, and `layers`
+/// without deserializing `set-index.bin` or opening `.oleap` headers. Holds a reader lease for `dir`
+/// so its artifacts remain unpruned while in use.
+pub struct SetManifest {
+    pub dir: PathBuf,
+    pub modules: Vec<(String, Hash)>,
+    pub layers: Option<Layers>,
+    key: Hash,
+    toolchain_key: Hash,
+    _reader_lease: Option<SetLock>,
+}
+
+impl SetManifest {
+    pub fn load(dir: &Path) -> Self {
+        let reader_lease = acquire_reader_lease(dir);
+        let (format, manifest, layers) = {
+            let _update_guard = lock_update(dir, false);
+            let format = std::fs::read_to_string(dir.join("format"))
+                .unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
+            let manifest = std::fs::read_to_string(dir.join("modules.txt"))
+                .unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
+            let layers = Layers::read(dir);
+            (format, manifest, layers)
+        };
+        let ours = crate::artifact::hex(&crate::artifact::toolchain());
+        assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
+        let mut modules = Vec::new();
+        for line in manifest.lines() {
+            let (module, hash) = line
+                .split_once(' ')
+                .unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
+            let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
+            modules.push((module.to_owned(), hash));
+        }
+        let tc_len = layers.map_or(modules.len(), |l| l.toolchain);
+        let key = DependencySet::key_of(modules.iter().map(|(_, h)| h));
+        let toolchain_key = if tc_len == modules.len() {
+            key
+        } else {
+            DependencySet::key_of(modules[..tc_len].iter().map(|(_, h)| h))
+        };
+        Self { dir: dir.to_path_buf(), modules, layers, key, toolchain_key, _reader_lease: reader_lease }
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.modules.iter().map(|(name, _)| name.as_str())
+    }
+
+    pub fn len(&self) -> usize {
+        self.modules.len()
+    }
+
+    pub fn key(&self) -> Hash {
+        self.key
+    }
+
+    pub fn toolchain_key(&self) -> Hash {
+        self.toolchain_key
+    }
+}
+
+/// Borrowed view of either a full [`DependencySet`] or a lightweight [`SetManifest`] for callers
+/// that only need module names, artifact hashes, and set keys on the hot path.
+#[derive(Clone, Copy)]
+pub(crate) enum SetView<'a> {
+    Full(&'a DependencySet),
+    Manifest(&'a SetManifest),
+}
+
+impl<'a> SetView<'a> {
+    pub(crate) fn dir(&self) -> &'a Path {
+        match self {
+            Self::Full(s) => &s.dir,
+            Self::Manifest(m) => &m.dir,
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Full(s) => s.modules.len(),
+            Self::Manifest(m) => m.modules.len(),
+        }
+    }
+
+    pub(crate) fn key(&self) -> Hash {
+        match self {
+            Self::Full(s) => s.key(),
+            Self::Manifest(m) => m.key(),
+        }
+    }
+
+    pub(crate) fn toolchain_key(&self) -> Hash {
+        match self {
+            Self::Full(s) => s.toolchain_key(),
+            Self::Manifest(m) => m.toolchain_key(),
+        }
+    }
+
+    pub(crate) fn hashes_map(&self) -> rustc_hash::FxHashMap<&'a str, Hash> {
+        match self {
+            Self::Full(s) => s.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect(),
+            Self::Manifest(m) => m.modules.iter().map(|(n, h)| (n.as_str(), *h)).collect(),
+        }
+    }
+
+    pub(crate) fn as_full(&self) -> Option<&'a DependencySet> {
+        match self {
+            Self::Full(s) => Some(s),
+            Self::Manifest(_) => None,
+        }
+    }
+}
+
 impl DependencySet {
     /// Whether `dir` holds a complete dependency set for this binary's artifact format: its `format` file matches
     /// the current toolchain, and its manifest, header, builtin parser state, and artifact directory are all present.
@@ -2727,6 +2840,59 @@ mod tests {
         bad_flags[flag0_off] = 8;
         assert!(decode_set_index(&bad_flags, &tc, &mh, 2).is_none());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_manifest_matches_dependency_set() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("leap-set-manifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let head = dir.join("head.jsonl");
+        let parse = dir.join("parse.jsonl");
+        std::fs::write(&head, "").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
+        let empty_dir = dir.join("empty");
+        empty(&head, &parse, &empty_dir);
+        let empty_set = DependencySet::load(&empty_dir);
+        let base_dir = dir.join("base");
+        let layer_dir = dir.join("layered");
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let write_art = |name: &str, payload: &[u8]| -> Hash {
+            let header = Header {
+                module: name.into(),
+                origin: crate::artifact::Origin::Built,
+                base: [0; 32],
+                direct: Vec::new(),
+            };
+            crate::artifact::store(&store, &header, &[], &[(Section::Module, payload)]).unwrap()
+        };
+        let h1 = write_art("Init.A", b"a");
+        let h2 = write_art("Dep.B", b"b");
+        DependencySet::write_from_stores(&base_dir, &empty_set, &[store.as_path()], &[("Init.A".into(), h1)], &head, None).unwrap();
+        let base_full = DependencySet::load(&base_dir);
+        DependencySet::write_from_stores(
+            &layer_dir,
+            &base_full,
+            &[store.as_path()],
+            &[("Dep.B".into(), h2)],
+            &head,
+            Some(Layers::over(&base_full)),
+        ).unwrap();
+
+        for d in [&base_dir, &layer_dir] {
+            let full = DependencySet::load(d);
+            let manifest = SetManifest::load(d);
+            assert_eq!(manifest.len(), full.modules.len());
+            assert_eq!(manifest.key(), full.key());
+            assert_eq!(manifest.toolchain_key(), full.toolchain_key());
+            assert_eq!(manifest.layers, full.layers);
+            let full_pairs: Vec<(&str, Hash)> = full.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+            let man_pairs: Vec<(&str, Hash)> = manifest.modules.iter().map(|(n, h)| (n.as_str(), *h)).collect();
+            assert_eq!(man_pairs, full_pairs);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

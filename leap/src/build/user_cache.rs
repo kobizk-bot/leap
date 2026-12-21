@@ -271,45 +271,237 @@ enum RawReadHash {
     Invalid,
 }
 
+fn drain_seq<'de, A: serde::de::SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn drain_map<'de, A: serde::de::MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+macro_rules! ignore_non_matching_json {
+    ($ret:expr, $($kind:ident),* $(,)?) => {
+        $(ignore_non_matching_json!(@one $kind, $ret);)*
+    };
+    (@one bool, $ret:expr) => {
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one i64, $ret:expr) => {
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one u64, $ret:expr) => {
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one f64, $ret:expr) => {
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one str, $ret:expr) => {
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one bytes, $ret:expr) => {
+        fn visit_bytes<E: serde::de::Error>(self, _: &[u8]) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one unit, $ret:expr) => {
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one seq, $ret:expr) => {
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok($ret)
+        }
+    };
+    (@one map, $ret:expr) => {
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok($ret)
+        }
+    };
+}
+
 fn deserialize_raw_hash<'de, D>(de: D) -> Result<RawReadHash, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Str(String),
-        Invalid(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = RawReadHash;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a string, null, or ignored JSON value")
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(RawReadHash::Null)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(RawReadHash::Str(v.to_owned()))
+        }
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(RawReadHash::Str(v))
+        }
+        ignore_non_matching_json!(RawReadHash::Invalid, bool, i64, u64, f64, bytes, seq, map);
     }
-    match Option::<Helper>::deserialize(de)? {
-        None => Ok(RawReadHash::Null),
-        Some(Helper::Str(s)) => Ok(RawReadHash::Str(s)),
-        Some(Helper::Invalid(_)) => Ok(RawReadHash::Invalid),
+    de.deserialize_any(V)
+}
+
+struct RawReadHashField(RawReadHash);
+
+impl<'de> serde::Deserialize<'de> for RawReadHashField {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        deserialize_raw_hash(de).map(Self)
     }
 }
 
-#[derive(serde::Deserialize)]
+enum NullableStrField {
+    Null,
+    Str(String),
+    Invalid,
+}
+
+impl<'de> serde::Deserialize<'de> for NullableStrField {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = NullableStrField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string, null, or ignored JSON value")
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(NullableStrField::Null)
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(NullableStrField::Str(v.to_owned()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(NullableStrField::Str(v))
+            }
+            ignore_non_matching_json!(NullableStrField::Invalid, bool, i64, u64, f64, bytes, seq, map);
+        }
+        de.deserialize_any(V)
+    }
+}
+
 struct RawReadEntry {
-    #[serde(default)]
     kind: Option<String>,
-    #[serde(default)]
     path: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_raw_hash")]
     hash: RawReadHash,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
 enum RawReadItem {
     Obj(RawReadEntry),
-    Invalid(serde::de::IgnoredAny),
+    Invalid,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
+impl<'de> serde::Deserialize<'de> for RawReadItem {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = RawReadItem;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a read object or ignored JSON value")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut kind = None;
+                let mut path = None;
+                let mut hash = RawReadHash::Missing;
+                let mut seen_kind = false;
+                let mut seen_path = false;
+                let mut seen_hash = false;
+                let mut invalid = false;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "kind" => {
+                            if seen_kind {
+                                invalid = true;
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            } else {
+                                seen_kind = true;
+                                match map.next_value::<NullableStrField>()? {
+                                    NullableStrField::Null => kind = None,
+                                    NullableStrField::Str(s) => kind = Some(s),
+                                    NullableStrField::Invalid => invalid = true,
+                                }
+                            }
+                        }
+                        "path" => {
+                            if seen_path {
+                                invalid = true;
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            } else {
+                                seen_path = true;
+                                match map.next_value::<NullableStrField>()? {
+                                    NullableStrField::Null => path = None,
+                                    NullableStrField::Str(s) => path = Some(s),
+                                    NullableStrField::Invalid => invalid = true,
+                                }
+                            }
+                        }
+                        "hash" => {
+                            if seen_hash {
+                                invalid = true;
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            } else {
+                                seen_hash = true;
+                                hash = map.next_value::<RawReadHashField>()?.0;
+                            }
+                        }
+                        _ => {
+                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                if invalid {
+                    Ok(RawReadItem::Invalid)
+                } else {
+                    Ok(RawReadItem::Obj(RawReadEntry { kind, path, hash }))
+                }
+            }
+            ignore_non_matching_json!(RawReadItem::Invalid, bool, i64, u64, f64, str, bytes, unit, seq);
+        }
+        de.deserialize_any(V)
+    }
+}
+
 enum RawStockItem {
     Pair(String, String),
-    Invalid(serde::de::IgnoredAny),
+    Invalid,
+}
+
+impl<'de> serde::Deserialize<'de> for RawStockItem {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = RawStockItem;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a [path, hash] pair or ignored JSON value")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let first = match seq.next_element::<RawOptStringField>()? {
+                    Some(RawOptStringField(RawOptString::Str(s))) => s,
+                    Some(_) => {
+                        drain_seq(seq)?;
+                        return Ok(RawStockItem::Invalid);
+                    }
+                    None => return Ok(RawStockItem::Invalid),
+                };
+                let second = match seq.next_element::<RawOptStringField>()? {
+                    Some(RawOptStringField(RawOptString::Str(s))) => s,
+                    Some(_) => {
+                        drain_seq(seq)?;
+                        return Ok(RawStockItem::Invalid);
+                    }
+                    None => return Ok(RawStockItem::Invalid),
+                };
+                if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    drain_seq(seq)?;
+                    return Ok(RawStockItem::Invalid);
+                }
+                Ok(RawStockItem::Pair(first, second))
+            }
+            ignore_non_matching_json!(RawStockItem::Invalid, bool, i64, u64, f64, str, bytes, unit, map);
+        }
+        de.deserialize_any(V)
+    }
 }
 
 #[derive(Default)]
@@ -337,32 +529,47 @@ fn deserialize_raw_opt_string<'de, D>(de: D) -> Result<RawOptString, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Str(String),
-        Other(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = RawOptString;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a string or ignored JSON value")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(RawOptString::Str(v.to_owned()))
+        }
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(RawOptString::Str(v))
+        }
+        ignore_non_matching_json!(RawOptString::Other, bool, i64, u64, f64, bytes, unit, seq, map);
     }
-    Ok(match Option::<Helper>::deserialize(de)? {
-        Some(Helper::Str(s)) => RawOptString::Str(s),
-        _ => RawOptString::Other,
-    })
+    de.deserialize_any(V)
+}
+
+struct RawOptStringField(RawOptString);
+
+impl<'de> serde::Deserialize<'de> for RawOptStringField {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        deserialize_raw_opt_string(de).map(Self)
+    }
 }
 
 fn deserialize_opt_bool<'de, D>(de: D) -> Result<Option<bool>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Bool(bool),
-        Other(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = Option<bool>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a boolean or ignored JSON value")
+        }
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+        ignore_non_matching_json!(None, i64, u64, f64, str, bytes, unit, seq, map);
     }
-    Ok(match Option::<Helper>::deserialize(de)? {
-        Some(Helper::Bool(b)) => Some(b),
-        _ => None,
-    })
+    de.deserialize_any(V)
 }
 
 fn deserialize_opt_vec<'de, D, T>(de: D) -> Result<Option<Vec<T>>, D::Error>
@@ -370,32 +577,74 @@ where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper<T> {
-        Vec(Vec<T>),
-        Other(serde::de::IgnoredAny),
+    struct V<T>(std::marker::PhantomData<T>);
+    impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for V<T> {
+        type Value = Option<Vec<T>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array or ignored JSON value")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some(item) = seq.next_element::<T>()? {
+                out.push(item);
+            }
+            Ok(Some(out))
+        }
+        ignore_non_matching_json!(None, bool, i64, u64, f64, str, bytes, unit, map);
     }
-    Ok(match Option::<Helper<T>>::deserialize(de)? {
-        Some(Helper::Vec(v)) => Some(v),
-        _ => None,
-    })
+    de.deserialize_any(V(std::marker::PhantomData))
 }
 
 fn deserialize_opt_self_digests<'de, D>(de: D) -> Result<Option<crate::build::interface::SelfDigests>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Digests(crate::build::interface::SelfDigests),
-        Other(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = Option<crate::build::interface::SelfDigests>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a 3- or 4-element array of hex digests or ignored JSON value")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut hashes = [[0u8; 32]; 4];
+            let mut count = 0usize;
+            let mut valid = true;
+            while let Some(RawOptStringField(s)) = seq.next_element::<RawOptStringField>()? {
+                if valid && count < 4 {
+                    if let RawOptString::Str(hex) = s
+                        && let Ok(h) = crate::artifact::of_hex(&hex)
+                    {
+                        hashes[count] = h;
+                    } else {
+                        valid = false;
+                    }
+                } else {
+                    valid = false;
+                }
+                count += 1;
+            }
+            if !valid {
+                return Ok(None);
+            }
+            match count {
+                3 => Ok(Some(crate::build::interface::SelfDigests {
+                    pub_hash: hashes[0],
+                    meta_hash: hashes[1],
+                    all_hash: hashes[2],
+                    kernel_pub_hash: hashes[2],
+                })),
+                4 => Ok(Some(crate::build::interface::SelfDigests {
+                    pub_hash: hashes[0],
+                    meta_hash: hashes[1],
+                    all_hash: hashes[2],
+                    kernel_pub_hash: hashes[3],
+                })),
+                _ => Ok(None),
+            }
+        }
+        ignore_non_matching_json!(None, bool, i64, u64, f64, str, bytes, unit, map);
     }
-    Ok(match Option::<Helper>::deserialize(de)? {
-        Some(Helper::Digests(d)) => Some(d),
-        _ => None,
-    })
+    de.deserialize_any(V)
 }
 
 #[derive(serde::Deserialize)]
