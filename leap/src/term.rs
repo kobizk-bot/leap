@@ -1300,8 +1300,10 @@ mod tests {
         let p = st.prop();
         let n1 = st.names.of("a");
         let n2 = st.names.of("b");
-        let mut dag1 = st.lam(n1, BI::Default, p, st.bvar(0));
-        let mut dag2 = st.lam(n2, BI::Default, p, st.bvar(0));
+        let b0 = st.bvar(0);
+        let b1 = st.bvar(1);
+        let mut dag1 = st.lam(n1, BI::Default, p, b0);
+        let mut dag2 = st.lam(n2, BI::Default, p, b0);
         for _ in 0..40 {
             dag1 = st.app(dag1, dag1);
             dag2 = st.app(dag2, dag2);
@@ -1309,7 +1311,7 @@ mod tests {
         assert!(st.expr_eqv(dag1, dag2));
         assert!(!st.expr_equal(dag1, dag2, true));
         // Second call reuses the cleared scratch set and still detects a leaf difference at the bottom.
-        let mut dag3 = st.lam(n1, BI::Default, p, st.bvar(1));
+        let mut dag3 = st.lam(n1, BI::Default, p, b1);
         for _ in 0..40 {
             dag3 = st.app(dag3, dag3);
         }
