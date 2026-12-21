@@ -2032,7 +2032,10 @@ impl<'a> MetaRefs<'a> {
         ctx: Obj<lean::MetaContext>, state: Obj<StRef<lean::MetaState>>,
     ) -> R<Obj<IoResult<T>>> {
         let action = throw_action(rt, "", msg)?;
-        rt.apply_obj(action.into_obj(), [
+        // MessageData.formatAux has its own metavariable bindings. Give the
+        // throwing action Lean terms with the names they have in this reader.
+        let action = super::env::retain_value(rt, action.ref_handle())?;
+        rt.apply_obj(action, [
             ctx.erase(), state.erase(), self.cctx.to_owned().erase(), self.csref.to_owned().erase(), Obj::scalar(0),
         ])
     }
