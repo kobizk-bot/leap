@@ -252,3 +252,7 @@ Lean.Compiler.LCNF.CtorLayout as LcnfCtorLayout
 Lean.Compiler.LCNF.SpecParamInfo as LcnfSpecParamInfo
 Lean.Compiler.LCNF.SpecEntry as LcnfSpecEntry
 Lean.Compiler.LCNF.CacheAuxDeclResult as LcnfCacheAuxDeclResult
+Std.Format as Format
+String.Slice as StringSlice
+Lean.Syntax.Traverser as SyntaxTraverser
+Lean.PrettyPrinter.Formatter.State as FormatterState

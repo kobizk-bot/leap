@@ -39685,6 +39685,677 @@ impl Obj<LcnfCacheAuxDeclResult> {
     }
 }
 
+/// `Std.Format`
+pub enum Format {}
+
+impl Shape for Format {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Scalar(1) => Ok(()),
+            Ctor::Heap { tag: 2, objs: 0, size } if size >= 9 => { Ok(()) }
+            Ctor::Heap { tag: 3, objs: 1, size } if size >= 16 => { todo.push::<Str>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 4, objs: 2, size } if size >= 24 => { todo.push::<Any>(o, 0); todo.push::<Format>(o, 1); Ok(()) }
+            Ctor::Heap { tag: 5, objs: 2, size } if size >= 24 => { todo.push::<Format>(o, 0); todo.push::<Format>(o, 1); Ok(()) }
+            Ctor::Heap { tag: 6, objs: 1, size } if size >= 17 => { todo.push::<Format>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 7, objs: 2, size } if size >= 24 => { todo.push::<Nat>(o, 0); todo.push::<Format>(o, 1); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Std.Format", c)),
+        }
+    }
+}
+
+/// A `Std.Format` by its constructor.
+pub enum FormatView<'a> {
+    Nil,
+    Line,
+    Align(FormatAlign<'a>),
+    Text(FormatText<'a>),
+    Nest(FormatNest<'a>),
+    Append(FormatAppend<'a>),
+    Group(FormatGroup<'a>),
+    Tag(FormatTag<'a>),
+}
+
+impl<'a> Clone for FormatView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatView<'a> {}
+
+/// A `Std.Format.align`.
+pub struct FormatAlign<'a>(Ref<'a, Format>);
+
+impl<'a> Clone for FormatAlign<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatAlign<'a> {}
+
+impl<'a> FormatAlign<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Format> { self.0 }
+    /// `force : Bool`
+    #[inline(always)]
+    pub fn force(self) -> bool { self.0.scalar_at(2, 0, 0, 0) }
+}
+
+/// A `Std.Format.text`.
+pub struct FormatText<'a>(Ref<'a, Format>);
+
+impl<'a> Clone for FormatText<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatText<'a> {}
+
+impl<'a> FormatText<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Format> { self.0 }
+    /// `field0 : String`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Str> { unsafe { self.0.obj_field(3, 1, 0) } }
+}
+
+/// A `Std.Format.nest`.
+pub struct FormatNest<'a>(Ref<'a, Format>);
+
+impl<'a> Clone for FormatNest<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatNest<'a> {}
+
+impl<'a> FormatNest<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Format> { self.0 }
+    /// `indent : Int`
+    #[inline(always)]
+    pub fn indent(self) -> Ref<'a, Any> { unsafe { self.0.obj_field(4, 2, 0) } }
+    /// `f : Std.Format`
+    #[inline(always)]
+    pub fn f(self) -> Ref<'a, Format> { unsafe { self.0.obj_field(4, 2, 1) } }
+}
+
+/// A `Std.Format.append`.
+pub struct FormatAppend<'a>(Ref<'a, Format>);
+
+impl<'a> Clone for FormatAppend<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatAppend<'a> {}
+
+impl<'a> FormatAppend<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Format> { self.0 }
+    /// `field0 : Std.Format`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Format> { unsafe { self.0.obj_field(5, 2, 0) } }
+    /// `field1 : Std.Format`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Format> { unsafe { self.0.obj_field(5, 2, 1) } }
+}
+
+/// A `Std.Format.group`.
+pub struct FormatGroup<'a>(Ref<'a, Format>);
+
+impl<'a> Clone for FormatGroup<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatGroup<'a> {}
+
+impl<'a> FormatGroup<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Format> { self.0 }
+    /// `field0 : Std.Format`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Format> { unsafe { self.0.obj_field(6, 1, 0) } }
+    /// `behavior : optParam Std.Format.FlattenBehavior Std.Format.FlattenBehavior.allOrNone`
+    #[inline(always)]
+    pub fn behavior(self) -> u8 { self.0.scalar_at(6, 1, 1, 0) }
+}
+
+/// A `Std.Format.tag`.
+pub struct FormatTag<'a>(Ref<'a, Format>);
+
+impl<'a> Clone for FormatTag<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for FormatTag<'a> {}
+
+impl<'a> FormatTag<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, Format> { self.0 }
+    /// `field0 : Nat`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Nat> { unsafe { self.0.obj_field(7, 2, 0) } }
+    /// `field1 : Std.Format`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, Format> { unsafe { self.0.obj_field(7, 2, 1) } }
+}
+
+impl<'a> Ref<'a, Format> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> FormatView<'a> {
+        match self.obj_tag() {
+            0 => FormatView::Nil,
+            1 => FormatView::Line,
+            2 => FormatView::Align(FormatAlign(self)),
+            3 => FormatView::Text(FormatText(self)),
+            4 => FormatView::Nest(FormatNest(self)),
+            5 => FormatView::Append(FormatAppend(self)),
+            6 => FormatView::Group(FormatGroup(self)),
+            7 => FormatView::Tag(FormatTag(self)),
+            t => unreachable!("a Std.Format of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<Format> {
+    /// `Std.Format.nil`
+    pub fn nil() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Std.Format.line`
+    pub fn line() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Std.Format.align`
+    pub fn align(force: bool) -> Self {
+        let mut o = Obj::ctor::<0>(2, [], 1);
+        o.set_scalar_field(0, 0, force);
+        unsafe { o.cast() }
+    }
+    /// `Std.Format.text`
+    pub fn text(field0: Obj<Str>) -> Self {
+        let mut o = Obj::ctor::<1>(3, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Std.Format.nest`
+    pub fn nest(indent: Obj<Any>, f: Obj<Format>) -> Self {
+        let mut o = Obj::ctor::<2>(4, [indent.erase(), f.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Std.Format.append`
+    pub fn append(field0: Obj<Format>, field1: Obj<Format>) -> Self {
+        let mut o = Obj::ctor::<2>(5, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Std.Format.group`
+    pub fn group(field0: Obj<Format>, behavior: u8) -> Self {
+        let mut o = Obj::ctor::<1>(6, [field0.erase()], 1);
+        o.set_scalar_field(1, 0, behavior);
+        unsafe { o.cast() }
+    }
+    /// `Std.Format.tag`
+    pub fn tag_(field0: Obj<Nat>, field1: Obj<Format>) -> Self {
+        let mut o = Obj::ctor::<2>(7, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Std.Format`, owned and exclusive, by its constructor.
+pub enum FormatMut {
+    Nil,
+    Line,
+    Align(FormatAlignMut),
+    Text(FormatTextMut),
+    Nest(FormatNestMut),
+    Append(FormatAppendMut),
+    Group(FormatGroupMut),
+    Tag(FormatTagMut),
+}
+
+/// A `Std.Format.align`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatAlignMut(Obj<Format>);
+
+impl FormatAlignMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Format> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Format> { self.0 }
+    #[inline(always)]
+    pub fn set_force(&mut self, v: bool) { self.0.set_scalar_at(0, 0, v) }
+}
+
+/// A `Std.Format.text`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatTextMut(Obj<Format>);
+
+impl FormatTextMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Format> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Format> { self.0 }
+    /// `field0 : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Str>) { self.0.set_field(0, v.erase()) }
+}
+
+/// A `Std.Format.nest`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatNestMut(Obj<Format>);
+
+impl FormatNestMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Format> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Format> { self.0 }
+    /// `indent : Int`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_indent(&mut self, v: Obj<Any>) -> Obj<Any> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `indent : Int`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_indent(&mut self, f: impl FnOnce(Obj<Any>) -> Obj<Any>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `indent : Int`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_indent<E>(mut self, f: impl FnOnce(Obj<Any>) -> Result<Obj<Any>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_indent(&mut self, v: Obj<Any>) { self.0.set_field(0, v.erase()) }
+    /// `f : Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_f(&mut self, v: Obj<Format>) -> Obj<Format> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `f : Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_f(&mut self, f: impl FnOnce(Obj<Format>) -> Obj<Format>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `f : Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_f<E>(mut self, f: impl FnOnce(Obj<Format>) -> Result<Obj<Format>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_f(&mut self, v: Obj<Format>) { self.0.set_field(1, v.erase()) }
+}
+
+/// A `Std.Format.append`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatAppendMut(Obj<Format>);
+
+impl FormatAppendMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Format> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Format> { self.0 }
+    /// `field0 : Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Format>) -> Obj<Format> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Format>) -> Obj<Format>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Format>) -> Result<Obj<Format>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Format>) { self.0.set_field(0, v.erase()) }
+    /// `field1 : Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field1(&mut self, v: Obj<Format>) -> Obj<Format> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `field1 : Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field1(&mut self, f: impl FnOnce(Obj<Format>) -> Obj<Format>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `field1 : Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field1<E>(mut self, f: impl FnOnce(Obj<Format>) -> Result<Obj<Format>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Format>) { self.0.set_field(1, v.erase()) }
+}
+
+/// A `Std.Format.group`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatGroupMut(Obj<Format>);
+
+impl FormatGroupMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Format> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Format> { self.0 }
+    /// `field0 : Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Format>) -> Obj<Format> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Format>) -> Obj<Format>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Format>) -> Result<Obj<Format>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Format>) { self.0.set_field(0, v.erase()) }
+    #[inline(always)]
+    pub fn set_behavior(&mut self, v: u8) { self.0.set_scalar_at(1, 0, v) }
+}
+
+/// A `Std.Format.tag`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatTagMut(Obj<Format>);
+
+impl FormatTagMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, Format> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<Format> { self.0 }
+    /// `field0 : Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field0(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `field0 : Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field0(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `field0 : Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field0<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Nat>) { self.0.set_field(0, v.erase()) }
+    /// `field1 : Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_field1(&mut self, v: Obj<Format>) -> Obj<Format> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `field1 : Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_field1(&mut self, f: impl FnOnce(Obj<Format>) -> Obj<Format>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `field1 : Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_field1<E>(mut self, f: impl FnOnce(Obj<Format>) -> Result<Obj<Format>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<Format>) { self.0.set_field(1, v.erase()) }
+}
+
+impl Obj<Format> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> FormatMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); FormatMut::Nil }
+            1 => { drop(self); FormatMut::Line }
+            2 => FormatMut::Align(FormatAlignMut(self.unshared_obj())),
+            3 => FormatMut::Text(FormatTextMut(self.unshared_obj())),
+            4 => FormatMut::Nest(FormatNestMut(self.unshared_obj())),
+            5 => FormatMut::Append(FormatAppendMut(self.unshared_obj())),
+            6 => FormatMut::Group(FormatGroupMut(self.unshared_obj())),
+            7 => FormatMut::Tag(FormatTagMut(self.unshared_obj())),
+            t => unreachable!("a Std.Format of constructor index {t}"),
+        }
+    }
+}
+
+/// `String.Slice`
+pub enum StringSlice {}
+
+impl Shape for StringSlice {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Str>(o, 0); todo.push::<Nat>(o, 1); todo.push::<Nat>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a String.Slice", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, StringSlice> {
+    /// `str : String`
+    #[inline(always)]
+    pub fn str(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `start_inclusive : str.Pos`
+    #[inline(always)]
+    pub fn start_inclusive(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `end_exclusive : str.Pos`
+    #[inline(always)]
+    pub fn end_exclusive(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<StringSlice> {
+    /// `String.Slice.mk`
+    pub fn new(str: Obj<Str>, start_inclusive: Obj<Nat>, end_exclusive: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [str.erase(), start_inclusive.erase(), end_exclusive.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `String.Slice.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct StringSliceMut(Obj<StringSlice>);
+
+impl StringSliceMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, StringSlice> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<StringSlice> { self.0 }
+    /// `str : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_str(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `str : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_str(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `str : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_str<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_str(&mut self, v: Obj<Str>) { self.0.set_field(0, v.erase()) }
+    /// `start_inclusive : str.Pos`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_start_inclusive(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `start_inclusive : str.Pos`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_start_inclusive(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `start_inclusive : str.Pos`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_start_inclusive<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_start_inclusive(&mut self, v: Obj<Nat>) { self.0.set_field(1, v.erase()) }
+    /// `end_exclusive : str.Pos`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_end_exclusive(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `end_exclusive : str.Pos`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_end_exclusive(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `end_exclusive : str.Pos`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_end_exclusive<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_end_exclusive(&mut self, v: Obj<Nat>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<StringSlice> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> StringSliceMut { StringSliceMut(self.unshared_obj()) }
+}
+
+/// `Lean.Syntax.Traverser`
+pub enum SyntaxTraverser {}
+
+impl Shape for SyntaxTraverser {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Syntax>(o, 0); todo.push::<Array<Syntax>>(o, 1); todo.push::<Array<Nat>>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.Syntax.Traverser", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, SyntaxTraverser> {
+    /// `cur : Lean.Syntax`
+    #[inline(always)]
+    pub fn cur(self) -> Ref<'a, Syntax> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `parents : Array Lean.Syntax`
+    #[inline(always)]
+    pub fn parents(self) -> Ref<'a, Array<Syntax>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `idxs : Array Nat`
+    #[inline(always)]
+    pub fn idxs(self) -> Ref<'a, Array<Nat>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<SyntaxTraverser> {
+    /// `Lean.Syntax.Traverser.mk`
+    pub fn new(cur: Obj<Syntax>, parents: Obj<Array<Syntax>>, idxs: Obj<Array<Nat>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [cur.erase(), parents.erase(), idxs.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Syntax.Traverser.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct SyntaxTraverserMut(Obj<SyntaxTraverser>);
+
+impl SyntaxTraverserMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SyntaxTraverser> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SyntaxTraverser> { self.0 }
+    /// `cur : Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_cur(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `cur : Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_cur(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `cur : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_cur<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_cur(&mut self, v: Obj<Syntax>) { self.0.set_field(0, v.erase()) }
+    /// `parents : Array Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_parents(&mut self, v: Obj<Array<Syntax>>) -> Obj<Array<Syntax>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `parents : Array Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_parents(&mut self, f: impl FnOnce(Obj<Array<Syntax>>) -> Obj<Array<Syntax>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `parents : Array Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_parents<E>(mut self, f: impl FnOnce(Obj<Array<Syntax>>) -> Result<Obj<Array<Syntax>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_parents(&mut self, v: Obj<Array<Syntax>>) { self.0.set_field(1, v.erase()) }
+    /// `idxs : Array Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_idxs(&mut self, v: Obj<Array<Nat>>) -> Obj<Array<Nat>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `idxs : Array Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_idxs(&mut self, f: impl FnOnce(Obj<Array<Nat>>) -> Obj<Array<Nat>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `idxs : Array Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_idxs<E>(mut self, f: impl FnOnce(Obj<Array<Nat>>) -> Result<Obj<Array<Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_idxs(&mut self, v: Obj<Array<Nat>>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<SyntaxTraverser> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> SyntaxTraverserMut { SyntaxTraverserMut(self.unshared_obj()) }
+}
+
+/// `Lean.PrettyPrinter.Formatter.State`
+pub enum FormatterState {}
+
+impl Shape for FormatterState {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 35 => { todo.push::<SyntaxTraverser>(o, 0); todo.push::<Str>(o, 1); todo.push::<Array<Format>>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.PrettyPrinter.Formatter.State", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, FormatterState> {
+    /// `stx_trav : Lean.Syntax.Traverser`
+    #[inline(always)]
+    pub fn stx_trav(self) -> Ref<'a, SyntaxTraverser> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `lead_word : String`
+    #[inline(always)]
+    pub fn lead_word(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `lead_word_ident : Bool`
+    #[inline(always)]
+    pub fn lead_word_ident(self) -> bool { self.scalar_at(0, 3, 3, 0) }
+    /// `is_ungrouped : Bool`
+    #[inline(always)]
+    pub fn is_ungrouped(self) -> bool { self.scalar_at(0, 3, 3, 1) }
+    /// `must_be_grouped : Bool`
+    #[inline(always)]
+    pub fn must_be_grouped(self) -> bool { self.scalar_at(0, 3, 3, 2) }
+    /// `stack : Array Std.Format`
+    #[inline(always)]
+    pub fn stack(self) -> Ref<'a, Array<Format>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<FormatterState> {
+    /// `Lean.PrettyPrinter.Formatter.State.mk`
+    pub fn new(stx_trav: Obj<SyntaxTraverser>, lead_word: Obj<Str>, lead_word_ident: bool, is_ungrouped: bool, must_be_grouped: bool, stack: Obj<Array<Format>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [stx_trav.erase(), lead_word.erase(), stack.erase()], 3);
+        o.set_scalar_field(3, 0, lead_word_ident);
+        o.set_scalar_field(3, 1, is_ungrouped);
+        o.set_scalar_field(3, 2, must_be_grouped);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.PrettyPrinter.Formatter.State.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatterStateMut(Obj<FormatterState>);
+
+impl FormatterStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, FormatterState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<FormatterState> { self.0 }
+    /// `stx_trav : Lean.Syntax.Traverser`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_stx_trav(&mut self, v: Obj<SyntaxTraverser>) -> Obj<SyntaxTraverser> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `stx_trav : Lean.Syntax.Traverser`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_stx_trav(&mut self, f: impl FnOnce(Obj<SyntaxTraverser>) -> Obj<SyntaxTraverser>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `stx_trav : Lean.Syntax.Traverser`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_stx_trav<E>(mut self, f: impl FnOnce(Obj<SyntaxTraverser>) -> Result<Obj<SyntaxTraverser>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_stx_trav(&mut self, v: Obj<SyntaxTraverser>) { self.0.set_field(0, v.erase()) }
+    /// `lead_word : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_lead_word(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `lead_word : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_lead_word(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `lead_word : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_lead_word<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_lead_word(&mut self, v: Obj<Str>) { self.0.set_field(1, v.erase()) }
+    #[inline(always)]
+    pub fn set_lead_word_ident(&mut self, v: bool) { self.0.set_scalar_at(3, 0, v) }
+    #[inline(always)]
+    pub fn set_is_ungrouped(&mut self, v: bool) { self.0.set_scalar_at(3, 1, v) }
+    #[inline(always)]
+    pub fn set_must_be_grouped(&mut self, v: bool) { self.0.set_scalar_at(3, 2, v) }
+    /// `stack : Array Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_stack(&mut self, v: Obj<Array<Format>>) -> Obj<Array<Format>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `stack : Array Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_stack(&mut self, f: impl FnOnce(Obj<Array<Format>>) -> Obj<Array<Format>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `stack : Array Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_stack<E>(mut self, f: impl FnOnce(Obj<Array<Format>>) -> Result<Obj<Array<Format>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_stack(&mut self, v: Obj<Array<Format>>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<FormatterState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> FormatterStateMut { FormatterStateMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -40245,4 +40916,15 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Compiler.LCNF.SpecEntry.mk", cidx: 0, size: 2, usize: 0, ssize: 1 },
     Layout { name: "Lean.Compiler.LCNF.CacheAuxDeclResult.new", cidx: 0, size: 0, usize: 0, ssize: 0 },
     Layout { name: "Lean.Compiler.LCNF.CacheAuxDeclResult.alreadyCached", cidx: 1, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Std.Format.nil", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Std.Format.line", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Std.Format.align", cidx: 2, size: 0, usize: 0, ssize: 1 },
+    Layout { name: "Std.Format.text", cidx: 3, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Std.Format.nest", cidx: 4, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Std.Format.append", cidx: 5, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Std.Format.group", cidx: 6, size: 1, usize: 0, ssize: 1 },
+    Layout { name: "Std.Format.tag", cidx: 7, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "String.Slice.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Syntax.Traverser.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.PrettyPrinter.Formatter.State.mk", cidx: 0, size: 3, usize: 0, ssize: 3 },
 ];
