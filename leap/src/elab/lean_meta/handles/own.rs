@@ -257,7 +257,7 @@ impl Published {
 
     #[inline(always)]
     fn child_needs_visit(&self, field: Ref<'_>, images: &mut super::ImageRanges, persistent: &mut super::persistent::Persistent) -> bool {
-        if field.is_scalar() { return false; }
+        if field.is_scalar() || images.in_startup_pack(field.addr()) { return false; }
         let kind_needs = match field.graph_node() {
             lean_rt::obj::GraphNode::Leaf => return false,
             lean_rt::obj::GraphNode::Compound(fs) => {
@@ -281,16 +281,16 @@ impl Published {
     }
 
     /// True when a non-root compound's fields form a linear chain of at most 4 small (`<= 2`-field)
-    /// pure constructors terminating at scalars, leaves, or empty compounds (for example `IR.Arg.var`,
+    /// pure constructors terminating at scalars, startup pack objects, leaves, or empty compounds (e.g. `IR.Arg.var`,
     /// `Name.str`, `Name.num`, `LCNF.Arg.fvar`). Such nodes are acyclic and immutable and cheaper to
     /// re-check in place than to probe, pin, and sweep in `Published::nodes`.
     #[inline]
-    fn is_shallow_pure(mut fields: &[Ref<'_>]) -> bool {
+    fn is_shallow_pure(mut fields: &[Ref<'_>], images: &super::ImageRanges) -> bool {
         for _ in 0..4 {
             if fields.len() > 2 { return false; }
             let mut next: Option<&[Ref<'_>]> = None;
             for &f in fields {
-                if f.is_scalar() { continue; }
+                if f.is_scalar() || images.in_startup_pack(f.addr()) { continue; }
                 match f.graph_node() {
                     lean_rt::obj::GraphNode::Leaf => {}
                     lean_rt::obj::GraphNode::Compound(fs) => {
@@ -325,7 +325,7 @@ impl Published {
     ) -> Option<bool> {
         let mut tail_ok = true;
         loop {
-            if o.is_scalar() { return Some(tail_ok); }
+            if o.is_scalar() || images.in_startup_pack(o.addr()) { return Some(tail_ok); }
             let fields = match o.graph_node() {
                 lean_rt::obj::GraphNode::Compound(fields) => {
                     if fields.is_empty() { return Some(tail_ok); }
@@ -350,7 +350,7 @@ impl Published {
                 if rc == 0 {
                     if images.contains(addr) || persistent.contains(addr) { return Some(tail_ok); }
                 } else {
-                    if !is_root && fields.len() <= 2 && Self::is_shallow_pure(fields) { return Some(tail_ok); }
+                    if !is_root && fields.len() <= 2 && Self::is_shallow_pure(fields, images) { return Some(tail_ok); }
                     if self.contains_id(o.id()) { return Some(tail_ok); }
                 }
                 if self.unstable.contains(&addr) { return Some(false); }
@@ -465,7 +465,7 @@ impl Published {
                 if rc == 0 {
                     if images.contains(addr) || persistent.contains(addr) { continue; }
                 } else {
-                    if !o.same(root) && fields.len() <= 2 && Self::is_shallow_pure(fields) { continue; }
+                    if !o.same(root) && fields.len() <= 2 && Self::is_shallow_pure(fields, images) { continue; }
                     if self.contains_id(o.id()) { continue; }
                 }
                 if self.unstable.contains(&addr) {
@@ -538,7 +538,7 @@ impl Published {
         images: &mut super::ImageRanges,
         persistent: &mut super::persistent::Persistent,
     ) -> Option<bool> {
-        if o.same(prior) || o.is_scalar() || images.contains(o.addr()) { return Some(true); }
+        if o.same(prior) || o.is_scalar() || images.in_startup_pack(o.addr()) || images.contains(o.addr()) { return Some(true); }
         if prior.is_scalar() {
             return self.immutable_fresh_rec(o, is_root, depth, images, persistent);
         }
@@ -566,7 +566,7 @@ impl Published {
             if rc == 0 {
                 if images.contains(addr) || persistent.contains(addr) { return Some(true); }
             } else {
-                if !is_root && fields.len() <= 2 && Self::is_shallow_pure(fields) { return Some(true); }
+                if !is_root && fields.len() <= 2 && Self::is_shallow_pure(fields, images) { return Some(true); }
                 if self.contains_id(o.id()) { return Some(true); }
             }
             if self.unstable.contains(&addr) { return Some(false); }
@@ -682,7 +682,7 @@ impl Published {
                 _ => continue,
             };
             if fields.is_empty() { continue; }
-            if !o.same(root) && rc != 1 && rc != 0 && fields.len() <= 2 && Self::is_shallow_pure(fields) { continue; }
+            if !o.same(root) && rc != 1 && rc != 0 && fields.len() <= 2 && Self::is_shallow_pure(fields, images) { continue; }
             if prior.is_scalar() {
                 let track = o.same(root) || rc.unsigned_abs() != 1;
                 let mark = pending.len();
