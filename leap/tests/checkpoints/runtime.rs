@@ -688,7 +688,10 @@ fn dynamic_extern_links_imported_export_symbol() {
 
 #[test]
 fn duplicate_extension_registration_leaves_the_registry_unchanged() {
-    check_project(&[("Aeneas", include_str!("../fixtures/duplicate_extension.lean"))]);
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/duplicate_extension.lean")),
+        ("CompPoly", include_str!("../fixtures/duplicate_extension_import.lean")),
+    ]);
 }
 
 #[test]
