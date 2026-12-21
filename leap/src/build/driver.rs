@@ -3942,7 +3942,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let mut proof_records = Vec::new();
         if proof_command && !pipeline.proofs.unavailable && pipeline.proofs.lane.is_none() {
             let proof_width = pipeline.proofs.width;
-            match crate::elab::lean_meta::Lane::pool(e, proof_width) {
+            match crate::elab::lean_meta::Lane::pool(e, proof_width, pipeline.proofs.forced) {
                 Ok(lane) => {
                     // A standalone build has no zygote to shed the pages
                     // touched by initialization. Before the readers begin
@@ -3956,7 +3956,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     pipeline.proofs.window = 2 * proof_width;
                 }
                 Err(lint_worker::Decline::Capture(reason)) => {
-                    eprintln!("proof reader: capture refused: {reason}");
+                    if pipeline.proofs.forced { eprintln!("proof reader: capture refused: {reason}"); }
                     pipeline.proofs.slots.clear();
                     pipeline.proofs.unavailable = true;
                 }
@@ -3997,18 +3997,26 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     None
                 }
             } else { None };
-            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
-                pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
-                    .map_err(|status| {
+            let r = if let Some(readers) = readers {
+                use crate::elab::{command::Schedule, lean_meta::proof_worker};
+                let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, all: bool| {
+                    let result = if all {
+                        pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
+                    } else {
+                        pipeline.proofs.finish_due(e, &cx.unloaded, stages, &mut consts, &mut pipeline.pending_lints, true)
+                    };
+                    result.map_err(|status| {
                         failed = Some(status);
                         crate::meta::Ex::abort()
                     })
+                };
+                proof_worker::with_prefix(&mut finish, || {
+                    let schedule = Schedule::Theorem { readers, finish: &mut proof_worker::before_command };
+                    e.run_handler_command(cmd, hscope, schedule)
+                })
+            } else {
+                e.run_handler_command(cmd, hscope, crate::elab::command::Schedule::Ordered)
             };
-            let schedule = match readers {
-                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
-                None => crate::elab::command::Schedule::Ordered,
-            };
-            let r = e.run_handler_command(cmd, hscope, schedule);
             if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
             if let Some(proof) = e.scheduled_proof.take() {
                 assert!(scheduled.is_none());
@@ -4491,6 +4499,7 @@ impl CommandPipeline {
 
 #[derive(Default)]
 struct Proofs {
+    forced: bool,
     unavailable: bool,
     width: usize,
     admission: super::completion::ProofAdmission,
@@ -4502,6 +4511,7 @@ struct Proofs {
     max_pending: usize,
     completed: usize,
     resumed: usize,
+    refused_results: usize,
 }
 
 impl Proofs {
@@ -4513,6 +4523,7 @@ impl Proofs {
             Ok(n) => {
                 proofs.width = n.parse().expect("LEAP_TEST_PROOF_WORKERS is auto or a reader count");
                 proofs.unavailable = proofs.width == 0;
+                proofs.forced = proofs.width != 0;
             }
         }
         proofs
@@ -4574,6 +4585,7 @@ impl Proofs {
             let finished = proof.finish(e, &mut lint.lint).map_err(|reason| lint.report.failure(reason))?;
             self.order.proof(header, before, crate::elab::lean_meta::record_revision());
             self.resumed += usize::from(finished.recycle.is_none());
+            self.refused_results += usize::from(finished.refused_result);
             let mut result = finished.published;
             lint.recycle = finished.recycle;
             e.module_records.append(&mut result.records);
@@ -4633,8 +4645,8 @@ impl Proofs {
 impl Drop for Proofs {
     fn drop(&mut self) {
         if self.lane.is_some() || self.completed != 0 {
-            eprintln!("proof reader: completed={} resumed={} max_pending={}",
-                self.completed.saturating_sub(self.resumed), self.resumed, self.max_pending);
+            eprintln!("proof reader: completed={} resumed={} max_pending={} result_refused={}",
+                self.completed.saturating_sub(self.resumed), self.resumed, self.max_pending, self.refused_results);
         }
     }
 }

@@ -124,7 +124,9 @@ enum ExtensionRoot {
 /// The reader can open a version even if intervening commands ran locally.
 struct Declaration {
     fragment: std::sync::Mutex<Fragment>,
-    saved: bool,
+    /// The input slot of a lazy realization in the owner's table. The
+    /// slot stays live through the last reader and every returned graph.
+    original: Option<usize>,
 }
 
 /// An entry in Lean's private localRealizationCtxMap is a three-field
@@ -155,9 +157,15 @@ pub(in crate::elab::lean_meta) fn realization_field<'a, C: Core>(
     let saved = object.external::<SavedRealization>().expect("a saved realization").get();
     if saved.value.get().is_none() {
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a command reader");
-        let mut reader = Reader { rt, contexts: Default::default(), versions: Default::default() };
-        reader.declaration(&saved.version).map_err(Trap)?;
-        let installed = reader.rt.host.exts.published_declarations.installed.get(&saved.version)
+        // This projection belongs to the immutable fragment, even if a
+        // later command was the first one to demand it. Its constants must
+        // keep their epochs alive past the end of that command.
+        let local = rt.host.exts.reader_live_epochs.take();
+        let projected = Reader { rt, contexts: Default::default(), versions: Default::default() }
+            .declaration(&saved.version);
+        rt.host.exts.reader_live_epochs = local;
+        projected.map_err(Trap)?;
+        let installed = rt.host.exts.published_declarations.installed.get(&saved.version)
             .expect("projected realization");
         saved.value.get_or_init(|| installed[0].clone());
     }
@@ -185,7 +193,9 @@ type RealizationMap = lean::TreeImpl<lean::Name, Any>;
 impl DeclarationCache {
     fn trim(&mut self) {
         if self.published.len() > self.live + self.live / 2 {
-            self.published.retain(|_, (o, _, _)| !o.ref_handle().is_sole_reference());
+            self.published.retain(|_, (o, version, _)| {
+                !o.ref_handle().is_sole_reference() || version.original.is_some() && Arc::strong_count(version) > 1
+            });
             self.live = self.published.len();
         }
     }
@@ -204,6 +214,7 @@ impl DeclarationCache {
         for (_, cell) in self.memos.values.values() {
             cell.ref_handle().set_local_ref(Obj::<RealizationMap>::leaf().erase());
         }
+        self.installed.sweep();
         self.memos.sweep();
         self.contexts.sweep();
     }
@@ -424,7 +435,7 @@ impl<C: Core> Writer<'_, C> {
         self.captured = captured;
         let version = Arc::new(Declaration {
             fragment: std::sync::Mutex::new(Fragment { resources, values }),
-            saved,
+            original: saved.then(|| roots.values[0].addr()),
         });
         let published = &mut self.rt.host.exts.published_declarations.published;
         for (i, root) in roots.values.iter().enumerate() {
@@ -512,7 +523,7 @@ impl<C: Core> Writer<'_, C> {
             return Ok(Access::Shared);
         }
         if matches!(kind, ObjKind::Ctor(_)) && let Some((_, version, index)) = rt.host.exts.published_declarations.published.get(&o.addr()) {
-            if version.saved {
+            if version.original.is_some() {
                 debug_assert_eq!(*index, 0);
                 return Ok(Access::Handle(Handle::Saved(version.clone())));
             }
@@ -923,6 +934,7 @@ pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     let exts = &mut rt.host.exts;
     exts.reader_live_epochs = None;
     exts.published_declarations.finish();
+    exts.published_extensions.sweep();
     exts.module_idx_memo = None;
     exts.public_axioms.clear();
     exts.realizations.imported.clear();

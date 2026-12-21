@@ -145,6 +145,27 @@ pub struct Tasks {
     pub(crate) sync: sync::Waits,
 }
 
+/// Only the thread running a command can park its runtime. Nested
+/// waits and a command entered without a runtime have nothing to undo.
+pub(crate) fn while_parked<T>(id: usize, wait: impl FnOnce() -> T) -> T {
+    struct Resume(usize);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            if let Some((_, active)) = SHARED_STATE.lock().unwrap().runtimes.get_mut(&self.0) {
+                *active = true;
+            }
+        }
+    }
+
+    let parked = id != 0 && SHARED_STATE.lock().unwrap().runtimes.get_mut(&id)
+        .is_some_and(|(_, active)| std::mem::take(active));
+    let _resume = parked.then(|| {
+        notify_shared_completion();
+        Resume(id)
+    });
+    wait()
+}
+
 impl Tasks {
     pub(crate) fn new() -> Self {
         let mut tasks = Self::default();

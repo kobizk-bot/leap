@@ -476,8 +476,8 @@ impl Meta {
                 let already_exposed = seen_in_m == Some(false) || modules.exported_as_is_in(loaded, i);
                 let needs_same_proof = replay || (is_module && export == Exported::AsIs && !already_exposed);
                 if needs_same_proof {
-                    let c_val = self.env.thm_value(&self.st, a);
-                    let k_val = self.env.thm_value(&self.st, b);
+                    let c_val = self.env.thm_value(&self.st, a).ok_or("unfinished theorem during stand-in adoption")?;
+                    let k_val = self.env.thm_value(&self.st, b).ok_or("unfinished theorem during stand-in adoption")?;
                     if !self.const_expr_eq(c_val, Some(m), k_val, Some(owner), lossy_incoming) {
                         return Err(format!(
                             "stand-in adoption mismatch for '{name}': cannot {} unverified theorem proof",

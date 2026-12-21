@@ -1782,7 +1782,8 @@ impl crate::meta::Meta {
                 match &mut c.kind {
                     Kind::Def { value, .. } | Kind::Opaque { value, .. } => *value = self.st.strip_mdata(*value),
                     Kind::Thm { value, .. } => {
-                        let v = self.env.thm_value(&self.st, value);
+                        let v = self.env.thm_value(&self.st, value)
+                            .ok_or_else(|| crate::meta::Ex::error("unfinished kernel auxiliary"))?;
                         *value = crate::env::LazyExpr::ready(self.st.strip_mdata(v));
                     }
                     _ => {}

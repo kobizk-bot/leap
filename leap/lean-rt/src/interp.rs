@@ -1466,7 +1466,7 @@ pub struct SharedRefState {
     image_count: usize,
     paused: std::sync::atomic::AtomicBool,
     retired: std::sync::atomic::AtomicBool,
-    interrupted: std::sync::atomic::AtomicBool,
+    interruption: std::sync::OnceLock<&'static str>,
     quiesced: std::sync::atomic::AtomicBool,
     active: std::sync::Mutex<usize>,
     idle: std::sync::Condvar,
@@ -1481,8 +1481,8 @@ pub struct SharedRefJob {
 impl SharedRefJob {
     /// A speculative result that needs the owner invalidates the other
     /// readers, which may be waiting for its preliminary proof.
-    pub fn interrupt(&self) {
-        self.state.interrupt();
+    pub fn interrupt(&self, reason: &'static str) -> bool {
+        self.state.interrupt(reason)
     }
 
     pub fn finish(mut self, succeeded: bool) {
@@ -1503,7 +1503,7 @@ impl SharedRefState {
             cells: std::sync::RwLock::new(cells), registered_roots: std::sync::Mutex::new(rustc_hash::FxHashSet::default()),
             image_count, paused: std::sync::atomic::AtomicBool::new(false),
             retired: std::sync::atomic::AtomicBool::new(false),
-            interrupted: std::sync::atomic::AtomicBool::new(false),
+            interruption: std::sync::OnceLock::new(),
             quiesced: std::sync::atomic::AtomicBool::new(false), active: std::sync::Mutex::new(0), idle: std::sync::Condvar::new(),
         })
     }
@@ -1513,10 +1513,12 @@ impl SharedRefState {
     // An owner write closes admission and waits before touching the slot.
     // Accepted jobs still see unchanged values. A forbidden reader action
     // invalidates its result even when a nested Lean task catches the trap.
-    pub fn interrupted(&self) -> bool { self.interrupted.load(std::sync::atomic::Ordering::Acquire) }
-    fn interrupt(&self) {
-        self.interrupted.store(true, std::sync::atomic::Ordering::Release);
+    pub fn interruption(&self) -> Option<&'static str> { self.interruption.get().copied() }
+    fn interrupted(&self) -> bool { self.interruption().is_some() }
+    fn interrupt(&self, reason: &'static str) -> bool {
+        let first = self.interruption.set(reason).is_ok();
         self.retired.store(true, std::sync::atomic::Ordering::Release);
+        first
     }
     pub fn image_count(&self) -> usize { self.image_count }
     fn quiesced(&self) -> bool { self.quiesced.load(std::sync::atomic::Ordering::Acquire) }
@@ -1688,12 +1690,19 @@ pub struct RefUndoLog {
 thread_local! {
     static FILE_NAME_CAPI: std::cell::Cell<(usize, bool)> = const { std::cell::Cell::new((0, false)) };
     static REF_UNDO_WATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static REF_CROSS_RUNTIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COMMAND_RUNTIME: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether `ST.Ref` undo tracking is currently armed on this thread (disables the `Bi::RefTake` fast path).
 #[inline(always)]
-pub(crate) fn ref_cross_runtime() -> bool { REF_CROSS_RUNTIME.with(std::cell::Cell::get) }
+pub(crate) fn ref_cross_runtime() -> bool { COMMAND_RUNTIME.get() != 0 }
+
+/// A native environment lookup can await another command while it
+/// borrows the runtime. Park its task manager for the duration, just as
+/// when waiting for a worker's reply with the runtime borrowed mutably.
+pub fn wait_for_command<T>(wait: impl FnOnce() -> T) -> T {
+    crate::tasks::while_parked(COMMAND_RUNTIME.get(), wait)
+}
 
 pub(crate) fn ref_undo_watching() -> bool {
     REF_UNDO_WATCH.with(|c| c.get())
@@ -1879,12 +1888,12 @@ impl<H: Host> Rt<H> {
     }
 
     pub fn set_shared_refs(&mut self, state: std::sync::Arc<SharedRefState>, role: SharedRefRole) {
-        REF_CROSS_RUNTIME.with(|flag| flag.set(true));
+        COMMAND_RUNTIME.set(self.tasks.owner_id());
         self.shared_refs = Some((state, role));
     }
 
     pub fn clear_shared_refs(&mut self) {
-        REF_CROSS_RUNTIME.with(|flag| flag.set(false));
+        COMMAND_RUNTIME.set(0);
         self.shared_refs = None;
         self.shared_init_roots.clear();
         self.changed_cells.clear();
@@ -1896,8 +1905,7 @@ impl<H: Host> Rt<H> {
 
     pub fn check_reader_side_effect(&self) -> R<()> {
         if let Some((state, SharedRefRole::Reader)) = &self.shared_refs {
-            state.interrupt();
-            eprintln!("command reader retired: external IO");
+            state.interrupt("external IO");
             return trap("command reader performed external IO");
         }
         Ok(())
@@ -1923,8 +1931,7 @@ impl<H: Host> Rt<H> {
             && state.contains(reference.addr()) {
             match role {
                 SharedRefRole::Reader => {
-                    state.interrupt();
-                    eprintln!("command reader retired: initialized reference write");
+                    state.interrupt("initialized reference write");
                     return trap("command reader wrote an initialized reference");
                 }
                 SharedRefRole::Owner => {
@@ -5644,7 +5651,7 @@ mod tests {
         // running. Its sibling must still be able to read the graph.
         let running = state.begin_job().unwrap();
         let other = state.begin_job().unwrap();
-        other.interrupt();
+        other.interrupt("interrupted test reader");
         other.finish(false);
         assert!(state.begin_job().is_none());
         let local = crate::prims::sys::thunk_force(&mut rt, thunk.borrow()).unwrap();

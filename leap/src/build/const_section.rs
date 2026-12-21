@@ -526,7 +526,7 @@ pub(crate) fn write(st: &Store, cs: &[&Const], env: &Env) -> Vec<u8> {
                 value: w.expr(*value), hints: *hints, all: block_names(&mut w, all), partial: *partial,
             },
             Kind::Thm { value, all } => PreKind::Thm {
-                value_expr: env.thm_value(st, value), all: block_names(&mut w, all),
+                value_expr: env.thm_value(st, value).expect("completed theorem in artifact"), all: block_names(&mut w, all),
             },
             Kind::Opaque { value, all } => PreKind::Opaque {
                 value: w.expr(*value), all: block_names(&mut w, all),

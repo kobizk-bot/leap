@@ -212,7 +212,7 @@ pub trait Core: 'static {
     #[inline]
     fn const_value(&self, c: &Const) -> Option<Expr> { self.env().value(self.st_ref(), c) }
     #[inline]
-    fn thm_value(&self, v: &crate::env::LazyExpr) -> Expr { self.env().thm_value(self.st_ref(), v) }
+    fn thm_value(&self, v: &crate::env::LazyExpr) -> Option<Expr> { self.env().thm_value(self.st_ref(), v) }
     #[inline]
     fn wf_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> { self.env().wf_get(self.st_ref(), n) }
     #[inline]

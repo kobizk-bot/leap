@@ -2819,7 +2819,7 @@ impl ConstVersion {
 fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> Obj {
     let ty = expr(h, c.ty).erase();
     let value = match &c.kind {
-        Kind::Thm { value: v @ crate::env::LazyExpr::Pending(_), .. } => Some(h.elab_ref().m.thm_value(v)),
+        Kind::Thm { value: v @ crate::env::LazyExpr::Pending(_), .. } => h.elab_ref().m.thm_value(v),
         _ => c.eager_value(),
     };
     let value = value.map(|v| expr(h, v).erase());
@@ -4430,6 +4430,7 @@ fn find_form_miss<C: Core>(
         let signature = realize::with_environment(rt, env, |rt| {
             if kernel_only_binding(rt, consts, n) || retired_constant(rt, consts, n, public).is_some()
                 || hidden(rt, env, n) { return Ok(None); }
+            super::proof_worker::Owners::nested(rt, n)?;
             let m = &rt.host.elab_ref().m;
             if public && (!m.contains_public(n) || !m.has_exposed_body(n)) { return Ok(None); }
             let Some(Resolved::Indexed { i, axiom: false }) = m.resolve(n) else { return Ok(None); };
@@ -5425,7 +5426,9 @@ lean_rt::prim! {
             with_kernel_environment(rt, checked_env, |rt| {
                 // The kernel never received an asynchronous theorem whose `commitConst` was never reached.
                 if commit_abandoned(&rt.host, n) { return Ok(Some(Obj::scalar(0))); }
-                if hidden(rt, checked_env, n) || rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
+                if hidden(rt, checked_env, n) { return Ok(None); }
+                super::proof_worker::Owners::demand(rt, n, false)?;
+                if rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
                     return Ok(Some(c.map_or_else(|| Obj::scalar(0), |c| some_obj(encode_constant_info(&mut rt.host, &c)))));
@@ -5576,6 +5579,7 @@ fn original_kind_active<C: Core>(rt: &mut Rt<H<C>>, env_arg: Obj, name: Obj<lean
     if hidden(rt, checked_env, n) {
         return Ok(Obj::scalar(0));
     }
+    super::proof_worker::Owners::nested(rt, n)?;
     let m = &rt.elab().m;
     let Some(visible) = m.find(n) else { return Ok(Obj::scalar(0)) };
     let visible_kind = constant_kind(&visible.kind);
@@ -5804,6 +5808,9 @@ fn contains_any_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n
     }
     if let Some(present) = has_retired_constant(rt, consts, n, env.exporting()) {
         return Ok(present as u64);
+    }
+    if rt.host.elab_ref().m.env().has_pending_theorems() && !hidden(rt, env, n) {
+        super::proof_worker::Owners::nested(rt, n)?;
     }
     if env.exporting() {
         if !name.is_scalar() && rt.host.exts.found_imported_public.contains(name) {
@@ -6864,6 +6871,7 @@ fn with_kernel_environment<C: Core, T>(
     rt: &mut Rt<H<C>>, env: Env<'_>, query: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<T> {
     if !env.engine() { return query(rt); }
+    super::proof_worker::Owners::submit_prefix(rt)?;
     realize::with_environment(rt, env, |rt| {
         let view = hidden_constants(rt, env.epoch());
         let outer = rt.elab().m.replace_branch_view(view);
@@ -10034,6 +10042,7 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
         }
     }
     ctx.in_progress.insert(c);
+    super::proof_worker::Owners::demand(rt, c, false)?;
     let (axiom, roots, ctors) = {
         let m = &rt.elab().m;
         match m.find(c) {
@@ -10041,7 +10050,7 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
             Some(k) => match &k.kind {
                 Kind::Axiom => (true, [Some(k.ty), None], Vec::new()),
                 Kind::Def { value, .. } | Kind::Opaque { value, .. } => (false, [Some(k.ty), Some(*value)], Vec::new()),
-                Kind::Thm { value, .. } => (false, [Some(k.ty), Some(m.env().thm_value(m.st_ref(), value))], Vec::new()),
+                Kind::Thm { value, .. } => (false, [Some(k.ty), m.env().thm_value(m.st_ref(), value)], Vec::new()),
                 Kind::Quot(_) => (false, [None, None], Vec::new()),
                 Kind::Ctor { .. } | Kind::Rec { .. } => (false, [Some(k.ty), None], Vec::new()),
                 Kind::Induct { ctors, .. } => (false, [Some(k.ty), None], ctors.to_vec()),
@@ -11288,7 +11297,7 @@ fn proof_extension_state<C: Core>(
     { return Ok(None); }
     super::proof_worker::Owners::demand(rt, parent, false)?;
     let m = &rt.host.elab_ref().m;
-    let Some(proof) = m.env().proof_declarations(m.st_ref(), i) else { return Ok(None) };
+    let Some(proof) = m.env().proof_declarations(i) else { return Ok(None) };
     if proof.records.is_empty() || parent != n && m.env().nested_constant(m.st_ref(), i, n, false).is_none()
         && m.env().proof_realization(n, false).is_none() { return Ok(None); }
     let Some((p, name)) = record_taker(rt, ext_idx(ext))? else { return Ok(None) };
@@ -12949,6 +12958,7 @@ lean_rt::prim! {
 /// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
 /// declaration in its own context (`realize::add_to_saved`).
 fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<Obj> {
+    super::proof_worker::Owners::submit_prefix(rt)?;
     let checked = env;
     realize::add_to_saved(rt, checked, |rt| add_decl_here(rt, checked, d, check, limits))
 }
@@ -13182,6 +13192,7 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Obj> {
     let nested_frontend = call.state.with_value(rt, |st| realize::in_import_root(rt, Env::lean(st.env()).scope()));
     let default = !nested_frontend && rt.elab().m.opts().elab_async;
     let async_check = can_fork && super::options::bool_in(opts.borrow(), key.borrow(), default);
+    if !async_check { super::proof_worker::Owners::submit_prefix(rt)?; }
     let view = super::enter_caller(rt, call.state);
     let r = realize::with_core_environment(rt, call.state, |rt| {
         add_decl_active(rt, call, opts.borrow(), async_check, nested_frontend)

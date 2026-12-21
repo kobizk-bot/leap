@@ -919,3 +919,107 @@ theorem afterCopy (n : Nat) : n = n := (outer.copy n).trans (outer.aliasOf n)
         }
     }
 }
+
+/// A lookup below a pending theorem's namespace can wait on an
+/// interrupted proof just as a lookup of the full constant can.
+#[test]
+fn interrupted_proof_resolves_nested_lookups() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+initialize observations : IO.Ref Nat ← IO.mkRef 0
+
+elab "recordObservation" : tactic => do
+  observations.modify (· + 1)
+
+elab "probeNested " n:ident : term => do
+  if (← getEnv).contains (n.getId ++ `missing) then throwError "unexpected auxiliary"
+  let .thmInfo info ← getConstInfo n.getId | throwError "expected theorem"
+  if info.value.hasSorry then throwError "unresolved proof"
+  return info.type
+"#;
+    let use_proof = r#"import Aeneas
+open Lean
+
+theorem observed : 1 = 1 := by
+  recordObservation
+  rfl
+theorem consumer : probeNested observed := observed.symm
+
+run_cmd do
+  unless (← observations.get) == 1 do throwError "proof effect count"
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_proof)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
+    assert!(log.contains("resumed=1 ") || log.contains("resumed=2 "), "{log}");
+}
+
+/// A proof requested before the end of its command sequence can ask
+/// the kernel to check an auxiliary built from an earlier theorem.
+#[test]
+fn interrupted_proof_checks_against_earlier_pending_declarations() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+elab "checkEarlier " n:ident : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `checked
+  let check : CoreM Unit := withOptions (Elab.async.set · false) do
+    addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkConst n.getId })
+  liftM check
+
+elab "readChecked " n:ident : term => do
+  let .thmInfo info ← getConstInfo n.getId | throwError "expected theorem"
+  if info.value.hasSorry then throwError "missing checked proof"
+  return info.type
+"#;
+    let use_proof = r#"import Aeneas
+open Lean
+
+theorem earlier : True := by
+  have : 1 + 1 = 2 := by decide
+  trivial
+theorem dependent : True := by
+  checkEarlier earlier
+  exact earlier
+theorem demand : readChecked dependent := dependent
+
+run_meta do
+  let some (.thmInfo _) := (← getEnv).toKernelEnv.find? `dependent.checked
+    | throwError "missing checked theorem"
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_proof)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
+    assert!(log.contains("resumed=1 ") || log.contains("resumed=2 ") || log.contains("resumed=3 "), "{log}");
+}
+
+/// An immediate kernel operation in the next header reads the checked
+/// prefix even if it never asked for a theorem's value.
+#[test]
+fn an_immediate_kernel_check_in_a_header_sees_the_proof_prefix() {
+    let source = r#"import Lean
+open Lean Elab
+
+elab "checkStatement " n:ident : term => do
+  let check : CoreM Unit := withOptions (Elab.async.set · false) do
+    addDecl (.thmDecl { name := `checked, levelParams := [], type := mkConst ``True, value := mkConst n.getId })
+  liftM check
+  return mkConst ``True
+"#;
+    let use_proof = r#"import Aeneas
+
+theorem earlier : True := by
+  have : 1 + 1 = 2 := by decide
+  trivial
+theorem consumer : checkStatement earlier := earlier
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_proof)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
+    assert!(log.contains("proof reader: completed="), "{log}");
+}
