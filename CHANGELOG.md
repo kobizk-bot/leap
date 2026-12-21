@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Warm incremental and no-change `leap build` runs use less CPU across native declaration/slot dispatch, IR signature checks, string-table validation, workspace plan prefix matching, and dependency-snapshot writing (#357).
 - Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) now report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
 - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
 - Warm single-file and targeted incremental builds finish faster by reusing workspace-prefix sets from 16 cached modules, packing full dependency/workspace startup regions instead of stopping at a toolchain-only subpack, and exiting build workers without full thread-local teardown (#327).
@@ -22,6 +23,7 @@
 - Warm incremental builds skip redundant background startup prefetch reads when files are already resident in the page cache and reduce elaboration overlay and immutability-walk overhead (#305).
 - Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source-digest caching, and typed index reads (#312).
 - Incremental builds cut CLI manifest hashing/hex-decoding overhead and startup image-entry, prepared-cache, and native-range lookup overhead (#322).
+- Known issue: a first Mathlib build after `leap cache get` takes about 2 s longer than with 4.36-0.12: the Mathlib cache no longer carries the module visibility data, which the build then computes. Fixed in 4.36-0.14.
 
 ## 4.36-0.12
 

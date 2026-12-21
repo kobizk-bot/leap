@@ -1471,19 +1471,29 @@ impl std::fmt::Debug for InternalException {
 fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> NameMap<Vec<Entry>> {
     use lean_rt::views::{KeyedOLeanEntry, ScopedEntry, ScopedEntryView};
     let mut t: NameMap<Vec<Entry>> = NameMap::default();
-    let key = |e: Ref<'_, KeyedOLeanEntry>| (NameKey::of(e.key()), NameKey::of(e.decl_name()));
     for (i, [public, private]) in im.extension_entries_as::<ScopedEntry<KeyedOLeanEntry>>(ext).unwrap_or_else(|e| panic!("{e}")) {
-        let exported: rustc_hash::FxHashSet<_> = public.iter().flat_map(|es| es.iter()).map(|e| key(match e.view() {
-            ScopedEntryView::Global(g) => g.field0(),
-            ScopedEntryView::Scoped(s) => s.field1(),
-        })).collect();
-        for e in private.iter().flat_map(|es| es.iter()) {
+        let Some(private) = private else { continue };
+        if private.len() == 0 { continue; }
+        let all_exported = public.is_some_and(|p| p.erase().same(private.erase()));
+        let none_exported = public.is_none_or(|p| p.len() == 0);
+        let exported: rustc_hash::FxHashSet<(NameRef<'_>, NameRef<'_>)> = if all_exported || none_exported {
+            Default::default()
+        } else {
+            public.unwrap().iter().map(|e| {
+                let a = match e.view() {
+                    ScopedEntryView::Global(g) => g.field0(),
+                    ScopedEntryView::Scoped(s) => s.field1(),
+                };
+                (NameRef(a.key()), NameRef(a.decl_name()))
+            }).collect()
+        };
+        for e in private.iter() {
             let (ns, a) = match e.view() {
                 ScopedEntryView::Global(g) => (None, g.field0()),
                 ScopedEntryView::Scoped(s) => (Some(s.field0().to_string()), s.field1()),
             };
             let f = rt.fun_id_of(a.decl_name());
-            let x = exported.contains(&key(a));
+            let x = all_exported || (!none_exported && exported.contains(&(NameRef(a.key()), NameRef(a.decl_name()))));
             match t.get_mut(&NameRef(a.key())) {
                 Some(es) => es.push((f, ns, i, x)),
                 None => { t.insert(NameKey::of(a.key()), vec![(f, ns, i, x)]); }
@@ -1498,7 +1508,7 @@ const LEAP_META_SOURCE: &str = include_str!("../../lean-meta/LeapMeta.lean");
 
 fn fun<H: Host>(rt: &mut Rt<H>, n: &str) -> u32 {
     let f = rt.find_str(n).unwrap_or_else(|| panic!("meta layer: no function {n}"));
-    assert!(rt.fns[f as usize].head.is_some(), "meta layer: no IR for {n}");
+    assert!(rt.fns.has_head(f as usize), "meta layer: no IR for {n}");
     f
 }
 
@@ -2751,15 +2761,15 @@ impl<C: Core> Meta<C> {
         let cache = cache_dir();
         std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
         let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
+        let mod_names: Vec<String> = im.modules().iter().map(|m| name_string(m.name)).collect();
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
         // An artifact image's IR is its artifact's, which its hash names.
-        let names: Vec<String> = im.modules().iter().map(|m| name_string(m.name)).collect();
-        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules().iter().zip(&names).map(|(m, name)| {
+        let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules().iter().zip(&mod_names).map(|(m, name)| {
             artifact_ir_hash(name)
                 .unwrap_or_else(|| hashes.hash(&m.path).unwrap_or_else(|e| panic!("{}: {e}", m.path.display())))
         }).collect());
         hashes.save();
-        let prepared: Vec<_> = im.modules().iter().zip(names).zip(hashed).map(|((m, name), hash)| lean_rt::prepared::PreparedImage {
+        let prepared: Vec<_> = im.modules().iter().zip(mod_names).zip(hashed).map(|((m, name), hash)| lean_rt::prepared::PreparedImage {
             name, begin: m.ir.begin, size: m.ir.size, hash,
         }).collect();
         log_meta("image_hashes");
@@ -2788,8 +2798,8 @@ impl<C: Core> Meta<C> {
                 if !precompiled::is_precompiled(module) && !stock_so_cache.contains(&im.modules()[i].path, module) { continue; }
                 let mod_name = im.module_name(i);
                 let ir_root = im.modules()[i].ir.root();
-                if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt"), images.get(&NameRef(mod_name))) {
-                    let content = image.hash;
+                if let Some(decls) = lean_rt::images::Images::entries(ir_root, "Lean.IR.declMapExt") {
+                    let content = p.hash;
                     // The private part's entries: its private declarations' exports with the others'.
                     let private = im.olean(i).unwrap_or_else(|e| panic!("{module}'s .olean: {e}"))[2].root();
                     let exports = precompiled::exports(lean_rt::images::Images::entries(private, "Lean.exportAttr"));
@@ -2800,9 +2810,7 @@ impl<C: Core> Meta<C> {
         }
         crate::elab::return_freed_memory();
         log_meta("load_native");
-        rt.host.core_modules = prepared
-            .iter()
-            .enumerate()
+        rt.host.core_modules = prepared.iter().enumerate()
             .filter(|(_, p)| core_module(&p.name))
             .map(|(i, _)| i)
             .collect();

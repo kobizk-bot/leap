@@ -575,11 +575,19 @@ impl Images {
     /// [`Images::extension_entries`] as arrays of `T`, each checked to hold `T`s ([`Ref::check_shape`]): each
     /// module's exported and private entries, when it has them.
     pub fn extension_entries_as<T: crate::verified::Shape>(&self, ext: &str) -> Result<Vec<(usize, [Option<Ref<'_, crate::view::Array<T>>>; 2])>, region::Error> {
-        self.extension_entries(ext)?.map(|(i, arrays)| {
-            let [public, private] = arrays.map(|a| a.map(|a| {
-                a.get().check_shape::<crate::view::Array<T>>().map_err(region::Error::Format)
-            }).transpose());
-            Ok((i, [public?, private?]))
+        self.extension_entries(ext)?.map(|(i, [public, private])| {
+            let same = matches!((public, private), (Some(a), Some(b)) if a.get().same(b.get()));
+            let pub_checked = public
+                .map(|a| a.get().check_shape::<crate::view::Array<T>>().map_err(region::Error::Format))
+                .transpose()?;
+            let priv_checked = if same {
+                pub_checked
+            } else {
+                private
+                    .map(|a| a.get().check_shape::<crate::view::Array<T>>().map_err(region::Error::Format))
+                    .transpose()?
+            };
+            Ok((i, [pub_checked, priv_checked]))
         }).collect()
     }
 
@@ -711,6 +719,7 @@ impl Images {
     fn read_imports(&self, roots: &[Ref<'static, crate::views::Name>], provided: &mut dyn FnMut(&str) -> Option<Provided>) -> Result<Vec<Module>, region::Error> {
         let mut modules = Vec::new();
         let mut seen = NameSet::default();
+        let mut name_buf = String::new();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
         type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<ProvidedCold>, bool)>);
         let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
@@ -721,7 +730,8 @@ impl Images {
                     if !seen.insert(NameKey::of(n)) {
                         continue;
                     }
-                    let given = provided(&crate::name::to_string(n));
+                    crate::name::write_to_str(n, &mut name_buf);
+                    let given = provided(&name_buf);
                     let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
                         Some((ir, path)) => (ir, None, path),
                         None => {
@@ -743,8 +753,13 @@ impl Images {
             };
             let imports = ir.root().field(module_data::IMPORTS);
             let next_import = (next..imports.array_size()).find_map(|i| {
-                let m = imports.array_get(i).field(0).downcast::<crate::views::Name>().expect("import module name");
-                (!seen.contains(&NameRef(m))).then_some((i + 1, m))
+                let raw = imports.array_get(i).field(0);
+                // Already-seen import names in admitted images skip a redundant `Name` shape downcast.
+                if seen.contains(&crate::name::AnyNameRef(raw)) {
+                    return None;
+                }
+                let m = raw.downcast::<crate::views::Name>().expect("import module name");
+                Some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
                 stack.push((n, Some((ir, ir_sig, path, olean)), next));
