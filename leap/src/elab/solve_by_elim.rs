@@ -78,6 +78,7 @@ enum SymmCache {
     Loaded(SymmLookup),
 }
 
+#[derive(Debug)]
 enum SolveErr {
     /// Elaboration hit a path that must run in Lean for exact stock behaviour (e.g., a lemma term that
     /// fails to elaborate under `errToSorry`, or a `symmExt` key `native_key` cannot represent).
@@ -1386,7 +1387,7 @@ mod tests {
             el.k.config_item,
             vec![Syntax::node(el.k.neg_config_item, vec![Syntax::atom("-"), Syntax::ident(el.m.n("symm"))])],
         );
-        let opt = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![max_depth, no_symm])]);
+        let opt = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![max_depth, no_symm.clone()])]);
         let cfg = el.parse_solve_by_elim_config(&opt, ConfigKind::SolveByElim).expect("should parse");
         assert_eq!(cfg.max_depth, 12);
         assert!(!cfg.symm);
@@ -1404,7 +1405,8 @@ mod tests {
             let opt_def = Syntax::node(el.k.null, vec![Syntax::node(el.k.null, vec![]), Syntax::node(el.k.null, vec![]), fdef]);
             Syntax::node(el.k.struct_inst_field, vec![lval, opt_def])
         };
-        let depth3 = mk_field(&mut el, "maxDepth", Syntax::node(el.k.num, vec![Syntax::atom("3")]));
+        let num3 = Syntax::node(el.k.num, vec![Syntax::atom("3")]);
+        let depth3 = mk_field(&mut el, "maxDepth", num3);
         let struct_lit = Syntax::node(
             el.k.struct_inst,
             vec![
@@ -1456,7 +1458,10 @@ mod tests {
         assert_eq!(el.parse_solve_by_elim_config(&opt_dot, ConfigKind::SolveByElim).unwrap().transparency, T::Reducible);
         let fq_all = Syntax::ident(el.m.n("Lean.Meta.ApplyNewGoals.all"));
         let opt_fq = mk_val(&mut el, "newGoals", fq_all);
-        assert_eq!(el.parse_solve_by_elim_config(&opt_fq, ConfigKind::SolveByElim).unwrap().apply.new_goals, ApplyNewGoals::All);
+        assert!(matches!(
+            el.parse_solve_by_elim_config(&opt_fq, ConfigKind::SolveByElim).unwrap().apply.new_goals,
+            ApplyNewGoals::All
+        ));
     }
 
     #[test]
