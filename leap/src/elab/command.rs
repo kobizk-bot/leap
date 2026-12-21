@@ -438,13 +438,11 @@ impl<C: Core> Elab<C> {
         self.trace_floor = outer_floor;
         let cleanup = (|| -> R<()> {
             self.flush_traces(&reference, traces)?;
-            // A file command reports its tasks after the command's own messages, the output of its isolated streams last
-            // among them (`doElab`). A nested command returns its tasks to its caller.
-            if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            // `doElab` captures the whole top-level command, including synchronous linters.
+            // A frontend that defers the tasks also closes the streams in `finish_command_log`.
+            if self.commands_running == 0 && !self.defer_task_logs && !super::lean_meta::in_forwarded_command::<C>() {
                 self.finish_output(None)?;
-                if !self.defer_task_logs {
-                    self.report_task_logs(tasks)?;
-                }
+                self.report_task_logs(tasks)?;
             }
             Ok(())
         })();

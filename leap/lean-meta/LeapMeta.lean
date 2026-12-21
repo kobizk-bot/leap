@@ -190,6 +190,9 @@ def commandStateMessages (s : Command.State) : MessageLog := s.messages
 def setCoreMessages (s : Core.State) (messages : MessageLog) : Core.State := { s with messages }
 def setCommandMessages (s : Command.State) (messages : MessageLog) : Command.State := { s with messages }
 
+/-- Report the frontend's info tree when the command and its snapshot tasks have finished. -/
+@[extern "leap_defer_info_report"] opaque deferInfoReport (report : BaseIO (Option Message)) : BaseIO Unit
+
 open Language in
 /-- The snapshot tasks of the command shared with the native elaborator (`logSnapshotTask`), as its message log is. -/
 @[extern "leap_current_snapshot_tasks"] opaque currentSnapshotTasks : BaseIO (Array (SnapshotTask SnapshotTree))
@@ -4897,11 +4900,16 @@ def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (
     -- `Language.Lean`'s report of the command's info tree under `trace.Elab.info`, after its messages, once the
     -- linters' trees are in it.
     if checkTraceOption (← inheritedTraceOptions.get) (← getOptions) `Elab.info then
-      if let some tree := linted.substituteLazy.get.trees[0]? then
-        if let .ok msg ← tree.format.toBaseIO then
-          let data := .tagged `trace <| .trace { cls := `Elab.info } .nil #[msg]
-          logMessage { fileName := ← getFileName, severity := .information
-                       pos := (← getFileMap).toPosition (stx.getPos?.getD 0), data }) stx
+      let fileName ← getFileName
+      let pos := (← getFileMap).toPosition (stx.getPos?.getD 0)
+      let currNamespace ← getCurrNamespace
+      let openDecls ← getOpenDecls
+      deferInfoReport do
+        let some tree := linted.substituteLazy.get.trees[0]? | return none
+        let .ok msg ← tree.format.toBaseIO | return none
+        let data := MessageData.tagged `trace <| .trace { cls := `Elab.info } .nil #[msg]
+        let data := MessageData.withNamingContext { currNamespace, openDecls } data
+        return some { fileName, severity := .information, pos, data }) stx
   return result.map fun (env, _, infos, scopes) => (env, s.nextMacroScope, infos, scopes)
 
 /-- The messages Lean's header processing logs once the imports of the module's header `header` are loaded

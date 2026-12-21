@@ -178,6 +178,8 @@ pub(crate) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// The command's finished info tree has its own frontend snapshot.
+    pub(super) info_report: Option<Rc<super::lean_meta::InfoReport>>,
     /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
     /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
     pub(super) reported_errors: bool,
@@ -431,14 +433,29 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn finish_command_log<T>(&mut self, completed: impl FnOnce(&mut C) -> T) -> (MessageLog, Vec<String>, T) {
         let refused = self.log_refused_exponents();
         let output = self.finish_output(None);
+        // Language.Lean reports the command log, then its finished info tree,
+        // then the snapshot tasks. The tree itself depends on those tasks.
+        let report = self.messages.info_report.take();
+        let command_end = self.messages.len();
         let reported = match self.messages.snapshot_tasks.take() {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
         };
         let unmatched_check = self.check_pending_kernel_markers();
         let end = completed(&mut self.m);
-        self.render_message_texts();
         let mut extra_errors = Vec::new();
+        if let Some(report) = report && reported.is_ok() {
+            match self.report_info_tree(&report) {
+                Ok(Some(message)) => {
+                    let log = Rc::make_mut(self.messages.entries.get_or_insert_with(Default::default));
+                    log.items.insert(command_end, message);
+                    self.messages.lean = None;
+                }
+                Ok(None) => {}
+                Err(e) => extra_errors.push(format!("info tree report: {e}")),
+            }
+        }
+        self.render_message_texts();
         if let Err(e) = reported {
             extra_errors.push(format!("snapshot tasks: {e}"));
         }
