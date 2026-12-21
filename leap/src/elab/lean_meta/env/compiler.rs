@@ -55,7 +55,6 @@ pub(super) type SimpDeclCacheKey = (SimpEnvCacheKey, u8, u64);
 
 /// Imported compiler entry arrays (`baseExt`, `monoExt`, `impureSigExt`, `specExtension`, `declMapExt`)
 /// are sorted by `Name.quickLt`, so lookups binary-search them in place without faulting untouched pages.
-
 #[derive(Default)]
 pub(super) struct Entries {
     mod_key: Option<Name>,
@@ -1235,7 +1234,6 @@ mod tests {
         assert!(entries.simp_decl_cache_matches(decl_k1).is_none());
         assert!(entries.simp_env_cache_matches(env_k2).is_none());
         assert!(entries.simp_decl_cache_get(n_big.borrow()).is_none());
-
     }
 
     #[test]

@@ -11655,10 +11655,6 @@ lean_rt::prim! {
         let ext_base = ext.field(0);
         let res = realize::with_environment(rt, checked, |rt| -> R<Option<Ref<'static>>> {
             let current = rt.elab().module;
-            if module_idx >= imported(rt, current)?.srcs.len() {
-                return Ok(None);
-
-            }
             match single_module_imported_entries(rt, current, ext_base, module_idx)? {
                 Some((ir_arr, _)) => Ok(Some(ir_arr.unwrap_or_else(empty_array))),
                 None => Ok(None),
