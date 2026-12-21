@@ -360,8 +360,8 @@ impl Staged {
     /// this binary computes for that set and loaded once against the set's modules, its snapshot only under that set's
     /// name and when it loads over the set, the set recorded first as the top package's ([`DownloadedSet`]). The size of what came, or why it did not, which leaves the package's admission as it is; none when it was not
     /// asked for or the manifest names none. Once each part is in the cache, `downloads/KEY.derived` names them.
-    pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>)
-        -> Option<Result<u64, String>>
+    pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>,
+        make_toolchain_image: impl FnOnce() -> Result<(), String>) -> Option<Result<u64, String>>
     {
         let (refs, image, snapshot, marker) = match std::mem::replace(&mut self.derived, DerivedDownload::NotAsked) {
             DerivedDownload::NotAsked => return None,
@@ -381,7 +381,7 @@ impl Staged {
         let mut bytes = 0;
         let mut failed = Vec::new();
         if let Some(image) = image {
-            match image.and_then(|b| install_image(&self.staging.join("image"), &set, &root).map(|()| b)) {
+            match image.and_then(|b| install_image(&self.staging.join("image"), &set, &root, make_toolchain_image).map(|()| b)) {
                 Ok(b) => bytes += b,
                 Err(e) => failed.push(e),
             }
@@ -420,9 +420,9 @@ fn snapshot_present(root: &Path, set: &Hash) -> bool {
 /// The kernel image staged in `dir` (a pack of [`PACKED_IMAGE_FILES`]) into the user's snapshot cache `root` as the
 /// image of the set `set`, sealed here under the name this binary computes for it: when its section order replays each
 /// of the set's modules once, by its kernel section, it is made from its slim form over this binary's toolchain image
-/// ([`toolchain_image`]), loads as a replay of those sections over this binary's toolchain, and its manifest, when it
-/// has one, is of the set's toolchain and modules.
-fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
+/// ([`toolchain_image`], which `make_toolchain_image` makes in the cache when it has none), loads as a replay of those
+/// sections over this binary's toolchain, and its manifest, when it has one, is of the set's toolchain and modules.
+fn install_image(dir: &Path, set: &VerifiedSet, root: &Path, make_toolchain_image: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let what = |e: String| format!("the kernel image: {e}");
     let read = |name: &str| std::fs::read(dir.join(name)).map_err(|e| what(format!("{name}: {e}")));
     let sections = super::driver::decode_kernel_sections(&read(super::driver::KERNEL_SECTIONS_FILE)?)
@@ -433,7 +433,13 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
         slot < seen.len() && !std::mem::replace(&mut seen[slot], true) && set.modules[slot].kernel == hash
     });
     if !replays { return Err(what("its sections are not the set's modules', each once".into())); }
-    let (base, _lease) = toolchain_image(root, &set.toolchain_artifacts).ok_or_else(|| what("this binary's toolchain image is not here".into()))?;
+    let (base, _lease) = match toolchain_image(root, &set.toolchain_artifacts) {
+        Some(found) => found,
+        None => {
+            make_toolchain_image().map_err(what)?;
+            toolchain_image(root, &set.toolchain_artifacts).ok_or_else(|| what("this binary's toolchain image is not here".into()))?
+        }
+    };
     super::slim_image::rebuild_file(&dir.join(SLIM_IMAGE), &base, &dir.join("kernel.image")).map_err(what)?;
     std::fs::remove_file(dir.join(SLIM_IMAGE)).map_err(|e| what(format!("{SLIM_IMAGE}: {e}")))?;
     if dir.join(super::checkpoint::WS_MANIFEST_FILE).exists() {
@@ -1241,16 +1247,24 @@ pub(super) mod tests {
     }
 
     /// [`get_from`] for a workspace of the dependency modules `graph`, whose admission of what the build derived takes
-    /// the set `reconstruct` makes.
+    /// the set `reconstruct` makes, in a cache that never needs to make its toolchain image.
     fn get_with(server: &str, key: &Hash, cache: &Path, graph: Option<&DependencyGraph>,
         reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>, downloading: impl FnOnce()) -> Result<Got, String>
+    {
+        get_making(server, key, cache, graph, reconstruct, || panic!("a toolchain image made"), downloading)
+    }
+
+    /// [`get_with`], making the toolchain image with `make_toolchain_image` when an image to install needs it.
+    fn get_making(server: &str, key: &Hash, cache: &Path, graph: Option<&DependencyGraph>,
+        reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>, make_toolchain_image: impl FnOnce() -> Result<(), String>,
+        downloading: impl FnOnce()) -> Result<Got, String>
     {
         match download_from(server, key, cache, graph, false, downloading)? {
             Fetched::Staged(mut staged) => {
                 staged.admit_artifacts(cache, |_| true)?;
                 let keys = staged.index_keys().into_iter().collect();
                 let got = staged.admit(cache, &keys)?;
-                if let Some(derived) = staged.admit_derived(cache, reconstruct) { derived?; }
+                if let Some(derived) = staged.admit_derived(cache, reconstruct, make_toolchain_image) { derived?; }
                 Ok(got)
             }
             Fetched::Had => Ok(Got::Had),
@@ -1515,9 +1529,11 @@ pub(super) mod tests {
         };
         let key = publish(7, &dir, &files);
         let server = serve(out.clone());
+        let made = std::cell::Cell::new(0);
+        // A get into the cache `cache` with its toolchain image, of a workspace of `graph` that makes `set`, refused.
         let refused = |cache: &str, key: &Hash, graph: &DependencyGraph, set: VerifiedSet| -> String {
             let cache = root.join(cache);
-            if cache.file_name() != Some(std::ffi::OsStr::new("bare")) { seed_toolchain_image(&cache, &fixture_set()); }
+            seed_toolchain_image(&cache, &fixture_set());
             let e = get_with(&server, key, &cache, Some(graph), |_| Ok(set), || {}).map(|_| ()).unwrap_err();
             assert!(!installed(&cache, &image_name) && !installed(&cache, &snapshot_name), "{e}");
             assert!(derived_missing(key, &cache, graph), "{e}");
@@ -1532,9 +1548,23 @@ pub(super) mod tests {
         // A workspace of other modules: the image alone.
         let e = refused("fewer", &key, &other_graph(), fixture_set());
         assert!(e.contains("kernel.image") && !e.contains("the snapshot"), "{e}");
-        // A cache without this binary's toolchain image, over which the image is slim.
-        let e = refused("bare", &key, &other_graph(), fixture_set());
+        // A cache without this binary's toolchain image, over which the image is slim: it makes it for the image alone,
+        // and a failure to make it refuses the image, while the package and the snapshot's own admission stand.
+        let bare = root.join("bare");
+        let make = || { made.set(made.get() + 1); Err("no toolchain here".to_string()) };
+        let e = get_making(&server, &key, &bare, Some(&set_graph()), |_| Ok(fixture_set()), make, || {}).map(|_| ()).unwrap_err();
+        assert!(e.contains("the kernel image: no toolchain here") && e.contains("the snapshot: not the files a build writes"), "{e}");
+        assert_eq!(made.get(), 1);
+        assert!(had(&key, &bare) && derived_missing(&key, &bare, &set_graph()), "{e}");
+        let unmade = root.join("unmade");
+        let e = get_making(&server, &key, &unmade, Some(&other_graph()), |_| Ok(fixture_set()), || { made.set(made.get() + 1); Ok(()) }, || {})
+            .map(|_| ()).unwrap_err();
         assert!(e.contains("toolchain image is not here"), "{e}");
+        assert_eq!(made.get(), 2);
+        // A set other than the one named makes no toolchain image.
+        let e = get_making(&server, &key, &root.join("bare-other"), Some(&set_graph()), |_| Ok(other_set()), make, || {}).map(|_| ()).unwrap_err();
+        assert!(e.contains("not the one"), "{e}");
+        assert_eq!(made.get(), 2);
         // An image whose sections replay a module's other section.
         let mut wrong = fixture_set();
         wrong.modules[1].kernel = [0x33; 32];

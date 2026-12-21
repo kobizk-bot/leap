@@ -6520,15 +6520,10 @@ impl Workspace {
                         // What the build derived from the dependency set, of the top package, once the package is admitted:
                         // one that does not come leaves the package's admission as it is.
                         // The derived image is slim over this binary's toolchain image: a release bundles it, and a
-                        // home of another binary makes it first when it has none.
-                        let made = |refs: &crate::build::dependency_cache::DerivedRefs| {
-                            let set = self.reconstruct_set(plan, native_keys, &package, refs, cfg)?;
-                            if crate::build::dependency_cache::toolchain_image(&cache.join("snapshots"), &set.toolchain_artifacts).is_none() {
-                                toolchain_startup_snapshots(&self.base, Path::new(&std::env::var_os("HOME").unwrap_or_default()));
-                            }
-                            Ok(set)
-                        };
-                        match staged.admit_derived(&cache, made) {
+                        // home of another binary makes it when it has none.
+                        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+                        match staged.admit_derived(&cache, |refs| self.reconstruct_set(plan, native_keys, &package, refs, cfg),
+                            || toolchain_startup_snapshots(&self.base, &home)) {
                             Some(Ok(bytes)) => log_line(cfg, &format!("downloaded what a build derived from {package}'s dependency set ({} MB) from the leap cache", bytes / 1_000_000)),
                             Some(Err(e)) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
                             None => {}
@@ -7465,8 +7460,7 @@ impl Workspace {
             let image = derived.image.map(|(dir, files)| {
                 let temp = TempDir::new("leap-slim-image");
                 let staging = temp.path();
-                let toolchain = crate::build::deps::DependencySet::key_of(set.modules[..set.toolchain_len()].iter().map(|m| &m.hash));
-                let (base, _lease) = crate::build::dependency_cache::toolchain_image(&root.join("snapshots"), &toolchain)
+                let (base, _lease) = crate::build::dependency_cache::toolchain_image(&root.join("snapshots"), &set.toolchain_key())
                     .unwrap_or_else(|| fail("the toolchain set's kernel image is not here: the set's image is packed over it"));
                 let mut packed = Vec::new();
                 for file in files {
@@ -9966,7 +9960,7 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     let temp = TempDir::new("leap-bundle-snap");
     let fake_home = temp.path().join("home");
     std::fs::create_dir_all(&fake_home).unwrap_or_else(|e| fail(&format!("{}: {e}", fake_home.display())));
-    toolchain_startup_snapshots(base, &fake_home);
+    toolchain_startup_snapshots(base, &fake_home).unwrap_or_else(|e| fail(&format!("bundle-programs: {e}")));
     let snap_src = fake_home.join(".cache/leap/snapshots");
     if snap_src.is_dir() {
         let snap_dst = out.join("snapshots");
@@ -9990,7 +9984,7 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
 
 /// The startup snapshot of the toolchain set `base` (its dependency snapshot, kernel image and `startup/` indices),
 /// made in the user's cache of the home `home` by a build of a module that imports `Init` alone over it.
-fn toolchain_startup_snapshots(base: &Path, home: &Path) {
+fn toolchain_startup_snapshots(base: &Path, home: &Path) -> Result<(), String> {
     let temp = TempDir::new("leap-toolchain-snap");
     let work = temp.path();
     let seed_file = work.join("StartupSeed.lean");
@@ -10028,11 +10022,11 @@ fn toolchain_startup_snapshots(base: &Path, home: &Path) {
         .env_remove("LEAP_BUILD_CACHE")
         .env_remove("LEAP_LEAN_PATH");
     let log_path = work.join("startup.log");
-    let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log_path, None, |_| {})
-        .unwrap_or_else(|e| e.exit());
+    let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log_path, None, |_| {}).map_err(ProgramError::message)?;
     if !status.success() {
-        fail_with_log(&format!("the toolchain's startup snapshot: its build ended with {status}"), &log_path);
+        return Err(error_with_log(&format!("the toolchain's startup snapshot: its build ended with {status}"), &log_path));
     }
+    Ok(())
 }
 
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
