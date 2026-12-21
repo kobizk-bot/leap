@@ -14661,10 +14661,24 @@ package dep
         std::fs::write(state.join(format!("build-{dead_pid}-3.log")), b"log").unwrap();
 
         // 5. Legacy unlocked build directory with dead PID whose nested temp file is still held open by a live fd.
+        // Open `held_file` in a dedicated child after `exec` so the test runner itself never holds the descriptor
+        // (otherwise a concurrent test's `fork()` could inherit it until `exec` and block reclamation after drop).
         let held_legacy = state.join(format!("build-{dead_pid}-4"));
         std::fs::create_dir_all(held_legacy.join("lanes")).unwrap();
         let held_file = held_legacy.join("lanes/kernel-5.tmp.10000014.tmp");
-        let held_fd = std::fs::File::create(&held_file).unwrap();
+        let mut holder = std::process::Command::new("sh")
+            .args(["-c", "exec 3>\"$1\" && printf r && { read _ || true; }", "holder"])
+            .arg(&held_file)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn fd holder");
+        {
+            use std::io::Read as _;
+            let mut ready = [0u8; 1];
+            holder.stdout.as_mut().unwrap().read_exact(&mut ready).expect("holder ready");
+            assert_eq!(ready, *b"r");
+        }
 
         // 6. Symlink `build-<dead>-8` pointing outside `.lake/leap` (must never follow or delete target).
         let external = root.join("external-target");
@@ -14693,8 +14707,10 @@ package dep
         assert!(external.join("keep.txt").is_file(), "symlink target must not be touched");
         assert!(!abandoned_old.exists(), "abandoned build-old-* must be reclaimed");
 
-        // Closing the held fd allows the next sweep to reclaim `held_legacy`.
-        drop(held_fd);
+        // Once the child holding the fd exits and is reaped, the next sweep must reclaim `held_legacy`.
+        drop(holder.stdin.take());
+        let status = holder.wait().expect("reap fd holder");
+        assert!(status.success(), "fd holder exited with {status}");
         super::sweep_abandoned_build_dirs_in(&state);
         assert!(!held_legacy.exists(), "released legacy build dir must be reclaimed");
 
