@@ -1405,12 +1405,14 @@ mod tests {
         let n_ab = app(&mut st, mk_str2, &[s_a, s_b]);
         let s_c = lit_str(&mut st, "C");
         let n_abc = app(&mut st, mk_str, &[n_ab, s_c]);
-        let n_abc1 = app(&mut st, name_num, &[n_abc, lit_nat(&mut st, 1)]);
+        let lit_1 = lit_nat(&mut st, 1);
+        let n_abc1 = app(&mut st, name_num, &[n_abc, lit_1]);
 
         // Build OfNat.ofNat Nat 65 dummyInst.
         let of_nat = c(&mut st, "OfNat.ofNat");
         let dummy_inst = c(&mut st, "instOfNatNat");
-        let nat_65 = app(&mut st, of_nat, &[nat_ty, lit_nat(&mut st, 65), dummy_inst]);
+        let lit_65 = lit_nat(&mut st, 65);
+        let nat_65 = app(&mut st, of_nat, &[nat_ty, lit_65, dummy_inst]);
         let max_prec_ref = c(&mut st, "Lean.Parser.maxPrec");
         let b_true = c(&mut st, "Bool.true");
         let b_false = c(&mut st, "Bool.false");
