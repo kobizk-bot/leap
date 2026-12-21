@@ -219,16 +219,16 @@ pub struct MetaHost<C: Core> {
     /// The same steps' wall time.
     pub(in crate::elab) linter_time: [std::time::Duration; 2],
     /// Macros and tactic elaborators by syntax kind, in import order, with the namespace scoped ones need (loaded lazily on first access).
-    macros: Option<NameMap<Vec<Entry>>>,
+    macros: KeyedTable,
     /// The macro attribute's environment extension and the state used for negative lookups.
     macro_extension: Option<env::State>,
     macro_state: Option<env::State>,
     do_builtins: Option<Obj<DoBuiltins>>,
     /// Syntax kinds without a build macro in this state or a non-core macro in the images.
     core_macro_kinds: rustc_hash::FxHashSet<crate::name::Name>,
-    tactics: Option<NameMap<Vec<Entry>>>,
-    commands: Option<NameMap<Vec<Entry>>>,
-    terms: Option<NameMap<Vec<Entry>>>,
+    tactics: KeyedTable,
+    commands: KeyedTable,
+    terms: KeyedTable,
     /// Builtin `KeyedDeclsAttribute` handles captured at startup (indexed by `Table as usize`) so lazy table population runs without calling Lean IR.
     keyed_attrs: [Option<Obj<lean_rt::views::KeyedDeclsAttribute<Any>>>; 4],
     /// Lean's own tactics and tactic macros (builtin or of its toolchain's modules) run from IR in the current
@@ -1441,6 +1441,13 @@ enum Table {
     Tactics = 3,
 }
 
+/// Lazily loaded keyed elaborator table slot; `Taken` distinguishes an in-flight borrow from `Unloaded`.
+enum KeyedTable {
+    Unloaded,
+    Taken,
+    Ready(NameMap<Vec<Entry>>),
+}
+
 /// An attribute the dependencies register.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttrKind {
@@ -1509,7 +1516,7 @@ impl std::fmt::Debug for InternalException {
 /// The entries of a `KeyedDeclsAttribute` (a `ScopedEnvExtension` of `OLeanEntry { key, declName }`:
 /// `Entry.global e` or `Entry.scoped ns e`), over all modules in import order: the declaration, and the
 /// namespace a scoped one needs active.
-fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> NameMap<Vec<Entry>> {
+fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &Images, ext: &str) -> NameMap<Vec<Entry>> {
     use lean_rt::views::{KeyedOLeanEntry, ScopedEntry, ScopedEntryView};
     let mut t: NameMap<Vec<Entry>> = NameMap::default();
     let mut ns_cache: FxHashMap<NameRef<'_>, String> = FxHashMap::default();
@@ -1549,15 +1556,16 @@ fn keyed_entries<H: Host>(rt: &mut Rt<H>, im: &mut Images, ext: &str) -> NameMap
     t
 }
 
-fn populate_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table) -> NameMap<Vec<Entry>> {
+fn populate_keyed_table_inner<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table) -> NameMap<Vec<Entry>> {
     let ext = match which {
         Table::Macros => "Lean.Elab.macroAttribute",
         Table::Tactics => "Lean.Elab.Tactic.tacticElabAttribute",
         Table::Commands => "Lean.Elab.Command.commandElabAttribute",
         Table::Terms => "Lean.Elab.Term.termElabAttribute",
     };
-    let mut im = rt.host.im.clone();
-    let mut table = keyed_entries(rt, &mut im, ext);
+    let im = std::mem::replace(&mut rt.host.im, Images::new(Vec::new()));
+    let mut table = keyed_entries(rt, &im, ext);
+    rt.host.im = im;
     if matches!(which, Table::Terms) {
         TERM_ELAB_KINDS.with(|t| {
             let core = &rt.host.core_modules;
@@ -1583,47 +1591,54 @@ fn populate_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table) -> Name
     table
 }
 
-pub(super) fn take_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table) -> NameMap<Vec<Entry>> {
-    let existing = match which {
-        Table::Macros => rt.host.macros.take(),
-        Table::Tactics => rt.host.tactics.take(),
-        Table::Commands => rt.host.commands.take(),
-        Table::Terms => rt.host.terms.take(),
-    };
-    existing.unwrap_or_else(|| populate_keyed_table(rt, which))
-}
-
-pub(super) fn put_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table, table: NameMap<Vec<Entry>>) {
-    match which {
-        Table::Macros => rt.host.macros = Some(table),
-        Table::Tactics => rt.host.tactics = Some(table),
-        Table::Commands => rt.host.commands = Some(table),
-        Table::Terms => rt.host.terms = Some(table),
+fn populate_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table, in_elab: bool) -> NameMap<Vec<Entry>> {
+    if in_elab {
+        env::import_work(rt, |rt| populate_keyed_table_inner(rt, which))
+    } else {
+        populate_keyed_table_inner(rt, which)
     }
 }
 
-fn ensure_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table) {
-    let present = match which {
-        Table::Macros => rt.host.macros.is_some(),
-        Table::Tactics => rt.host.tactics.is_some(),
-        Table::Commands => rt.host.commands.is_some(),
-        Table::Terms => rt.host.terms.is_some(),
-    };
-    if !present {
-        let table = populate_keyed_table(rt, which);
+fn keyed_table_slot<C: Core>(host: &mut MetaHost<C>, which: Table) -> &mut KeyedTable {
+    match which {
+        Table::Macros => &mut host.macros,
+        Table::Tactics => &mut host.tactics,
+        Table::Commands => &mut host.commands,
+        Table::Terms => &mut host.terms,
+    }
+}
+
+pub(super) fn take_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table) -> NameMap<Vec<Entry>> {
+    match std::mem::replace(keyed_table_slot(&mut rt.host, which), KeyedTable::Taken) {
+        KeyedTable::Ready(table) => table,
+        KeyedTable::Unloaded => populate_keyed_table(rt, which, true),
+        KeyedTable::Taken => {
+            debug_assert!(false, "nested take_keyed_table on already-taken table");
+            NameMap::default()
+        }
+    }
+}
+
+pub(super) fn put_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table, table: NameMap<Vec<Entry>>) {
+    *keyed_table_slot(&mut rt.host, which) = KeyedTable::Ready(table);
+}
+
+fn ensure_keyed_table<C: Core>(rt: &mut Rt<MetaHost<C>>, which: Table, in_elab: bool) {
+    if matches!(keyed_table_slot(&mut rt.host, which), KeyedTable::Unloaded) {
+        let table = populate_keyed_table(rt, which, in_elab);
         put_keyed_table(rt, which, table);
     }
 }
 
 pub(super) fn ensure_term_elab_kinds<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     if !TERM_ELAB_KINDS_READY.get() {
-        ensure_keyed_table(rt, Table::Terms);
+        ensure_keyed_table(rt, Table::Terms, true);
     }
 }
 
 fn ensure_all_keyed_tables<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     for which in [Table::Macros, Table::Tactics, Table::Commands, Table::Terms] {
-        ensure_keyed_table(rt, which);
+        ensure_keyed_table(rt, which, false);
     }
 }
 
@@ -2699,14 +2714,14 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         deprecated_args: FxHashMap::default(),
         linter_instructions: [0; 2],
         linter_time: [std::time::Duration::ZERO; 2],
-        macros: None,
+        macros: KeyedTable::Unloaded,
         macro_extension: None,
         macro_state: None,
         do_builtins: None,
         core_macro_kinds: rustc_hash::FxHashSet::default(),
-        tactics: None,
-        commands: None,
-        terms: None,
+        tactics: KeyedTable::Unloaded,
+        commands: KeyedTable::Unloaded,
+        terms: KeyedTable::Unloaded,
         keyed_attrs: [None, None, None, None],
         core_modules: Default::default(),
         core_tactics: Vec::new(),
@@ -6825,8 +6840,10 @@ fn artifact_image_with(
             let exts = crate::build::partial::record(&crate::artifact::user_cache(), &d.hash).unwrap_or_else(|cause| {
                 crate::build::partial::fatal(&crate::build::partial::CacheError { artifact: d.hash, module: Some(module.to_string()), theorem: None, cause })
             }).and_then(|r| r.cold_exts);
+            static COLD_FP_HASHER: std::sync::LazyLock<blake3::Hasher> =
+                std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap deferred cold entries"));
             lean_rt::images::ProvidedCold::Deferred(lean_rt::images::DeferredCold {
-                fingerprint: *blake3::Hasher::new_derive_key("leap deferred cold entries").update(&cold_hash).finalize().as_bytes(),
+                fingerprint: *COLD_FP_HASHER.clone().update(&cold_hash).finalize().as_bytes(),
                 holds: env::is_cold_entry_ext,
                 exts,
                 map: Box::new(move || {
