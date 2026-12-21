@@ -6536,6 +6536,8 @@ impl Workspace {
                         }
                         Ok(got)
                     })();
+                    // The derived packs' download, whose progress bar may still be drawing, ends before what came is said.
+                    drop(staged);
                     match admitted {
                         Ok(Got::Unpacked { bytes, modules }) => {
                             log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));
@@ -7525,11 +7527,11 @@ impl Workspace {
 
 /// The archives of the workspace's dependency packages (`keys`, [`Workspace::archive_keys`]) downloaded and checked, not
 /// yet in the user's cache ([`Workspace::admit_archives`]): a package whose download fails, with a warning, as missing.
-/// The other packages' archives, small beside the top package's, download first, at once, and the top package's after
-/// them: a connection that starts while another carries a large archive slows that one by far more than its own download
-/// takes (on leap-bench, Mathlib's archive of 284 MB took 19 s when eight small ones began beside it and 8 s alone). Each
-/// download runs on its own thread, and they come in the order of `keys`, each as it ends, so that the archives that came
-/// first are admitted while the others still download.
+/// The other packages' archives, small beside the top package's, download first, at once, with the top package's
+/// manifest, and the top package's packs after them: a connection that starts while another carries a large archive
+/// slows that one by far more than its own download takes (on leap-bench, Mathlib's archive of 284 MB took 19 s when
+/// eight small ones began beside it and 8 s alone). Each download runs on its own thread, and they come in the order of
+/// `keys`, each as it ends, so that the archives that came first are admitted while the others still download.
 /// The top package's download also brings what its build derived from the dependency set, for a workspace of the
 /// dependency modules `graph`.
 fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, graph: crate::build::dependency_cache::DependencyGraph, cfg: BuildCfg)
@@ -7548,13 +7550,16 @@ fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, graph: cr
         let others_ended = top.then(|| others_ended.take().expect("one top package"));
         let graph = top.then(|| graph.clone());
         std::thread::spawn(move || {
-            if let Some(others_ended) = others_ended {
-                for _ in 0..others { if others_ended.recv().is_err() { break; } }
-            }
             let fetched = match home {
                 Some(home) => if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing },
                 None => {
-                    let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+                    // The top package's manifest, small, downloads beside the others' archives, and its packs after them.
+                    let downloading = || {
+                        if let Some(others_ended) = others_ended {
+                            for _ in 0..others { if others_ended.recv().is_err() { break; } }
+                        }
+                        log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+                    };
                     // The top package's archive, the largest, shows its progress.
                     crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), graph.as_ref(), top, downloading)
                         .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing })
