@@ -15925,10 +15925,29 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
         return super::kernel_exception::kernel_error(rt, Some(&report), "", opts);
     }
     // Earlier declarations' realizations are module constants in a file build, retaining their original proofs.
+    let mut pre_marker_id = pre_marker_id;
     let mut bindings = Vec::with_capacity(aux.len());
     for x in aux {
         let name = x.name;
         let owns_installation = older.is_none() || rt.elab().m.env_get(name).is_none();
+        let (marker_id, inherited_log) = if async_check {
+            let (id, already_marked) = match pre_marker_id.take() {
+                Some(id) => (id, had_sorry_task),
+                None => (rt.elab().alloc_decl_kernel_seq(), false),
+            };
+            let inherited = if !already_marked {
+                let log = call.state.take_with(rt, |rt, st| {
+                    let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
+                    Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
+                })?;
+                Some(log)
+            } else {
+                None
+            };
+            (Some(id), inherited)
+        } else {
+            (None, None)
+        };
         if let Some(parent) = older {
             let kind = x.const_kind(x.value);
             let needs_reservation = {
@@ -15943,26 +15962,15 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>, opts: Ref<'_, 
                 false
             };
             let c = crate::env::Const { name: x.name, lparams: x.lparams, ty: x.ty, kind, unsafe_: x.unsafe_ };
-            if let Err(e) = rt.elab().add_realized_const_with_reservation(parent, c, lean_reserved, x.check_limit) {
+            let elab = rt.elab();
+            let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
+            let add_res = elab.add_realized_const_with_reservation(parent, c, lean_reserved, x.check_limit);
+            elab.live_add_decl = prev_add_decl;
+            if let Err(e) = add_res {
                 return super::boundary::meta_error(rt, &format!("{e:?}"));
             }
         } else {
             let kind = x.kind;
-            let (marker_id, inherited_log) = if async_check {
-                let id = pre_marker_id.unwrap_or_else(|| rt.elab().alloc_decl_kernel_seq());
-                let inherited = if !had_sorry_task {
-                    let log = call.state.take_with(rt, |rt, st| {
-                        let log = super::messages::LeanMessageLog(lean_rt::calls::core_state_messages(rt, st.borrow())?);
-                        Ok((lean_rt::calls::push_core_kernel_check_marker(rt, Obj::<lean_rt::view::Nat>::of_u64(id), st)?, log))
-                    })?;
-                    Some(log)
-                } else {
-                    None
-                };
-                (Some(id), inherited)
-            } else {
-                (None, None)
-            };
             supersede_staged(rt, name)?;
             let elab = rt.elab();
             let prev_add_decl = elab.live_add_decl.replace(crate::elab::LiveAddDecl { async_check, marker_id, inherited_log });
