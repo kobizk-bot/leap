@@ -3680,7 +3680,7 @@ pub(super) fn record_compression<C: Core>(
             }
         }
     }
-    for j in expr_reassigned {
+    for j in expr_reassigned.into_iter().chain(comp.prior_expr_mvars) {
         if !updated_e.insert(j) {
             continue;
         }
@@ -3695,7 +3695,7 @@ pub(super) fn record_compression<C: Core>(
             changed = true;
         }
     }
-    for j in level_reassigned {
+    for j in level_reassigned.into_iter().chain(comp.prior_level_mvars) {
         if !updated_l.insert(j) {
             continue;
         }
