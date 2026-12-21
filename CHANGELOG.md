@@ -15,6 +15,7 @@
 - Warm incremental builds skip redundant background startup prefetch reads when files are already resident in the page cache and reduce elaboration overlay and immutability-walk overhead (#305).
 - Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source-digest caching, and typed index reads (#312).
 - Incremental builds cut CLI manifest hashing/hex-decoding overhead and startup image-entry, prepared-cache, and native-range lookup overhead (#322).
+- Warm single-file and targeted incremental builds finish faster by reusing workspace-prefix sets from 16 cached modules, packing full dependency/workspace startup regions instead of stopping at a toolchain-only subpack, and exiting build workers without full thread-local teardown (#327).
 
 ## 4.36-0.12
 
