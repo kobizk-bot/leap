@@ -1513,6 +1513,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
 mod tests {
     use super::*;
     use crate::elab::lean_meta::terms::queries::{name_set_insert_obj, name_tree_insert};
+    use lean_rt::view::Opt;
     use lean_rt::views::{PhmEntryView, PhmNodeView, TreeImplView};
 
     fn same_tree<V>(a: Ref<'_, TreeImpl<Name, V>>, b: Ref<'_, TreeImpl<Name, V>>, eq_v: &impl Fn(Ref<'_, V>, Ref<'_, V>) -> bool) -> bool {
