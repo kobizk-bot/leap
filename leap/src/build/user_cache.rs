@@ -1865,7 +1865,35 @@ pub(crate) fn module_source_root(source: &Path, module_name: &str) -> Option<Pat
     Some(cur.to_path_buf())
 }
 
+fn is_clean_abs_path(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && bytes[i] != b'/' {
+            i += 1;
+        }
+        let seg = &bytes[start..i];
+        if seg.is_empty() || seg == b"." || seg == b".." {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub(crate) fn normalize_source(source: &Path) -> PathBuf {
+    if is_clean_abs_path(source.as_os_str().as_encoded_bytes()) {
+        return source.to_path_buf();
+    }
     let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
     let mut out = PathBuf::new();
     for comp in abs.components() {
@@ -1910,20 +1938,24 @@ pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)>
     }
     let norms: Vec<PathBuf> = super::par::map(sources, |p| normalize_source(p));
     let mut unique_parents: Vec<&Path> = Vec::new();
-    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let mut seen_parents: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
     for norm in &norms {
         if let Some((parent, _, _)) = split_normal(norm)
-            && seen_parents.insert(parent)
+            && seen_parents.insert(parent.as_os_str().as_encoded_bytes())
         {
             unique_parents.push(parent);
         }
     }
-    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
-    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
-        unique_parents.into_iter().zip(resolved_parents).collect();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let resolved_parents = super::plan_cache::canonicalize_parents(&unique_parents, &never);
+    let parent_map: rustc_hash::FxHashMap<&[u8], Option<PathBuf>> = unique_parents
+        .into_iter()
+        .map(|p| p.as_os_str().as_encoded_bytes())
+        .zip(resolved_parents)
+        .collect();
     let reals: Vec<PathBuf> = super::par::map(&norms, |norm| {
         if let Some((parent, name, trailing_slash)) = split_normal(norm)
-            && let Some(Some(real_parent)) = parent_map.get(parent)
+            && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
         {
             let candidate = real_parent.join(name);
             if let Ok(meta) = std::fs::symlink_metadata(&candidate)
@@ -2000,18 +2032,40 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let Ok(had) = std::fs::metadata(to) {
-        // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+    let mut link_err = match std::fs::hard_link(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    if link_err.kind() == std::io::ErrorKind::NotFound {
         // The build may already hold the artifact when a concurrent prune removes the cache's copy.
-        if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
-    } else {
+        if std::fs::metadata(to).is_ok() {
+            return Ok(());
+        }
         std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
         match std::fs::hard_link(from, to) {
             Ok(()) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {}
-            Err(e) => return Err(e),
+            Err(e) => link_err = e,
         }
+    }
+    match link_err.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+            if let Ok(had) = std::fs::metadata(to)
+                && !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len())
+            {
+                return Ok(());
+            }
+        }
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => {
+            if let Ok(had) = std::fs::metadata(to) {
+                if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) {
+                    return Ok(());
+                }
+            } else {
+                std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
+            }
+        }
+        _ => return Err(link_err),
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3449,13 +3503,66 @@ mod tests {
     }
 
     #[test]
+    fn normalize_source_fast_path_matches_component_walk() {
+        use std::path::{Path, PathBuf};
+        let reference = |source: &Path| {
+            let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
+            let mut out = PathBuf::new();
+            for comp in abs.components() {
+                if !matches!(comp, std::path::Component::CurDir) {
+                    out.push(comp.as_os_str());
+                }
+            }
+            out
+        };
+        for case in [
+            "/",
+            "/a",
+            "/a/b/c.lean",
+            "/a/.hidden/..dots/file.lean",
+            "/a/b/",
+            "/a//b/c.lean",
+            "/a/./b.lean",
+            "/a/.",
+            "/a/../b.lean",
+            "relative/path.lean",
+            "./relative.lean",
+        ] {
+            let p = Path::new(case);
+            assert_eq!(super::normalize_source(p), reference(p), "case {case:?}");
+        }
+    }
+
+    #[test]
     fn fetch_keeps_an_existing_artifact_when_the_cache_copy_is_gone() {
         let root = std::env::temp_dir().join(format!("leap-pruned-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let target = root.join("artifact");
         std::fs::write(&target, b"present").unwrap();
         super::link(&root.join("pruned"), &target).unwrap();
-        assert_eq!(std::fs::read(target).unwrap(), b"present");
+        assert_eq!(std::fs::read(&target).unwrap(), b"present");
+
+        // Fresh link into a missing parent directory creates the parent and links.
+        let src = root.join("src.oleap");
+        std::fs::write(&src, b"small").unwrap();
+        let nested = root.join("nested/dir/dst.oleap");
+        super::link(&src, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"small");
+
+        // A whole (larger) artifact atomically replaces a partial (smaller) one at `nested`.
+        let whole = root.join("whole.oleap");
+        std::fs::write(&whole, b"larger-whole-artifact").unwrap();
+        super::link(&whole, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"larger-whole-artifact");
+
+        // A smaller/equal source does not overwrite an existing whole artifact.
+        super::link(&src, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"larger-whole-artifact");
+
+        // Missing source with missing target still errors.
+        assert!(super::link(&root.join("missing"), &root.join("also-missing")).is_err());
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }

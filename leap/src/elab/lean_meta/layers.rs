@@ -110,13 +110,23 @@ fn apply_selection<C: Core>(rt: &mut Rt<H<C>>, layers: &[(RecordLayer, usize, bo
     rt.elab().select_syntax_layers(&visibility)
 }
 
+/// Mark a non-command Lean frame (`run_term`, `run_tactic`, `messages::run_frame`, `do` handlers, snapshot tasks)
+/// active so reads of saved engine environments select their record layers even outside a Lean command elaborator.
+pub(super) fn in_lean_frame<C: Core, T>(rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Rt<H<C>>) -> T) -> T {
+    rt.host.lean_frames += 1;
+    let out = f(rt);
+    rt.host.lean_frames -= 1;
+    out
+}
+
 /// Whether a read of the extension states of environment `env` selects record layers first ([`select_for_read`]):
 /// those of another constants epoch of the module are selected, unless a logged message's live environment is
-/// current. Only Lean code's reads select (a command elaborator's, a Core run's): native work outside Lean code (the
-/// compiler's, the export's) reads environments the module's state makes.
+/// current. Only Lean code's reads select (a command elaborator's, a Lean frame's, a Core run's): native work outside
+/// Lean code (the compiler's, the export's) reads environments the module's state makes.
 pub(super) fn selects_for_read<C: Core>(rt: &Rt<H<C>>, env: env::Env<'_>) -> bool {
     let exts = &rt.host.exts;
-    !exts.record_layers_empty() && !exts.live_reads && (rt.host.command || rt.host.core_state.borrow().is_some())
+    !exts.record_layers_empty() && !exts.live_reads
+        && (rt.host.command || rt.host.lean_frames > 0 || rt.host.core_state.borrow().is_some())
         && env.engine() && !exts.record_layers.selected.contains(&env.epoch())
 }
 

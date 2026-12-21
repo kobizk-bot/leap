@@ -312,6 +312,8 @@ pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::
             let view = super::env::hidden_constants(rt, checked.epoch());
             rt.elab().m.engine().refresh_branch_view(view);
         }
+    } else {
+        super::layers::restore_frame_selection(rt).map_err(lean_rt::interp::Trap)?;
     }
     if super::file_build() && rt.host.realizing.is_empty() && !env0.ref_handle().same(env) {
         let recs = super::take_up_environment(rt, env0, env, None).map_err(lean_rt::interp::Trap)?;

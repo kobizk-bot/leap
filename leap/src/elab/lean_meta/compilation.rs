@@ -9,7 +9,7 @@ use crate::meta::Meta as Native;
 use lean_rt::interp::{Rt, Trap};
 use lean_rt::obj::{Any, Obj};
 use lean_rt::typed::Erased;
-use lean_rt::view::{Nat, Prod, StRef};
+use lean_rt::view::{IoResult, Nat, Prod, StRef};
 use lean_rt::views::{FrameSpec, Name, Syntax, TreeImpl, TreeImplView};
 
 type Runtime<C> = Rt<MetaHost<C>>;
@@ -105,7 +105,35 @@ struct Input {
     quotation: hygiene::SavedQuotScope,
 }
 
+/// A compiler exception can commit records and log a diagnostic. Report it
+/// to the enclosing declaration only after installing those effects.
+#[derive(Default)]
+pub(super) struct Status {
+    threw: bool,
+}
+
+impl Status {
+    fn run<C: Core>(
+        &mut self, rt: &mut Runtime<C>, spec: Obj<FrameSpec>, action: &Obj,
+    ) -> lean_rt::interp::R<Obj<IoResult<super::CommandOut>>> {
+        let result = lean_rt::calls::run_compile_command(rt, spec, action.clone(), Erased)?;
+        let Some(pair) = result.borrow().ok() else { return Ok(result.rethrow()); };
+        self.threw = pair.fst().unbox() != 0;
+        Ok(Obj::<IoResult<super::CommandOut>>::ok(pair.snd().to_owned()))
+    }
+
+    pub(super) fn finish<C: Core>(self, e: &mut Elab<C>) -> crate::meta::R<()> {
+        if self.threw {
+            e.publish_command_entries();
+            e.retain_meta_traces()?;
+            return Err(crate::meta::Ex::abort());
+        }
+        Ok(())
+    }
+}
+
 struct Output {
+    status: Status,
     values: env::reader::Returned,
     changes: env::CheckedChanges,
     cells: Cells<usize>,
@@ -192,9 +220,10 @@ fn compile(
             e.m.env().len(), e.info.trees.len(), e.info.lazy.len(), e.effects.parser.len(), e.realized_undo.len())
     };
     let before = effects(meta.rt.elab());
+    let mut status = Status::default();
     let changes = meta.run_lean_command_impl(
         |rt| enter_frame(rt, spec),
-        |rt, spec| lean_rt::calls::run_command(rt, spec, action.clone(), Obj::<Syntax>::missing(), Erased),
+        |rt, spec| status.run(rt, spec, &action),
         |rt, before, after, _| {
             env::CheckedChanges::capture(rt, before.ref_handle(), after, &mut roots).map_err(|Trap(t)| t)
         },
@@ -220,7 +249,7 @@ fn compile(
     let tasks = e.messages.snapshot_tasks.as_ref().filter(|t| !t.is_empty())
         .map(|t| roots.tasks(t.0.borrow())).transpose().map_err(Decline::Capture)?;
     let values = env::reader::Returned::capture(rt, &roots, inputs, frozen).map_err(Decline::Capture)?;
-    Ok(Output { changes, cells, tasks, had_err_or_sorry, values })
+    Ok(Output { status, changes, cells, tasks, had_err_or_sorry, values })
 }
 
 impl Pending {
@@ -246,12 +275,13 @@ impl Pending {
             Ok(output) => output,
             Err(reason) => {
                 if self.verify { eprintln!("compiler owner: {reason}"); }
+                let mut status = Status::default();
                 e.with_exporting(false, |e| e.with_scopes_restored(|e| e.in_task_log(|e| {
                     let mut meta = Meta::<Native>::enter(e).ok_or("no command runtime")
                         .map_err(crate::meta::Ex::error)?;
                     let records = meta.run_lean_command_impl(
                         |rt| enter_frame(rt, self.spec),
-                        |rt, spec| lean_rt::calls::run_command(rt, spec, self.action.clone(), Obj::<Syntax>::missing(), Erased),
+                        |rt, spec| status.run(rt, spec, &self.action),
                         |rt, before, after, parser| super::take_up_environment(rt, before, after, Some(parser)),
                     ).map_err(crate::meta::Ex::error)?.ok_or("compileDecls: unsupported syntax")
                         .map_err(crate::meta::Ex::error)?;
@@ -261,7 +291,7 @@ impl Pending {
                 if self.verify && let command_runtime::Decline::Unexpected(reason) = reason {
                     return Err(Ex::error(format!("compiler reader failed: {reason}")));
                 }
-                return Ok(());
+                return status.finish(e);
             }
         };
         let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Ex::error("no command runtime"))?;
@@ -281,17 +311,17 @@ impl Pending {
         if let Some(tasks) = tasks {
             e.append_extra_snapshot_tasks((0..tasks.len()).map(|i| tasks.get_owned(i)).collect())?;
         }
-        Ok(())
+        output.status.finish(e)
     }
 }
 
 /// Construct the command frame once, including its scope and unique name
 /// allocation. An input bound to the owner uses that same frame locally.
 pub(super) fn run<C: Core>(
-    meta: &mut Meta<C>, action: Obj, at: super::CompileAt<'_>,
+    meta: &mut Meta<C>, action: Obj, status: &mut Status, at: super::CompileAt<'_>,
 ) -> Result<Option<Vec<super::LeanRecord>>> {
     let run = |rt: &mut Runtime<C>, spec: Obj<FrameSpec>| {
-        lean_rt::calls::run_command(rt, spec, action.clone(), Obj::<Syntax>::missing(), Erased)
+        status.run(rt, spec, &action)
     };
     let (lane, pending) = match at {
         super::CompileAt::CommandEnd { reader, pending } if !reader.retired() => (reader, pending),

@@ -441,6 +441,11 @@ fn parse_imports() {
     check_project(&[("CompPoly", include_str!("../fixtures/parse_imports.lean"))]);
 }
 
+#[test]
+fn unassigned_metavariables_follow_the_callers_assignments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unassigned_metavariables.lean"))]);
+}
+
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
 #[test]
 fn infer_fvar_scope() {
@@ -1122,4 +1127,114 @@ fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
 #[test]
 fn inference_shares_deep_arguments_and_respects_disabled_caching() {
     check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
+}
+
+/// The type, constructor and recursor are published before compilation. A synchronous
+/// compiler exception stops the remaining constructions. An async task reports its
+/// exception independently of the elaborator building the projections.
+#[test]
+fn compiler_failure_stops_synchronous_inductive_constructions() {
+    let mut source = String::from("import Lean.Elab.BuiltinCommand\nopen Lean Elab Command\n");
+    let fields = (0..129).map(|i| format!("  field{i} : UInt64\n")).collect::<String>();
+    for (name, asynchronous) in [("SyncFields", false), ("AsyncFields", true)] {
+        source.push_str(&format!(r#"
+set_option Elab.async {asynchronous}
+/-- error: constructor '{name}.mk' has too many scalar fields -/
+#guard_msgs in
+structure {name} where
+{fields}
+run_cmd do
+  let env ← getEnv
+  let n := `{name}
+  for decl in #[n, n ++ `mk, n ++ `rec] do
+    unless env.contains decl do throwError "missing {{decl}}"
+  for suffix in #[`casesOn, `ctorIdx, `mk.inj, `field0, `field128] do
+    unless env.contains (n ++ suffix) == {asynchronous} do
+      throwError "unexpected visibility of {{n ++ suffix}}"
+"#));
+    }
+    check_project(&[("CompPoly", &source)]);
+}
+
+/// A definition whose compiler raises is in the environment. Its after-compilation
+/// work, including publication of its source range, has not run.
+#[test]
+fn compiler_failure_keeps_the_definition_without_its_range() {
+    check_project(&[("CompPoly", r#"import Lean.Elab.BuiltinCommand
+open Lean Elab Command
+set_option Elab.async false
+noncomputable def unavailable (n : Nat) : Nat := n
+/--
+error: failed to compile definition, consider marking it as 'noncomputable' because it depends on 'unavailable', which is 'noncomputable'
+-/
+#guard_msgs in
+def failedCode (n : Nat) : Nat := unavailable n
+run_cmd do
+  unless (← getEnv).contains `failedCode do throwError "definition missing"
+  unless (← findDeclarationRangesCore? `unavailable).isSome do throwError "missing source range"
+  unless (← findDeclarationRangesCore? `failedCode).isNone do throwError "unexpected source range"
+"#)]);
+}
+
+/// `addDecl` registers prefixes and protected constructors before compiling. The
+/// records are immediately visible in a nested command and belong to its environment.
+#[test]
+fn compiler_failure_publishes_records_in_the_declaring_environment() {
+    let args = "UInt64 → ".repeat(129);
+    let source = format!(r#"import Lean.Elab.BuiltinCommand
+open Lean Elab Command
+set_option Elab.async false
+set_option hygiene false
+
+inductive Published where | protected mk : {args}Published
+run_cmd do
+  let env ← getEnv
+  unless env.isNamespace `Published && isProtected env `Published.mk do
+    throwError "missing top-level records"
+
+run_cmd do
+  withoutModifyingEnv do
+    elabCommand (← `(command| inductive LocalOnly where | protected mk : {args}LocalOnly))
+    let env ← getEnv
+    unless env.isNamespace `LocalOnly && isProtected env `LocalOnly.mk do
+      throwError "missing nested records"
+  let env ← getEnv
+  if env.isNamespace `LocalOnly || isProtected env `LocalOnly.mk then
+    throwError "records escaped withoutModifyingEnv"
+
+run_cmd do
+  let env ← getEnv
+  if env.isNamespace `LocalOnly || isProtected env `LocalOnly.mk then
+    throwError "records escaped into the next command"
+  logInfo "checked both environments"
+"#);
+    let project = fixture_failing(&[("CompPoly", &source)]);
+    let out = project.0.join("out");
+    run_build(&project, &out, "CompPoly", &[]);
+    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    assert_eq!(messages.matches("error:").count(), 2, "{messages}");
+    for name in ["Published", "LocalOnly"] {
+        assert!(messages.contains(&format!("constructor '{name}.mk' has too many scalar fields")), "{messages}");
+    }
+    assert!(messages.contains("checked both environments"), "{messages}");
+}
+
+/// The frontend reports the completed tree after the command's own messages and
+/// isolated output. An asynchronous linter contributes a tree and a later snapshot.
+#[test]
+fn frontend_info_report_preserves_linter_locals_and_message_order() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/frontend_info_report.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let mut reports = messages.split("command message").skip(1);
+    let asynchronous = reports.next().unwrap();
+    let synchronous = reports.next().unwrap();
+    assert!(reports.next().is_none(), "{messages}");
+    let ordered = |mut text: &str, parts: &[&str]| {
+        for part in parts {
+            text = text.split_once(part).unwrap_or_else(|| panic!("missing {part} in {text}")).1;
+        }
+    };
+    ordered(asynchronous, &["captured output", "[Elab.info]", "[Term] localIndex.succ : Nat", "linter message"]);
+    ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
+    assert!(!synchronous.contains("localIndex"), "{messages}");
 }

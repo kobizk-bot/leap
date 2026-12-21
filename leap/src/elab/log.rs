@@ -179,6 +179,8 @@ pub(crate) struct MessageLog {
     /// The snapshot tasks logged so far; `None` when there are none or, in a native call from Lean code, when they
     /// are the caller's still.
     pub(super) snapshot_tasks: Option<LeanSnapshotTasks>,
+    /// The command's finished info tree has its own frontend snapshot.
+    pub(super) info_report: Option<Rc<super::lean_meta::InfoReport>>,
     /// Whether the log a task's log started from had errors: they count for `has_errors`, and the task doesn't
     /// report them again (`wrapAsyncAsSnapshot`'s `markAllReported`).
     pub(super) reported_errors: bool,
@@ -433,17 +435,33 @@ impl<C: Core> Elab<C> {
         self.emit_range(&reference, pos, end, Severity::Error, text.into(), None, true)
     }
 
-    /// Finish the command's own messages before reporting the snapshot tasks it spawned.
-    pub(in crate::elab) fn finish_command_log(&mut self) -> (MessageLog, Vec<String>) {
+    /// Join the command's snapshot tasks and observe the completed command before rendering its log.
+    pub(in crate::elab) fn finish_command_log<T>(&mut self, completed: impl FnOnce(&mut C) -> T) -> (MessageLog, Vec<String>, T) {
         let refused = self.log_refused_exponents();
         let output = self.finish_output(None);
+        // Language.Lean reports the command log, then its finished info tree,
+        // then the snapshot tasks. The tree itself depends on those tasks.
+        let report = self.messages.info_report.take();
+        let command_end = self.messages.len();
         let reported = match self.messages.snapshot_tasks.take() {
             Some(tasks) => self.report_snapshot_tasks(tasks),
             None => Ok(()),
         };
         let unmatched_check = self.check_pending_kernel_markers();
-        self.render_message_texts();
+        let end = completed(&mut self.m);
         let mut extra_errors = Vec::new();
+        if let Some(report) = report && reported.is_ok() {
+            match self.report_info_tree(&report) {
+                Ok(Some(message)) => {
+                    let log = Rc::make_mut(self.messages.entries.get_or_insert_with(Default::default));
+                    log.items.insert(command_end, message);
+                    self.messages.lean = None;
+                }
+                Ok(None) => {}
+                Err(e) => extra_errors.push(format!("info tree report: {e}")),
+            }
+        }
+        self.render_message_texts();
         if let Err(e) = reported {
             extra_errors.push(format!("snapshot tasks: {e}"));
         }
@@ -456,7 +474,7 @@ impl<C: Core> Elab<C> {
         if let Err(e) = output {
             extra_errors.push(format!("command output: {e:?}"));
         }
-        (std::mem::take(&mut self.messages), extra_errors)
+        (std::mem::take(&mut self.messages), extra_errors, end)
     }
 
     /// Convert a finished command's message log into rendered structured messages for LSP diagnostic streaming.
@@ -477,7 +495,7 @@ impl<C: Core> Elab<C> {
 
     /// Drain the command's rendered structured messages for LSP diagnostic streaming.
     pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
-        let (messages, extra_errors) = self.finish_command_log();
+        let (messages, extra_errors, ()) = self.finish_command_log(|_| ());
         let reference = self.get_ref().clone();
         self.command_messages_from(messages, extra_errors, &reference)
     }
@@ -550,12 +568,18 @@ impl<C: Core> Elab<C> {
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a
     /// command's snapshot tree in that order), all of them the module's; its errors.
     pub(crate) fn command_logged_errors(&mut self) -> Vec<String> {
-        let (messages, extra_errors) = self.finish_command_log();
+        self.report_command(|_| ()).0
+    }
+
+    /// The end of elaboration precedes display. A caller measuring the command needs that point and
+    /// the status determined from the rendered diagnostics.
+    pub(crate) fn report_command<T>(&mut self, completed: impl FnOnce(&mut C) -> T) -> (Vec<String>, T) {
+        let (messages, extra_errors, end) = self.finish_command_log(completed);
         let log = Self::render_log(messages, extra_errors);
         for line in log.lines {
             self.module_messages.push(line);
         }
-        log.errors
+        (log.errors, end)
     }
 
     pub(crate) fn render_log(messages: MessageLog, extra_errors: Vec<String>) -> RenderedLog {

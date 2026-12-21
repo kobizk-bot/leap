@@ -46,7 +46,7 @@ impl<C: Core> Meta<C> {
         let floor = el.m.level_floor();
         let (lctx, transparency, depth) = (el.m.lctx(), el.m.transparency(), el.m.mctx_depth());
         let result = self.core_run(core, kind, |m| m.run_tactic(f, tactic, reference, goals));
-        self.rt.host.sync.resume(caller);
+        state::resume(&mut self.rt, caller);
         let el = self.rt.elab();
         el.m.set_mctx_depth(depth);
         el.m.set_level_floor(floor);
@@ -67,7 +67,7 @@ impl<C: Core> Meta<C> {
         let key = NameRef(syntax::lean_name_ref(&mut self.rt.host, stx.kind()));
         let locals = self.rt.elab().module_macros_for(stx.kind());
         let mut entries = Vec::new();
-        let table = std::mem::take(&mut self.rt.host.macros);
+        let table = super::take_keyed_table(&mut self.rt, Table::Macros);
         for f in self.applicable(Table::Macros, &table, key) {
             let name = self.decl_name(f);
             let h = match locals.iter().find(|m| m.decl == name) {
@@ -76,18 +76,18 @@ impl<C: Core> Meta<C> {
             };
             entries.push((name, h));
         }
-        self.rt.host.macros = table;
+        super::put_keyed_table(&mut self.rt, Table::Macros, table);
         // A freshly elaborated macro can run natively before its compiled function enters the runtime.
         let mut local_entries: Vec<_> = locals.into_iter().filter(|m| !entries.iter().any(|(n, _)| *n == m.decl))
             .map(|m| (m.decl, Handler::Module(m))).collect();
         local_entries.append(&mut entries);
-        let table = std::mem::take(&mut self.rt.host.tactics);
+        let table = super::take_keyed_table(&mut self.rt, Table::Tactics);
         for f in self.applicable(Table::Tactics, &table, key) {
             let name = self.decl_name(f);
             let builtin = table.get(&key).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX);
             local_entries.push((name, Handler::Tactic(f, self.is_core(&table, key, f), builtin)));
         }
-        self.rt.host.tactics = table;
+        super::put_keyed_table(&mut self.rt, Table::Tactics, table);
         if local_entries.is_empty() { return None; }
         Some(self.eval_handlers(kind, stx, goals, local_entries))
     }
@@ -248,10 +248,11 @@ impl<C: Core> Elab<C> {
     }
 
     fn deprecated_syntax_entries(&mut self) -> R<rustc_hash::FxHashMap<Name, Option<Rc<str>>>> {
-        let (reference, lctx) = (self.get_ref().clone(), self.m.lctx());
+        let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(Default::default()) };
         let rt = &mut meta.rt;
-        let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::deprecated_syntax_entries(rt, spec, lean_rt::typed::Erased))?;
+        let env = env::environment(rt, module).map_err(Ex::trap)?;
+        let out = lean_rt::calls::deprecated_syntax_entries(rt, env.into_obj()).map_err(Ex::trap)?;
         Ok(out.borrow().iter().map(|pair| {
             let text = pair.snd().get().map(|t| Rc::from(t.as_str()));
             (syntax::native_name_ref(&mut rt.host, pair.fst()), text)
