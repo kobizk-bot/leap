@@ -1245,6 +1245,7 @@ mod tests {
             mk_wrap("T.push", "Array.push", &[(false, erased()), (false, obj()), (false, obj())], obj()),
             mk_wrap("T.uset", "Array.uset", &[(false, erased()), (false, obj()), (false, uszt()), (false, obj()), (false, erased())], obj()),
             mk_wrap("T.set", "Array.set", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj()), (false, erased())], obj()),
+            mk_wrap("T.setIfInBounds", "Array.setIfInBounds", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj())], obj()),
             mk_wrap("T.setBang", "Array.set!", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj())], obj()),
         ];
 
@@ -1330,14 +1331,25 @@ mod tests {
         assert_ne!(arr_nat_set.borrow().addr(), hold2.borrow().addr());
         assert!(arr_nat_set.borrow().array_get(0).same(z.borrow()));
 
-        // set!: out-of-bounds falls back to slot (does not crash, returns unchanged array).
+        // setIfInBounds: out-of-bounds and big-Nat indices fall back to slot and return unchanged array.
         let big_idx = Obj::<Nat>::of_big(num_bigint::BigInt::from(1u128 << 64));
-        let arr_oob = call(&mut rt, "T.setBang", vec![er(), vo(arr_nat_set), vo(big_idx.erase()), vo(x.clone())]);
+        let arr_oob = call(&mut rt, "T.setIfInBounds", vec![er(), vo(arr_nat_set), vo(big_idx.clone().erase()), vo(x.clone())]);
         assert_eq!(arr_oob.borrow().array_size(), 3);
-        let arr_oob2 = call(&mut rt, "T.setBang", vec![er(), vo(arr_oob), vo(Obj::<Nat>::small(99).erase()), vo(x.clone())]);
+        let arr_oob2 = call(&mut rt, "T.setIfInBounds", vec![er(), vo(arr_oob), vo(Obj::<Nat>::small(99).erase()), vo(x.clone())]);
         assert_eq!(arr_oob2.borrow().array_size(), 3);
 
-        drop((shared, hold, hold2, arr_oob2));
+        // set!: in-bounds succeeds via inline/ARRAY_SET, while out-of-bounds reaches `a_set`'s `eprintln` slow path.
+        let arr_bang_ok = call(&mut rt, "T.setBang", vec![er(), vo(arr_oob2), vo(Obj::<Nat>::small(2).erase()), vo(x.clone())]);
+        assert!(arr_bang_ok.borrow().array_get(2).same(x.borrow()));
+        let f_bang = rt.fun_id_of(Obj::<Name>::of_str("T.setBang").borrow());
+        let oob_err = rt.call_values(f_bang, vec![er(), vo(arr_bang_ok.clone()), vo(Obj::<Nat>::small(99).erase()), vo(x.clone())])
+            .expect_err("Array.set! out-of-bounds must fall back to eprintln");
+        assert!(oob_err.0.contains("IO.FS.Stream.ofHandle"), "unexpected trap: {}", oob_err.0);
+        let big_err = rt.call_values(f_bang, vec![er(), vo(arr_bang_ok.clone()), vo(big_idx.erase()), vo(x.clone())])
+            .expect_err("Array.set! big-Nat index must fall back to eprintln");
+        assert!(big_err.0.contains("IO.FS.Stream.ofHandle"), "unexpected trap: {}", big_err.0);
+
+        drop((shared, hold, hold2, arr_bang_ok));
         assert_eq!(x.borrow().ref_count(), 1);
         assert_eq!(y.borrow().ref_count(), 1);
         assert_eq!(z.borrow().ref_count(), 1);
