@@ -2275,7 +2275,7 @@ impl<C: Core> Elab<C> {
         let compile = self.m.opts().bootstrap_gen_matcher_code;
         self.module_matchers.push(ModuleMatcher { name, kind: ModuleMatcherKind::Matcher(value, compile) });
         self.add_aux_decl(d, Some(mi), red)?;
-        self.fork_on_add(kind, true);
+        self.fork_on_add(kind, false);
         // `addMatcher`'s `enableRealizationsForConst`.
         self.enable_realizations(name);
         if self.m.opts().bootstrap_gen_matcher_code {

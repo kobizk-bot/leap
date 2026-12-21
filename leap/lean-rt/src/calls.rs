@@ -51,9 +51,9 @@ pub fn def_deriving_command<H: Host>(rt: &mut Rt<H>, decl_name: Obj<Name>, class
     rt.call_stub(6, (decl_name, classes, field2, a, a4, field5, ))
 }
 
-/// `Leap.compileCommand : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Option Lean.Name)))) → Lean.Elab.Command.CommandElab`
+/// `Leap.compileCommand : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Prod (Option Lean.Name) (Option Lean.DeclNameGenerator))))) → Lean.Elab.Command.CommandElab`
 #[inline(always)]
-pub fn compile_command<H: Host>(rt: &mut Rt<H>, inlines: Obj<Array<Prod<Name, Prod<Nat, Any>>>>, impls: Obj<Array<Prod<Name, Name>>>, groups: Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>>, field3: Ref<'_, Syntax>, a: Ref<'_, CommandContext>, a5: Ref<'_, StRef<CommandState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn compile_command<H: Host>(rt: &mut Rt<H>, inlines: Obj<Array<Prod<Name, Prod<Nat, Any>>>>, impls: Obj<Array<Prod<Name, Name>>>, groups: Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Prod<Opt<Name>, Opt<DeclNameGenerator>>>>>>>, field3: Ref<'_, Syntax>, a: Ref<'_, CommandContext>, a5: Ref<'_, StRef<CommandState>>, field6: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(7, (inlines, impls, groups, field3, a, a5, field6, ))
 }
 
@@ -1083,9 +1083,9 @@ pub fn mk_auto_bound_exception<H: Host>(rt: &mut Rt<H>, n: Obj<Name>) -> R<Obj<A
     rt.call_stub(178, (n, ))
 }
 
-/// `Leap.compileDeclarations : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Option Lean.Name)))) → Lean.Core.CoreM Unit`
+/// `Leap.compileDeclarations : Array (Prod Lean.Name (Prod Nat Bool)) → Array (Prod Lean.Name Lean.Name) → Array (Prod (Array Lean.Name) (Prod Leap.CompileErrors (Prod Lean.Syntax (Prod (Option Lean.Name) (Option Lean.DeclNameGenerator))))) → Lean.Core.CoreM Unit`
 #[inline(always)]
-pub fn compile_declarations<H: Host>(rt: &mut Rt<H>, inlines: Ref<'_, Array<Prod<Name, Prod<Nat, Any>>>>, impls: Ref<'_, Array<Prod<Name, Name>>>, groups: Ref<'_, Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>>, a: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
+pub fn compile_declarations<H: Host>(rt: &mut Rt<H>, inlines: Ref<'_, Array<Prod<Name, Prod<Nat, Any>>>>, impls: Ref<'_, Array<Prod<Name, Name>>>, groups: Ref<'_, Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Prod<Opt<Name>, Opt<DeclNameGenerator>>>>>>>, a: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
     rt.call_stub(179, (inlines, impls, groups, a, a4, field5, ))
 }
 
@@ -3360,7 +3360,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.derivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.derivingHandlersAreToolchain", Sig { params: &[<Ref<'static, Name> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.defDerivingCommand", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Array<Syntax>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
-    ("Leap.compileCommand", Sig { params: &[<Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Obj<Array<Prod<Name, Name>>> as Param>::PASS, <Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.compileCommand", Sig { params: &[<Obj<Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Obj<Array<Prod<Name, Name>>> as Param>::PASS, <Obj<Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Prod<Opt<Name>, Opt<DeclNameGenerator>>>>>>> as Param>::PASS, <Ref<'static, Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, StRef<CommandState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.simprocsArray", Sig { params: &[<bool as Param>::PASS, <Obj<Array<Name>> as Param>::PASS, <Obj<Array<Prod<Name, Any>>> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Except<Str, Array<MetaSimpSimprocs>>>> as Param>::PASS }),
     ("Leap.isSimprocDecl", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Any> as Param>::PASS, <Obj<Options> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Lean.Meta.auxLemmasExt", Sig { params: &[], result: <Obj<EnvExtension<PhmNode<Any, Prod<Name, List<Name>>>>> as Param>::PASS }),
@@ -3532,7 +3532,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.commandDeclarationContext", Sig { params: &[<Ref<'static, CommandContext> as Param>::PASS], result: <Obj<Prod<Syntax, Prod<Nat, Nat>>> as Param>::PASS }),
     ("Leap.mkUnsupportedSyntaxException", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
     ("Leap.mkAutoBoundException", Sig { params: &[<Obj<Name> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
-    ("Leap.compileDeclarations", Sig { params: &[<Ref<'static, Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Name>>> as Param>::PASS, <Ref<'static, Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Opt<Name>>>>>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.compileDeclarations", Sig { params: &[<Ref<'static, Array<Prod<Name, Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Name, Name>>> as Param>::PASS, <Ref<'static, Array<Prod<Array<Name>, Prod<Any, Prod<Syntax, Prod<Opt<Name>, Opt<DeclNameGenerator>>>>>>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.mvarErrorImplicitArg", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<LocalContext> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
     ("Leap.mvarErrorHole", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),
     ("Leap.mvarErrorCustom", Sig { params: &[<Ref<'static, Expr> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <Obj<Any> as Param>::PASS], result: <Obj<TermMVarErrorInfo> as Param>::PASS }),

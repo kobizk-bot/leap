@@ -2502,9 +2502,7 @@ mod replay_tests {
                 exported: Exported::AsIs, unsafe_: false, partial: false,
                 check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone,
             }, None, None);
-            el.compile_queue.push(super::super::CompileGroup {
-                names: vec![name], errors: super::super::CompileErrors::Ignore, reference: Syntax::missing(), realized_for: None,
-            });
+            el.queue_compile(vec![name], super::super::CompileErrors::Ignore);
             el.inline_marks.push((name, 1, false));
         };
         let simulate_commit = |el: &mut Elab<Meta>, mark: usize| {

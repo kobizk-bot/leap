@@ -7127,11 +7127,12 @@ pub(super) enum CompileAt<'a> {
 
 /// `Leap.compileDeclarations`' arguments: the `@[inline]`-family marks (declaration, kind, whether an attribute set it), the
 /// `implemented_by` pairs, and the groups to compile (their declarations, error mode, reference, and the declaration
-/// a realization compiles them for).
+/// a realization compiles them for, and the declaration generator at the task's fork).
 type CompileArguments = (
     Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::view::Prod<lean_rt::view::Nat, Any>>>>,
     Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::views::Name, lean_rt::views::Name>>>,
-    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::view::Array<lean_rt::views::Name>, lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::views::Syntax, lean_rt::view::Opt<lean_rt::views::Name>>>>>>,
+    Obj<lean_rt::view::Array<lean_rt::view::Prod<lean_rt::view::Array<lean_rt::views::Name>, lean_rt::view::Prod<Any, lean_rt::view::Prod<lean_rt::views::Syntax,
+        lean_rt::view::Prod<lean_rt::view::Opt<lean_rt::views::Name>, lean_rt::view::Opt<lean_rt::views::DeclNameGenerator>>>>>>>,
 );
 
 fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::CompileGroup],
@@ -7142,7 +7143,11 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
         let names: Vec<_> = group.names.iter().map(|&n| syntax::lean_name_owned(h, n)).collect();
         let reference = syntax::to_lean_owned(h, &group.reference);
         let realized_for = group.realized_for.map_or_else(Obj::none, |n| Obj::some(syntax::lean_name_owned(h, n)));
-        Obj::pair(Obj::array_of(names.into_iter()), Obj::pair(Obj::scalar(group.errors as usize), Obj::pair(reference, realized_for)))
+        let generator = group.generator.as_ref().map_or_else(Obj::none, |g| {
+            Obj::some(boundary::decl_generator(h, g.prefix, g.idx, &g.parents))
+        });
+        Obj::pair(Obj::array_of(names.into_iter()), Obj::pair(Obj::scalar(group.errors as usize),
+            Obj::pair(reference, Obj::pair(realized_for, generator))))
     }).collect();
     let inlines: Vec<_> = inlines.iter().map(|&(n, k, attr)| {
         Obj::pair(syntax::lean_name_owned(h, n), Obj::pair(Obj::<lean_rt::view::Nat>::small(k as usize), Obj::scalar(attr as usize)))
@@ -7505,7 +7510,7 @@ impl<C: Core> Elab<C> {
 
     /// Compile a published declaration group before elaborating its dependents.
     pub(super) fn compile_published(&mut self, names: &[Name]) -> R<()> {
-        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone(), realized_for: None };
+        let group = super::CompileGroup { names: names.to_vec(), errors: super::CompileErrors::Report, reference: self.reference.clone(), realized_for: None, generator: None };
         self.compile_batch(&[group], &[], &[], CompileAt::Use)
     }
 

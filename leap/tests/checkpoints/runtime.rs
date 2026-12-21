@@ -957,3 +957,51 @@ run_cmd do
     };
     assert_eq!(run("worker"), run("sync"));
 }
+
+/// A compiler pass runs in the child of the declaration generator. Its
+/// parent continues on the command, independently of the compiler's own
+/// generator for ordinary names.
+#[test]
+fn command_reader_forks_the_declaration_generator() {
+    let source = r#"import Lean
+open Lean Compiler LCNF
+
+@[cpass] def reportGenerator : PassInstaller :=
+  .installAtEnd .base {
+    name := `reportGenerator
+    phase := .base
+    run := fun decls => do
+      let g ← getDeclNGen
+      logInfo m!"compiler generator {g.namePrefix} {g.idx} {g.parentIdxs}"
+      return decls
+  }
+"#;
+    let target = r#"import Aeneas
+open Lean
+def firstGenerator (x : Nat) := x + ([4, 5, 6] : List Nat).length
+theorem basic (x : Nat) : firstGenerator x = x + 3 := by rfl
+def secondGenerator (x : Nat) := firstGenerator (x + 5)
+run_cmd do
+  let g ← getDeclNGen
+  logInfo m!"command generator {g.namePrefix} {g.idx} {g.parentIdxs}"
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", target)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"]);
+        if mode == "worker" {
+            assert!(log.matches("compiler worker: AeneasMeta:").count() >= 2, "{log}");
+            assert!(!log.contains("compiler owner:"), "{log}");
+        }
+        std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap()
+    };
+    let expected = run("sync");
+    let forks: Vec<_> = expected.lines().filter_map(|line| line.split_once("compiler generator ").map(|(_, g)| g)).collect();
+    assert!(forks.len() >= 2 && forks[0] != forks[1], "{expected}");
+    for fork in &forks[..2] {
+        assert!(fork.starts_with("_private.AeneasMeta.0 1 ["), "{expected}");
+    }
+    assert!(expected.contains("command generator _private.AeneasMeta.0"), "{expected}");
+    assert_eq!(run("worker"), expected);
+}

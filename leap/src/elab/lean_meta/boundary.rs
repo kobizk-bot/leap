@@ -1988,6 +1988,10 @@ lean_rt::prim! {
 /// `parentIdxs` innermost first).
 pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> Obj<lean::DeclNameGenerator> {
     let (base, idx, parents) = { let e = h.elab_held(); (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone()) };
+    decl_generator(h, base, idx, &parents)
+}
+
+pub(super) fn decl_generator<C: Core>(h: &mut MetaHost<C>, base: crate::name::Name, idx: usize, parents: &[usize]) -> Obj<lean::DeclNameGenerator> {
     let parents = Obj::list_of(parents.iter().rev().map(|&i| Obj::<Nat>::small(i)));
     Obj::<lean::DeclNameGenerator>::new(super::syntax::lean_name_owned(h, base), Obj::<Nat>::small(idx), parents)
 }

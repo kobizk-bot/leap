@@ -2499,15 +2499,27 @@ impl<C: Core> Elab<C> {
 
     /// Compile `names` once the command has added its constants, at the current reference, as Lean compiles them.
     pub(in crate::elab) fn queue_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors) {
-        let reference = self.reference.clone();
-        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for: None });
+        self.enqueue_compilation(names, errors, None);
     }
 
     /// `queue_compile` of the constants a realization for `for_const` made (`realizeConst` compiles them in the
     /// environment `enableRealizationsForConst` saved for it).
     pub(in crate::elab) fn queue_realization_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors, for_const: Name) {
+        self.enqueue_compilation(names, errors, Some(for_const));
+    }
+
+    /// Reserve the same child as `compileDecls`'s `wrapAsyncAsSnapshot` at
+    /// the call site. The command can leave this scope before compilation.
+    fn enqueue_compilation(&mut self, names: Vec<Name>, errors: super::CompileErrors, realized_for: Option<Name>) {
         let reference = self.reference.clone();
-        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for: Some(for_const) });
+        let generator = self.m.opts().elab_async.then(|| {
+            let generator = super::CompileGenerator {
+                prefix: self.aux_name_base, idx: self.aux_name_idx, parents: self.aux_name_parents.clone(),
+            };
+            self.aux_name_idx += 1;
+            generator
+        });
+        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for, generator });
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:
