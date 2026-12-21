@@ -267,7 +267,8 @@ pub trait Core: 'static {
     fn add_entry(&mut self, r: &crate::record::Record);
     /// Whether the current module's `extraModUses` has the dependency on `module` (exported, `meta`).
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool;
-    /// The current module's `extraModUses`: the dependencies' modules, whether exported and whether `meta`.
+    /// The current module's `extraModUses`, newest first (matching `extraModUses.getEntries`): the dependencies'
+    /// modules, whether exported and whether `meta`.
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)>;
     /// Whether the current module's `indirectModUseExt` entries have attribute `kind` on declaration `decl`.
     fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool;
