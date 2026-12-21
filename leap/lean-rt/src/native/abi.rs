@@ -623,16 +623,36 @@ pub(super) unsafe extern "C" fn n_apply<H: Host>(ctx: *mut NativeCtx, c: Obj, ar
             && let Some((fun, arity, fixed)) = c.borrow().closure_info()
             && fixed + a.len() == arity
             && arity <= 16
-            && let Some(nf) = rt.native_entry(fun)
         {
-            let mut buf = [0u64; 16];
-            if fixed == 0 {
-                if c.is_exclusive() { c.del(); } else { drop(c); }
-            } else {
-                c.take_closure_captures(&mut buf[..fixed]);
+            use crate::interp::Entry;
+            let ent = match rt.entry_copy(fun) {
+                Entry::Slow => rt.native_entry(fun).map_or(Entry::Slow, Entry::Native),
+                e => e,
+            };
+            if matches!(ent, Entry::Native(_) | Entry::Prim(_, _) | Entry::Ir(_)) {
+                let mut buf = [std::mem::MaybeUninit::<u64>::uninit(); 16];
+                let slice: &[u64] = if fixed == 0 {
+                    if c.is_exclusive() { c.del(); } else { drop(c); }
+                    a
+                } else {
+                    c.take_closure_captures_uninit(&mut buf[..fixed]);
+                    let ptr = buf.as_mut_ptr() as *mut u64;
+                    std::ptr::copy_nonoverlapping(a.as_ptr(), ptr.add(fixed), a.len());
+                    std::slice::from_raw_parts(ptr, arity)
+                };
+                return match ent {
+                    Entry::Native(nf) => (nf.adapter)(ctx, nf.direct, slice.as_ptr()),
+                    Entry::Prim(pf, owned) => {
+                        let r = rt.call_prim_fast(fun, pf, owned, slice);
+                        ok(rt, r)
+                    }
+                    Entry::Ir(code) => {
+                        let r = rt.call_ir_fast(fun, code, slice);
+                        ok(rt, r)
+                    }
+                    _ => unreachable!(),
+                };
             }
-            buf[fixed..arity].copy_from_slice(a);
-            return (nf.adapter)(ctx, nf.direct, buf.as_ptr());
         }
         let r = rt.apply_words(c, a).map(|v| v.into_raw() as u64);
         (rt, r)
