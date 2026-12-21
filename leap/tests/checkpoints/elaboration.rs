@@ -837,7 +837,7 @@ fn decide_utf8_length_and_prefix() {
 #[test]
 fn result_out_param_support_requires_coe_m() {
     check_project(&[
-        ("CompPoly.OutParamCoeMPrelude", include_str!("../fixtures/out_param_coe_m_prelude.lean")),
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/out_param_coe_m_prelude.lean")),
         ("CompPoly", include_str!("../fixtures/out_param_coe_m_check.lean")),
     ]);
 }

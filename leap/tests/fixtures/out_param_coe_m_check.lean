@@ -1,4 +1,4 @@
-import CompPoly.OutParamCoeMPrelude
+import CompPoly.Bivariate.Bytes
 import Lean.Meta.Basic
 
 open Lean Meta
