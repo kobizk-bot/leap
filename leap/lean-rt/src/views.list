@@ -99,6 +99,7 @@ EST.Out as EstOut
 Except
 Lean.ModuleData
 Lean.Import
+Lean.ExtraModUse
 Lean.Elab.WF.EqnInfo as WfEqnInfo
 Lean.Elab.Structural.EqnInfo as StructuralEqnInfo
 Lean.Parser.ParserExtension.OLeanEntry as ParserOLeanEntry

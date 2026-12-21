@@ -23,6 +23,9 @@ pub(super) enum Kept {
 #[derive(Default)]
 pub(super) struct Scopes {
     contexts: Vec<Weak<Context>>,
+    /// Only contexts filled by this job can contain answers from its
+    /// private suffix. Slot reuse within a job is harmless on invalidation.
+    reader_answers: rustc_hash::FxHashSet<usize>,
     free_contexts: Vec<usize>,
     expired: Rc<std::cell::RefCell<Vec<usize>>>,
     retired: Rc<std::cell::RefCell<Vec<Rc<Context>>>>,
@@ -992,7 +995,12 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
                 view.scoped_entries_layer,
             ]));
         }
-        if keep { *ctx.query_view.borrow_mut() = Some(view); }
+        if keep {
+            if rt.host.exts.reader_live_epochs.is_some() {
+                rt.host.exts.realizations.reader_answers.insert(id);
+            }
+            *ctx.query_view.borrow_mut() = Some(view);
+        }
         result
     });
     rt.elab().m.restore_realization(elab.m);
@@ -1000,23 +1008,21 @@ fn isolated_scope<C: Core, T>(rt: &mut Rt<H<C>>, id: usize, query: bool, f: impl
     result
 }
 
-/// Run a deferred command's refusal logging and linters inside the frozen realization context of `frozen_env`,
-/// populating the forked `Elab` with the command's saved state via `setup` and restoring borrowed buffers via
-/// `teardown` on exit.
-pub(in crate::elab::lean_meta) fn with_lint_scope<C: Core, T>(
+/// Enter a command's frozen declaration, extension and record roots. The
+/// consumer supplies the task-local state and returns any borrowed buffers.
+pub(in crate::elab::lean_meta) fn with_command_context<C: Core, T>(
     rt: &mut Rt<H<C>>,
     frozen_env: Ref<'_>,
     setup: impl FnOnce(&mut crate::elab::Elab<C>, &mut crate::elab::Elab<C>),
-    f: impl FnOnce(&mut crate::elab::Elab<C>) -> T,
+    f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
     teardown: impl FnOnce(&mut crate::elab::Elab<C>, &mut crate::elab::Elab<C>),
 ) -> R<T> {
     let id = super::Env::of(frozen_env)?.scope();
     let suspended = suspend_live_scope(rt);
     let ctx = rt.host.exts.realizations.context(id);
-    let (core, barriers, initial_view, initial_records) = {
+    let (core, barriers) = {
         let body = ctx.body();
-        let core = rt.elab().m.fork_realization(&body.native);
-        (core, body.realization_barriers.clone(), body.view.clone(), body.records.clone())
+        (rt.elab().m.fork_realization(&body.native), body.realization_barriers.clone())
     };
     let kinds = rt.elab().k.clone();
     let mut elab = crate::elab::Elab::with_kinds(core, kinds);
@@ -1027,60 +1033,83 @@ pub(in crate::elab::lean_meta) fn with_lint_scope<C: Core, T>(
     // The setup installs the command state captured with this environment, including
     // declaration-time realization visibility.
     setup(&mut elab, rt.elab());
-    let result = rt.with_replaced_elab(&mut elab, |rt| {
-        let mut view = initial_view;
-        if !view.layers_ready && let Some([dep, ent, sdep, sent]) = ctx.cached_layers.get() {
-            view.dependency_layer = dep;
-            view.entries_layer = ent;
-            view.scoped_dependency_layer = sdep;
-            view.scoped_entries_layer = sent;
-            view.layers_ready = true;
-        }
-        view.swap(&mut rt.host.exts);
-        let records = super::super::RECORDS.with(|r| r.replace(initial_records));
-        let active = std::mem::replace(&mut rt.host.exts.realizations.active, id);
-        let scopes = &mut rt.host.exts.realizations;
-        scopes.next_invocation = scopes.next_invocation.checked_add(1).expect("realization context identities");
-        assert!(scopes.next_invocation < BOOTSTRAP_CONTEXT);
-        let invocation = std::mem::replace(&mut scopes.invocation, scopes.next_invocation);
-        let mut names = super::super::handles::Handles::default();
-        rt.host.hs.swap_context(&mut names);
-        let fns = rt.host.sync.f;
-        let (mvars, lmvars) = (rt.elab().m.num_mvars(), rt.elab().m.num_lmvars());
-        let sync = std::mem::replace(&mut rt.host.sync, super::super::state::Sync::for_isolated_scope(fns, mvars, lmvars));
-        let reducibility = std::mem::take(&mut rt.host.reducibility);
-        let grind = std::mem::take(&mut rt.host.grind_simprocs);
-        let command = std::mem::replace(&mut rt.host.command, false);
-        let core_state = rt.host.replace_core_state(None);
-        let realizing = std::mem::take(&mut rt.host.realizing);
-        let adds_native = rt.host.adds_native.take();
-        let result = super::super::state::initial(rt, &[]).map(|initial| {
-            drop(initial);
-            f(rt.elab())
-        });
-        super::super::messages::freeze(rt);
-        rt.host.adds_native = adds_native;
-        rt.host.realizing = realizing;
-        rt.host.replace_core_state(core_state);
-        rt.host.command = command;
-        rt.host.grind_simprocs = grind;
-        rt.host.reducibility = reducibility;
-        rt.host.sync.end_declaration();
-        rt.host.sync = sync;
-        rt.host.hs.swap_context(&mut names);
-        names.end_declaration();
-        rt.host.exts.realizations.active = active;
-        rt.host.exts.realizations.invocation = invocation;
-        super::super::RECORDS.with(|r| r.replace(records));
-        rt.host.exts.forget_terms();
-        rt.host.exts.base.clear();
-        rt.host.exts.applied = Default::default();
-        view.swap(&mut rt.host.exts);
-        result
-    });
+    let result = rt.with_replaced_elab(&mut elab, |rt| activate_command(rt, id, &ctx, f));
     teardown(&mut elab, rt.elab());
     rt.elab().m.restore_realization(elab.m);
     if let Some(ctx) = suspended { *ctx.body.borrow_mut() = None; }
+    result
+}
+
+/// A proof reader already entered the exact published native environment.
+/// Enter its Lean projection in that elaborator. No parent native scope or
+/// metavariable state needs to be suspended in a dedicated reader.
+pub(in crate::elab::lean_meta) fn with_reader_context<T>(
+    rt: &mut Rt<H<crate::meta::Meta>>,
+    frozen_env: Ref<'_>,
+    f: impl FnOnce(&mut Rt<H<crate::meta::Meta>>) -> R<T>,
+) -> R<T> {
+    let id = super::Env::of(frozen_env)?.scope();
+    let ctx = rt.host.exts.realizations.context(id);
+    rt.elab().realization_barriers = ctx.body().realization_barriers.clone();
+    rt.elab().begin_command_records();
+    activate_command(rt, id, &ctx, f)
+}
+
+fn activate_command<C: Core, T>(
+    rt: &mut Rt<H<C>>, id: usize, ctx: &Context, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
+) -> R<T> {
+    let (initial_view, initial_records) = {
+        let body = ctx.body();
+        (body.view.clone(), body.records.clone())
+    };
+    let mut view = initial_view;
+    if !view.layers_ready && let Some([dep, ent, sdep, sent]) = ctx.cached_layers.get() {
+        view.dependency_layer = dep;
+        view.entries_layer = ent;
+        view.scoped_dependency_layer = sdep;
+        view.scoped_entries_layer = sent;
+        view.layers_ready = true;
+    }
+    view.swap(&mut rt.host.exts);
+    let records = super::super::RECORDS.with(|r| r.replace(initial_records));
+    let active = std::mem::replace(&mut rt.host.exts.realizations.active, id);
+    let scopes = &mut rt.host.exts.realizations;
+    scopes.next_invocation = scopes.next_invocation.checked_add(1).expect("realization context identities");
+    assert!(scopes.next_invocation < BOOTSTRAP_CONTEXT);
+    let invocation = std::mem::replace(&mut scopes.invocation, scopes.next_invocation);
+    let mut names = super::super::handles::Handles::default();
+    rt.host.hs.swap_context(&mut names);
+    let fns = rt.host.sync.f;
+    let (mvars, lmvars) = (rt.elab().m.num_mvars(), rt.elab().m.num_lmvars());
+    let sync = std::mem::replace(&mut rt.host.sync, super::super::state::Sync::for_isolated_scope(fns, mvars, lmvars));
+    let reducibility = std::mem::take(&mut rt.host.reducibility);
+    let grind = std::mem::take(&mut rt.host.grind_simprocs);
+    let command = std::mem::replace(&mut rt.host.command, false);
+    let core_state = rt.host.replace_core_state(None);
+    let realizing = std::mem::take(&mut rt.host.realizing);
+    let adds_native = rt.host.adds_native.take();
+    // A native command starts without a Lean metavariable frame.
+    // Its first callback establishes the base at that callback's entry,
+    // after any intervening native assignments.
+    let result = f(rt);
+    super::super::messages::freeze(rt);
+    rt.host.adds_native = adds_native;
+    rt.host.realizing = realizing;
+    rt.host.replace_core_state(core_state);
+    rt.host.command = command;
+    rt.host.grind_simprocs = grind;
+    rt.host.reducibility = reducibility;
+    rt.host.sync.end_declaration();
+    rt.host.sync = sync;
+    rt.host.hs.swap_context(&mut names);
+    names.end_declaration();
+    rt.host.exts.realizations.active = active;
+    rt.host.exts.realizations.invocation = invocation;
+    super::super::RECORDS.with(|r| r.replace(records));
+    rt.host.exts.forget_terms();
+    rt.host.exts.base.clear();
+    rt.host.exts.applied = Default::default();
+    view.swap(&mut rt.host.exts);
     result
 }
 
@@ -1298,6 +1327,9 @@ pub(super) fn context_state<C: Core>(rt: &mut Rt<H<C>>, id: usize, index: usize,
     let ctx = rt.host.exts.realizations.context(id);
     if let Some(s) = ctx.built.borrow().get(&index) { return Ok(s.clone()); }
     let s = isolated_scope(rt, id, false, build)?;
+    if rt.host.exts.reader_live_epochs.is_some() {
+        rt.host.exts.realizations.reader_answers.insert(id);
+    }
     ctx.built.borrow_mut().insert(index, s.clone());
     Ok(s)
 }
@@ -1754,6 +1786,17 @@ mod tests {
                 }
                 assert_eq!(rt.host.exts.realizations.next_invocation, invocation);
                 drop(ext);
+                // Unresolving a name in a saved message tries the same candidates
+                // repeatedly. Only a distinct query needs another context switch.
+                let absent = Obj::<lean::Name>::of_str("absentCandidate");
+                rt.host.formatting_message = true;
+                for (skip, entered) in [(true, 1), (true, 1), (false, 2), (false, 2)] {
+                    let env = super::Env::lean(frozen.borrow());
+                    assert_eq!(super::super::environment_contains(rt, env, absent.borrow().erase(), skip).unwrap(), 0);
+                    assert_eq!(rt.host.exts.realizations.next_invocation, invocation + entered);
+                }
+                rt.host.formatting_message = false;
+                rt.host.format_names = Default::default();
                 let auxiliary = super::super::super::syntax::lean_name_owned(&mut rt.host, auxiliary);
                 let auxiliary = auxiliary.borrow().erase();
                 let constant = lookup_constant(rt, super::Env::lean(frozen.borrow()), auxiliary).unwrap().unwrap();

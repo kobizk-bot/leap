@@ -501,15 +501,15 @@ pub fn has_extra_mod_use<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, module: Obj<Nam
     rt.call_stub(81, (env, module, is_exported, is_meta, ))
 }
 
-/// `Leap.extraModUsesIn : Lean.Environment → Array (Prod Lean.Name (Prod Bool Bool))`
+/// `Leap.extraModUsesIn : Lean.Environment → List Lean.ExtraModUse`
 #[inline(always)]
-pub fn extra_mod_uses_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Any, Any>>>>> {
+pub fn extra_mod_uses_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<List<ExtraModUse>>> {
     rt.call_stub(82, (env, ))
 }
 
-/// `Leap.extraModUsesInSync : Lean.Environment → Array (Prod Lean.Name (Prod Bool Bool))`
+/// `Leap.extraModUsesInSync : Lean.Environment → List Lean.ExtraModUse`
 #[inline(always)]
-pub fn extra_mod_uses_in_sync<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Any, Any>>>>> {
+pub fn extra_mod_uses_in_sync<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<List<ExtraModUse>>> {
     rt.call_stub(83, (env, ))
 }
 
@@ -3453,8 +3453,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.simpUseDecls", Sig { params: &[<Ref<'static, Array<SimpOrigin>> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.extraModUsesName", Sig { params: &[], result: <Obj<Name> as Param>::PASS }),
     ("Leap.hasExtraModUse", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <bool as Param>::PASS }),
-    ("Leap.extraModUsesIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
-    ("Leap.extraModUsesInSync", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
+    ("Leap.extraModUsesIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<List<ExtraModUse>> as Param>::PASS }),
+    ("Leap.extraModUsesInSync", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<List<ExtraModUse>> as Param>::PASS }),
     ("Leap.extraModUsesOfDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
     ("Lean.getReducibilityStatusCore", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <u8 as Param>::PASS }),
     ("Lean.Environment.getProjectionFnInfo?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),

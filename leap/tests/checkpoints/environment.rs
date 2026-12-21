@@ -2099,12 +2099,14 @@ fn abandoned_async_theorem_keeps_its_signature() {
     // The module fails, so it is no reference of its own: it is compared with the pinned project's module of its name.
     let module = "CompPoly.Data.Classes.LawfulBEq";
     let project = fixture_on_stock(&[(module, include_str!("../fixtures/async_theorem_abandoned.lean"))], &[module]);
-    let out = project.0.join("out");
-    let stderr = run_build(&project, &out, module, &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
-    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
-    let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap();
-    assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"));
+    for width in ["0", "2"] {
+        let out = project.0.join(width);
+        let stderr = run_build(&project, &out, module, &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == module).unwrap_or_else(|| panic!("{stderr}"));
+        assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+        let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+        assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"), "width {width}: {row}\n{stderr}");
+    }
 }
 
 #[test]

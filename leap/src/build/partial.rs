@@ -861,7 +861,7 @@ pub(super) mod tests {
             assert_eq!(st.names.display(c.name), "thm");
             assert_eq!(std::fs::read(&link).unwrap(), prefix, "decoding the theorem's statement reads the prefix alone");
             let Kind::Thm { value, .. } = &c.kind else { panic!("a theorem") };
-            let proof = env.thm_value(&st, value);
+            let proof = env.thm_value(&st, value).expect("completed theorem in artifact");
             let crate::expr::E::Const(n, _) = st.ex.get(proof) else { panic!("the proof, a constant") };
             assert_eq!(st.names.display(n), "proof");
             assert_eq!(std::fs::read(&link).unwrap(), whole);
@@ -928,7 +928,7 @@ pub(super) mod tests {
             };
             std::fs::remove_file(crate::artifact::partial_record(&cache, &hash)).unwrap();
             let Kind::Thm { value, .. } = &c.kind else { panic!("a theorem") };
-            env.thm_value(&st, value);
+            env.thm_value(&st, value).expect("completed theorem in artifact");
             panic!("the proof read");
         }).unwrap();
         let line = failure_in(&stderr).unwrap_or_else(|| panic!("no cache failure in:\n{stderr}"));
@@ -1024,7 +1024,7 @@ pub(super) mod tests {
             sec.decode_const(0, Some(m), &mut super::super::const_section::SharedStoreSink { st: &st }, &mut memo)
         };
         let Kind::Thm { value, .. } = &c.kind else { panic!("a theorem") };
-        env.thm_value(&st, value);
+        env.thm_value(&st, value).expect("completed theorem in artifact");
         panic!("the proof read");
     }
 }

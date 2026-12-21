@@ -753,7 +753,7 @@ impl<C: Core> Elab<C> {
         if names.is_empty() {
             return Ok(());
         }
-        let refusals = self.m.kernel_refusals_of(&names)?;
+        let refusals = self.checked_prefix()?.kernel_refusals_of(&names)?;
         self.report_command_kernel_refusals_inner(refusals)
     }
 
