@@ -791,7 +791,7 @@ fn build_with(
     // Move `set.modules` directly into the meta layer's dependency images instead of cloning every
     // module's header, direct-import list, and section directory; keep the reader lease.
     let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> =
-        std::mem::take(&mut set.modules).into_iter().zip(set_is_module).map(|(m, is_module)| {
+        set.modules.into_iter().zip(set_is_module).map(|(m, is_module)| {
             let name = m.header.module.clone();
             (name, crate::elab::lean_meta::DependencyImage {
                 path: m.path, hash: m.hash, header: m.header, directory: m.directory,

@@ -49,6 +49,7 @@ impl Layout {
         Layout::place(deps, export, project, true)
     }
 
+    /// Shared builder for [`Layout::new`] and [`Layout::probe`]; expects `imports.txt` flags in canonical `pam` order.
     fn place(deps: &super::deps::DependencySet, export: &Path, project: &Path, probe: bool) -> Layout {
         let read = |f: &str| std::fs::read_to_string(export.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let stock_names: Vec<String> = read("modules.txt").lines().map(String::from).collect();
