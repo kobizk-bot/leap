@@ -6827,11 +6827,11 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
 }
 
 
-/// What Lean's `elabCommand` does with a command its macros or command elaborators take: elaborate a macro's
-/// expansion, or take up the records of the elaborator that ran.
-enum CommandStep {
-    Expanded(crate::parse::stx::Stx),
-    Ran(Vec<LeanRecord>),
+/// `elabCommand` reports a missing handler differently from `elabCommandUsing` exhausting its entries.
+pub(super) enum CommandStep {
+    Missing,
+    Declined,
+    Ran,
 }
 
 impl<C: Core> Meta<C> {
@@ -6927,41 +6927,6 @@ impl<C: Core> Meta<C> {
                 Obj::<lean_rt::view::Nat>::small(idx), parents.clone(), lean_rt::typed::Erased,
             )
         })
-    }
-
-    fn lean_meta_command_go(&mut self, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32], core: bool) -> R<CommandStep> {
-        use crate::parse::stx::Stx as PStx;
-        for &f in ms {
-            let decl = self.decl_name(f);
-            let el = self.rt.elab();
-            let expansion = match el.native_macro(decl) {
-                Some(native) => native(self.rt.elab(), &stx.to_syntax())?.map(|s| PStx::of_syntax(&s)),
-                None => {
-                    let source = self.rt.host.source.clone();
-                    let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
-                    match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
-                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?),
-                        Ok(None) => None,
-                        Err(e) => return Err(e.into_ex()),
-                    }
-                }
-            };
-            if let Some(s) = expansion {
-                return Ok(CommandStep::Expanded(s));
-            }
-        }
-        // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
-        for &f in es {
-            let source = self.rt.host.source.clone();
-            let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
-            match self.core_run(core, kind, |meta| meta.run_command(f, l)) {
-                Ok(Some(recs)) => return Ok(CommandStep::Ran(recs)),
-                Ok(None) => continue,
-                Err(msg) => return err(msg),
-            }
-        }
-        // Lean's `elabCommand`: elaborators that all decline, or none at all.
-        if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 }
 
@@ -7887,71 +7852,55 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare, else
-    /// Lean's own for a kind the native elaborator does not elaborate (Lean core's code, run from its IR): the latest
-    /// macro that does not reject the command expands it (a native expansion when there is one), and the expansion is
-    /// elaborated; `None` when the kind has neither.
-    pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
-        let k = stx.node_kind()?;
-        let kind = self.m.st_ref().names.display(k);
-        let mut meta = Meta::enter(self)?;
+    /// `elabCommandUsing` tries each entry once. Dependencies and the module come before native command
+    /// elaborators, then the remaining core entries. Macro dispatch is complete before this step.
+    fn try_command_elabs(&mut self, stx: &crate::parse::stx::Stx, core: bool) -> R<CommandStep> {
+        let Some(k) = stx.node_kind() else { return Ok(CommandStep::Missing) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(CommandStep::Missing) };
         let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
-        let (ms, es) = (meta.imported(Table::Macros, key), meta.imported(Table::Commands, key));
-        let core = ms.is_empty() && es.is_empty();
-        let (ms, es) = if core { (meta.core_imported(Table::Macros, key), meta.core_imported(Table::Commands, key)) } else { (ms, es) };
-        if ms.is_empty() && es.is_empty() {
-            return None;
+        let es = if core { meta.core_imported(Table::Commands, key) } else { meta.imported(Table::Commands, key) };
+        if es.is_empty() {
+            return Ok(CommandStep::Missing);
         }
         if let Some(e) = &meta.rt.host.exts.module_error {
-            return Some(err(e.clone()));
+            return err(e.clone());
         }
+        let kind = meta.rt.elab().m.st_ref().names.display(k);
         let before = meta.rt.elab().aux_decls.len();
-        let step = meta.lean_meta_command_go(&kind, stx, &ms, &es, core);
-        drop(meta);
-        let done = match step {
-            Ok(CommandStep::Expanded(s)) => self.with_macro_expansion_info(&stx.to_syntax(), &s.to_syntax(), |me| me.elab_command(&s)),
-            Ok(CommandStep::Ran(recs)) => self.take_records(recs),
-            Err(e) => Err(e),
-        };
-        Some(done.and_then(|()| self.commit_aux_since(before)))
-    }
-
-    /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of
-    /// `stx`, which come before Lean's own (the native elaborator's) in `commandElabAttribute`'s entries: `None`
-    /// when there are none or all of them decline (`unsupportedSyntax`).
-    pub(super) fn lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
-        let k = stx.node_kind()?;
-        let kind = self.m.st_ref().names.display(k);
-        let mut meta = Meta::enter(self)?;
-        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
-        let es = meta.imported(Table::Commands, key);
-        if es.is_empty() {
-            return None;
-        }
-        let before = meta.rt.elab().aux_decls.len();
-        let mut ran = None;
-        for &f in &es {
-            // Its source information spans the module's text, which `reprint` and `prettyPrint` read.
+        for f in es {
+            // The source information spans the module's text, which `reprint` and `prettyPrint` read.
             let source = meta.rt.host.source.clone();
             let l = parser::encode_stx(&mut meta.rt.host, source.borrow(), stx);
-            match meta.core_run(false, &kind, |meta| meta.run_command(f, l)) {
+            match meta.core_run(core, &kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => {
-                    ran = Some(Ok(recs));
-                    break;
+                    drop(meta);
+                    self.take_records(recs)?;
+                    self.commit_aux_since(before)?;
+                    return Ok(CommandStep::Ran);
                 }
                 Ok(None) => continue,
-                Err(msg) => {
-                    ran = Some(Err(msg));
-                    break;
-                }
+                Err(msg) => return err(msg),
             }
         }
-        drop(meta);
-        let done = match ran? {
-            Ok(recs) => self.take_records(recs),
-            Err(msg) => err(msg),
-        };
-        Some(done.and_then(|()| self.commit_aux_since(before)))
+        Ok(CommandStep::Declined)
+    }
+
+    pub(super) fn lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> R<CommandStep> {
+        self.try_command_elabs(stx, false)
+    }
+
+    pub(super) fn lean_meta_core_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
+        match self.try_command_elabs(stx, true) {
+            Ok(CommandStep::Missing) => None,
+            Ok(CommandStep::Declined) => Some(self.unexpected_command_syntax(stx)),
+            Ok(CommandStep::Ran) => Some(Ok(())),
+            Err(e) => Some(Err(e)),
+        }
+    }
+
+    pub(super) fn unexpected_command_syntax(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["unexpected syntax", MsgData::indent_d(MsgData::Syntax(stx.to_syntax()))])
     }
 
     /// Run an interpreted builtin command on the native environment and retain its extension entries.

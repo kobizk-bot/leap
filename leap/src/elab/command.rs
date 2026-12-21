@@ -407,7 +407,10 @@ impl<C: Core> Elab<C> {
         self.section_fvars.clear();
         // `elabCommandUsing`'s `withInfoTreeContext`: the command's trees under its node, in its context.
         let s = stx.to_syntax();
-        let el = super::info_tree::Elaborator::CommandKind(s.kind());
+        let el = match stx.node_kind() {
+            Some(kind) => super::info_tree::Elaborator::CommandKind(kind),
+            None => super::info_tree::Elaborator::Decl(self.m.n("no_elab")),
+        };
         let reference = s.clone();
         let outer_traces = std::mem::take(&mut self.traces);
         let outer_floor = std::mem::replace(&mut self.trace_floor, 0);
@@ -628,7 +631,9 @@ impl<C: Core> Elab<C> {
     /// around `f`, and `finally addTraceAsMessages`: the traces so far become messages at the end of each
     /// `elabCommand`.
     pub(crate) fn with_command_trace(&mut self, stx: &Syntax, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
-        let r = if self.m.opts().trace_elab_command && stx.kind() != self.k.null {
+        let r = if self.m.opts().trace_elab_command
+            && matches!(&*stx.0, crate::syntax::Node::Node(k, _) if *k != self.k.null)
+        {
             self.with_trace_node("Elab.command", true, f, |me, node, _| node.emit(me, &[super::lean_meta::traces::Part::Syntax(stx)], None))
         } else {
             f(self)
@@ -648,6 +653,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_command_scoped(&mut self, stx: &Stx, syntax: &Syntax) -> R<()> {
+        // A recovery token or macro expansion can be a leaf. Only nodes have command elaborators.
+        if stx.node_kind().is_none() {
+            return self.throw_msg(crate::md!["unexpected command"]);
+        }
         // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
         // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
         // first alternative, its error the command's.
@@ -690,14 +699,14 @@ impl<C: Core> Elab<C> {
             });
             if !own.contains(&k) || contract {
                 match self.lean_meta_expand_macro(syntax) {
-                    Some(Ok(x)) if matches!(&*x.0, crate::syntax::Node::Node(..)) => {
+                    Some(Ok(x)) => {
                         let expansion = Stx::of_syntax(&x);
                         return self.with_macro_expansion_info(syntax, &x, |me| {
                             me.with_command_logging(|me| me.elab_command_core(&expansion, &x))
                         });
                     }
                     Some(Err(e)) => return Err(e),
-                    _ => {}
+                    None => {}
                 }
             } else if k == self.k.declaration || k == self.k.mutual_cmd {
                 // Lean's builtin macros of these kinds are the native elaborator's (`expandDefContract`,
@@ -798,13 +807,15 @@ impl<C: Core> Elab<C> {
             return self.elab_namespaced_declaration(syntax, ns, &decl);
         }
         // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
-        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_user_command(stx)) {
-            return r;
+        use super::lean_meta::CommandStep;
+        let user = self.with_command_aux_names(|me| me.lean_meta_user_command(stx))?;
+        if matches!(user, CommandStep::Ran) {
+            return Ok(());
         }
         if let Some(r) = self.with_scope_options(|me| me.syntax_command(stx)) {
             return r;
         }
-        let kind = stx.node_kind().unwrap_or(Name::ANON);
+        let kind = stx.node_kind().expect("a command node");
         // Lean's `elabModuleDoc`: a Markdown or Verso module doc in the docstring extension, which the build's records
         // do not carry.
         if kind == self.k.module_doc {
@@ -859,10 +870,12 @@ impl<C: Core> Elab<C> {
         }
         // Lean's command elaborators run on the command state's name generator, with terms as written
         // so quotation expansion and recovery take place during term elaboration.
-        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_command(stx)) {
+        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_core_command(stx)) {
             return r;
         }
-        // `elabCommand` with neither a macro nor an elaborator for the kind.
+        if matches!(user, CommandStep::Declined) {
+            return self.unexpected_command_syntax(stx);
+        }
         use crate::meta::msg_data::MsgData;
         self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(kind), "` has not been implemented"])
     }
