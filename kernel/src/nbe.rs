@@ -565,6 +565,7 @@ pub(crate) struct Store {
     list2: Table<List>,
     list_ids: FxHashMap<Box<[Level]>, List>,
     nats: Vec<Arc<BigUint>>,
+    nats_bytes: usize,
     nat_ids: FxHashMap<Arc<BigUint>, V>,
     substs: Vec<Subst>,
     locals: Vec<LocalInfo>,
@@ -650,6 +651,7 @@ impl Default for Store {
             list2: Default::default(),
             list_ids: Default::default(),
             nats: Default::default(),
+            nats_bytes: 0,
             nat_ids: Default::default(),
             substs: Default::default(),
             locals: Default::default(),
@@ -721,6 +723,7 @@ impl Store {
             list2,
             list_ids,
             nats,
+            nats_bytes,
             nat_ids,
             substs,
             locals,
@@ -781,6 +784,7 @@ impl Store {
         list2.clear();
         list_ids.clear();
         nats.clear();
+        *nats_bytes = 0;
         nat_ids.clear();
         substs.clear();
         locals.clear();
@@ -961,6 +965,7 @@ impl Store {
             list2,
             list_ids,
             nats,
+            nats_bytes,
             nat_ids,
             substs,
             locals,
@@ -1003,7 +1008,7 @@ impl Store {
         } = self;
         let (u_base_cap, u_tail_cap) = u.levels.allocation_counts();
         let (_, um_base_cap, _, um_tail_cap) = u.map.allocation_counts();
-        (u_base_cap + u_tail_cap) * std::mem::size_of::<crate::term::Univ>()
+        let table_size = (u_base_cap + u_tail_cap) * std::mem::size_of::<crate::term::Univ>()
             + map_cap::<crate::term::Univ, Level>(um_base_cap)
             + map_cap::<crate::term::Univ, Level>(um_tail_cap)
             + map(level_eqs)
@@ -1060,13 +1065,14 @@ impl Store {
                 .map(table)
                 .sum::<usize>()
             + map(scopes)
-            + vec(&last_scope.0)
+            + vec(&last_scope.0);
+        table_size.saturating_add(*nats_bytes)
     }
 
-    /// The bytes of live entries currently held across every value and cache
-    /// table of the store (drops back to `Store::default().live_size()` after
-    /// [`Store::clear`]).
-    pub(crate) fn live_size(&self) -> usize {
+    /// The bytes of live entries held across value and cache tables, excluding
+    /// `BigUint` limb storage in `nats`. In-check admission thresholds use this
+    /// so numeral limb accounting does not alter within-declaration behavior.
+    pub(super) fn table_live_size(&self) -> usize {
         fn vec<T>(v: &Vec<T>) -> usize {
             v.len() * std::mem::size_of::<T>()
         }
@@ -1098,6 +1104,7 @@ impl Store {
             list2,
             list_ids,
             nats,
+            nats_bytes: _,
             nat_ids,
             substs,
             locals,
@@ -1192,6 +1199,20 @@ impl Store {
                 .map(table)
                 .sum::<usize>()
             + map(scopes)
+    }
+
+    /// The bytes of live entries currently held across every value and cache
+    /// table of the store, plus estimated `BigUint` limb bytes in `nats`
+    /// (drops back to `Store::default().live_size()` after [`Store::clear`]).
+    pub(crate) fn live_size(&self) -> usize {
+        self.table_live_size().saturating_add(self.nats_bytes)
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn expected_nats_bytes(&self) -> usize {
+        self.nats
+            .iter()
+            .fold(0usize, |acc, n| acc.saturating_add(nat_limb_bytes(n)))
     }
 }
 
@@ -1299,6 +1320,16 @@ pub(crate) fn named_reduction(name: &str) -> bool {
 fn numeral_bytes(n: &BigUint) -> u64 {
     let limbs = n.bits().div_ceil(64);
     if limbs == 0 { 8 } else { limbs * 8 }
+}
+
+/// Estimated heap bytes of one resident `BigUint` entry in `Store::nats` (at least 8 bytes, including zero).
+pub(super) fn nat_limb_bytes(n: &BigUint) -> usize {
+    let bytes = numeral_bytes(n);
+    if bytes > usize::MAX as u64 {
+        usize::MAX
+    } else {
+        bytes as usize
+    }
 }
 
 /// One step of conversion: a verdict, or an equivalent pair to compare next.
@@ -2238,6 +2269,7 @@ impl<'a> Engine<'a> {
                 return v;
             }
             let i = id(self.s.nats.len());
+            self.s.nats_bytes = self.s.nats_bytes.saturating_add(nat_limb_bytes(&n));
             self.s.nats.push(Arc::clone(&n));
             let v = self.push(Val::Nat(i));
             self.insert_nat_id(n, v);
@@ -2248,6 +2280,7 @@ impl<'a> Engine<'a> {
         }
         let i = id(self.s.nats.len());
         let n = Arc::new(n);
+        self.s.nats_bytes = self.s.nats_bytes.saturating_add(nat_limb_bytes(&n));
         self.s.nats.push(Arc::clone(&n));
         let v = self.push(Val::Nat(i));
         self.s.nat_ids.insert(n, v);
@@ -4285,7 +4318,7 @@ impl<'a> Engine<'a> {
     fn observe_whnf(&mut self, v: V, name: Name, start: usize) -> Result<V> {
         if self.admission.head == Some(name)
             && start >= self.admission.observe_at.saturating_add(128 * 1024)
-            && start < 1024 * 1024 && self.s.live_size() < 100 * 1024 * 1024
+            && start < 1024 * 1024 && self.s.table_live_size() < 100 * 1024 * 1024
         {
             return self.scoped_whnf(v);
         }

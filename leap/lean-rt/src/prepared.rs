@@ -229,7 +229,7 @@ struct Pending {
     entry: Entry,
 }
 
-const MAX_OPEN_PREP_FILES: usize = 512;
+const MAX_OPEN_PREP_FILES: usize = 16;
 
 pub(crate) struct Store {
     dir: std::path::PathBuf,
