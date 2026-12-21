@@ -2158,12 +2158,12 @@ fn deferred_linters_observe_kernel_refusals_and_frozen_env() {
 /// leave each guarded command in the module linter's input exactly once.
 #[test]
 fn sync_linters_restore_state_and_keep_guarded_commands() {
-    let project = fixture_failing(&[("CompPoly", include_str!("../fixtures/sync_linters.lean"))]);
+    let project = fixture_failing(&[("Aeneas", include_str!("../fixtures/sync_linters.lean"))]);
     let out = project.0.join("out");
-    let stderr = run_build(&project, &out, "CompPoly", &[]);
-    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    let stderr = run_build(&project, &out, "Aeneas", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "Aeneas").unwrap_or_else(|| panic!("{stderr}"));
     assert_eq!(row["status"], "failed", "{row}\n{stderr}");
-    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    let messages = std::fs::read_to_string(out.join("Aeneas.messages")).unwrap();
     let actual: Vec<_> = messages.lines().map(|line| line.split_once(": ").unwrap().1).collect();
     assert_eq!(actual, [
         "info: elaboration",
