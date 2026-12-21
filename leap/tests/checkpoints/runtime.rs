@@ -1065,3 +1065,118 @@ run_cmd do
     ], "{expected}");
     assert_eq!(run("worker"), expected);
 }
+
+/// Release-binary checkpoint covering `dependency-set.bin` `fast_key` cross-check (`LEAP_VERIFY_DEP_MEMO_KEY`)
+/// across real Lake workspace flows: cold/warm `leap build`, warm source edit, restricted target `leap build App.A`,
+/// `leap lean App/A.lean`, and dependency invalidation.
+#[test]
+fn dep_memo_fast_key_verified_across_cached_restricted_and_lean_flows() {
+    use std::fs;
+    let fixture = Project::temporary("dep-memo-fast-key");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let dep_dir = root.join("dep");
+    let app_dir = root.join("app");
+    fs::create_dir_all(dep_dir.join("Dep")).unwrap();
+    fs::create_dir_all(app_dir.join("App")).unwrap();
+
+    fs::write(dep_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        dep_dir.join("lakefile.lean"),
+        "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n",
+    ).unwrap();
+    fs::write(dep_dir.join("Dep.lean"), "import Dep.Core\n").unwrap();
+    fs::write(dep_dir.join("Dep/Core.lean"), "def depVal : Nat := 41\n").unwrap();
+
+    fs::write(app_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        app_dir.join("lakefile.lean"),
+        format!(
+            "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"{}\"\n\n@[default_target]\nlean_lib App\n",
+            dep_dir.display()
+        ),
+    ).unwrap();
+    fs::write(app_dir.join("App.lean"), "import App.A\nimport App.B\n").unwrap();
+    fs::write(app_dir.join("App/A.lean"), "import Dep.Core\ndef aVal : Nat := depVal + 1\n#eval aVal\n").unwrap();
+    fs::write(app_dir.join("App/B.lean"), "import Dep.Core\ndef bVal : Nat := depVal + 2\n").unwrap();
+
+    // Backdate files beyond plan_cache's RACY window (2s) so initial memo and plan stamps are immediately settled.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    for p in [
+        dep_dir.join("lean-toolchain"),
+        dep_dir.join("lakefile.lean"),
+        dep_dir.join("Dep.lean"),
+        dep_dir.join("Dep/Core.lean"),
+        app_dir.join("lean-toolchain"),
+        app_dir.join("lakefile.lean"),
+        app_dir.join("App.lean"),
+        app_dir.join("App/A.lean"),
+        app_dir.join("App/B.lean"),
+    ] {
+        fs::OpenOptions::new().write(true).open(&p).unwrap().set_modified(old).unwrap();
+    }
+
+    let run = |args: &[&str]| -> (String, String) {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env("LEAP_VERIFY_DEP_MEMO_KEY", "log")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&app_dir)
+            .args(args);
+        let out = run_fixture_command(&mut command);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "leap {args:?} failed\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        (stdout, stderr)
+    };
+
+    // 1. Cold build writes `dependency-set.json` and `dependency-set.bin` (with `fast_key`).
+    let (stdout1, stderr1) = run(&["build"]);
+    let both1 = format!("{stdout1}\n{stderr1}");
+    assert!(both1.contains("42"), "expected #eval 42 on cold build:\n{both1}");
+    assert!(app_dir.join(".lake/leap/dependency-set.bin").is_file(), "expected dependency-set.bin after cold build");
+
+    // 2. Warm no-change build hits cached plan + `fast_key` and runs the full-inputs cross-check.
+    let (stdout2, stderr2) = run(&["build"]);
+    let both2 = format!("{stdout2}\n{stderr2}");
+    assert!(both2.contains("Using cached workspace plan."), "expected cached plan:\n{both2}");
+    assert!(stderr2.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit verified:\n{stderr2}");
+
+    // 3. Warm edit below header in `App/A.lean` still hits cached plan + `fast_key` and rebuilds `App.A`.
+    fs::write(app_dir.join("App/A.lean"), "import Dep.Core\ndef aVal : Nat := depVal + 10\n#eval aVal\n").unwrap();
+    let (stdout3, stderr3) = run(&["build"]);
+    let both3 = format!("{stdout3}\n{stderr3}");
+    assert!(both3.contains("51"), "expected #eval 51 after warm edit:\n{both3}");
+    assert!(stderr3.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit on warm edit:\n{stderr3}");
+
+    // 4. Restricted target `leap build App.A`: first run resolves/caches the restricted plan and refreshes
+    //    `dependency-set.bin`'s `fast_key`; second run hits `fast_key` on the restricted plan and cross-checks.
+    let _ = run(&["build", "App.A"]);
+    let (_, stderr4b) = run(&["build", "App.A"]);
+    assert!(stderr4b.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit on restricted plan:\n{stderr4b}");
+
+    // 5. `leap lean App/A.lean` takes the cached workspace plan, restricts it to `App.A`, clears `source_hash`,
+    //    and checks the file without a stale `fast_key` hit.
+    let (stdout5, stderr5) = run(&["lean", "App/A.lean"]);
+    let both5 = format!("{stdout5}\n{stderr5}");
+    assert!(both5.contains("51"), "expected #eval 51 from leap lean:\n{both5}");
+    assert!(
+        !stderr5.contains("[verify-dep-memo-key] fast_key hit verified"),
+        "leap lean clears source_hash and must not take a fast_key hit:\n{stderr5}"
+    );
+
+    // 6. Editing a dependency invalidates the dependency-set memo cleanly even when `fast_key` matches.
+    fs::write(dep_dir.join("Dep/Core.lean"), "def depVal : Nat := 100\n").unwrap();
+    let (stdout6, stderr6) = run(&["build"]);
+    let both6 = format!("{stdout6}\n{stderr6}");
+    assert!(both6.contains("110"), "expected #eval 110 after dependency edit:\n{both6}");
+}

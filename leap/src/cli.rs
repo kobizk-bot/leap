@@ -6252,8 +6252,11 @@ impl Workspace {
             missing: Vec<PathBuf>,
             messages: Vec<(String, String)>,
         }
+        let verify_fast_key_env = std::env::var_os("LEAP_VERIFY_DEP_MEMO_KEY");
+        let verify_fast_key = cfg!(any(debug_assertions, test)) || verify_fast_key_env.is_some();
+        let log_verify_fast_key = verify_fast_key_env.as_deref() == Some(std::ffi::OsStr::new("log"));
         let write_memo_bin = |json_path: &Path, memo: &Memo, fast_key: Option<[u8; 32]>| {
-            if memo.files.len() < 64 {
+            if memo.files.len() < 64 && !verify_fast_key {
                 return;
             }
             let Some(json_stamp) = crate::build::plan_cache::stamp(json_path) else { return };
@@ -6321,13 +6324,15 @@ impl Workspace {
             && let Some(ref b) = prefetched_bin
             && b.fast_key == Some(fk)
         {
-            #[cfg(any(debug_assertions, test))]
-            {
+            if verify_fast_key {
                 let expected = dep_memo_inputs(plan, &self.base, native_keys, leap_only, check_stock_oleans, evictions);
                 assert_eq!(
                     b.inputs, expected,
                     "dependency-set fast_key hit diverged from full inputs (stale Plan::source_hash?)"
                 );
+                if log_verify_fast_key {
+                    eprintln!("[verify-dep-memo-key] fast_key hit verified");
+                }
             }
             if validate_memo_stamps(&b.set, b.taken, &b.files, &b.lstats, &b.missing) {
                 let b = prefetched_bin.take().expect("checked above");
