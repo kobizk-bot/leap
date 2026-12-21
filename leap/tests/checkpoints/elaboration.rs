@@ -831,3 +831,8 @@ fn do_elaborator_traces_match_stock() {
 fn decide_utf8_length_and_prefix() {
     check_project(&[("CompPoly", include_str!("../fixtures/decide_utf8.lean"))]);
 }
+
+#[test]
+fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
+}

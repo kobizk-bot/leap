@@ -3003,6 +3003,121 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     Ok(m)
 }
 
+/// Write compressed assignments from `instantiateMVars` / `instantiateLevelMVars` back into `m`
+/// and record the resulting `MetavarContext` as a new top version so subsequent syncs treat it
+/// as an extension without rolling back.
+pub(super) fn record_compression<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    mut m: Obj<lean::MetavarContext>,
+    trail_before: usize,
+    comp: super::terms::Compressed,
+) -> R<Obj<lean::MetavarContext>> {
+    let (expr_reassigned, level_reassigned) = rt.elab().m.reassigned_since(trail_before);
+    let mut changed = false;
+    let mut seen_e: NameSet = NameSet::default();
+    let mut seen_l: NameSet = NameSet::default();
+    let mut updated_e: IdSet = IdSet::default();
+    let mut updated_l: IdSet = IdSet::default();
+    // Reverse so later pass-2 (delayed-expansion) compressions supersede earlier pass-1 entries
+    // for the same metavariable.
+    for (name, new_val) in comp.exprs.into_iter().rev() {
+        if !seen_e.insert(NameKey::of(name.borrow())) {
+            continue;
+        }
+        if super::phm::id_value(m.borrow().e_assignment(), name.borrow()).is_some() {
+            m = assign_expr(m, name.borrow(), new_val.clone());
+            changed = true;
+            if let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(name.borrow())) {
+                updated_e.insert(j);
+                if rt.elab().m.assignment(j).is_some() {
+                    let ctx = rt.elab().m.mdecl(j).lctx;
+                    let raw = super::handles::to_expr(&mut rt.host, new_val.borrow().erase())?;
+                    let x = rt.elab().m.fvars_in_context(ctx, raw);
+                    if rt.elab().m.assignment(j) != Some(x) {
+                        rt.elab().m.reassign_pub(j, x);
+                    }
+                }
+            }
+        }
+    }
+    for (id, new_lvl) in comp.levels.into_iter().rev() {
+        if !seen_l.insert(NameKey::of(id.borrow())) {
+            continue;
+        }
+        if super::phm::id_value(m.borrow().l_assignment(), id.borrow()).is_some() {
+            m = assign_level(m, id.borrow(), new_lvl.clone());
+            changed = true;
+            if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(id.borrow())) {
+                updated_l.insert(j);
+                if rt.elab().m.lassignment(j).is_some() {
+                    let lv = super::handles::to_level(&mut rt.host, new_lvl.borrow().erase())?;
+                    if rt.elab().m.lassignment(j) != Some(lv) {
+                        rt.elab().m.lreassign_pub(j, lv);
+                    }
+                }
+            }
+        }
+    }
+    for j in expr_reassigned {
+        if !updated_e.insert(j) {
+            continue;
+        }
+        let Some(name) = rt.host.hs.mvar_name.get(&j).map(|n| n.name().to_owned()) else { continue };
+        if super::phm::id_value(m.borrow().e_assignment(), name.borrow()).is_none() {
+            continue;
+        }
+        if let Some(v) = rt.elab().m.assignment(j) {
+            let v_lean = rt.host.hs.conv_rev_expr(v)
+                .unwrap_or_else(|| super::boundary::lean_expr(&mut rt.host, v));
+            m = assign_expr(m, name.borrow(), v_lean);
+            changed = true;
+        }
+    }
+    for j in level_reassigned {
+        if !updated_l.insert(j) {
+            continue;
+        }
+        let Some(name) = rt.host.hs.lmvar_name.get(&j).map(|n| n.name().to_owned()) else { continue };
+        if super::phm::id_value(m.borrow().l_assignment(), name.borrow()).is_none() {
+            continue;
+        }
+        if let Some(lv) = rt.elab().m.lassignment(j) {
+            let lv_lean = super::handles::level(&mut rt.host, lv);
+            m = assign_level(m, name.borrow(), lv_lean);
+            changed = true;
+        }
+    }
+    if changed {
+        if let Some(top) = rt.host.sync.versions.last() {
+            let open = top.open.clone();
+            let lmvars = top.lmvars.clone();
+            let lopen = top.lopen.clone();
+            let llog = top.llog;
+            let depth = top.depth;
+            let declared = top.declared.clone();
+            let point = rt.elab().m.point();
+            let mvars = rt.elab().m.num_mvars();
+            let renamed = rt.host.hs.renames();
+            let retained = m.clone();
+            rt.host.sync.record(Version {
+                obj: Some(retained),
+                point: Some(point),
+                seq: 0,
+                mvars,
+                open,
+                lmvars,
+                lopen,
+                llog,
+                depth,
+                declared,
+                renamed,
+            });
+            rt.host.sync.scanned_revision = None;
+        }
+    }
+    Ok(m)
+}
+
 
 #[cfg(test)]
 #[path = "state_tests.rs"]
