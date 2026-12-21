@@ -4007,22 +4007,42 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     None
                 }
             } else { None };
-            if compile && hscope.is_none() && !pipeline.lints.unavailable {
-                e.command_reader = pipeline.lints.lane.clone();
-            }
-            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
+            let compiler = if compile && hscope.is_none() && !pipeline.lints.unavailable {
+                pipeline.lints.lane.clone()
+            } else { None };
+            let trace = pipeline.lints.trace;
+            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, job: Option<crate::elab::lean_meta::compilation::Pending>| {
+                // Check the declarations while the reader compiles. An
+                // owner retry waits for the preceding linter's effects.
+                let check = if job.is_some() {
+                    if trace { eprintln!("compiler worker: {}:{}", m, k); }
+                    submit_declarations(&mut e.m, &cx.unloaded, stages)
+                } else { Ok(()) };
                 pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
                     .map_err(|status| {
                         failed = Some(status);
                         crate::meta::Ex::abort()
-                    })
+                    })?;
+                let result = match job {
+                    Some(job) => job.finish(e),
+                    None => Ok(()),
+                };
+                if let Err(reason) = check {
+                    failed = Some(Status::Failed { stage: "check", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
+                    return Err(crate::meta::Ex::abort());
+                }
+                result
             };
-            let schedule = match readers {
-                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
-                None => crate::elab::command::Schedule::Ordered,
+            use crate::elab::command::{Compiler, Schedule};
+            let r = if let Some(readers) = readers {
+                e.run_handler_command(cmd, hscope, Schedule::Theorem { readers, finish: &mut |e| finish(e, None) })
+            } else if let Some(reader) = compiler {
+                e.run_handler_command(cmd, hscope, Schedule::Compiler(Compiler {
+                    reader, finish: &mut |e, job| finish(e, Some(job)),
+                }))
+            } else {
+                e.run_handler_command(cmd, hscope, Schedule::Ordered)
             };
-            let r = e.run_handler_command(cmd, hscope, schedule);
-            e.command_reader = None;
             if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
             if let Some(proof) = e.scheduled_proof.take() {
                 assert!(scheduled.is_none());
@@ -4036,21 +4056,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             cx.ps.put(ps_back);
             parser_entries = entries_back;
             if let Some(status) = failed { return first_error.unwrap_or(status); }
-            let r = if let Some(compilation) = e.compilation.take() {
-                if pipeline.lints.trace { eprintln!("compiler worker: {}:{}", m, k); }
-                // The checker consumes the declarations, independently of
-                // the compiler's extension writes and diagnostic snapshot.
-                let check = submit_declarations(&mut e.m, &cx.unloaded, stages);
-                // Every earlier linter is committed before an owner retry of
-                // this compiler, even when the reader retired during its job.
-                flush_pending_lint!();
-                let result = compilation.finish(e);
-                if let Err(reason) = check {
-                    flush_pending_lint!();
-                    return first_error.unwrap_or(Status::Failed { stage: "check", command: Some(k), line: Some(cmd_line), kind, reason });
-                }
-                r.and(result.map_err(crate::meta::Ex::error))
-            } else { r };
             let r = if todo.is_empty() && e.effects.commands.is_empty() {
                 let uses = e.record_used_syntax_kinds(&top_ref, &cx.ps.builtin.kinds);
                 r.and(uses)

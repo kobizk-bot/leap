@@ -722,6 +722,68 @@ def lastStep (n : Nat) := withDefault (immediate n)
     assert_eq!(run("worker"), expected);
 }
 
+/// A compiler task inherits the command log with its messages already
+/// reported. It must return only the diagnostics of the task itself.
+#[test]
+fn command_reader_keeps_diagnostics_before_command_output() {
+    let source = r#"import Lean
+set_option Elab.inServer true
+def priorDiagnostic : Nat := by
+  trace "before compilation"
+  exact 9
+class HasValue where
+  value : Nat
+def logged : HasValue := by
+  run_tac IO.println "from body"
+  exact ⟨priorDiagnostic⟩
+#eval logged.value
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"], "{stderr}");
+        if mode == "worker" {
+            assert!(stderr.contains("compiler worker: AeneasMeta:"), "{stderr}");
+            assert!(!stderr.contains("compiler owner:"), "{stderr}");
+        }
+        std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap()
+    };
+    let messages = run("sync");
+    assert_eq!(messages.matches("before compilation").count(), 1);
+    let warning = messages.find("of class type is semireducible").unwrap();
+    let printed = messages.find("from body").unwrap();
+    assert!(warning < printed, "{messages}");
+    assert_eq!(run("worker"), messages);
+}
+
+/// An error reported before the task is part of its input. Returning the
+/// compiler snapshot must neither reject nor report that error again.
+#[test]
+fn command_reader_preserves_an_invalid_implementation_diagnostic() {
+    let source = r#"import Lean
+def wrong (a : String) := a
+@[implemented_by wrong] def original (a : Nat) := a + 1
+def stillComputes (n : Nat) := n + 3
+#eval stillComputes 5
+"#;
+    let project = fixture_failing(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).pop().unwrap();
+        assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+        if mode == "worker" {
+            assert!(stderr.contains("compiler worker: AeneasMeta:1"), "{stderr}");
+            assert!(!stderr.contains("compiler owner:"), "{stderr}");
+        }
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert_eq!(messages.matches("Invalid `implemented_by`").count(), 1);
+        (messages, row["reason"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
+
 /// The compiler records noncomputability before the declaration's
 /// source ranges. A later command must see the entries in that order.
 #[test]

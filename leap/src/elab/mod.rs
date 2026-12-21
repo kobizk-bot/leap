@@ -503,9 +503,6 @@ pub struct Elab<C: Core> {
     /// Whether the file command leaves its task logs for the frontend to report after its linters, which may run
     /// before its snapshot tasks are done (`runLintersAsync` without `Elab.async`).
     pub(crate) defer_task_logs: bool,
-    /// The file driver's reader for independent work in this top-level command.
-    pub(crate) command_reader: Option<std::rc::Rc<lean_meta::Lane>>,
-    pub(crate) compilation: Option<lean_meta::compilation::Pending>,
     pending_diagnostics: lean_meta::Captures,
     traces: lean_meta::traces::Traces,
     /// The traces before the innermost open trace node's: those of its body come after (Lean's `withTraceNode`
@@ -965,8 +962,6 @@ impl<C: Core> Elab<C> {
             reference: Syntax::missing(),
             messages: Default::default(),
             defer_task_logs: false,
-            command_reader: None,
-            compilation: None,
             task_logs: Vec::new(),
             task_had_err_or_sorry: false,
             task_log_depth: 0,

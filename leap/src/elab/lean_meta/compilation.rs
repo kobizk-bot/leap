@@ -1,6 +1,6 @@
 //! The compiler consumes the environment of the declaration group. Its
-//! checked extension writes and snapshot tasks belong to that command,
-//! even if the command thread has already advanced to its next phase.
+//! checked extension writes and snapshot tasks belong to that command.
+//! Its final checks and diagnostics run after the reply, in the same scope.
 #![forbid(unsafe_code)]
 use super::{COMPILER_CELLS, Elab, Meta, MetaHost, command_runtime, env, frame, lend::Lend, lint_worker::LogRoots, options};
 use crate::core::Core;
@@ -81,7 +81,8 @@ struct Output {
     values: env::reader::Returned,
     changes: env::CheckedChanges,
     cells: Cells,
-    messages: LogRoots,
+    tasks: Option<usize>,
+    had_err_or_sorry: bool,
 }
 
 pub(crate) struct Pending {
@@ -90,17 +91,17 @@ pub(crate) struct Pending {
     result: command_runtime::Reply<Output>,
     spec: Obj<FrameSpec>,
     action: Obj,
-    quotation: hygiene::HandlerQuotation,
-    pub(in crate::elab) continuation: Option<Box<crate::elab::SavedCommandWork>>,
+    verify: bool,
 }
 
 impl Input {
     fn capture<C: Core>(
         rt: &mut Runtime<C>, spec: &Obj<FrameSpec>, action: &Obj,
-    ) -> Result<(Self, command_runtime::Prepared, Vec<env::State>)> {
+    ) -> std::result::Result<(Self, command_runtime::Prepared, Vec<env::State>), command_runtime::Decline> {
+        use command_runtime::Decline;
         let opts = *rt.elab().m.opts();
         let options = options::SavedOptions::capture().publish(rt).map_err(|Trap(t)| t)?;
-        let command = rt.elab().command.publish().ok_or("pending realization diagnostics")?;
+        let command = rt.elab().command.publish().ok_or_else(|| Decline::Capture("pending realization diagnostics".into()))?;
         let module = rt.elab().module;
         let frozen = env::freeze_current(rt, module).map_err(|Trap(t)| t)?;
         let mut frame = spec.clone().into_mut();
@@ -108,13 +109,14 @@ impl Input {
         let mut roots = env::reader::Roots::default();
         let spec = roots.add(frame.into_obj().borrow().erase());
         let action = roots.add(action.borrow());
-        let messages = LogRoots::capture(&rt.elab().messages, &mut roots)?;
+        let messages = LogRoots::capture(&rt.elab().messages, &mut roots).map_err(Decline::Capture)?;
         let cells = Cells::capture(rt, &mut roots)?;
         let position = rt.elab().command_pos;
         let scope = rt.elab().command_scope;
         let quotation = hygiene::save_quot_scope();
         let environment = roots.add(frozen.borrow());
-        let version = command_runtime::Version::capture(rt, frozen.borrow(), &mut roots)?.prepare(rt)?;
+        let version = command_runtime::Version::capture(rt, frozen.borrow(), &mut roots)
+            .and_then(|v| v.prepare(rt)).map_err(Decline::Capture)?;
         Ok((Self { command, spec, frozen: environment, opts, options, action, cells, messages, position, scope, quotation },
             version, roots.into_values()))
     }
@@ -154,7 +156,7 @@ fn compile(
     let mut roots = env::reader::Roots::default();
     let effects = |e: &Elab<Native>| {
         (e.effects.consts.len(), e.effects.entries.len(), e.command.realized_consts.len(),
-            e.m.env().len(), e.info.trees.len(), e.effects.parser.len(), e.realized_undo.len())
+            e.m.env().len(), e.info.trees.len(), e.info.lazy.len(), e.effects.parser.len(), e.realized_undo.len())
     };
     let before = effects(meta.rt.elab());
     let changes = meta.run_lean_command_impl(
@@ -171,25 +173,32 @@ fn compile(
         return Err(Decline::Capture("compiler changed the elaborator state".into()));
     }
     let cells = Cells::capture(rt, &mut roots)?;
-    let messages = LogRoots::capture(&rt.elab().messages, &mut roots)?;
+    // The isolated log includes the parent command's reported messages.
+    // Finish the task here, just as on the owner. Only its new snapshot
+    // and children cross back, never the parent's native log entries.
+    let e = rt.elab();
+    let mut task = std::mem::take(&mut e.messages);
+    if !task.pending_kernel_markers.is_empty() || !task.suppressed_kernel_refusals.is_empty() {
+        return Err(Decline::Capture("compiler messages need the kernel".into()));
+    }
+    e.record_task_status(&mut task);
+    e.append_native_snapshot_task(task, None).map_err(|x| e.failure_text(x))?;
+    let had_err_or_sorry = e.task_had_err_or_sorry;
+    let tasks = e.messages.snapshot_tasks.as_ref().filter(|t| !t.is_empty())
+        .map(|t| roots.tasks(t.0.borrow())).transpose().map_err(Decline::Capture)?;
     let values = env::reader::Returned::capture(rt, &roots, inputs, frozen).map_err(Decline::Capture)?;
-    Ok(Output { changes, cells, messages, values })
+    Ok(Output { changes, cells, tasks, had_err_or_sorry, values })
 }
 
 impl Pending {
-    pub(crate) fn finish(mut self, e: &mut Elab<Native>) -> Result<()> {
-        let work = self.continuation.take().expect("a queued compiler has its declaration's continuation");
-        e.with_handler_quotation(self.quotation.clone(), |e| e.resume_compilation(*work, |e| self.install(e)))
-    }
-
-    fn install(self, e: &mut Elab<Native>) -> Result<()> {
+    pub(crate) fn finish(self, e: &mut Elab<Native>) -> crate::meta::R<()> {
+        use crate::meta::Ex;
+        let release = self.result.release();
         let output = match self.result.finish(e) {
             Ok(output) => output,
             Err(reason) => {
-                if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
-                    eprintln!("compiler owner: {reason}");
-                }
-                let fallback = e.with_exporting(false, |e| e.with_scopes_restored(|e| e.in_completed_command_task_log(|e| {
+                if self.verify { eprintln!("compiler owner: {reason}"); }
+                e.with_exporting(false, |e| e.with_scopes_restored(|e| e.in_task_log(|e| {
                     let mut meta = Meta::<Native>::enter(e).ok_or("no command runtime")
                         .map_err(crate::meta::Ex::error)?;
                     let records = meta.run_lean_command_impl(
@@ -200,89 +209,78 @@ impl Pending {
                         .map_err(crate::meta::Ex::error)?;
                     drop(meta);
                     e.take_records(records)
-                }))).map_err(|x| e.failure_text(x));
-                fallback?;
-                if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker")
-                    && let command_runtime::Decline::Unexpected(reason) = reason
-                {
-                    return Err(format!("compiler reader failed: {reason}"));
+                })))?;
+                if self.verify && let command_runtime::Decline::Unexpected(reason) = reason {
+                    return Err(Ex::error(format!("compiler reader failed: {reason}")));
                 }
                 return Ok(());
             }
         };
-        let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Ex::error("no command runtime"))?;
         let rt = &mut layer.rt;
-        let (values, _shared) = output.values.install(rt, &self.inputs)?;
-        let messages = output.messages.read(&values)?;
+        let (values, shared) = output.values.install(rt, &self.inputs).map_err(Ex::error)?;
+        let tasks = output.tasks.map(|i| values[i].clone().downcast().map(super::LeanSnapshotTasks))
+            .transpose().map_err(Ex::error)?;
         for &slot in &output.cells.0 {
             super::handles::make_lasting(&mut rt.host, values[slot].borrow(), lean_rt::obj::Ref::scalar(0))
-                .map_err(|Trap(t)| t)?;
+                .map_err(|Trap(t)| Ex::error(t))?;
         }
-        let after = output.changes.apply(rt, &self.before, &values).map_err(|Trap(t)| t)?;
-        let records = super::take_up_environment(rt, &self.before, after.ref_handle(), None)?;
-        output.cells.install(rt, &values)?;
+        let after = output.changes.apply(rt, &self.before, &values).map_err(|Trap(t)| Ex::error(t))?;
+        let records = super::take_up_environment(rt, &self.before, after.ref_handle(), None).map_err(Ex::error)?;
+        output.cells.install(rt, &values).map_err(Ex::error)?;
         drop(layer);
-        e.take_records(records).map_err(|x| e.failure_text(x))?;
-        e.append_native_snapshot_task(messages, None).map_err(|x| e.failure_text(x))
+        drop(values);
+        let _ = release.send(shared);
+        e.take_records(records)?;
+        e.task_had_err_or_sorry |= output.had_err_or_sorry;
+        if let Some(tasks) = tasks {
+            e.append_extra_snapshot_tasks((0..tasks.len()).map(|i| tasks.get_owned(i)).collect())?;
+        }
+        Ok(())
     }
 }
 
 /// Construct the command frame once, including its scope and unique name
 /// allocation. An input bound to the owner uses that same frame locally.
 pub(super) fn run<C: Core>(
-    meta: &mut Meta<C>, action: Obj, publish: bool,
+    meta: &mut Meta<C>, action: Obj, at: super::CompileAt<'_>,
 ) -> Result<Option<Vec<super::LeanRecord>>> {
     let run = |rt: &mut Runtime<C>, spec: Obj<FrameSpec>| {
         lean_rt::calls::run_command(rt, spec, action.clone(), Obj::<Syntax>::missing(), Erased)
     };
-    let Some(lane) = publish.then(|| meta.rt.elab().command_reader.clone()).flatten().filter(|lane| !lane.retired()) else {
-        return meta.run_lean_command(Obj::<Syntax>::missing(), run);
+    let (lane, pending) = match at {
+        super::CompileAt::CommandEnd { reader, pending } if !reader.retired() => (reader, pending),
+        _ => return meta.run_lean_command(Obj::<Syntax>::missing(), run),
     };
     let rt = &mut meta.rt;
     let e = rt.elab();
     e.command.scope.sync(&mut e.m);
-    let quotation = e.handler_quotation();
     let spec = frame::spec(rt, frame::FrameIn {
         lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<Syntax>::missing(), command: true,
     }).map_err(|Trap(t)| t)?;
-    match Input::capture(rt, &spec, &action) {
-        Ok((input, version, inputs)) => {
-            let before = env::State::of(spec.borrow().env());
-            let result = match lane.submit(version, move |e, values| input.run(e, values)) {
-                Ok(result) => result,
-                Err(reason) => {
-                    if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
-                        eprintln!("compiler owner: {reason}");
-                    }
-                    let fallback = meta.run_lean_command_impl(
-                        |_| Ok(spec), run,
-                        |rt, before, after, parser| super::take_up_environment(rt, before, after, Some(parser)),
-                    );
-                    if fallback.is_ok() && std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker")
-                        && let command_runtime::Decline::Unexpected(reason) = reason
-                    {
-                        return Err(format!("compiler reader failed: {reason}"));
-                    }
-                    return fallback;
-                }
-            };
-            // The owner built a frame but did not run the action.
-            // Close the producing checkpoint before another callback.
-            super::state::restore_base(rt);
-            rt.host.sync.clear();
-            let e = rt.elab();
-            assert!(e.compilation.is_none());
-            e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone(), quotation, continuation: None });
-            Ok(Some(Vec::new()))
-        }
+    let submit = Input::capture(rt, &spec, &action).and_then(|(input, version, inputs)| {
+        let result = lane.submit(version, move |e, values| input.run(e, values))?;
+        Ok((inputs, result))
+    });
+    let (inputs, result) = match submit {
+        Ok(job) => job,
         Err(reason) => {
-            if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
-                eprintln!("compiler owner: {reason}");
-            }
-            meta.run_lean_command_impl(
+            if lane.verify { eprintln!("compiler owner: {reason}"); }
+            let fallback = meta.run_lean_command_impl(
                 |_| Ok(spec), run,
                 |rt, before, after, parser| super::take_up_environment(rt, before, after, Some(parser)),
-            )
+            );
+            if fallback.is_ok() && lane.verify && let command_runtime::Decline::Unexpected(reason) = reason {
+                return Err(format!("compiler reader failed: {reason}"));
+            }
+            return fallback;
         }
-    }
+    };
+    // The owner built a frame but did not run the action.
+    // Close the producing checkpoint before another callback.
+    super::state::restore_base(rt);
+    rt.host.sync.clear();
+    let before = env::State::of(spec.borrow().env());
+    *pending = Some(Pending { before, inputs, result, spec, action: action.clone(), verify: lane.verify });
+    Ok(Some(Vec::new()))
 }

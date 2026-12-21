@@ -7116,8 +7116,11 @@ fn report_profile_of<C: Core>(m: &mut Meta<C>) {
 
 /// A use of the compiled code in this command is a join point. Recovery
 /// also inspects the result before deciding which constants to keep.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum CompileAt { Use, CommandEnd, Recovery }
+pub(super) enum CompileAt<'a> {
+    Use,
+    CommandEnd { reader: &'a Lane, pending: &'a mut Option<compilation::Pending> },
+    Recovery,
+}
 
 /// `Leap.compileDeclarations`' arguments: the `@[inline]`-family marks (declaration, kind, whether an attribute set it), the
 /// `implemented_by` pairs, and the groups to compile (their declarations, error mode, reference, and the declaration
@@ -7450,7 +7453,7 @@ impl<C: Core> Elab<C> {
         self.compile_groups(n, CompileAt::Use)
     }
 
-    pub(super) fn compile_groups(&mut self, n: usize, at: CompileAt) -> R<()> {
+    pub(super) fn compile_groups(&mut self, n: usize, at: CompileAt<'_>) -> R<()> {
         let rest = self.compile_queue.split_off(n);
         let mut groups = std::mem::replace(&mut self.compile_queue, rest);
         // Lean's `compileDecls` compiles nothing unless every name is in the environment (one an elaboration
@@ -7510,7 +7513,7 @@ impl<C: Core> Elab<C> {
         self.compile_batch(&groups, &[], &[], CompileAt::Recovery)
     }
 
-    fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], at: CompileAt) -> R<()> {
+    fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], at: CompileAt<'_>) -> R<()> {
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
@@ -7530,21 +7533,21 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], at: CompileAt) -> R<()> {
+    fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], at: CompileAt<'_>) -> R<()> {
         if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
             return Ok(());
         }
-        let publish = at == CompileAt::CommandEnd && !groups.is_empty() && self.m.opts().elab_async;
+        let publish = !groups.is_empty() && self.m.opts().elab_async;
         let Some(mut meta) = Meta::enter(self) else { return err("compileDecls without the meta layer") };
         let (inlines, impls, arr) = compile_arguments(&mut meta.rt, groups, inlines, impls);
-        let f = if at == CompileAt::Recovery {
+        let f = if matches!(at, CompileAt::Recovery) {
             fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
         } else {
             meta.rt.host.fns.compile_command
         };
         let fixed = vec![inlines.erase(), impls.erase(), arr.erase()];
         let cmd = partial(&meta.rt, f, fixed);
-        let r = compilation::run(&mut meta, cmd, publish);
+        let r = compilation::run(&mut meta, cmd, if publish { at } else { CompileAt::Use });
         drop(meta);
         match r {
             Ok(Some(recs)) => self.take_records(recs),

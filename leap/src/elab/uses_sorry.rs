@@ -84,12 +84,6 @@ impl<C: Core> Elab<C> {
         self.in_task_log_of(None, None, f)
     }
 
-    /// Record a deferred compiler's messages as a snapshot task after its
-    /// command elaborator has returned.
-    pub(crate) fn in_completed_command_task_log<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        self.in_task_log_inner(None, None, f)
-    }
-
     /// [`Self::in_task_log`] for the proof task of the asynchronous theorem `decl`, whose kernel check its log keeps
     /// after its messages.
     pub(crate) fn in_decl_task_log<T>(&mut self, decl: crate::name::Name, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
@@ -100,10 +94,6 @@ impl<C: Core> Elab<C> {
         if self.commands_running == 0 {
             return f(self);
         }
-        self.in_task_log_inner(decl, marker_id, f)
-    }
-
-    fn in_task_log_inner<T>(&mut self, decl: Option<crate::name::Name>, marker_id: Option<u64>, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         self.retain_meta_traces()?;
         let outer = self.messages.clone();
         let use_snapshot_tasks = self.isolate_task_messages()?;
@@ -131,11 +121,7 @@ impl<C: Core> Elab<C> {
         let printed = self.finish_output(output);
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
         let mut task = std::mem::replace(&mut self.messages, outer);
-        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
-        self.messages.pending_kernel_markers.extend(std::mem::take(&mut task.pending_kernel_markers));
-        if task.iter().any(|m| !m.reported && (m.severity == super::log::Severity::Error || m.flags.has_sorry)) {
-            self.task_had_err_or_sorry = true;
-        }
+        self.record_task_status(&mut task);
         if use_snapshot_tasks {
             self.append_native_snapshot_task(task, marker_id)?;
         } else {
@@ -147,6 +133,14 @@ impl<C: Core> Elab<C> {
             self.note_decl_kernel(decl);
         }
         r
+    }
+
+    pub(super) fn record_task_status(&mut self, task: &mut super::log::MessageLog) {
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
+        self.messages.pending_kernel_markers.extend(std::mem::take(&mut task.pending_kernel_markers));
+        if task.iter().any(|m| !m.reported && (m.severity == super::log::Severity::Error || m.flags.has_sorry)) {
+            self.task_had_err_or_sorry = true;
+        }
     }
 
     /// Whether the file command's linters run in place (`runLintersAsync` without `Elab.async` in the command's scope,
