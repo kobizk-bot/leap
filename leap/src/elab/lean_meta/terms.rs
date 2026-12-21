@@ -29,6 +29,7 @@ pub(super) mod debug;
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(super::lazy_value::fold_result::<C>());
     rt.over_sig(super::lazy_value::used_constants::<C>());
+    rt.over_sig(super::lazy_value::used_constants_as_set::<C>());
     levels::register(rt);
     constructors::register(rt);
     queries::register(rt);
@@ -933,6 +934,16 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
     }
     let mut todo: smallvec::SmallVec<[(Ref<'a>, Ref<'b>); 16]> = smallvec::smallvec![(ra0, rb0)];
     let mut seen = SeenGuard(None);
+    // Inference compares growing applications against another sharing of the same
+    // term. An exact match on the preceding pair discharges only that subproblem.
+    // Metavariable projections depend on the active context, so omit them.
+    let deep = |r: Ref| {
+        if r.is_external() || r.obj_tag() != APP { return false; }
+        let data = r.scalar_field::<u64>(r.num_objs(), 0);
+        (data >> 32) as u8 == u8::MAX && data & (3 << 41) == 0
+    };
+    let remember = binders && deep(ra0) && deep(rb0);
+    let mut reused = false;
     let mut steps: usize = 0;
     while let Some((ra, rb)) = todo.pop() {
         if ra.same(rb) {
@@ -985,6 +996,13 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
                     }
                 }
                 (5, [fa0, aa], [fb0, ab]) => {
+                    if remember && let Some((x, y)) = &rt.host.hs.equal_apps
+                        && ((ra.same(x.borrow().erase()) && rb.same(y.borrow().erase()))
+                            || (ra.same(y.borrow().erase()) && rb.same(x.borrow().erase())))
+                    {
+                        reused = true;
+                        continue;
+                    }
                     steps += 1;
                     if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
                         continue;
@@ -1179,6 +1197,10 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
             }
             _ => return Ok(false),
         }
+    }
+    // Keep a pair only when it saved a walk or the walk needed a visited set.
+    if remember && (reused || seen.0.is_some()) {
+        rt.host.hs.equal_apps = Some((a.to_owned(), b.to_owned()));
     }
     Ok(true)
 }
@@ -4192,6 +4214,19 @@ fn expr_lbr<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u32> {
     }
 }
 
+/// Instantiate index `i` at or above the first substituted variable `s1`,
+/// lifting the argument over the `off` binders crossed during traversal.
+#[inline]
+pub(super) fn instantiate_bvar<C: Core>(rt: &mut Rt<H<C>>, i: u32, s1: u32, off: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
+    let k = (i - s1) as usize;
+    let n = subst.len();
+    if k >= n {
+        return mk_bvar(rt, i as usize - n);
+    }
+    let v = subst[if rev { n - 1 - k } else { k }];
+    if off == 0 { Ok(v.to_owned()) } else { lift(rt, v, 0, off) }
+}
+
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
 pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
@@ -4217,14 +4252,7 @@ fn instantiate_go<C: Core>(
         match e.view(rt)? {
             ExprView::Bvar(v) => {
                 if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                    let n = subst.len();
-                    let k = (i - s1) as usize;
-                    return Ok(Some(if k < n {
-                        let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                    } else {
-                        mk_bvar(rt, i as usize - n)?
-                    }));
+                    return Ok(Some(instantiate_bvar(rt, i, s1, off, subst, rev)?));
                 }
                 return Ok(None);
             }
@@ -4325,14 +4353,7 @@ fn instantiate_go<C: Core>(
     let r = match e.view(rt)? {
         ExprView::Bvar(v) => {
             if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                let n = subst.len();
-                let k = (i - s1) as usize;
-                Some(if k < n {
-                    let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                    if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                } else {
-                    mk_bvar(rt, i as usize - n)?
-                })
+                Some(instantiate_bvar(rt, i, s1, off, subst, rev)?)
             } else {
                 return Ok(None);
             }
@@ -5402,6 +5423,50 @@ pub(super) mod testing {
 mod tests {
     use super::*;
     use lean_rt::interp::{Kind, Own};
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn deep_equality_reuses_only_strictly_equal_subterms() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let ty = constructors::mk_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
+            let var = mk_bvar(rt, 0).unwrap();
+            let x = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("x"), ty.clone(), var.clone(), 0).unwrap();
+            let y = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("y"), ty.clone(), var, 0).unwrap();
+            let mut a = ty.clone();
+            let mut b = ty.clone();
+            for _ in 0..300 {
+                a = mk_app(rt, a, ty.clone()).unwrap();
+                b = mk_app(rt, b, ty.clone()).unwrap();
+            }
+            assert!(eq(rt, a.borrow(), b.borrow(), true).unwrap());
+            let left = mk_app(rt, x.clone(), a).unwrap();
+            let right = mk_app(rt, y, b.clone()).unwrap();
+            // The equal arguments are visited before the different binder names.
+            assert!(eq(rt, left.borrow(), right.borrow(), false).unwrap());
+            assert!(!eq(rt, left.borrow(), right.borrow(), true).unwrap());
+            let same = mk_app(rt, x, b).unwrap();
+            assert!(eq(rt, same.borrow(), left.borrow(), true).unwrap());
+            let (cached, _) = rt.host.hs.equal_apps.as_ref().unwrap();
+            assert!(cached.borrow().same(same.borrow()));
+            let mut other = super::super::handles::Handles::default();
+            rt.host.hs.swap_metavariable_context(&mut other);
+            assert!(rt.host.hs.equal_apps.is_none() && other.equal_apps.is_none());
+            rt.host.hs.swap_metavariable_context(&mut other);
+            assert!(eq(rt, left.borrow(), same.borrow(), true).unwrap());
+            assert!(rt.host.hs.equal_apps.is_some());
+            rt.host.hs.release_conversions();
+            assert!(rt.host.hs.equal_apps.is_none());
+            let m = mk_mvar(Obj::<lean::Name>::of_str("m"));
+            let u = mk_app(rt, left, m.clone()).unwrap();
+            let v = mk_app(rt, same, m).unwrap();
+            assert!(eq(rt, u.borrow(), v.borrow(), true).unwrap());
+            assert!(rt.host.hs.equal_apps.is_none());
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     fn name_order_compares_large_numerals() {

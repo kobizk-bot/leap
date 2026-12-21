@@ -198,7 +198,7 @@ impl<C: Core> Elab<C> {
             E::Str(id) => (AKey::Leaf(crate::expr::Node::of(E::Str(s.keys.str_key(st, id)))), e),
             E::Const(c, us) => {
                 let key = AKey::Leaf(crate::expr::Node::of(E::Const(c, s.keys.level_list_key(st, us))));
-                if red && !s.set.contains_key(&key) && self.sym_is_unfold_reducible_candidate(s, c) {
+                if red && !s.set.contains_key(&key) && self.sym_is_unfold_reducible_candidate(&s.ns, c) {
                     return Err(Violation);
                 }
                 (key, e)
@@ -251,11 +251,11 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `isUnfoldReducibleCandidate`: a reducible constant other than `grind`'s gadgets and projection functions.
-    pub(in crate::elab) fn sym_is_unfold_reducible_candidate(&self, s: &SymState, c: Name) -> bool {
+    fn sym_is_unfold_reducible_candidate(&self, ns: &Ns, c: Name) -> bool {
         self.m.info().red(c) == crate::info::Red::Reducible
-            && c != s.ns.grind_eq_match
-            && c != s.ns.grind_match_cond
-            && c != s.ns.grind_nested_decidable
+            && c != ns.grind_eq_match
+            && c != ns.grind_match_cond
+            && c != ns.grind_nested_decidable
             && self.m.info().projections.get(&c).is_none()
     }
 
@@ -263,15 +263,14 @@ impl<C: Core> Elab<C> {
     /// as `Meta.transform` with `unfoldReducibleStep` as `pre`.
     pub(in crate::elab) fn sym_unfold_reducible(&mut self, e: Expr) -> R<Expr> {
         let ns = Ns::new(&mut self.m.st().names);
-        let dummy = SymState::names_only(ns, self);
-        if !self.sym_has_unfold_target(&dummy, e) {
+        if !self.sym_has_unfold_target(&ns, e) {
             return Ok(e);
         }
         let mut cache = FxHashMap::default();
-        self.unfold_reducible_go(&dummy, e, &mut cache)
+        self.unfold_reducible_go(&ns, e, &mut cache)
     }
 
-    fn sym_has_unfold_target(&mut self, s: &SymState, e: Expr) -> bool {
+    fn sym_has_unfold_target(&mut self, ns: &Ns, e: Expr) -> bool {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut todo = vec![e];
         while let Some(x) = todo.pop() {
@@ -280,7 +279,7 @@ impl<C: Core> Elab<C> {
             }
             match self.m.st_ref().get(x) {
                 E::Const(c, _) => {
-                    if self.sym_is_unfold_reducible_candidate(s, c) {
+                    if self.sym_is_unfold_reducible_candidate(ns, c) {
                         return true;
                     }
                 }
@@ -294,49 +293,49 @@ impl<C: Core> Elab<C> {
         false
     }
 
-    fn unfold_reducible_go(&mut self, s: &SymState, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
+    fn unfold_reducible_go(&mut self, ns: &Ns, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
         if let Some(&r) = cache.get(&e) {
             return Ok(r);
         }
         // `pre`: an application of (or a bare) unfoldable reducible constant is unfolded and visited again.
         let head = self.m.st_ref().app_fn(e);
         if let E::Const(c, _) = self.m.st_ref().get(head)
-            && self.sym_is_unfold_reducible_candidate(s, c)
+            && self.sym_is_unfold_reducible_candidate(ns, c)
             && let Some(v) = self.m.unfold_definition(e)?
         {
-            let r = self.unfold_reducible_go(s, v, cache)?;
+            let r = self.unfold_reducible_go(ns, v, cache)?;
             cache.insert(e, r);
             return Ok(r);
         }
         let r = match self.m.st_ref().get(e) {
             E::App(..) => {
                 let (f, args) = self.m.st_ref().app_args(e);
-                let f2 = self.unfold_reducible_go(s, f, cache)?;
-                let args2: Vec<Expr> = args.iter().map(|&a| self.unfold_reducible_go(s, a, cache)).collect::<R<_>>()?;
+                let f2 = self.unfold_reducible_go(ns, f, cache)?;
+                let args2: Vec<Expr> = args.iter().map(|&a| self.unfold_reducible_go(ns, a, cache)).collect::<R<_>>()?;
                 self.m.st().apps(f2, &args2)
             }
             E::Lam(x, bi, d, b) => {
-                let d2 = self.unfold_reducible_go(s, d, cache)?;
-                let b2 = self.unfold_reducible_go(s, b, cache)?;
+                let d2 = self.unfold_reducible_go(ns, d, cache)?;
+                let b2 = self.unfold_reducible_go(ns, b, cache)?;
                 self.m.st().lam(x, bi, d2, b2)
             }
             E::Pi(x, bi, d, b) => {
-                let d2 = self.unfold_reducible_go(s, d, cache)?;
-                let b2 = self.unfold_reducible_go(s, b, cache)?;
+                let d2 = self.unfold_reducible_go(ns, d, cache)?;
+                let b2 = self.unfold_reducible_go(ns, b, cache)?;
                 self.m.st().pi(x, bi, d2, b2)
             }
             E::Let(x, t, v, b, nd) => {
-                let t2 = self.unfold_reducible_go(s, t, cache)?;
-                let v2 = self.unfold_reducible_go(s, v, cache)?;
-                let b2 = self.unfold_reducible_go(s, b, cache)?;
+                let t2 = self.unfold_reducible_go(ns, t, cache)?;
+                let v2 = self.unfold_reducible_go(ns, v, cache)?;
+                let b2 = self.unfold_reducible_go(ns, b, cache)?;
                 self.m.st().mk(E::Let(x, t2, v2, b2, nd))
             }
             E::MData(kv, b) => {
-                let b2 = self.unfold_reducible_go(s, b, cache)?;
+                let b2 = self.unfold_reducible_go(ns, b, cache)?;
                 self.m.st().mdata(kv, b2)
             }
             E::Proj(n, i, b) => {
-                let b2 = self.unfold_reducible_go(s, b, cache)?;
+                let b2 = self.unfold_reducible_go(ns, b, cache)?;
                 self.m.st().mk(E::Proj(n, i, b2))
             }
             _ => e,
@@ -348,30 +347,11 @@ impl<C: Core> Elab<C> {
     /// Lean's `Sym.foldProjs`: kernel projections of structures folded into projection function applications
     /// (`mkProjection` at default transparency), bottom-up, each result visited again.
     pub(in crate::elab) fn sym_fold_projs(&mut self, e: Expr) -> R<Expr> {
-        if !self.has_proj(e) {
+        if self.m.st_ref().ex.flags(e) & crate::expr::F_PROJ == 0 {
             return Ok(e);
         }
         let mut cache = FxHashMap::default();
         self.fold_projs_go(e, &mut cache)
-    }
-
-    fn has_proj(&mut self, e: Expr) -> bool {
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = vec![e];
-        while let Some(x) = todo.pop() {
-            if !seen.insert(x) {
-                continue;
-            }
-            match self.m.st_ref().get(x) {
-                E::Proj(..) => return true,
-                E::App(f, a) => todo.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
-                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
-                E::MData(_, b) => todo.push(b),
-                _ => {}
-            }
-        }
-        false
     }
 
     fn fold_projs_go(&mut self, e: Expr, cache: &mut FxHashMap<Expr, Expr>) -> R<Expr> {
@@ -485,14 +465,13 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkProofInstInfo?`: over the binders of the preprocessed type of `c`, after `whnf` (`forallTelescopeReducing`).
-    pub(in crate::elab) fn mk_proof_inst_info(&mut self, s: &SymState, c: Name) -> R<Option<ProofInstInfo>> {
+    fn mk_proof_inst_info(&mut self, s: &SymState, c: Name) -> R<Option<ProofInstInfo>> {
         let Some(k) = self.m.find(c).cloned() else { return err(format!("unknown constant `{}`", self.m.st_ref().names.display(c))) };
         let ty = self.sym_preprocess_type(s, k.ty, false)?;
         let saved = self.m.lctx();
-        let (xs, _) = self.m.forall_telescope_reducing(ty)?;
-        let r = self.proof_inst_arg_info(&xs)?;
+        let r = self.m.forall_telescope_reducing(ty).and_then(|(xs, _)| self.proof_inst_arg_info(&xs));
         self.m.set_lctx(saved);
-        Ok(r)
+        r
     }
 
     /// Lean's `mkProofInstArgInfo?` of the free variables `xs`.
@@ -532,7 +511,11 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab) fn sym_preprocess_type(&mut self, s: &SymState, ty: Expr, zeta_lhs_only: bool) -> R<Expr> {
         let ty = self.sym_unfold_reducible(ty)?;
         let ty = self.sym_beta_reduce_all(ty);
-        let ty = if zeta_lhs_only {
+        // These are declaration types. Without a let, opening and closing the
+        // telescope for zeta reduction would reproduce the same closed type.
+        let ty = if self.m.st_ref().ex.flags(ty) & crate::expr::F_LET == 0 {
+            ty
+        } else if zeta_lhs_only {
             let saved = self.m.lctx();
             let (xs, body) = self.m.forall_telescope(ty);
             let (f, args) = self.m.st_ref().app_args(body);
@@ -953,25 +936,6 @@ impl<C: Core> Elab<C> {
 }
 
 impl SymState {
-    /// A state for the name table alone, for queries that never share.
-    fn names_only<C: Core>(ns: Ns, el: &mut Elab<C>) -> SymState {
-        let p = el.m.st().nat_lit(0);
-        SymState {
-            cfg: SymConfig::default(),
-            shared: Shared { true_: p, false_: p, nat_zero: p, btrue: p, bfalse: p, ord_eq: p, int: p },
-            ns,
-            set: FxHashMap::default(),
-            keys: Default::default(),
-            memo: FxHashMap::default(),
-            infer: FxHashMap::default(),
-            level: FxHashMap::default(),
-            congr: FxHashMap::default(),
-            defeq_i: FxHashMap::default(),
-            proof_inst: FxHashMap::default(),
-            max_fvar: FxHashMap::default(),
-        }
-    }
-
     pub fn is_true(&self, e: Expr) -> bool {
         e == self.shared.true_
     }
@@ -992,6 +956,68 @@ mod tests {
     use crate::env::{Env, Store};
     use crate::expr::Node;
     use crate::meta::Meta;
+
+    #[test]
+    fn bounded_pattern_locals_instantiate_domains_across_reductions() {
+        use crate::expr::BI;
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let start = el.m.lctx();
+        let st = &mut el.m.st;
+        let prop = st.prop();
+        let p = st.bvar(0);
+        let q = st.bvar(1);
+        let r = st.bvar(2);
+        // ∀ p : Prop, p → (fun q : Prop => q → q → q) p
+        let last = st.pi(Name::ANON, BI::Implicit, q, r);
+        let tail = st.pi(Name::ANON, BI::Default, p, last);
+        let body = st.lam(Name::ANON, BI::Default, prop, tail);
+        let app = st.app(body, q);
+        let args = st.pi(Name::ANON, BI::Default, p, app);
+        let ty = st.pi(Name::ANON, BI::Default, prop, args);
+        for n in 0..=5 {
+            el.with_bounded_locals(ty, n, |el, xs| {
+                assert_eq!(xs.len(), n.min(4));
+                for (i, &x) in xs.iter().enumerate() {
+                    let d = el.m.fdecl(el.m.fvar_id(x));
+                    assert_eq!(d.ty, if i == 0 { prop } else { xs[0] });
+                }
+                Ok(())
+            }).unwrap();
+            assert_eq!(el.m.lctx(), start);
+        }
+        let failed = el.with_bounded_locals(ty, 3, |_, _| err::<()>("stop"));
+        assert!(failed.is_err());
+        assert_eq!(el.m.lctx(), start);
+    }
+
+    #[test]
+    fn pattern_proof_arguments_share_positive_and_negative_results() {
+        use crate::env::{Const, Kind};
+        use crate::expr::BI;
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let mut s = el.sym_new(SymConfig::default());
+        let prop = el.m.st.prop();
+        let p = el.m.st.bvar(0);
+        let h = el.m.st.pi(Name::ANON, BI::Default, p, prop);
+        let ty = el.m.st.pi(Name::ANON, BI::Default, prop, h);
+        let name = el.m.n("rule");
+        let plain = el.m.n("plain");
+        let lemma = el.m.n("lemma");
+        let p_const = el.m.st.cnst(plain, &[]);
+        let rule = el.m.st.cnst(name, &[]);
+        let body = el.m.st.apps(rule, &[p_const, p]);
+        let stmt = el.m.st.pi(Name::ANON, BI::Default, p_const, body);
+        for (c, ty) in [(name, ty), (plain, prop), (lemma, stmt)] {
+            el.m.env.push(Const { name: c, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        }
+        let first = el.mk_eq_key_pattern_from_decl(&mut s, lemma).unwrap().0;
+        let info = first.fn_info(name).unwrap();
+        assert!(!info[0].is_proof && info[1].is_proof);
+        assert!(first.fn_info(plain).is_none());
+        assert!(matches!(s.proof_inst.get(&plain), Some(None)));
+        let second = el.mk_eq_key_pattern_from_decl(&mut s, lemma).unwrap().0;
+        assert!(Rc::ptr_eq(info, second.fn_info(name).unwrap()));
+    }
 
     #[test]
     fn sym_share_equates_local_and_lazily_persisted_leaves() {

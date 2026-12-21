@@ -168,9 +168,17 @@ impl Meta {
         self.with_inc_rec_depth(|me| me.infer_go(e))
     }
 
-    fn infer_go(&mut self, e: Expr) -> R<Expr> {
-        crate::units::unit(crate::units::Path::Infer);
-        match self.st.get(e) {
+    fn infer_go(&mut self, mut e: Expr) -> R<Expr> {
+        // `inferTypeImp` strips annotations in its local loop, inside the single
+        // `withIncRecDepth`. Only the underlying expression is a cache key.
+        let node = loop {
+            crate::units::unit(crate::units::Path::Infer);
+            match self.st.get(e) {
+                E::MData(_, body) => e = body,
+                node => break node,
+            }
+        };
+        match node {
             E::BVar(_) => err("unexpected bound variable"),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
@@ -191,7 +199,7 @@ impl Meta {
             }
             E::MVar(m) => {
                 self.infer_dep_mvar = true;
-                Ok(self.mvar_ty(m))
+                Ok(self.mvar_ty_here(m))
             }
             E::Sort(l) => {
                 let l2 = self.st.lv.succ(l);
@@ -210,6 +218,9 @@ impl Meta {
                 None => err(format!("unknown constant {}", self.st.names.display(c))),
             },
             _ => {
+                if !self.cache_infer_type {
+                    return self.with_infer_type_config(|m| m.infer_core(e));
+                }
                 let has_mvar = self.st.ex.has_any_mvar(e);
                 let has_fvar = self.st.ex.has_fvar(e);
                 let cache_closed = !has_mvar && !has_fvar;
@@ -242,14 +253,12 @@ impl Meta {
                     {
                         return Ok(t);
                     }
-                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
+                    if let Some(t) = self.read_memo(self.infer_memo.get(e.0 as u64 | (all as u64) << 32)) {
                         self.infer_dep_mvar = true;
-                        return Ok(Expr(t));
+                        return Ok(t);
                     }
-                } else {
-                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
-                        return Ok(Expr(t));
-                    }
+                } else if let Some(t) = self.read_memo(self.infer_memo.get(e.0 as u64 | (all as u64) << 32)) {
+                    return Ok(t);
                 }
                 let outer_mvar = std::mem::replace(&mut self.infer_dep_mvar, false);
                 let outer_alias = std::mem::replace(&mut self.infer_dep_alias, false);
@@ -259,15 +268,16 @@ impl Meta {
                 self.infer_dep_mvar = outer_mvar | dep_mvar;
                 self.infer_dep_alias = outer_alias | dep_alias;
                 let t = res?;
-                if !self.whnf_aborted() {
-                    if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
-                        self.caches.infer.insert((e, all), t);
-                    } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
-                        let ver = self.st.fvar_alias_ver;
-                        self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
-                    } else {
-                        self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
-                    }
+                if !self.reduction_complete() {
+                    return Ok(t);
+                }
+                if cache_closed && !self.st.ex.has_any_mvar(t) && !self.st.ex.has_fvar(t) {
+                    self.caches.infer.insert((e, all), t);
+                } else if cache_fvar && !dep_mvar && !dep_alias && !self.st.ex.has_any_mvar(t) {
+                    let ver = self.st.fvar_alias_ver;
+                    self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
+                } else {
+                    self.infer_memo.put(e.0 as u64 | (all as u64) << 32, self.memo_result(t));
                 }
                 Ok(t)
             }
@@ -283,7 +293,6 @@ impl Meta {
             E::Pi(..) => self.infer_pi(e),
             E::Lam(..) | E::Let(..) => self.infer_lambda(e),
             E::Proj(s, i, x) => self.infer_proj(s, i, x),
-            E::MData(_, x) => self.infer(x),
             _ => unreachable!(),
         }
     }
@@ -293,29 +302,23 @@ impl Meta {
         // directly off the raw `c.ty` so discarded binder domains never run `instantiate_lparams`.
         let mut ps: SmallVec<[Name; 8]> = SmallVec::new();
         let mut usv: SmallVec<[Level; 8]> = SmallVec::new();
-        let mut ft = if let E::Const(c, us) = self.st.get(f) {
-            if let Some(&cached) = self.syntactic.const_type.get(&(c, us)) {
-                cached
-            } else if let Some(ci) = self.find(c) {
-                let raw_ty = ci.ty;
-                if ci.lparams.is_empty() {
-                    raw_ty
-                } else {
-                    let lv_list = self.st.lv.list_get(us);
-                    if ci.lparams.len() == lv_list.len() {
-                        ps.extend_from_slice(&ci.lparams);
-                        usv.extend_from_slice(lv_list);
-                        raw_ty
-                    } else {
-                        self.infer(f)?
-                    }
-                }
-            } else {
-                self.infer(f)?
+        // The head's inferType enters one level even if its type is already known.
+        let mut ft = self.with_inc_rec_depth(|m| {
+            let E::Const(c, us) = m.st.get(f) else { return m.infer_go(f) };
+            if let Some(&cached) = m.syntactic.const_type.get(&(c, us)) {
+                return Ok(cached);
             }
-        } else {
-            self.infer(f)?
-        };
+            let Some(ci) = m.find(c) else { return m.infer_go(f) };
+            if !ci.lparams.is_empty() {
+                let levels = m.st.lv.list_get(us);
+                if ci.lparams.len() != levels.len() {
+                    return m.infer_go(f);
+                }
+                ps.extend_from_slice(&ci.lparams);
+                usv.extend_from_slice(levels);
+            }
+            Ok(ci.ty)
+        })?;
         let mut j = 0;
         for i in 0..args.len() {
             match self.st.get(ft) {
@@ -706,7 +709,7 @@ impl Meta {
             None => {
                 let cf = self.st.cnst_l(ctor, us);
                 let ct = self.infer_app(cf, &targs[..nparams as usize])?;
-                if !self.whnf_aborted() {
+                if self.reduction_complete() {
                     self.caches.ctor_type.insert(t, ct);
                 }
                 ct
@@ -837,8 +840,11 @@ impl Meta {
                 let us = SmallVec::from_slice(self.st.lv.list_get(us));
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
-            E::FVar(x) if self.fvars[x as usize].home != super::UNDECLARED => Some((self.fvars[x as usize].ty, LSub::default())),
-            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvar_ty(m), LSub::default())),
+            E::FVar(x) => {
+                let x = self.local_fvar(self.lctx, x)?;
+                Some((self.fvars[x as usize].ty, LSub::default()))
+            }
+            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvar_ty_here(m), LSub::default())),
             _ => None,
         }
     }
@@ -1053,7 +1059,7 @@ impl Meta {
                 _ => break None,
             }
         };
-        if !has_mvar && !self.whnf_aborted() {
+        if !has_mvar && self.reduction_complete() {
             self.caches.is_class.insert(ty, (self.environment_generation, r));
         }
         Ok(r)
@@ -1104,6 +1110,53 @@ mod tests {
     use super::*;
     use crate::env::{Const, Env, Store};
     use crate::info::ClassInfo;
+
+    #[test]
+    fn infer_counts_one_level_for_a_chain_of_metadata() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let annotation = m.st.kv(&[]);
+        let term = (0..4096).fold(prop, |e, _| m.st.mdata(annotation, e));
+        let ty = m.infer(prop).unwrap();
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 1;
+        assert_eq!(m.infer(term).expect("metadata shares the inferType level"), ty);
+        assert_eq!(m.recursion_depth.current, 1);
+        m.recursion_depth.current = 2;
+        let limit = m.infer(term).unwrap_err().into_caught().unwrap_err();
+        assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+        assert_eq!(m.recursion_depth.current, 2);
+    }
+
+    #[test]
+    fn infer_counts_the_application_head_even_when_its_type_is_cached() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.n("predicate");
+        let prop = m.st.prop();
+        let u = m.n("u");
+        let level = m.st.lv.param(u);
+        let domain = m.st.sort(level);
+        let ty = m.st.pi(Name::ANON, BI::Default, domain, prop);
+        m.env.push(Const { name, lparams: vec![u], ty, kind: Kind::Axiom, unsafe_: false });
+        let one = m.st.lv.succ(Level(0));
+        let f = m.st.cnst(name, &[one]);
+        let term = m.st.app(f, prop);
+        let E::Const(_, levels) = m.st.get(f) else { unreachable!() };
+        m.recursion_depth.limit = Some(2);
+        m.recursion_depth.current = 1;
+        for cached in [false, true] {
+            if cached {
+                m.infer(f).unwrap();
+            }
+            assert_eq!(m.syntactic.const_type.contains_key(&(name, levels)), cached);
+            let limit = m.infer(term).expect_err("the function is inferred at depth two").into_caught().unwrap_err();
+            assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+            assert_eq!(m.recursion_depth.current, 1);
+        }
+        m.recursion_depth.current = 0;
+        assert_eq!(m.infer(term).unwrap(), prop);
+        assert_eq!(m.recursion_depth.current, 0);
+    }
 
     #[test]
     fn inferred_motive_beta_reduces_an_annotated_lambda_in_function_position() {
@@ -1337,5 +1390,39 @@ mod lazy_let_tests {
         let err_non_app = m.infer(lam_b0).unwrap_err();
         assert!(err_non_app.catch_runtime().is_ok());
         m.opts.max_rec_depth = saved_limit;
+    }
+
+    #[test]
+    fn disabled_inference_cache_bypasses_closed_local_and_metavariable_entries() {
+        let mut m = meta_with_nat();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let name = m.n("f");
+        let f = m.st.cnst(name, &[]);
+        let zero = m.st.nat_lit(0);
+        let x = m.push_local(Name::ANON, nat, None, BI::Default, false);
+        let y = m.new_mvar(nat, crate::meta::MKind::Natural);
+        let terms = [zero, x, y].map(|arg| m.st.app(f, arg));
+
+        // At the last recursion level a cache miss reaches the limit on the head.
+        m.recursion_depth.limit = Some(2);
+        for enabled in [false, true] {
+            m.cache_infer_type = enabled;
+            for e in terms {
+                assert_eq!(m.infer(e).unwrap(), nat);
+            }
+            m.recursion_depth.current = 1;
+            for e in terms {
+                for read in [true, false] {
+                    m.cache_infer_type = read;
+                    if enabled && read {
+                        assert_eq!(m.infer(e).unwrap(), nat);
+                    } else {
+                        let limit = m.infer(e).unwrap_err().into_caught().unwrap_err();
+                        assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+                    }
+                }
+            }
+            m.recursion_depth.current = 0;
+        }
     }
 }

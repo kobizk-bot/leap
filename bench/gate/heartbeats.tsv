@@ -13,6 +13,8 @@
 # reason: As approved in #288, the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
 # reason: As approved in #294, the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
 # reason: As approved in #333, the borrowed find?, hasMissing and global attribute searches share one SyntaxVisit per syntax node examined, including the match (lab/ideas/heartbeats.md, rules 2–4).
+# reason: approved in #317 on next. rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
+# reason: approved in #300 on next. A fold of constants over a mapped expression visits one node per traversal-cache probe, including hits, as for a traversal of an interned expression (lab/ideas/heartbeats.md, rules 3 and 4).
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
 leap/lean-rt/src/externs.rs	table	set		1
@@ -31,6 +33,7 @@ leap/lean-rt/src/tasks/mod.rs	swap_context	set	rt, ctx.beats	1
 leap/lean-rt/src/tasks/mod.rs	with_task	read		1
 leap/lean-rt/src/tasks/mod.rs	with_task	set	0	1
 leap/lean-rt/src/tasks/mod.rs	with_task	set	heartbeats	1
+leap/src/build/const_section.rs	used_constants	unit	crate::units::Path::Traverse	1
 leap/src/build/driver.rs	profile_command	read		1
 leap/src/build/plan.rs	parse_header	blocks	crate::units::Path::Scan, bytes	1
 leap/src/build/plan.rs	same_header_input	blocks	crate::units::Path::Compare, bytes	1

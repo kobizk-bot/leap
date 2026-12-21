@@ -135,13 +135,7 @@ pub(in crate::elab::lean_meta) fn instantiate_native_expr<C: Core>(
         if !ready {
             match node {
                 Node::BVar(i) => {
-                    let k = (i - s1) as usize;
-                    let o = if k < n {
-                        let v = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { v.to_owned() } else { lift(rt, v, 0, off)? }
-                    } else {
-                        mk_bvar(rt, i as usize - n)?
-                    };
+                    let o = instantiate_bvar(rt, i, s1, off, subst, rev)?;
                     cache.insert(key, o);
                 }
                 Node::App(f, a) => {
@@ -566,7 +560,7 @@ mod tests {
                 queries.extend(["isBVar", "isFVar", "isMVar", "isSort", "isConst", "isApp", "isLambda", "isForall", "isLet", "isLit", "isMData", "isProj"].into_iter().enumerate().map(|(tag, name)| (name, Bi::ExprIs(tag as u8))));
                 for (name, bi) in queries {
                     let f = super::super::super::fun(rt, &format!("Lean.Expr.{name}"));
-                    let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], nvars: 2, np: 1, erased: false }));
+                    let probe = Box::leak(Box::new(Prog { ops: vec![Op::Bi2 { x: 1, bi, y: 0, z: 0, n: 1, f }, Op::Ret { y: 1 }], args: vec![], tables: vec![], wide: vec![], nvars: 2, np: 1, erased: false }));
                     fn compare<T: lean_rt::typed::Param>(
                         rt: &mut Rt<H<Native>>, id: u32, probe: &'static Prog, pool: &[Obj<lean::Expr>],
                         mut equal: impl FnMut(&mut Rt<H<Native>>, T, T) -> bool, name: &str,
