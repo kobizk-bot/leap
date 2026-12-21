@@ -2505,7 +2505,6 @@ fn deps_snapshot_with_hook(
             }
         }
         startup_phase("cache lazy index & metadata", &mut phase);
-        info.prepare_snapshot_view(&st.names, from_added.zip(from_inst));
         let wf_lazy: Vec<_> = wf_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let structural_lazy: Vec<_> = structural_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let modules_txt: String = set.names().map(|n| format!("{n}\n")).collect();
@@ -2533,9 +2532,9 @@ fn deps_snapshot_with_hook(
             };
             crate::env::save_lazy_deps(temp, &st.names, env_names, &spec)?
         };
-        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format, st));
-        info.save_snapshot(temp, stamp)?;
-        drop(info);
+        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format));
+        info.save_snapshot_view(&st.names, from_added.zip(from_inst), temp, stamp)?;
+        drop(st);
         if let Some(meta) = &base_prefix_meta {
             write_snapshot_file(
                 temp.join(BASE_PREFIX_META),

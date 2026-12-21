@@ -754,6 +754,7 @@ impl Images {
             let imports = ir.root().field(module_data::IMPORTS);
             let next_import = (next..imports.array_size()).find_map(|i| {
                 let raw = imports.array_get(i).field(0);
+                // Already-seen import names in admitted images skip a redundant `Name` shape downcast.
                 if seen.contains(&crate::name::AnyNameRef(raw)) {
                     return None;
                 }

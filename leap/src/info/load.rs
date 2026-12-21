@@ -116,10 +116,10 @@ impl Info {
             self.register_instance_in_view(index as u32);
         }
     }
-    /// Prepare a full dependency-snapshot view immediately before [`Info::save_snapshot`].
+    /// Prepare a full dependency-snapshot view immediately before saving via [`Info::save_snapshot_view`].
     /// When `self.red.entries` is empty, skips inserting `Added::Red` entries into the temporary
-    /// `im::HashMap` that [`Info::save_snapshot`] reconstructs directly from `self.added`.
-    pub fn prepare_snapshot_view(&mut self, names: &Names, from: Option<(usize, usize)>) {
+    /// `im::HashMap` that `save_elab` reconstructs directly from `self.added`.
+    pub(super) fn prepare_snapshot_view(&mut self, names: &Names, from: Option<(usize, usize)>) {
         match from {
             Some((fa, fi)) => {
                 let skip_red = self.red.entries.is_empty();

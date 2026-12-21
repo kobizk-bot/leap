@@ -3956,7 +3956,7 @@ mod tests {
         full.view(&names, |_, _| true);
         full.save(&full_dir, 99).unwrap();
 
-        // 3b. Snapshot fast path (`prepare_snapshot_view` + `save_snapshot`) produces byte-identical `elab.bin`
+        // 3b. Snapshot fast path (`save_snapshot_view`) produces byte-identical `elab.bin`
         // for both fresh and incremental extension from a base snapshot.
         let snap_full_dir = dir.join("snap_full");
         let snap_ext_dir = dir.join("snap_ext");
@@ -3966,13 +3966,11 @@ mod tests {
         for (m, r) in base_recs.iter().chain(&suffix_recs) {
             snap_full.apply_record(&mut names, r, *m, None, false);
         }
-        snap_full.prepare_snapshot_view(&names, None);
-        assert!(snap_full.red.entries.is_empty());
-        snap_full.save_snapshot(&snap_full_dir, 99).unwrap();
+        snap_full.save_snapshot_view(&names, None, &snap_full_dir, 99).unwrap();
         assert_eq!(
             std::fs::read(snap_full_dir.join("elab.bin")).unwrap(),
             std::fs::read(full_dir.join("elab.bin")).unwrap(),
-            "fresh prepare_snapshot_view + save_snapshot must write identical elab.bin"
+            "fresh save_snapshot_view must write identical elab.bin"
         );
         let mut snap_ext = Info::try_read(&base_dir, 42).expect("try_read base");
         let sfa = snap_ext.added_len();
@@ -3980,13 +3978,11 @@ mod tests {
         for (m, r) in &suffix_recs {
             snap_ext.apply_record(&mut names, r, *m, None, false);
         }
-        snap_ext.prepare_snapshot_view(&names, Some((sfa, sfi)));
-        assert!(snap_ext.red.entries.is_empty());
-        snap_ext.save_snapshot(&snap_ext_dir, 99).unwrap();
+        snap_ext.save_snapshot_view(&names, Some((sfa, sfi)), &snap_ext_dir, 99).unwrap();
         assert_eq!(
             std::fs::read(snap_ext_dir.join("elab.bin")).unwrap(),
             std::fs::read(ext_dir.join("elab.bin")).unwrap(),
-            "incremental prepare_snapshot_view + save_snapshot must write identical elab.bin"
+            "incremental save_snapshot_view must write identical elab.bin"
         );
 
         // 4. Reload both and assert exact equivalence across all view & indexed structures.
