@@ -1804,7 +1804,6 @@ Kernel.Funs	def	Kernel.nbe.Engine.apply_spine_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_stuck	public
 Kernel.Funs	def	Kernel.nbe.Engine.as_nat_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.binds_unused	public
-Kernel.Funs	def	Kernel.nbe.Engine.body_type_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.cached_proj_receiver	public
 Kernel.Funs	def	Kernel.nbe.Engine.can_reclaim	public
 Kernel.Funs	def	Kernel.nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once	public
@@ -7198,7 +7197,6 @@ LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nb
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_many_loop0.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_spine.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.as_nat.member	public
-LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.body_type.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.check_argument.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.checked_head_type.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member	public
