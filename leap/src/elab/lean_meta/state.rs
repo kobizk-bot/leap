@@ -1941,6 +1941,21 @@ fn empty_context<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::MetavarContex
     Ok(with_depth(with_counters(empty, exprs, levels), engine.mctx_depth(), engine.level_floor()))
 }
 
+/// A diagnostic can run MetaM in a captured context, or just project a
+/// universe without switching versions. Its level requests belong to it.
+pub(super) fn with_diagnostic_context<C: Core, T>(
+    rt: &mut Rt<MetaHost<C>>, base: Ref<'_, lean::MetavarContext>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>,
+) -> R<T> {
+    let lctx = rt.elab().m.lctx();
+    let inputs = std::mem::take(&mut rt.host.sync.inputs);
+    let result = f(rt);
+    let restored = sync(rt, base);
+    rt.host.sync.inputs = inputs;
+    rt.elab().m.set_lctx(lctx);
+    restored?;
+    result
+}
+
 /// Run an independent Lean MetaM without letting its context restores undo the suspended caller's work.
 pub(super) fn isolated<C: Core, T>(rt: &mut Rt<MetaHost<C>>, f: impl FnOnce(&mut Rt<MetaHost<C>>) -> R<T>) -> R<T> {
     isolate(rt, super::handles::Handles::swap_context, f)

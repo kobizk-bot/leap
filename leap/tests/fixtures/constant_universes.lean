@@ -167,4 +167,24 @@ run_meta do
     guard ((← instantiateMVars α) == nat)
     guard ((← instantiateLevelMVars u) == .zero)
 
+-- A failed application has a private universe in its diagnostic. Neither
+-- constructing the error nor formatting it can declare it in the caller.
+axiom box.{u} (_ : Type u) : Nat
+
+run_meta do
+  let count := fun (m : MetavarContext) => m.lDecls.foldl (init := 0) fun n _ _ => n + 1
+  let before ← getMCtx
+  let saved ← try
+    discard <| mkAppM ``box #[mkNatLit 0]
+    pure MessageData.nil
+  catch ex => pure ex.toMessageData
+  let caught ← getMCtx
+  guard (count caught == count before)
+  for i in [:2] do
+    guard (!(← saved.toString).isEmpty)
+    discard <| inferType (mkApp (mkConst ``Nat.succ) (mkNatLit i))
+    let after ← getMCtx
+    guard (count after == count caught)
+    guard (after.lmvarCounter == caught.lmvarCounter)
+
 end UniverseArguments

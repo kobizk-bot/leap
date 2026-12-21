@@ -2078,16 +2078,9 @@ impl ExitedMeta<'_> {
         let base = st.get().mctx().to_owned();
         st.set_mctx(local);
         let temporary = rt.new_ref(st.into_obj());
-        // A message can call MetaM in the temporary context. Keep that
-        // context in the error, and restore the caller even on a trap.
-        let lctx = rt.elab().m.lctx();
-        let result: R<Obj<IoResult<T>>> = rt.apply_obj(action.into_obj(), [
+        state::with_diagnostic_context(rt, base.borrow(), |rt| rt.apply_obj(action.into_obj(), [
             ctx.erase(), temporary.erase(), cctx.erase(), self.m.csref.to_owned().erase(), Obj::scalar(0),
-        ]);
-        let restored = state::sync(rt, base.borrow());
-        rt.elab().m.set_lctx(lctx);
-        restored?;
-        result
+        ]))
     }
 
     /// Keep the calling MetaM's reference, environment and options. A captured
