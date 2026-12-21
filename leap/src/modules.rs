@@ -2182,7 +2182,7 @@ impl Modules {
     }
 
     #[inline(always)]
-    fn has_adopted(&self, i: usize) -> bool {
+    pub(crate) fn has_adopted(&self, i: usize) -> bool {
         self.adopted_bits.get(i >> 6).is_some_and(|&w| (w & (1u64 << (i & 63))) != 0)
     }
 

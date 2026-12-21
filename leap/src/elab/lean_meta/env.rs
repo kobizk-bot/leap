@@ -2333,8 +2333,6 @@ pub(super) struct Imported {
     srcs: Vec<(Src, Option<OLeanLevel>)>,
     /// Whether each imported module has its `.ir` part loaded (so its `extraConstNames` includes all IR decls).
     ir_loaded: Vec<bool>,
-    /// Whether each imported module is publicly exported in this header (`EffectiveImport.isExported`).
-    exported: Vec<bool>,
     /// The position of each image among `srcs`.
     image_pos: FxHashMap<usize, usize>,
     /// The position of each build module among `srcs`.
@@ -2423,7 +2421,6 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let (mut modules, mut module_names, mut all, mut data) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
     let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
     let mut ir_loaded: Vec<bool> = Vec::with_capacity(cap);
-    let mut exported: Vec<bool> = Vec::with_capacity(cap);
     let resolved_imgs: Vec<Option<usize>> = match &known {
         Some(h) => h.modules.iter().map(|(name, _)| {
             match rt.host.exts.image_by_name.get(name) {
@@ -2506,7 +2503,6 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                     }
                 };
                 ir_loaded.push(ir_part_loaded(e, above_exported, target_is_module, has_ir_part));
-                exported.push(e.is_exported);
                 data.push(mod_data);
             }
             let imports: Vec<Obj> = h.imports.iter().map(|&(m, public, all, meta)| {
@@ -2529,7 +2525,6 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
                 let root = parts[2].root();
                 ir_loaded.push(rt.host.im.modules()[i].has_ir_part && root.scalar_field::<u8>(7, 0) != 0);
-                exported.push(true);
                 data.push(if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, true, root).to_owned() } else { root.to_owned() });
             }
             (true, Vec::new())
@@ -2548,7 +2543,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     for field_idx in [3, 4, 6, 7] {
         realize::certify_pure_root(rt, h.borrow().field(field_idx));
     }
-    Ok(Imported { header: State::from(h), from_modules: known.is_some(), srcs, ir_loaded, exported, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
+    Ok(Imported { header: State::from(h), from_modules: known.is_some(), srcs, ir_loaded, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private, exported or IR only): its imports, constants and the
@@ -5971,12 +5966,12 @@ fn current_module_idx<C: Core>(rt: &mut Rt<H<C>>, decl_name: Ref<'_>, exporting:
         let in_consts = rt.host.elab_ref().m.module_of(c).is_some();
         let is_pub = !in_consts || rt.host.elab_ref().m.contains_public(c);
         if in_consts && is_pub {
-            let k_exported = rt.host.exts.headers.get(&module.0)
-                .and_then(|h| h.exported.get(k).copied())
-                .unwrap_or(true);
-            if !k_exported
+            let m = &rt.host.elab_ref().m;
+            let multi_holder = m.env().copies(c).is_some()
+                || m.env().index_of(c).is_some_and(|i| m.installed_modules().is_some_and(|ms| ms.has_adopted(i)));
+            if multi_holder
                 && let Some(h) = rt.host.exts.headers.get(&module.0)
-                && let Some(Some(pub_k)) = rt.host.elab_ref().m.public_module_holder_pos(c, module, &h.by_native_module)
+                && let Some(Some(pub_k)) = m.public_module_holder_pos(c, module, &h.by_native_module)
             {
                 k = pub_k;
             }
@@ -16047,10 +16042,26 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize:
 }
 
 /// Restore `extraModUses` on `env1` (both `base.private` and `checked`) back to `env0`'s state.
-/// In Lean 4.37 (`Lean/ExtraModUses.lean`), `extraModUses.replay?` is
-/// `SimplePersistentEnvExtension.replayOfFilter (·.contains ·) (·.insert ·)`, which drops every
-/// entry added inside `realizeConst` when replaying onto the caller's `checked` environment, and
-/// `Environment.realizeConst` never copies realization extension writes into `env.base`.
+///
+/// In Lean 4.37 (`Lean/ExtraModUses.lean:72`, `Lean/Environment.lean:3207-3300`), `realizeConst`
+/// runs in a separate `realizeEnv` whose extension writes never update `env.base`, and replays
+/// `extraModUses` onto `env.checked` with `SimplePersistentEnvExtension.replayOfFilter (·.contains ·)
+/// (·.insert ·)`, which filters out every entry not already present in the caller's `checked` set.
+///
+/// Non-13-field kernel environments, Lean-array extension states, and frozen/version-0 states do
+/// not occur for a live elaboration `Core.State.env` modified during `realizeConst`, so skipping
+/// them cannot leak entries.
+///
+/// For `checked` (`field(2)`):
+/// - Every realization that adds a declaration calls `add_decl` -> `with_epoch` -> `with_env_kernel`,
+///   which completes `env1.checked` (`task_result() == Some(k1)`). When `env0.checked` is also
+///   completed (`Some(k0)`), we restore `extraModUses` on `k1` from `k0`; when `env0.checked` was
+///   pending (`promiseChecked`), `with_env_kernel` branched `k1` from `base.private`, so we restore
+///   `extraModUses` on `k1` from `env0.base.private` — keeping `k1`'s realized constants and all
+///   other checked extensions intact.
+/// - `env1.checked` remains pending (`None`) only when `env0.checked` was pending and no declaration
+///   was added (`checked0.epoch() == checked1.epoch()`). In that case, restoring `env0.checked` when
+///   `extraModUses` was the only checked extension changed locally drops no constants or other writes.
 fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: Obj) -> R<Obj> {
     if env0.num_objs() != 13 || env1.borrow().num_objs() != 13 {
         return Ok(env1);
@@ -16069,9 +16080,12 @@ fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: O
     let ext = p.field(0);
     let idx = ext_idx(ext);
     let mut local_only_extra_changed = false;
+    let mut same_epoch = false;
+    let mut old_local_state: Option<Obj> = None;
     let new_local_exts = {
         let checked0 = Env::of(env0)?;
         let checked1 = Env::of(env1.borrow())?;
+        same_epoch = checked0.epoch() == checked1.epoch();
         if !lean_states(checked0.exts()) && !lean_states(checked1.exts()) {
             let (v0, v1) = (exts_version(checked0.exts())?, exts_version(checked1.exts())?);
             if v1 != v0 && v1 != 0 && v1 & (1 << 63) == 0 {
@@ -16084,6 +16098,7 @@ fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: O
                             || realize::version_state(rt, v1, k) == realize::version_state(rt, v0, k)
                     });
                     let old_state = env_state(rt, ext, v0, checked0)?.into_obj();
+                    old_local_state = Some(old_state.clone());
                     Some(set_owned_version(rt, checked1.exts().to_owned(), ext, old_state)?)
                 } else {
                     None
@@ -16101,15 +16116,37 @@ fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: O
         env1 = replace_field(env1.borrow(), 0, replace_field(base, 0, kernel));
     }
     if !env0.field(2).same(env1.borrow().field(2)) {
-        let new_checked_task = if let (Some(k0), Some(k1)) = (env0.field(2).task_result(), env1.borrow().field(2).task_result()) {
-            let (ce0, ce1) = (k0.field(3), k1.field(3));
-            if !lean_states(ce0) && !lean_states(ce1) {
-                let (cv0, cv1) = (exts_version(ce0)?, exts_version(ce1)?);
-                if cv1 != cv0 && cv1 != 0 && cv1 & (1 << 63) == 0 {
-                    sync_version(rt, cv0)?;
+        let new_checked_task = if let Some(k1) = env1.borrow().field(2).task_result() {
+            let ce1 = k1.field(3);
+            if !lean_states(ce1) {
+                let cv1 = exts_version(ce1)?;
+                if cv1 != 0 && cv1 & (1 << 63) == 0 {
                     sync_version(rt, cv1)?;
-                    if realize::version_state(rt, cv1, idx) != realize::version_state(rt, cv0, idx) {
-                        let old_state = env_state(rt, ext, cv0, Env::of(k0)?)?.into_obj();
+                    if let Some(k0) = env0.field(2).task_result() {
+                        let ce0 = k0.field(3);
+                        if !lean_states(ce0) {
+                            let cv0 = exts_version(ce0)?;
+                            if cv1 != cv0 {
+                                sync_version(rt, cv0)?;
+                                if realize::version_state(rt, cv1, idx) != realize::version_state(rt, cv0, idx) {
+                                    let old_state = env_state(rt, ext, cv0, Env::of(k0)?)?.into_obj();
+                                    let new_ce = set_owned_version(rt, ce1.to_owned(), ext, old_state)?;
+                                    let new_k1 = replace_field(k1, 3, new_ce);
+                                    let owner = rt.tasks.owner_id();
+                                    Some(Obj::completed_task(new_k1, owner))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else if let Some(old_state) = old_local_state {
+                        // `env0.checked` was pending (`promiseChecked`) and `with_env_kernel`
+                        // completed `env1.checked` from `base.private`: strip only `extraModUses`
+                        // while preserving realized constants and all other extensions on `k1`.
                         let new_ce = set_owned_version(rt, ce1.to_owned(), ext, old_state)?;
                         let new_k1 = replace_field(k1, 3, new_ce);
                         let owner = rt.tasks.owner_id();
@@ -16123,7 +16160,7 @@ fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: O
             } else {
                 None
             }
-        } else if local_only_extra_changed {
+        } else if same_epoch && local_only_extra_changed {
             Some(env0.field(2).to_owned())
         } else {
             None

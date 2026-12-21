@@ -560,9 +560,8 @@ impl<C: Core> Elab<C> {
         // after the others, so the statement's binders follow it, not the order the equations are processed in.
         let mut next = 0u64;
         let mut stamp = || { next += 1; next };
-        // `simpH` introduces `xs` then `eqs` via `mvarId.introN` (hygienic, adding one fresh macro scope to each
-        // binder's existing name) and reverts the surviving hypotheses by those fvars, preserving their names
-        // rather than minting fresh `mkArrow` binders at the end.
+        // `simpH` introduces `xs` then `eqs` via `mvarId.introN` (adding one fresh macro scope to each binder's
+        // existing name) and reverts the surviving hypotheses by those fvars, preserving their names.
         let mut xs: Vec<(Expr, Name, u64)> = xs0.iter().map(|&x| {
             let name = self.m.fdecl(self.m.fvar_id(x)).name;
             let k = self.fresh_macro_scope();
@@ -642,17 +641,27 @@ impl<C: Core> Elab<C> {
                 if ca != cb {
                     return Ok(None);
                 }
-                let Some(crate::env::Const { kind: Kind::Ctor { nparams, .. }, .. }) = self.m.find(ca).cloned() else { return err("injection: not a constructor") };
+                let Some(crate::env::Const { ty: ctor_ty, kind: Kind::Ctor { nparams, .. }, .. }) = self.m.find(ca).cloned() else { return err("injection: not a constructor") };
                 let np = nparams as usize;
+                // Match `mkNoConfusionCtorArg` (`Meta/Constructions/NoConfusion.lean:43`) and `injectionIntro`
+                // (`Meta/Tactic/Injection.lean:93`): each non-Prop field equality is named `<field>_eq` + one scope.
+                let saved_lctx = self.m.lctx();
+                let field_names = (|| -> R<Vec<Name>> {
+                    let (_, t1) = self.telescope_n(ctor_ty, np, false)?;
+                    let (fields, _) = self.telescope_reducing_primed(t1, false)?;
+                    Ok(fields.iter().map(|&f| self.m.fdecl(self.m.fvar_id(f)).name).collect())
+                })();
+                self.m.set_lctx(saved_lctx);
+                let field_names = field_names?;
                 let mut new = Vec::new();
-                for (&x, &y) in aa[np..].iter().zip(&ba[np..]) {
+                for (idx, (&x, &y)) in aa[np..].iter().zip(&ba[np..]).enumerate() {
                     let xt = self.m.infer(x)?;
                     if self.m.is_prop(xt)? {
                         continue;
                     }
-                    // `injectionIntro` introduces each field equality with `intro1` (one fresh macro scope).
                     let k = self.fresh_macro_scope();
-                    let base = self.m.n("x");
+                    let field = field_names.get(idx).copied().unwrap_or_else(|| self.m.n("a"));
+                    let base = self.m.st().names.append_after(field, "_eq");
                     let n = self.add_scope(base, k);
                     new.push((n, self.mk_eq_heq(x, y)?, stamp()));
                 }
@@ -783,19 +792,24 @@ mod tests {
     use crate::env::{Env, Store};
     use crate::meta::Meta;
 
-    /// `simp_h` keeps each input equation binder's existing hygienic name (adding one `introN` scope) instead of
-    /// minting fresh `mkArrow` binders interleaved with `simp_h`'s own scopes.
+    /// `simp_h` preserves input equation binder names (adding one `introN` scope) and names
+    /// equalities introduced by constructor injection `<field>_eq` + one scope.
     #[test]
     fn simp_h_preserves_not_alt_binder_scopes() {
         let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
         let prop = e.m.st.prop();
-        let type0 = e.m.st.sort(crate::level::LevelStore::ZERO);
         let one = e.m.st.lv.succ(crate::level::LevelStore::ZERO);
         let type1 = e.m.st.sort(one);
         for (decl, ty) in [("Nat", type1), ("False", prop)] {
             let name = e.m.n(decl);
             e.m.env.push(Const { name, ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
         }
+        let nat = e.m.st.cnst(e.m.k.nat, &[]);
+        let zero_n = e.m.n("Nat.zero");
+        e.m.env.push(Const {
+            name: zero_n, ty: nat, lparams: Vec::new(), unsafe_: false,
+            kind: Kind::Ctor { induct: e.m.k.nat, cidx: 0, nparams: 0, nfields: 0 },
+        });
         // `Eq : ∀ {α : Sort u}, α → α → Prop`
         let u = e.m.n("u");
         let u_lv = e.m.st.lv.param(u);
@@ -804,27 +818,42 @@ mod tests {
         let x_n = e.m.n("x");
         let b0 = e.m.st.bvar(0);
         let b1 = e.m.st.bvar(1);
-        let b2 = e.m.st.bvar(2);
         let eq_ty = e.m.st.pi(x_n, BI::Default, b1, prop);
         let eq_ty = e.m.st.pi(x_n, BI::Default, b0, eq_ty);
         let eq_ty = e.m.st.pi(a_n, BI::Implicit, sort_u, eq_ty);
-        let _ = (type0, b2);
         let eq_name = e.m.n("Eq");
         e.m.env.push(Const { name: eq_name, ty: eq_ty, lparams: vec![u], unsafe_: false, kind: Kind::Axiom });
 
-        let nat = e.m.st.cnst(e.m.k.nat, &[]);
+        // `Option : Type u → Type u`, `Option.some : ∀ {α : Type u} (val : α), Option α`
+        let opt_n = e.m.n("Option");
+        let opt_some_n = e.m.n("Option.some");
+        let val_n = e.m.n("val");
+        let opt_u = e.m.st.lv.succ(u_lv);
+        let type_u = e.m.st.sort(opt_u);
+        let opt_ty = e.m.st.pi(a_n, BI::Default, type_u, type_u);
+        e.m.env.push(Const {
+            name: opt_n, ty: opt_ty, lparams: vec![u], unsafe_: false,
+            kind: Kind::Induct { nparams: 1, nindices: 0, all: vec![opt_n], ctors: vec![opt_some_n], is_rec: false, reflexive: false, nnested: 0 },
+        });
+        let opt_c = e.m.st.cnst(opt_n, &[u_lv]);
+        let opt_a = e.m.st.app(opt_c, b1);
+        let some_ty = e.m.st.pi(val_n, BI::Default, b0, opt_a);
+        let some_ty = e.m.st.pi(a_n, BI::Implicit, type_u, some_ty);
+        e.m.env.push(Const {
+            name: opt_some_n, ty: some_ty, lparams: vec![u], unsafe_: false,
+            kind: Kind::Ctor { induct: opt_n, cidx: 0, nparams: 1, nfields: 1 },
+        });
+
         let fls_n = e.m.n("False");
         let fls = e.cnst(fls_n, &[]);
         let dn = e.m.n("d");
         let discr = e.m.push_local(dn, nat, None, BI::Default, false);
         let fn1 = e.m.n("f");
         let f_ty = e.m.st.pi(x_n, BI::Default, nat, nat);
-        let f_const = e.m.env.push(Const { name: fn1, ty: f_ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
-        let _ = f_const;
+        e.m.env.push(Const { name: fn1, ty: f_ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
         let f_expr = e.m.st.cnst(fn1, &[]);
 
-        // Build two `notAlt` hypotheses first (as `with_alts` / `getEquationsFor` do), each getting one fresh
-        // `mkArrow` binder scope (`k0`, `k0 + 1`), then simplify both with `simp_h`.
+        // 1. Two `notAlt` hypotheses whose surviving equation binders retain their original hygienic names.
         let mut not_alts = Vec::new();
         let mut orig_eq_binders = Vec::new();
         for tag in ["a", "b"] {
@@ -854,5 +883,26 @@ mod tests {
             let out_s = e.m.st.names.display(*out);
             assert!(out_s.starts_with(&format!("{orig_s}.")), "expected {out_s} to extend {orig_s}");
         }
+
+        // 2. Injection: `Option.some (f n) = Option.some 0 → False` simplifies to `f n = 0 → False`
+        // with binder `val_eq._@._hyg.<scope>` (matching `mkNoConfusionCtorArg` + `injectionIntro`).
+        let saved = e.m.lctx();
+        let nn = e.m.n("n");
+        let n_var = e.m.push_local(nn, nat, None, BI::Default, false);
+        let some_const = e.m.st.cnst(opt_some_n, &[crate::level::LevelStore::ZERO]);
+        let fn_app = e.m.st.app(f_expr, n_var);
+        let zero_expr = e.m.st.cnst(zero_n, &[]);
+        let lhs = e.m.st.apps(some_const, &[nat, fn_app]);
+        let rhs = e.m.st.apps(some_const, &[nat, zero_expr]);
+        let inj_eq = e.mk_eq(lhs, rhs).unwrap();
+        let inj_na = e.mk_arrow(inj_eq, fls).unwrap();
+        let inj_na = e.m.mk_forall(&[n_var], inj_na).unwrap();
+        e.m.set_lctx(saved);
+
+        let inj_out = e.simp_h(inj_na, 1).unwrap().expect("non-trivial injected hypothesis");
+        let E::Pi(_, _, _, inj_body) = e.m.st.get(inj_out) else { panic!("injected var binder") };
+        let E::Pi(inj_bn, _, _, _) = e.m.st.get(inj_body) else { panic!("injected eq binder") };
+        let inj_bn_s = e.m.st.names.display(inj_bn);
+        assert!(inj_bn_s.starts_with("val_eq._@."), "expected val_eq hygienic binder, got {inj_bn_s}");
     }
 }
