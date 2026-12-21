@@ -815,7 +815,6 @@ fn compute_disk_ft_cache_key(
     const_first: &NameMap<Ft>,
     unary_rules: &NameMap<UnaryFt>,
     binary_rules: &NameMap<BinaryFt>,
-    implemented_by: &NameSet,
 ) -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(PARSER_FT_MAGIC);
@@ -870,17 +869,6 @@ fn compute_disk_ft_cache_key(
             BinaryFt::Second => 3u8,
         };
         h.update(&[tag]);
-    }
-
-    let mut impls: Vec<Vec<u8>> = implemented_by
-        .iter()
-        .map(|k| key_name_bytes(k.name()))
-        .collect();
-    impls.sort_unstable();
-    h.update(&(impls.len() as u32).to_le_bytes());
-    for name in impls {
-        h.update(&(name.len() as u32).to_le_bytes());
-        h.update(&name);
     }
 
     *h.finalize().as_bytes()
@@ -1636,7 +1624,6 @@ impl FastParserDecoder {
             &const_first,
             &unary_rules,
             &binary_rules,
-            &implemented_by,
         );
         let cache_path = super::parser_ft_cache_dir().map(|dir| {
             dir.join(format!("parser-ft-{}.bin", lean_rt::native::hex(&cache_key[..8])))
@@ -2986,15 +2973,13 @@ mod tests {
         unary_rules.insert(NameKey::of(Obj::<Name>::of_str("optional").borrow()), UnaryFt::Optional);
         let mut binary_rules = NameMap::default();
         binary_rules.insert(NameKey::of(Obj::<Name>::of_str("andthen").borrow()), BinaryFt::Seq);
-        let mut impl_by = NameSet::default();
-        impl_by.insert(NameKey::of(Obj::<Name>::of_str("My.Impl").borrow()));
-        let key = compute_disk_ft_cache_key(12345, &const_first, &unary_rules, &binary_rules, &impl_by);
+        let key = compute_disk_ft_cache_key(12345, &const_first, &unary_rules, &binary_rules);
 
-        // Changing snapshot size, aliases, or implemented_by must change the cache key.
-        assert_ne!(key, compute_disk_ft_cache_key(12346, &const_first, &unary_rules, &binary_rules, &impl_by));
-        let mut impl_by2 = impl_by.clone();
-        impl_by2.insert(NameKey::of(Obj::<Name>::of_str("My.OtherImpl").borrow()));
-        assert_ne!(key, compute_disk_ft_cache_key(12345, &const_first, &unary_rules, &binary_rules, &impl_by2));
+        // Changing snapshot size or alias tables must change the cache key.
+        assert_ne!(key, compute_disk_ft_cache_key(12346, &const_first, &unary_rules, &binary_rules));
+        let mut const_first2 = const_first.clone();
+        const_first2.insert(NameKey::of(Obj::<Name>::of_str("num").borrow()), Ft::single("num"));
+        assert_ne!(key, compute_disk_ft_cache_key(12345, &const_first2, &unary_rules, &binary_rules));
 
         // Structured name encoding must distinguish dotted strings and numeric components losslessly.
         let priv_cat = lean_rt::name::mk_str(

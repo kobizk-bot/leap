@@ -12752,13 +12752,14 @@ pub(super) fn est_value_obj_pub<C: Core>(rt: &mut Rt<H<C>>, out: Obj, what: &str
     est_value_obj(rt, out, what)
 }
 
-/// Check that `decl_name` is a visible, unambiguous constant of the dependency snapshot in
-/// `env_obj` without decoding its `Const` payload from disk, returning its snapshot constant index.
-pub(super) fn check_visible_parser_dep_const<C: Core>(
+/// Shared visibility and engine-environment guard for fast `Lean.ParserDescr` decoding and disk-cache
+/// hits: returns `Ok(Some(native_name))` iff `env_obj` is an un-asynced engine environment in which
+/// `decl_name` is visible, not retired/overridden/hidden/abandoned, and eligible for direct eval.
+fn visible_parser_const_name<C: Core>(
     rt: &mut Rt<H<C>>,
     env_obj: Ref<'_>,
     decl_name: Ref<'_, lean::Name>,
-) -> R<Option<u32>> {
+) -> R<Option<crate::name::Name>> {
     if !rt.host.has_elab() {
         return Ok(None);
     }
@@ -12778,6 +12779,19 @@ pub(super) fn check_visible_parser_dep_const<C: Core>(
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
         return Ok(None);
     }
+    Ok(Some(n))
+}
+
+/// Check that `decl_name` is a visible, unambiguous constant of the dependency snapshot in
+/// `env_obj` without decoding its `Const` payload from disk, returning its snapshot constant index.
+pub(super) fn check_visible_parser_dep_const<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env_obj: Ref<'_>,
+    decl_name: Ref<'_, lean::Name>,
+) -> R<Option<u32>> {
+    let Some(n) = visible_parser_const_name(rt, env_obj, decl_name)? else {
+        return Ok(None);
+    };
     let env = rt.elab().m.env();
     let idx = env.index_of(n).filter(|&i| i < env.imported_len() && !env.is_repeated(n));
     Ok(idx.map(|i| i as u32))
@@ -12793,34 +12807,20 @@ pub(super) fn check_visible_parser_dep_const_idx<C: Core>(
     if !rt.host.has_elab() {
         return Ok(None);
     }
-    let checked_env = Env::of(env_obj)?;
-    if !checked_env.engine() || has_lean_async(checked_env) {
-        return Ok(None);
-    }
-    let (n, ok_idx) = {
+    let n = {
         let env = rt.elab().m.env();
         let i = idx as usize;
         if i >= env.imported_len() {
             return Ok(None);
         }
         let n = env.name_at(i);
-        (n, env.index_of(n) == Some(i) && !env.is_repeated(n))
+        if env.index_of(n) != Some(i) || env.is_repeated(n) {
+            return Ok(None);
+        }
+        n
     };
-    if !ok_idx {
-        return Ok(None);
-    }
-    let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
-        || extra_constant(consts, n).is_some()
-        || hidden(rt, checked_env, n)
-        || commit_abandoned(&rt.host, n)
-    {
-        return Ok(None);
-    }
     let lean_name = super::syntax::lean_name_owned(&mut rt.host, n);
-    if !(is_imported_for_eval(rt, env_obj, lean_name.borrow())?
-        || ir_decl_map_allows_direct(rt, env_obj, lean_name.borrow())?)
-    {
+    if visible_parser_const_name(rt, env_obj, lean_name.borrow())? != Some(n) {
         return Ok(None);
     }
     Ok(Some(lean_name))
@@ -12836,25 +12836,9 @@ pub(super) fn with_visible_parser_const<C: Core, T>(
     decl_name: Ref<'_, lean::Name>,
     f: impl FnOnce(&crate::env::Store, &crate::env::Env, &crate::env::Const) -> Option<T>,
 ) -> R<Option<(T, Option<u32>)>> {
-    if !rt.host.has_elab() {
+    let Some(n) = visible_parser_const_name(rt, env_obj, decl_name)? else {
         return Ok(None);
-    }
-    let checked_env = Env::of(env_obj)?;
-    if !checked_env.engine() || has_lean_async(checked_env) {
-        return Ok(None);
-    }
-    let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
-    let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
-        || extra_constant(consts, n).is_some()
-        || hidden(rt, checked_env, n)
-        || commit_abandoned(&rt.host, n)
-    {
-        return Ok(None);
-    }
-    if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
-        return Ok(None);
-    }
+    };
     let m = &rt.elab().m;
     let st = m.st_ref();
     let env = m.env();
