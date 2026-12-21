@@ -32,3 +32,37 @@ pub const ID_END_ESCAPE: char = '»';
 pub fn is_whitespace(c: char) -> bool {
     c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
+
+/// A name literal component. Escaped identifiers are strings even if they contain
+/// only digits. Leave numbers in decimal so each caller can use its own numeric range.
+pub(crate) enum NameComponent<'a> {
+    Str(&'a str),
+    Num(&'a str),
+}
+
+/// The first component of a name literal and the text that follows it.
+pub(crate) fn take_name_component(s: &str) -> Option<(NameComponent<'_>, &str)> {
+    let c = s.chars().next()?;
+    if let Some(after) = s.strip_prefix(ID_BEGIN_ESCAPE) {
+        let (part, tail) = after.split_once(ID_END_ESCAPE)?;
+        Some((NameComponent::Str(part), tail))
+    } else if is_id_first(c) {
+        let (part, tail) = s.split_at(s.find(|c| !is_id_rest(c)).unwrap_or(s.len()));
+        Some((NameComponent::Str(part), tail))
+    } else if c.is_ascii_digit() {
+        let (part, tail) = s.split_at(s.bytes().position(|b| !b.is_ascii_digit()).unwrap_or(s.len()));
+        Some((NameComponent::Num(part), tail))
+    } else {
+        None
+    }
+}
+
+/// Fold the components of a complete name literal in source order (`Init.Meta.Defs.splitNameLitAux`).
+pub(crate) fn fold_name_lit<T>(mut rest: &str, mut acc: T, mut f: impl FnMut(T, NameComponent<'_>) -> T) -> Option<T> {
+    loop {
+        let (part, tail) = take_name_component(rest)?;
+        acc = f(acc, part);
+        if tail.is_empty() { return Some(acc); }
+        rest = tail.strip_prefix('.')?;
+    }
+}

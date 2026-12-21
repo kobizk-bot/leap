@@ -207,11 +207,10 @@ def rounds(tmp, trees, first, count):
             print(f"Round {number + 1}, {arm}", flush=True)
             work = tmp / f"trial-{arm}"
             result = work / f"{number}.json"
-            # Use a new cgroup for each trial, in the caller's slice, including any daemon it starts.
-            # /usr/bin/systemd-run: on a VM, PATH has vm-setup.sh's wrapper of it, which drops the unit's properties and
-            # runs the command in the job's cgroup.
+            # Use a new cgroup for each trial, including any daemon it starts. /usr/bin/systemd-run: on a VM, PATH has
+            # vm-setup.sh's wrapper of it, which drops the unit's properties and runs the command in the job's cgroup.
             subprocess.run([
-                "/usr/bin/systemd-run", "--user", "--slice-inherit", "--quiet", "--wait", "--pipe", "--collect",
+                "/usr/bin/systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect",
                 "--property=MemoryAccounting=yes", "--property=Delegate=yes", f"--working-directory={work}/root",
                 "/usr/bin/env", f"HOME={work}/home", f"ELAN_HOME={Path.home()}/.elan",
                 f"RUSTUP_HOME={Path.home()}/.rustup", f"CARGO_HOME={Path.home()}/.cargo",

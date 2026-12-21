@@ -2398,8 +2398,8 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
         if stored_key != key { return None; }
         map_pack(key, pack_len, pack_path, entries)
     };
-    let pack = if pack_path.is_file() && idx_path.is_file() {
-        load_from_paths(key, &pack_path, &idx_path)
+    let (pack, exact_hit) = if pack_path.is_file() && idx_path.is_file() {
+        (load_from_paths(key, &pack_path, &idx_path), true)
     } else {
         let seen_hashes: rustc_hash::FxHashSet<[u8; 32]> = keys.iter().map(|(h, _)| *h).collect();
         let (min_num, min_den) = subpack_min_ratio(allow_create);
@@ -2416,20 +2416,26 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
             for (h, sec) in sub.entries {
                 entries.insert(h, sec);
             }
-            map_pack(sub.key, sub.pack_len, &sub.pack_path, entries)
+            (map_pack(sub.key, sub.pack_len, &sub.pack_path, entries), false)
         } else if allow_create {
             let mut raw = Vec::with_capacity(keys.len());
             visit_startup_pack_sections(roots, &partials, |hash, path, off, len| {
                 raw.push((hash, path.to_path_buf(), off, len));
             });
             let Some((key, pack_path, idx_path)) = write_startup_pack_if_missing(raw, 16) else { return StartupPackMatch::None; };
-            load_from_paths(key, &pack_path, &idx_path)
+            (load_from_paths(key, &pack_path, &idx_path), true)
         } else {
             return StartupPackMatch::None;
         }
     };
     if let Some(pack) = pack {
-        let all_covered = keys.iter().all(|(h, _)| pack.entries.contains_key(h));
+        // An exact-key `.idx` (`pack.key == key`) is written from the deduplicated `keys` slice
+        // without adding outside hashes, so equal length implies every key in `keys` is present.
+        let all_covered = if exact_hit && pack.key == key {
+            pack.entries.len() == keys.len()
+        } else {
+            keys.iter().all(|(h, _)| pack.entries.contains_key(h))
+        };
         STARTUP_PACK.with(|cell| *cell.borrow_mut() = Some(pack));
         return if all_covered { StartupPackMatch::Full } else { StartupPackMatch::Partial };
     }
@@ -2437,34 +2443,43 @@ fn prepare_startup_pack(roots: &[String]) -> StartupPackMatch {
 }
 
 /// Build and persist a dotted `Lean.Name` in immutable-cache storage, sharing persistent prefix nodes across
-/// sibling module names.
+/// sibling module names and recording the reverse `addr -> text` mapping so callers avoid converting interned
+/// names back to strings.
 fn intern_name_persistent(
-    cache: &mut FxHashMap<String, Persistent>,
+    cache: &mut FxHashMap<std::rc::Rc<str>, Persistent>,
+    by_addr: &mut FxHashMap<usize, std::rc::Rc<str>>,
     s: &str,
 ) -> Persistent {
     if let Some(&r) = cache.get(s) {
         return r;
     }
     let r = match s.rsplit_once('.') {
-        Some((parent, leaf)) => lean_rt::name::cached_name_str_persistent(intern_name_persistent(cache, parent), leaf),
+        Some((parent, leaf)) => lean_rt::name::cached_name_str_persistent(
+            intern_name_persistent(cache, by_addr, parent),
+            leaf,
+        ),
         None => lean_rt::name::cached_name_str_persistent(Persistent::scalar(0), s),
     };
-    cache.insert(s.to_owned(), r);
+    let key: std::rc::Rc<str> = std::rc::Rc::from(s);
+    by_addr.insert(r.get().addr(), std::rc::Rc::clone(&key));
+    cache.insert(key, r);
     r
 }
 
 fn intern_name(
-    cache: &mut FxHashMap<String, Persistent>,
+    cache: &mut FxHashMap<std::rc::Rc<str>, Persistent>,
+    by_addr: &mut FxHashMap<usize, std::rc::Rc<str>>,
     s: &str,
 ) -> Ref<'static, lean_rt::views::Name> {
-    intern_name_persistent(cache, s).get().downcast().expect("an interned Name")
+    intern_name_persistent(cache, by_addr, s).get().downcast().expect("an interned Name")
 }
 
-/// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path.
+/// The images of the requested modules, `LeapMeta` and their imports, found on the Lean path, together with each
+/// module's string name in module order.
 /// Startup roots (`Init`, `Std`, `Lean` for builds, or the program's static imports for `--run-main`) are
 /// traversed first so builtin initializers register in stock `lean`'s import order (for example, `grind`'s
 /// `solverExtensionsRef` where Cutsat precedes AC) regardless of what a project imports.
-fn load_images(path: &str, names: Vec<String>) -> Images {
+fn load_images_with_names(path: &str, names: Vec<String>) -> (Images, Vec<String>) {
     let mut ordered = STARTUP_ROOTS.with(|r| r.borrow().clone())
         .unwrap_or_else(|| STOCK_STARTUP_ROOTS.iter().map(|s| (*s).to_string()).collect());
     let mut seen: rustc_hash::FxHashSet<String> = ordered.iter().cloned().collect();
@@ -2480,14 +2495,40 @@ fn load_images(path: &str, names: Vec<String>) -> Images {
         prefault_artifact_headers(&ordered);
     }
     let mut img_cache = ArtifactImageCache::new();
-    let roots: Vec<_> = ordered.iter().map(|n| intern_name(&mut img_cache.names, n)).collect();
-    let images = image_index::imported(
+    let roots: Vec<_> = ordered
+        .iter()
+        .map(|n| intern_name(&mut img_cache.names, &mut img_cache.by_addr, n))
+        .collect();
+    let mut fallback_buf = String::new();
+    let images = image_index::imported_by_name(
         path.split(':').map(Into::into).collect(),
         &roots,
-        &mut |module| artifact_image_with(module, &mut img_cache),
+        &mut |n| {
+            if let Some(name) = img_cache.by_addr.get(&n.addr()).cloned() {
+                artifact_image_with(&name, &mut img_cache)
+            } else {
+                lean_rt::name::write_to_str(n, &mut fallback_buf);
+                artifact_image_with(&fallback_buf, &mut img_cache)
+            }
+        },
     );
+    let mod_names: Vec<String> = images
+        .modules()
+        .iter()
+        .map(|m| {
+            img_cache
+                .by_addr
+                .get(&m.name.addr())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| name_string(m.name))
+        })
+        .collect();
     save_region_headers();
-    images
+    (images, mod_names)
+}
+
+fn load_images(path: &str, names: Vec<String>) -> Images {
+    load_images_with_names(path, names).0
 }
 
 /// Drop dependency-image metadata once `load_rt` succeeds (and no IR-collision fallback reload will run).
@@ -2711,23 +2752,23 @@ impl<C: Core> Meta<C> {
             }
         };
         let t0 = std::time::Instant::now();
-        let images = load_images(&path, names);
+        let (images, mod_names) = load_images_with_names(&path, names);
         if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
             eprintln!("  meta.load_images: {} ms ({} modules)", t0.elapsed().as_millis(), images.modules().len());
         }
-        Some(Self::from_images(&path, images))
+        Some(Self::from_images_with_names(&path, images, mod_names))
     }
 
-    fn from_images(path: &str, images: Images) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Run)
+    fn from_images_with_names(path: &str, images: Images, mod_names: Vec<String>) -> Box<Self> {
+        Self::from_images_with_initialization(path, images, Some(mod_names), RuntimeInitialization::Run)
     }
 
     fn from_replayed_images(path: &str, images: Images, shared: lean_rt::interp::SharedImports<MetaHost<C>>,
         initialized: ReplayImports, active_image_scope: Option<std::sync::Arc<[bool]>>) -> Box<Self> {
-        Self::from_images_with_initialization(path, images, RuntimeInitialization::Replay(shared, initialized, active_image_scope))
+        Self::from_images_with_initialization(path, images, None, RuntimeInitialization::Replay(shared, initialized, active_image_scope))
     }
 
-    fn from_images_with_initialization(path: &str, images: Images, initialization: RuntimeInitialization<C>) -> Box<Self> {
+    fn from_images_with_initialization(path: &str, images: Images, mod_names: Option<Vec<String>>, initialization: RuntimeInitialization<C>) -> Box<Self> {
         let log_startup = std::env::var_os("LEAP_LOG_STARTUP").is_some();
         let mut t_phase = std::time::Instant::now();
         let mut log_meta = |label: &str| {
@@ -2760,10 +2801,11 @@ impl<C: Core> Meta<C> {
             rt.host.imported_fns_len = replay.imported_fns_len;
             rt.host.pending_at_start = replay.pending_at_start;
         }
+        let mod_names = mod_names.unwrap_or_else(|| im.modules().iter().map(|m| name_string(m.name)).collect());
         if fresh && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone()) {
             let runs_ref = &startup_runs;
             let in_scope: Vec<bool> = (0..im.modules().len())
-                .map(|i| runs_ref[i] || reachable_names.contains(&lean_rt::name::to_string(im.module_name(i))))
+                .map(|i| runs_ref[i] || reachable_names.contains(&mod_names[i]))
                 .collect();
             let dup_hit = rt.ir_dup_collisions.iter().any(|&(a, b)| {
                 in_scope.get(a as usize).copied().unwrap_or(false)
@@ -2776,8 +2818,8 @@ impl<C: Core> Meta<C> {
             if dup_hit || link_hit {
                 drop((rt, im));
                 DIRECT_IMPORTS.with(|d| *d.borrow_mut() = None);
-                let fallback_images = load_images(path, direct_names);
-                return Self::from_images(path, fallback_images);
+                let (fallback_images, fallback_names) = load_images_with_names(path, direct_names);
+                return Self::from_images_with_names(path, fallback_images, fallback_names);
             }
             if in_scope.iter().any(|&ok| !ok) {
                 rt.restrict_imported_modules(&im, &in_scope);
@@ -2803,7 +2845,6 @@ impl<C: Core> Meta<C> {
         let cache = cache_dir();
         std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
         let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
-        let mod_names: Vec<String> = im.modules().iter().map(|m| name_string(m.name)).collect();
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
         // An artifact image's IR is its artifact's, which its hash names.
         let hashed: Vec<[u8; 32]> = crate::instr::uncharged(|| im.modules().iter().zip(&mod_names).map(|(m, name)| {
@@ -6340,11 +6381,22 @@ pub fn native_env(args: &[String]) {
         let indirect = rt.not_from_ir().into_iter().collect();
         drop(rt);
         let mut img_cache = ArtifactImageCache::new();
-        let roots: Vec<_> = names.iter().map(|n| intern_name(&mut img_cache.names, n)).collect();
-        let images = Images::imported(
+        let roots: Vec<_> = names
+            .iter()
+            .map(|n| intern_name(&mut img_cache.names, &mut img_cache.by_addr, n))
+            .collect();
+        let mut fallback_buf = String::new();
+        let images = Images::imported_by_name(
             path.split(':').map(Into::into).collect(),
             &roots,
-            &mut |module| artifact_image_with(module, &mut img_cache),
+            &mut |n| {
+                if let Some(name) = img_cache.by_addr.get(&n.addr()).cloned() {
+                    artifact_image_with(&name, &mut img_cache)
+                } else {
+                    lean_rt::name::write_to_str(n, &mut fallback_buf);
+                    artifact_image_with(&fallback_buf, &mut img_cache)
+                }
+            },
         ).unwrap_or_else(|e| panic!("loading the toolchain's images: {e}"));
         // An artifact's image is named by its artifact's hash, as the runtime names it.
         let image_hash = |name: &str, p: &std::path::Path| artifact_ir_hash(name).map_or_else(|| lean_rt::native::image_hash(p).map_err(|e| e.to_string()), Ok);
@@ -6563,7 +6615,8 @@ fn cold_parts(reg: lean_rt::region::Region, mut rels: [usize; 4], packed: bool, 
 }
 
 struct ArtifactImageCache {
-    names: FxHashMap<String, Persistent>,
+    names: FxHashMap<std::rc::Rc<str>, Persistent>,
+    by_addr: FxHashMap<usize, std::rc::Rc<str>>,
     imports: FxHashMap<(usize, u8), Persistent>,
     toolchain: Option<std::rc::Rc<FxHashMap<String, DependencyImage>>>,
     complete: bool,
@@ -6575,6 +6628,7 @@ impl ArtifactImageCache {
         let complete = toolchain.as_ref().is_some_and(|t| t.contains_key("LeapMeta"));
         Self {
             names: FxHashMap::default(),
+            by_addr: FxHashMap::default(),
             imports: FxHashMap::default(),
             toolchain,
             complete,
@@ -6583,14 +6637,15 @@ impl ArtifactImageCache {
 }
 
 fn import_obj_cached(
-    names: &mut FxHashMap<String, Persistent>,
+    names: &mut FxHashMap<std::rc::Rc<str>, Persistent>,
+    by_addr: &mut FxHashMap<usize, std::rc::Rc<str>>,
     imports: &mut FxHashMap<(usize, u8), Persistent>,
     module: &str,
     all: bool,
     public: bool,
     meta: bool,
 ) -> Persistent {
-    let name = intern_name_persistent(names, module);
+    let name = intern_name_persistent(names, by_addr, module);
     let flags = u8::from(all) | (u8::from(public) << 1) | (u8::from(meta) << 2);
     let key = (name.get().addr(), flags);
     if let Some(&cached) = imports.get(&key) {
@@ -6611,7 +6666,7 @@ fn artifact_image_with(
     module: &str,
     cache: &mut ArtifactImageCache,
 ) -> Option<lean_rt::images::Provided> {
-    let ArtifactImageCache { toolchain, complete, names, imports: import_cache } = cache;
+    let ArtifactImageCache { toolchain, complete, names, by_addr, imports: import_cache } = cache;
     let built = toolchain.as_ref().and_then(|t| t.get(module));
     let complete = *complete;
     let is_leap_meta = module == "LeapMeta" || module.starts_with("LeapMeta.");
@@ -6649,7 +6704,7 @@ fn artifact_image_with(
             (reg, cached_entries.map_or([0; 4], |c| c.parts_rel), false)
         };
         let imports = Persistent::array(d.header.direct.iter().map(|i| {
-            import_obj_cached(names, import_cache, &i.module, i.all, i.public, i.meta)
+            import_obj_cached(names, by_addr, import_cache, &i.module, i.all, i.public, i.meta)
         }));
         let empty = Persistent::empty_array();
         let wrap_entries = |reg: lean_rt::region::Region, entries: Ref<'static>| wrap_module_data(reg, entries, imports, empty, d.is_module);
@@ -10588,16 +10643,18 @@ mod region_header_cache_tests {
     #[test]
     fn intern_name_matches_of_str_and_shares_prefixes() {
         let mut cache = FxHashMap::default();
+        let mut by_addr = FxHashMap::default();
         for s in ["", "Init", "Mathlib.Algebra.Group.Defs", "Mathlib.Algebra.Group.Basic", "A..B"] {
             let expected = Obj::<lean_rt::views::Name>::of_str(s);
-            let got = intern_name(&mut cache, s);
+            let got = intern_name(&mut cache, &mut by_addr, s);
             assert!(got.eq(expected.borrow()), "name mismatch for {s:?}");
             assert_eq!(got.hash(), expected.borrow().hash(), "hash mismatch for {s:?}");
+            assert_eq!(by_addr.get(&got.addr()).map(|v| v.as_ref()), Some(s), "by_addr mismatch for {s:?}");
         }
         // Sibling modules share the exact same persistent parent Name node.
-        let defs = intern_name(&mut cache, "Mathlib.Algebra.Group.Defs");
-        let basic = intern_name(&mut cache, "Mathlib.Algebra.Group.Basic");
-        let group = intern_name(&mut cache, "Mathlib.Algebra.Group");
+        let defs = intern_name(&mut cache, &mut by_addr, "Mathlib.Algebra.Group.Defs");
+        let basic = intern_name(&mut cache, &mut by_addr, "Mathlib.Algebra.Group.Basic");
+        let group = intern_name(&mut cache, &mut by_addr, "Mathlib.Algebra.Group");
         assert_eq!(defs.erase().field(0).addr(), group.erase().addr());
         assert_eq!(basic.erase().field(0).addr(), group.erase().addr());
     }

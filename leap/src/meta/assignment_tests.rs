@@ -657,3 +657,177 @@ fn pass2_shared_and_nested_delayed_under_two_substitutions_binders_and_memo_hits
     // Pass 1 normalized `?m_dir -> b` and expanded direct `?m1 -> ?d_mid a`, while preserving `?d_mid a`!
     assert_eq!(m.assignment(m2_id), Some(exp_m2_wb));
 }
+
+
+
+#[test]
+fn set_assignment_opt_and_clear_delayed_replay_and_rollback() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let one = m.st.lv.succ(Level(0));
+    let two = m.st.lv.succ(one);
+    let type1 = m.st.sort(two);
+
+    let e1 = m.new_mvar(type1, MKind::Natural);
+    let e2 = m.new_mvar(type1, MKind::Natural);
+    let pend = m.new_mvar(type1, MKind::Natural);
+    let E::MVar(m1) = m.st.get(e1) else { unreachable!() };
+    let E::MVar(m2) = m.st.get(e2) else { unreachable!() };
+    let E::MVar(mp) = m.st.get(pend) else { unreachable!() };
+
+    m.assign(m1, prop);
+    m.assign_delayed(m2, vec![], mp);
+    let base_trail = m.trail_len();
+    let base_pt = m.point();
+    let base_saved = m.save();
+    let base_undone = m.undone_below(&base_saved);
+
+    // Clear direct assignment and delayed assignment; verify epochs and grew_since.
+    let ep0 = m.assignment_revision();
+    m.set_assignment_opt(m1, None);
+    assert_eq!(m.assignment(m1), None);
+    assert!(m.assignment_revision() > ep0);
+    assert!(!m.grew_since(&base_saved, &base_undone));
+
+    m.clear_delayed(m2);
+    assert!(m.dassign.get(&m2).is_none());
+
+    // Capture snap_entries across clear, then rewind to base and replay 1:1.
+    let cleared_pt = m.point();
+    let entries = m.snap_entries(base_trail);
+
+    m.goto_point(&base_pt);
+    assert_eq!(m.assignment(m1), Some(prop));
+    assert_eq!(m.dassign.get(&m2).map(|d| d.pending), Some(mp));
+
+    for entry in &entries {
+        m.replay(entry);
+    }
+    assert_eq!(m.assignment(m1), None);
+    assert!(m.dassign.get(&m2).is_none());
+
+    // Going back to `cleared_pt` via branch rollback and back to `base_pt` restores original values.
+    m.goto_point(&cleared_pt);
+    assert_eq!(m.assignment(m1), None);
+    assert!(m.dassign.get(&m2).is_none());
+    m.goto_point(&base_pt);
+    assert_eq!(m.assignment(m1), Some(prop));
+    assert_eq!(m.dassign.get(&m2).map(|d| d.pending), Some(mp));
+}
+
+#[test]
+fn undeclare_mvar_and_lmvar_assignability_and_lsolve_errors() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let one = m.st.lv.succ(Level(0));
+    let type0 = m.st.sort(one);
+    let uname = m.st.names.str(Name::ANON, "my_goal");
+    let e = m.new_mvar_in(type0, m.lctx, MKind::Natural, uname);
+    let E::MVar(id) = m.st.get(e) else { unreachable!() };
+    let u = m.new_lmvar();
+    let LNode::MVar(uid) = m.st.lv.get(u) else { unreachable!() };
+    let u2 = m.new_lmvar();
+    let LNode::MVar(u2id) = m.st.lv.get(u2) else { unreachable!() };
+
+    assert!(m.mdecl(id).declared());
+    assert!(m.is_assignable(id));
+    assert_eq!(m.user_names.get(&uname).copied(), Some(id));
+    assert!(m.is_lassignable(uid));
+
+    let before = m.point();
+    let diag = m.st.names.str(Name::ANON, "_erased_goal");
+    m.undeclare_mvar(id, diag);
+    m.redeclare_lmvar(uid, u32::MAX);
+
+    assert!(!m.mdecl(id).declared());
+    assert!(!m.is_assignable(id));
+    assert_eq!(m.user_names.get(&uname).copied(), None);
+    assert!(!m.is_lassignable(uid));
+
+    // `is_level_defeq` must throw `unknown universe metavariable` on lhs, rhs, and dec_level.
+    let err_lhs = format!("{:?}", m.is_level_defeq(u, one).unwrap_err());
+    assert!(err_lhs.contains("unknown universe metavariable"), "unexpected lhs error: {err_lhs}");
+    let err_rhs = format!("{:?}", m.is_level_defeq(u2, u).unwrap_err());
+    assert!(err_rhs.contains("unknown universe metavariable"), "unexpected rhs error: {err_rhs}");
+    assert_eq!(m.lassignment(uid), None);
+    assert_eq!(m.lassignment(u2id), None);
+    let max_u_0 = m.st.lv.max(u, Level(0));
+    let err_dec = format!("{:?}", m.is_level_defeq(one, max_u_0).unwrap_err());
+    assert!(err_dec.contains("unknown universe metavariable"), "unexpected dec error: {err_dec}");
+
+    // Rollback restores both declarations and assignability.
+    m.goto_point(&before);
+    assert!(m.mdecl(id).declared());
+    assert!(m.is_assignable(id));
+    assert_eq!(m.user_names.get(&uname).copied(), Some(id));
+    assert!(m.is_lassignable(uid));
+    assert!(m.is_level_defeq(u, one).unwrap());
+    assert_eq!(m.lassignment(uid), Some(one));
+}
+
+#[test]
+fn depth_scope_restores_dropped_depth_without_underflow() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    assert_eq!(m.depth, 0);
+    let outer = m.enter_depth_scope();
+    assert_eq!(m.depth, 1);
+    let inner = m.enter_depth_scope();
+    assert_eq!(m.depth, 2);
+    // Simulate a callback synchronizing an older depth-0 context as its last state.
+    m.depth = 0;
+    m.exit_depth_scope(inner);
+    assert_eq!(m.depth, 1);
+    m.depth = 0;
+    m.exit_depth_scope(outer);
+    assert_eq!(m.depth, 0);
+}
+
+#[test]
+fn diagnostic_state_tracks_cleared_assignments_and_undeclares() {
+    let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+    let prop = m.st.prop();
+    let one = m.st.lv.succ(Level(0));
+    let type0 = m.st.sort(one);
+    let x = m.push_local(Name::ANON, prop, None, BI::Default, false);
+    let e = m.new_mvar(prop, MKind::Natural);
+    let d = m.new_mvar(type0, MKind::Natural);
+    let p = m.new_mvar(type0, MKind::Natural);
+    let u = m.new_lmvar();
+    let E::MVar(id) = m.st.get(e) else { unreachable!() };
+    let E::MVar(did) = m.st.get(d) else { unreachable!() };
+    let E::MVar(pid) = m.st.get(p) else { unreachable!() };
+    let LNode::MVar(uid) = m.st.lv.get(u) else { unreachable!() };
+
+    m.assign(id, x);
+    m.assign_delayed(did, vec![], pid);
+    m.set_level_assignment(uid, Some(one));
+    let t_assigned = m.trail_len();
+    let v_assigned = m.diagnostic_versions.capture(t_assigned);
+    let pt_assigned = m.point();
+
+    m.set_assignment_opt(id, None);
+    m.clear_delayed(did);
+    m.undeclare_mvar(pid, Name::ANON);
+    m.redeclare_lmvar(uid, u32::MAX);
+    let t_cleared = m.trail_len();
+    let v_cleared = m.diagnostic_versions.capture(t_cleared);
+
+    // Check historical snapshot while current state is cleared.
+    let b_assigned = v_assigned.bindings(&m);
+    assert_eq!(b_assigned.assignments.get(&id).copied().flatten(), Some(x));
+    assert!(b_assigned.delayed.get(&did).and_then(|o| o.as_ref()).is_some());
+    assert_eq!(b_assigned.level_depths.get(&uid).copied(), Some(0));
+
+    let mut history = diagnostic_state::History::default();
+    let fvars_assigned = v_assigned.fvar_assignments(&m, &mut history, 0, u32::MAX);
+    assert_eq!(fvars_assigned.get(&id).copied(), Some(x));
+    let fvars_cleared = v_cleared.fvar_assignments(&m, &mut history, 0, u32::MAX);
+    assert_eq!(fvars_cleared.get(&id).copied(), None);
+
+    // Roll back to assigned state and verify cleared snapshot still reflects the cleared state.
+    m.goto_point(&pt_assigned);
+    let b_cleared = v_cleared.bindings(&m);
+    assert_eq!(b_cleared.assignments.get(&id).copied(), Some(None));
+    assert_eq!(b_cleared.delayed.get(&did).and_then(|o| o.as_ref()).map(|d| d.pending), None);
+    assert_eq!(b_cleared.decls.get(&pid).map(|d| d.depth), Some(u32::MAX));
+    assert_eq!(b_cleared.level_depths.get(&uid).copied(), Some(u32::MAX));
+}

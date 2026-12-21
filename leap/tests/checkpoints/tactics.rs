@@ -472,6 +472,20 @@ fn simp_callbacks_record_no_simp_set_extension() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_simp_callback_sets.lean"))]);
 }
 
+/// A `simp` callback's entry `MetavarContext` stays pinned across periodic `Sync::collect_versions()`
+/// sweeps when Lean derives and restores a newer context (e.g. `withoutModifyingElabMetaStateWithInfo`).
+#[test]
+fn simp_callback_checkpoint_survives_version_collection() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_version_gc.lean"))]);
+}
+
+/// Callback and frame `MetavarContext` floors prevent rollback below entry across erasures, replacements,
+/// delayed unshadowing, declaration removal, depth drops, error exits, and instantiation path compression.
+#[test]
+fn mctx_floor_reconciles_mutations_and_compression() {
+    check_project(&[("CompPoly", include_str!("../fixtures/mctx_floor_reconcile.lean"))]);
+}
+
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
 /// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
 /// instance, though its instance search names a metavariable as the first run named another.

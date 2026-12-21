@@ -678,6 +678,9 @@ struct VerifyStats {
     accepted_descr: usize,
     accepted_parser: usize,
     mismatches: usize,
+    disk_hits: usize,
+    disk_refused_cat: usize,
+    disk_refused_const: usize,
     fb_rec_depth: usize,
     fb_implemented_by: usize,
     fb_extern_sorry_init: usize,
@@ -685,6 +688,28 @@ struct VerifyStats {
     fb_non_literal_descr: usize,
     fb_eval_ft_none: usize,
     fb_eval_const_err: usize,
+}
+
+fn resolve_disk_ft_entry<E>(
+    disk_cache: &FxHashMap<u32, DiskFtEntry>,
+    const_idx: u32,
+    stats: &mut VerifyStats,
+    check_cats: impl FnOnce(&[EncodedName]) -> bool,
+    check_consts: impl FnOnce(&[u32]) -> Result<bool, E>,
+) -> Result<Option<DiskFtEntry>, E> {
+    let Some(entry) = disk_cache.get(&const_idx).cloned() else {
+        return Ok(None);
+    };
+    if !check_cats(&entry.required_cats) {
+        stats.disk_refused_cat += 1;
+        return Ok(None);
+    }
+    if !check_consts(&entry.required_consts)? {
+        stats.disk_refused_const += 1;
+        return Ok(None);
+    }
+    stats.disk_hits += 1;
+    Ok(Some(entry))
 }
 
 const PARSER_FT_MAGIC: &[u8; 8] = b"LPFT0001";
@@ -779,6 +804,29 @@ fn push_req_cat(cats: &mut SmallVec<[EncodedName; 2]>, cat: EncodedName) {
     if !cats.contains(&cat) {
         cats.push(cat);
     }
+}
+
+fn cats_present_in(
+    categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+    cats: &[EncodedName],
+    cat_names: &mut FxHashMap<EncodedName, Obj<Name>>,
+) -> bool {
+    for cat in cats {
+        let name = cat_names
+            .entry(cat.clone())
+            .or_insert_with(|| decode_lean_name(cat));
+        let name_ref = name.borrow();
+        let h = lean_rt::name::hash(name_ref);
+        let exists = phm::phm_find(categories, h, |k| {
+            Ok::<_, Infallible>(lean_rt::name::eq(name_ref, k))
+        })
+        .unwrap()
+        .is_some();
+        if !exists {
+            return false;
+        }
+    }
+    true
 }
 
 fn push_req_const(consts: &mut SmallVec<[u32; 2]>, idx: u32) {
@@ -1066,6 +1114,7 @@ pub(super) struct FastParserDecoder {
     lazy_collect_kinds_fn: u32,
     ids: DescrIds,
     verify: bool,
+    log_stats: bool,
     stats: VerifyStats,
 }
 
@@ -1651,6 +1700,7 @@ impl FastParserDecoder {
             lazy_collect_kinds_fn,
             ids,
             verify: std::env::var_os("LEAP_VERIFY_FAST_PARSER").is_some(),
+            log_stats: std::env::var_os("LEAP_LOG_STARTUP").is_some(),
             stats: VerifyStats::default(),
         }))
     }
@@ -1671,30 +1721,6 @@ impl FastParserDecoder {
         }
     }
 
-    fn all_cats_present(
-        &mut self,
-        categories: Ref<'_, PhmNode<Name, ParserCategory>>,
-        cats: &[EncodedName],
-    ) -> bool {
-        for cat in cats {
-            let name = self
-                .cat_names
-                .entry(cat.clone())
-                .or_insert_with(|| decode_lean_name(cat));
-            let name_ref = name.borrow();
-            let h = lean_rt::name::hash(name_ref);
-            let exists = phm::phm_find(categories, h, |k| {
-                Ok::<_, Infallible>(lean_rt::name::eq(name_ref, k))
-            })
-            .unwrap()
-            .is_some();
-            if !exists {
-                return false;
-            }
-        }
-        true
-    }
-
     fn is_extern_sorry_or_init<C: Core>(rt: &Rt<H<C>>, decl_name: Ref<'_, Name>) -> bool {
         if let Some(f) = rt.find_name(decl_name) {
             return rt.fns.is_extern(f)
@@ -1707,7 +1733,7 @@ impl FastParserDecoder {
     }
 
     fn all_dep_consts_visible<C: Core>(
-        &self,
+        implemented_by: &NameSet,
         rt: &mut Rt<H<C>>,
         env_obj: Ref<'_>,
         consts: &[u32],
@@ -1717,15 +1743,15 @@ impl FastParserDecoder {
                 return Ok(false);
             };
             let name_ref = lean_name.borrow();
-            if self.implemented_by.contains(&NameRef(name_ref)) || Self::is_extern_sorry_or_init(rt, name_ref) {
+            if implemented_by.contains(&NameRef(name_ref)) || Self::is_extern_sorry_or_init(rt, name_ref) {
                 return Ok(false);
             }
         }
         Ok(true)
     }
 
-    pub(super) fn report_verify(&self) {
-        if !self.verify {
+    fn report_verify(&self) {
+        if !self.verify && !self.log_stats {
             return;
         }
         let s = &self.stats;
@@ -1738,10 +1764,13 @@ impl FastParserDecoder {
             + s.fb_eval_ft_none
             + s.fb_eval_const_err;
         eprintln!(
-            "[verify-fast-parser] compared={compared} (descr={}, parser={}) mismatches={} | fallbacks={fb_total} (implemented_by={}, extern_sorry_init={}, visibility_or_type={}, non_literal_descr={}, eval_ft_none={}, eval_const_err={}, rec_depth={})",
+            "[verify-fast-parser] compared={compared} (descr={}, parser={}) mismatches={} | disk=(hits={}, refused_cat={}, refused_const={}) | fallbacks={fb_total} (implemented_by={}, extern_sorry_init={}, visibility_or_type={}, non_literal_descr={}, eval_ft_none={}, eval_const_err={}, rec_depth={})",
             s.accepted_descr,
             s.accepted_parser,
             s.mismatches,
+            s.disk_hits,
+            s.disk_refused_cat,
+            s.disk_refused_const,
             s.fb_implemented_by,
             s.fb_extern_sorry_init,
             s.fb_visibility_or_type,
@@ -1890,9 +1919,13 @@ impl FastParserDecoder {
         }
         if !self.disk_cache.is_empty()
             && let Some(const_idx) = super::env::check_visible_parser_dep_const(rt, env_obj, decl_name)?
-            && let Some(entry) = self.disk_cache.get(&const_idx).cloned()
-            && self.all_cats_present(categories, &entry.required_cats)
-            && self.all_dep_consts_visible(rt, env_obj, &entry.required_consts)?
+            && let Some(entry) = resolve_disk_ft_entry(
+                &self.disk_cache,
+                const_idx,
+                &mut self.stats,
+                |cats| cats_present_in(categories, cats, &mut self.cat_names),
+                |consts| Self::all_dep_consts_visible(&self.implemented_by, rt, env_obj, consts),
+            )?
         {
             for cat in &entry.required_cats {
                 push_req_cat(req_cats, cat.clone());
@@ -2357,6 +2390,12 @@ impl FastParserDecoder {
             }
         };
         Ok(Some(ft))
+    }
+}
+
+impl Drop for FastParserDecoder {
+    fn drop(&mut self) {
+        self.report_verify();
     }
 }
 
@@ -3091,5 +3130,128 @@ mod tests {
         assert_eq!(state.borrow().addr(), state_addr);
         state = add_entry_core(state, kind_dup.borrow(), Some(&mut seen)).unwrap().ok().expect("dup kind");
         assert_eq!(state.borrow().addr(), state_addr);
+    }
+
+    #[test]
+    fn disk_ft_cache_refuses_missing_category_and_invisible_const() {
+        let mut categories: Obj<PhmNode<Name, ParserCategory>> = empty_phm();
+        let insert_cat = |cats: Obj<PhmNode<Name, ParserCategory>>, name: Obj<Name>| {
+            let h = lean_rt::name::hash(name.borrow());
+            let cat = Obj::<ParserCategory>::new(name.clone(), empty_phm(), empty_tables(), 0);
+            phm::phm_insert(&mut NamePhmKeys, cats, h, 1, name, cat).unwrap()
+        };
+
+        let term_name = Obj::<Name>::of_str("term");
+        let missing_name = Obj::<Name>::of_str("myRefusedCat");
+        let priv_cat = lean_rt::name::mk_str(
+            lean_rt::name::mk_num(lean_rt::name::mk_str(Obj::<Name>::anonymous_impl(), "_private"), 0),
+            "my.cat",
+        );
+
+        let term_enc = encode_lean_name(term_name.borrow()).unwrap();
+        let missing_enc = encode_lean_name(missing_name.borrow()).unwrap();
+        let priv_enc = encode_lean_name(priv_cat.borrow()).unwrap();
+
+        categories = insert_cat(categories, term_name);
+        let mut cat_cache = FxHashMap::default();
+        let mut disk_cache = FxHashMap::default();
+        disk_cache.insert(
+            10,
+            DiskFtEntry {
+                leading: true,
+                ft: Ft::Epsilon,
+                required_cats: smallvec::smallvec![term_enc.clone(), missing_enc.clone()],
+                required_consts: smallvec::smallvec![77],
+            },
+        );
+        disk_cache.insert(
+            20,
+            DiskFtEntry {
+                leading: true,
+                ft: Ft::Epsilon,
+                required_cats: smallvec::smallvec![priv_enc.clone()],
+                required_consts: SmallVec::new(),
+            },
+        );
+        let mut stats = VerifyStats::default();
+
+        // Cache miss: neither hit nor refused counter moves.
+        let miss: Option<DiskFtEntry> = resolve_disk_ft_entry(
+            &disk_cache,
+            999,
+            &mut stats,
+            |cats| cats_present_in(categories.borrow(), cats, &mut cat_cache),
+            |_| Ok::<_, Infallible>(true),
+        )
+        .unwrap();
+        assert!(miss.is_none());
+        assert_eq!((stats.disk_hits, stats.disk_refused_cat, stats.disk_refused_const), (0, 0, 0));
+
+        // Present entry with a missing category: hit is attempted and refused on category check.
+        let mut consts_called = false;
+        let refused_cat = resolve_disk_ft_entry(
+            &disk_cache,
+            10,
+            &mut stats,
+            |cats| cats_present_in(categories.borrow(), cats, &mut cat_cache),
+            |_| {
+                consts_called = true;
+                Ok::<_, Infallible>(true)
+            },
+        )
+        .unwrap();
+        assert!(refused_cat.is_none());
+        assert!(!consts_called, "missing category must refuse before checking helper constants");
+        assert_eq!((stats.disk_hits, stats.disk_refused_cat, stats.disk_refused_const), (0, 1, 0));
+
+        // Present entry with a missing structured category (`_private.0.my.cat`).
+        let refused_priv_cat = resolve_disk_ft_entry(
+            &disk_cache,
+            20,
+            &mut stats,
+            |cats| cats_present_in(categories.borrow(), cats, &mut cat_cache),
+            |_| Ok::<_, Infallible>(true),
+        )
+        .unwrap();
+        assert!(refused_priv_cat.is_none());
+        assert_eq!((stats.disk_hits, stats.disk_refused_cat, stats.disk_refused_const), (0, 2, 0));
+
+        // Once the category exists, an invisible required constant refuses the attempted hit.
+        categories = insert_cat(categories, missing_name);
+        let refused_const = resolve_disk_ft_entry(
+            &disk_cache,
+            10,
+            &mut stats,
+            |cats| cats_present_in(categories.borrow(), cats, &mut cat_cache),
+            |consts| Ok::<_, Infallible>(consts != [77]),
+        )
+        .unwrap();
+        assert!(refused_const.is_none());
+        assert_eq!((stats.disk_hits, stats.disk_refused_cat, stats.disk_refused_const), (0, 2, 1));
+
+        // When both categories and required constants pass, the hit is accepted.
+        let accepted = resolve_disk_ft_entry(
+            &disk_cache,
+            10,
+            &mut stats,
+            |cats| cats_present_in(categories.borrow(), cats, &mut cat_cache),
+            |consts| Ok::<_, Infallible>(consts == [77]),
+        )
+        .unwrap();
+        assert!(accepted.is_some());
+        assert_eq!((stats.disk_hits, stats.disk_refused_cat, stats.disk_refused_const), (1, 2, 1));
+
+        // Adding the structured category lets entry 20 hit as well.
+        categories = insert_cat(categories, priv_cat);
+        let accepted_priv = resolve_disk_ft_entry(
+            &disk_cache,
+            20,
+            &mut stats,
+            |cats| cats_present_in(categories.borrow(), cats, &mut cat_cache),
+            |_| Ok::<_, Infallible>(true),
+        )
+        .unwrap();
+        assert!(accepted_priv.is_some());
+        assert_eq!((stats.disk_hits, stats.disk_refused_cat, stats.disk_refused_const), (2, 2, 1));
     }
 }
