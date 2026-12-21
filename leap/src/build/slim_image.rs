@@ -126,7 +126,7 @@ pub(crate) fn write(image: &[u8], base: &[u8], out: &mut impl Write) -> Result<(
 /// The image whose slim form is `slim` ([`write`]), made over the base image `base`, into `out`: refused when `base` is
 /// not the base it was made over or the result is not the image it was made of.
 pub(crate) fn rebuild(slim: &[u8], base: &[u8], out: &mut impl Write) -> Result<(), String> {
-    let mut at = 0;
+    let mut at = 0usize;
     let mut take = |n: usize| -> Result<&[u8], String> {
         let b = slim.get(at..at.checked_add(n).ok_or("out of range")?).ok_or("a truncated slim image")?;
         at += n;
@@ -147,7 +147,7 @@ pub(crate) fn rebuild(slim: &[u8], base: &[u8], out: &mut impl Write) -> Result<
     let covered = entries.iter().try_fold(0usize, |sum, e| sum.checked_add(e[1])).ok_or("a size out of range")?;
     let outside = take(len.checked_sub(covered).ok_or("sections longer than the image")?)?;
     let mut order: Vec<usize> = (0..entries.len()).collect();
-    order.sort_by_key(|&k| entries[k].0);
+    order.sort_by_key(|&k| entries[k][0]);
     let mut rests = Vec::with_capacity(entries.len());
     for e in &entries {
         let [_, size, _, _, shared, _] = *e;
