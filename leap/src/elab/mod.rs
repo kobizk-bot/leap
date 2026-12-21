@@ -516,7 +516,7 @@ pub struct Elab<C: Core> {
     pub k: Kinds,
     pub command: CommandState,
     /// Command-line options used to import the environment.
-    pub project_options: Vec<(String, String)>,
+    pub project_options: crate::shared::Shared<Vec<(String, String)>>,
     /// The position where the top-level command being elaborated begins (`Command.Context.cmdPos`, `doElab`'s
     /// `beginPos`): its first token's, the whitespace before it being the previous command's trailing whitespace.
     pub command_pos: u32,
@@ -555,7 +555,7 @@ pub struct Elab<C: Core> {
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::sync::Arc<str>,
-    pub file_lines: Vec<u32>,
+    pub file_lines: crate::shared::Shared<Vec<u32>>,
     /// The deriving clause class a deriving handler runs for: the reference of the commands it makes.
     pub(crate) deriving_ref: Syntax,
     /// The declaration ranges of the definitions the running syntax command makes.
@@ -980,7 +980,7 @@ impl<C: Core> Elab<C> {
             decl_kernel: Default::default(),
             decl_kernel_seq: 0,
             k,
-            project_options: Vec::new(),
+            project_options: Default::default(),
             command_pos: 0,
             end_of_input: false,
             next_scope_id: 1,
@@ -998,7 +998,7 @@ impl<C: Core> Elab<C> {
             deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
-            file_lines: vec![0],
+            file_lines: vec![0].into(),
             deriving_ref: Syntax::missing(),
             syntax_ranges: Default::default(),
             parser_frontend: None,

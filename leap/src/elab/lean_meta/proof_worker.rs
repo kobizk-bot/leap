@@ -648,7 +648,7 @@ impl Input {
             Err(_) => drop(writer),
         }).map_err(|d| d.to_string())?;
         let owner = Rc::new(Owner {
-            name, index, limit, job, roots: self.roots, proof: proof.clone(), verify: lane.verify,
+            name, index, limit, job, file: Arc::clone(&lane.file), roots: self.roots, proof: proof.clone(), verify: lane.verify,
             header: e.m.engine().kernel_pending.clone(), options, completed: RefCell::default(),
             reply: RefCell::new(Some(result)),
         });
@@ -740,6 +740,7 @@ struct Owner {
     reply: RefCell<Option<command_runtime::Reply<(Output, env::reader::Returned)>>>,
     verify: bool,
     job: Arc<Job>,
+    file: Arc<command_runtime::File>,
     header: crate::shared::Shared<Vec<Name>>,
     roots: Vec<env::State>,
     options: options::SavedOptions,
@@ -767,7 +768,9 @@ impl Owner {
     /// resources or touching the caller's command, messages or extension log.
     fn submit(&self, e: &mut Elab<Native>) -> Result<()> {
         use crate::elab::command::Refusal;
-        if e.m.kernel.is_none() { return Ok(()); }
+        e.m.select_kernel_branch();
+        let Some(kernel) = &e.m.kernel else { return Ok(()) };
+        if kernel.proof_staged(&e.m.env, self.name, self.index) { return Ok(()); }
         let local = self.completed.borrow();
         let mut reply = self.reply.borrow_mut();
         let output = if let Some(result) = local.as_ref() {
@@ -777,14 +780,15 @@ impl Owner {
             &reply.peek()?.0
         };
         let effects = &output.effects;
-        let mut staged = Vec::new();
-        for c in effects.realized.declarations(e)? {
+        let mut realized = effects.realized.declarations(e)?;
+        for c in &mut realized {
             // A realization can also be present in a later header.
-            let c = if e.m.sees_name_in_view(c.name) {
-                e.m.env.get(&e.m.st, c.name).ok_or("missing proof realization")?.clone()
-            } else { c };
-            staged.push((c, crate::kernel::worker::CheckLimit::default()));
+            if e.m.sees_name_in_view(c.name) {
+                let i = e.m.branch_installation(c.name).ok_or("missing proof realization")?;
+                *c = e.m.env.at(&e.m.st, i as usize).clone();
+            }
         }
+        let mut staged = Vec::new();
         let terms = effects.declarations.terms.read(&e.m.st);
         let mut aux = effects.declarations.entries.iter().zip(&effects.aux);
         for position in 0..=aux.len() {
@@ -803,12 +807,13 @@ impl Owner {
             };
             staged.push((c, a.limit.unwrap_or(self.limit)));
         }
-        e.m.select_kernel_branch();
         let m = &mut e.m;
-        let header = self.header.iter().map(|&name| {
-            m.env.get(&m.st, name).ok_or("missing statement auxiliary")
-        }).collect::<std::result::Result<Vec<_>, _>>()?;
-        m.kernel.as_mut().expect("proof kernel").submit_proof(&mut m.st, &m.env, &header, &staged)
+        let mut header = Vec::with_capacity(self.header.len());
+        for &name in &self.header {
+            let i = m.branch_installation(name).ok_or("missing statement auxiliary")?;
+            header.push(m.env.at(&m.st, i as usize));
+        }
+        m.kernel.as_mut().expect("proof kernel").submit_proof(&mut m.st, &m.env, &header, &realized, &staged)
     }
 
     fn run(&self, rt: &mut Runtime) -> Result<(Output, Vec<Obj>)> {
@@ -821,41 +826,51 @@ impl Owner {
         gate.retire_and_wait();
         rt.tasks.set_active(active);
         let values = self.roots.iter().map(|s| s.ref_handle().to_owned()).collect::<Vec<_>>();
-        let position = rt.elab().command_pos;
-        let hb = rt.elab().m.enter_realization_heartbeats();
-        let exchange = |e: &mut Elab<Native>, outer: &mut Elab<Native>| {
-            std::mem::swap(&mut e.file_lines, &mut outer.file_lines);
-            std::mem::swap(&mut e.project_options, &mut outer.project_options);
-        };
-        let result = env::with_command_context(rt, values[self.job.frame.frozen].borrow(),
-            |e, outer| {
-                e.m.independent_proof_locals(&mut outer.m);
-                // Immediate kernel queries need the statement's auxiliaries,
-                // even though their command has not yet been submitted.
-                e.m.kernel_pending = self.header.clone();
-                e.in_file = outer.in_file;
-                e.file_text = outer.file_text.clone();
-                exchange(e, outer);
-            },
-            |rt| {
-                // This proof can perform synchronous kernel work before
-                // the driver returns to its publication queue.
-                Owners::submit_prefix(rt)?;
-                self.job.setup(rt.elab(), &values).map_err(Trap)?;
-                let (out, roots) = self.job.run(rt, &self.options).map_err(Trap)?;
-                // Promote every root before closing the proof's handle
-                // frame. Retain the graph as a unit to preserve sharing.
-                let roots = Obj::array(roots.into_values().into_iter().map(env::State::into_obj));
-                let roots = env::retain_value(rt, roots.borrow())?;
-                let values = (0..roots.borrow().array_size()).map(|i| roots.borrow().array_get(i).to_owned()).collect();
-                Ok((out, values))
-            },
-            exchange,
-        );
-        rt.elab().m.leave_realization_heartbeats(hb);
-        drop(lean_rt::calls::set_command_pos(rt, Obj::<Nat>::small(position as usize), Erased).map_err(|Trap(t)| t)?);
-        result.map_err(|Trap(t)| t)
+        with_owner_context(rt, &self.file, values[self.job.frame.frozen].borrow(), &self.header, |rt| {
+            // This proof can perform synchronous kernel work before
+            // the driver returns to its publication queue.
+            Owners::submit_prefix(rt)?;
+            self.job.setup(rt.elab(), &values).map_err(Trap)?;
+            let (out, roots) = self.job.run(rt, &self.options).map_err(Trap)?;
+            // Promote every root before closing the proof's handle
+            // frame. Retain the graph as a unit to preserve sharing.
+            let roots = Obj::array(roots.into_values().into_iter().map(env::State::into_obj));
+            let roots = env::retain_value(rt, roots.borrow())?;
+            let values = (0..roots.borrow().array_size()).map(|i| roots.borrow().array_get(i).to_owned()).collect();
+            Ok((out, values))
+        })
     }
+}
+
+fn command_position(rt: &mut Runtime) -> Result<Obj<Nat>> {
+    let f = rt.find_str(super::COMMAND_POS_REF).ok_or("missing command position")?;
+    let cell = rt.call_objs(f, Vec::new()).map_err(|Trap(t)| t)?;
+    Ok(cell.borrow().as_any_ref().ok_or("invalid command position")?.get_owned().downcast::<Nat>()?)
+}
+
+/// The caller can be a realization with a fresh elaborator. Enter the
+/// proof's file and restore the active Lean command on either exit.
+pub(super) fn with_owner_context<T>(
+    rt: &mut Runtime, file: &command_runtime::File, frozen: lean_rt::obj::Ref<'_>,
+    header: &crate::shared::Shared<Vec<Name>>,
+    run: impl FnOnce(&mut Runtime) -> lean_rt::interp::R<T>,
+) -> Result<T> {
+    let position = command_position(rt)?;
+    let hb = rt.elab().m.enter_realization_heartbeats();
+    let result = env::with_command_context(rt, frozen,
+        |e, outer| {
+            e.m.independent_proof_locals(&mut outer.m);
+            // The statement's auxiliaries can reach a synchronous kernel
+            // operation before the driver submits the command.
+            e.m.kernel_pending = header.clone();
+            file.install(e);
+        },
+        run,
+        |_, _| {},
+    );
+    rt.elab().m.leave_realization_heartbeats(hb);
+    drop(lean_rt::calls::set_command_pos(rt, position, Erased).map_err(|Trap(t)| t)?);
+    result.map_err(|Trap(t)| t)
 }
 
 #[derive(Default)]
@@ -870,7 +885,7 @@ enum Demand { Kernel, Effects }
 
 pub(in crate::elab) fn resolve_nested<C: Core>(e: &mut Elab<C>, n: Name) {
     if !e.m.env().has_pending_theorems() || e.m.st_ref().names.is_reader()
-        || e.m.env().index_of(n).is_some() || e.m.env().proof_parent(e.m.st_ref(), n).is_none()
+        || e.m.branch_installation(n).is_some() || e.m.proof_parent(n).is_none()
     {
         return;
     }
@@ -892,7 +907,7 @@ impl Owners {
     pub(super) fn nested<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>, name: Name,
     ) -> lean_rt::interp::R<()> {
-        if rt.host.proofs.jobs.is_empty() || rt.host.elab_ref().m.env().index_of(name).is_some() { return Ok(()); }
+        if rt.host.proofs.jobs.is_empty() || rt.host.elab_ref().m.branch_installation(name).is_some() { return Ok(()); }
         Self::demand(rt, name, false)
     }
 
@@ -904,13 +919,13 @@ impl Owners {
         if rt.host.proofs.jobs.is_empty() { return Ok(()); }
         let m = &rt.host.elab_ref().m;
         if !m.env().has_pending_theorems() { return Ok(()); }
-        let name = match m.env().index_of(name) {
-            Some(i) if m.env().pending_theorem(i).is_some() && (!public || m.has_exposed_body(name)) => name,
-            None if let Some((parent, _)) = m.env().proof_parent(m.st_ref(), name) => parent,
+        let (name, index) = match m.branch_installation(name) {
+            Some(i) if m.env().pending_theorem(i as usize).is_some() && (!public || m.has_exposed_body(name)) => (name, i as usize),
+            None if let Some(parent) = m.proof_parent(name) => parent,
             _ => return Ok(()),
         };
         let interrupted = rt.host.proofs.jobs.iter().filter_map(Weak::upgrade)
-            .find(|j| j.name == name).is_some_and(|job| job.proof.needs_owner());
+            .find(|j| j.index == index && j.name == name).is_some_and(|job| job.proof.needs_owner());
         if interrupted { Self::resume(rt)?; }
         Ok(())
     }

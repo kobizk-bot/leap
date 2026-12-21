@@ -4276,10 +4276,12 @@ const FRONTEND_LINTER_REFS: [&str; 3] = [
     "_private.LeapMeta.0.Leap.frontendCodeQualityEntryTasks",
 ];
 
+const COMMAND_POS_REF: &str = "_private.LeapMeta.0.Leap.commandPosRef";
+
 fn frontend_cells() -> impl Iterator<Item = &'static str> {
     FRONTEND_LINTER_REFS.into_iter().chain([
         "Leap.fileRef",
-        "_private.LeapMeta.0.Leap.commandPosRef",
+        COMMAND_POS_REF,
         "_private.LeapMeta.0.Leap.frontendProfile",
         "_private.LeapMeta.0.Leap.forwardedLazyInfo",
         "Leap.closedTermsBefore",
@@ -9716,6 +9718,17 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// A native synchronous check reads the same visible proof prefix
+    /// as a kernel request made by Lean. Readers have no kernel and
+    /// record their demand on the local engine for the owner to resume.
+    pub(super) fn checked_prefix(&mut self) -> R<&mut C> {
+        if self.m.env().has_pending_theorems() && !self.m.st_ref().names.is_reader() {
+            let mut layer = Meta::<C>::enter(self).ok_or("no proof runtime").map_err(crate::meta::Ex::error)?;
+            proof_worker::Owners::submit_prefix(&mut layer.rt).map_err(|Trap(t)| crate::meta::Ex::error(t))?;
+        }
+        Ok(&mut self.m)
+    }
+
     /// Publish a kernel-checked inductive block in the current environment.
     pub(super) fn declare_inductive(&mut self, block: &[crate::env::Const], nested: crate::env::NestedRecursors) -> Result<(), String> {
         use crate::env::Kind;
@@ -9736,7 +9749,7 @@ impl<C: Core> Elab<C> {
             }
             self.supersede_hidden_names(&names).map_err(|e| format!("{e:?}"))?;
         }
-        self.m.declare_inductive(block, nested)
+        self.checked_prefix().map_err(|e| format!("{e:?}"))?.declare_inductive(block, nested)
     }
 
     /// Stock's checks of an inductive declaration's terms, which `environment::add_inductive` makes before any other,

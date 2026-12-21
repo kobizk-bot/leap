@@ -106,6 +106,14 @@ pub trait Core: 'static {
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
     fn branch_hides(&self, n: Name) -> bool;
+    /// The installation selected by the current environment.
+    fn branch_installation(&self, n: Name) -> Option<u32>;
+    fn proof_parent(&self, n: Name) -> Option<(Name, usize)> {
+        self.env().proof_parent(self.st_ref(), n, |p| self.branch_installation(p))
+    }
+    fn proof_realization(&self, n: Name, public: bool) -> Option<(Name, usize, &Const)> {
+        self.env().proof_realization(n, public, |p| self.branch_installation(p))
+    }
     /// See `Meta::sees_name_in_view`.
     fn sees_name_in_view(&self, n: Name) -> bool;
     /// See `Meta::suspend_branch_view`.
@@ -986,6 +994,9 @@ impl Core for Meta {
     }
     fn branch_hides(&self, n: Name) -> bool {
         Meta::branch_hides(self, n)
+    }
+    fn branch_installation(&self, n: Name) -> Option<u32> {
+        Meta::branch_installation(self, n)
     }
     fn sees_name_in_view(&self, n: Name) -> bool {
         Meta::sees_name_in_view(self, n)

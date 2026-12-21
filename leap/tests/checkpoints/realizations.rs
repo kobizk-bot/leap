@@ -1134,10 +1134,13 @@ elab "writeInContext " n:ident : term => do
 open Lean
 
 def anchor := 1
-theorem earlier : True := by
+theorem earlier (n : Nat) : True := by
+  have h : 37 + 5 = 42 := by decide
   writeProof
-  trivial
-theorem consumer : writeInContext anchor := earlier
+  match n with
+  | 0 => trivial
+  | _ + 1 => trivial
+theorem consumer : writeInContext anchor := earlier 0
 
 run_cmd do logInfo m!"observations {← observations.get}"
 "#;
@@ -1150,4 +1153,22 @@ run_cmd do logInfo m!"observations {← observations.get}"
         assert!(messages.contains("observations 12"), "{width}: {messages}");
         if width == "2" { assert!(log.contains("resumed=1 ") || log.contains("resumed=2 "), "{log}"); }
     }
+}
+
+/// Checking a native tactic in a later signature demands the earlier
+/// installations even when the tactic never unfolds the theorem.
+#[test]
+fn a_native_kernel_check_in_a_header_sees_the_proof_prefix() {
+    let source = r#"import Lean
+
+theorem p0 : 0 < 1 := by
+  have h : 2 ^ 10 = (1024 : Nat) := by decide
+  exact Nat.zero_lt_succ 0
+theorem consumer : (fun (_ : (⟨0, p0⟩ : Fin 1) = ⟨0, p0⟩) => True) (by decide +kernel) := trivial
+"#;
+    let project = check_project(&[("Aeneas", source)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "Aeneas", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["Aeneas"], "{log}");
+    assert!(log.contains("proof reader: completed="), "{log}");
 }

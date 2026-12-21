@@ -436,7 +436,7 @@ pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) 
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
 /// combination is made once.
 fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<Obj<lean::Options>> {
-    let key = (rt.elab().project_options.clone(), scope);
+    let key = (rt.elab().project_options.to_vec(), scope);
     if let Some(o) = rt.host.options_memo.get(&key) {
         return Ok(o.clone());
     }

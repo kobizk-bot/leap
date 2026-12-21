@@ -736,6 +736,7 @@ impl<C: Core> Elab<C> {
 
     /// Check a synchronous `addDecl` from term elaboration in the kernel's tentative environment.
     pub(super) fn check_staged_aux(&mut self, cs: &[&crate::env::Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()> {
+        self.checked_prefix()?;
         if self.aux_decls.is_empty() {
             return self.m.check_staged_declaration_batch(&[], cs, mutual, limits);
         }
@@ -800,7 +801,7 @@ impl<C: Core> Elab<C> {
     pub(crate) fn add_as_axiom(
         &mut self, names: &[Name], at_type: Option<crate::env::Const>, limits: &crate::kernel::worker::Limits,
     ) -> Option<crate::env::Const> {
-        self.add_as_axiom_with(names, at_type, |me, a| me.m.check_declaration_batch(&[a], false, limits))
+        self.add_as_axiom_with(names, at_type, |me, a| me.checked_prefix()?.check_declaration_batch(&[a], false, limits))
     }
 
     pub(super) fn add_as_axiom_with(
