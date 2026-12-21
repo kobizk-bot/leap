@@ -350,6 +350,8 @@ pub struct Graph {
     flat: Option<FlatParsers>,
     pub(super) nodes: Vec<P>,
     overrides: FxHashMap<Pid, P>,
+    /// Mapped nodes referenced by any parser added or replaced since loading the graph.
+    referenced: Vec<u64>,
     lean_handles: FxHashMap<Pid, u32>,
     /// Cached `P::Lean` applications left unbound at startup so they can bind on demand if invoked.
     pending_lean_binds: FxHashMap<Pid, (LeanParser, Vec<Pid>)>,
@@ -402,6 +404,7 @@ impl Graph {
     pub(super) fn swap_flat(&mut self, flat: FlatParsers, live_lean_handles: FxHashMap<Pid, u32>) {
         self.flat = Some(flat);
         self.nodes = Vec::new();
+        self.referenced = Vec::new();
         self.overrides.clear();
         self.overrides.shrink_to_fit();
         self.pending_lean_binds.retain(|p, _| live_lean_handles.get(p) == Some(&UNBOUND_LEAN_HANDLE));
@@ -723,8 +726,24 @@ impl Graph {
         }
     }
 
+    /// Record every new info edge into the mapped graph. Removing an edge can leave
+    /// its bit set, in which case we rediscover the exact parents during the walk.
+    fn note_info_children(&mut self, p: &P, base_len: usize) {
+        if base_len == 0 { return; }
+        for child in Self::info_children(PView::from_p(p)).into_iter().flatten() {
+            let i = child as usize;
+            if i < base_len {
+                if self.referenced.is_empty() {
+                    self.referenced.resize(base_len.div_ceil(64), 0);
+                }
+                self.referenced[i / 64] |= 1 << (i % 64);
+            }
+        }
+    }
+
     pub fn add(&mut self, p: P) -> Pid {
         let base_len = self.base_node_len();
+        self.note_info_children(&p, base_len);
         if self.lane_mode {
             let id = (base_len + self.nodes.len() + self.lane_nodes.len()) as Pid;
             self.lane_nodes.push(p);
@@ -750,6 +769,7 @@ impl Graph {
     pub fn set(&mut self, id: Pid, p: P) {
         let idx = id as usize;
         let base_len = self.base_node_len();
+        self.note_info_children(&p, base_len);
         let zygote_len = base_len + self.nodes.len();
         if self.lane_mode {
             if idx < zygote_len {
@@ -828,28 +848,23 @@ impl Graph {
         }
     }
 
-    /// Every mapped hole has already been replaced by an override.
     fn info_dependents(&self, holes: &[Pid], total: usize) -> Vec<Pid> {
+        // No reverse edge can leave a hole if neither the snapshot nor a later edit
+        // supplied a parent. Preserve the seed order, including for repeated holes.
+        let mapped = self.flat_nodes();
+        if holes.iter().all(|&id| {
+            let i = id as usize;
+            mapped.get(i).is_some_and(|node| node.info_root == 1)
+                && self.referenced.get(i / 64).is_none_or(|word| word & (1 << (i % 64)) == 0)
+        }) {
+            let mut seen = FxHashSet::default();
+            return holes.iter().copied().filter(|id| seen.insert(*id)).collect();
+        }
         // Prepend edges in descending order so each child visits its parents in ascending
         // parser order. Only decode the graph once, and discard the edges before rebuilding info.
-        let mapped = self.flat_nodes();
-        // The mapped graph is closed. The only paths from a replacement or a new
-        // parser into unchanged mapped parents go through an overridden mapped node.
-        // If each such node has no mapped parents, scan only overrides and the tail.
-        let mut changed: smallvec::SmallVec<[Pid; 4]> = self.overrides.keys()
-            .chain(self.lane_overrides.keys()).copied()
-            .filter(|&id| (id as usize) < mapped.len()).collect();
-        let start = if changed.iter().all(|&id| mapped[id as usize].info_root == 1) {
-            changed.sort_unstable();
-            changed.dedup();
-            mapped.len()
-        } else {
-            changed.clear();
-            0
-        };
         let mut heads = vec![u32::MAX; total];
-        let mut edges = Vec::with_capacity(total - start + changed.len());
-        for id in changed.into_iter().chain(start as Pid..total as Pid).rev() {
+        let mut edges = Vec::with_capacity(total);
+        for id in (0..total as Pid).rev() {
             for child in Self::info_children(self.lookup(id, mapped)).into_iter().flatten() {
                 if let Some(head) = heads.get_mut(child as usize) {
                     edges.push((id, *head));
@@ -1263,22 +1278,29 @@ mod info_cache {
             let mut st = Store::empty();
             let first_name = st.names.len();
             let mut ps = Parsers::empty(&mut st.names);
-            let a = ps.g.add(P::Unsupported(st.names.of("a")));
-            let b = ps.g.add(P::Unsupported(st.names.of("b")));
+            let mut hole = |n| ps.g.add(P::Unsupported(st.names.of(n)));
+            let a = hole("a");
+            let b = hole("b");
+            let c = hole("c");
+            let d = hole("d");
+            let e = hole("e");
             let wrapped = ps.g.add(P::WithPosition(b));
             let path = std::env::temp_dir().join(format!("leap-info-roots-{}", std::process::id()));
             let mut g = crate::parse::cache::save(&path, &st, first_name, ps).g;
             std::fs::remove_file(path).unwrap();
             assert_eq!(g.flat_nodes()[a as usize].info_root, 1);
             assert_eq!(g.flat_nodes()[b as usize].info_root, 0);
-            let local = g.add(P::Unsupported(Name(1)));
-            g.set(a, P::Alias(local));
-            g.layer_for_lane();
-            g.set(a, P::WithPosition(local));
-            let late = g.add(P::Alias(a));
             let target = g.add(P::SymbolNoAntiquot("tok".into()));
-            let upgraded = g.upgrade_holes(&[local], target);
-            assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(), [local, a, late]);
+            let upgraded = g.upgrade_holes(&[e, a, e], target);
+            assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(), [e, a]);
+            let inherited = g.add(P::Alias(c));
+            g.layer_for_lane();
+            g.set(a, P::WithPosition(d));
+            let late = g.add(P::Alias(a));
+            let upgraded = g.upgrade_holes(&[d], target);
+            assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(), [d, a, late]);
+            let upgraded = g.upgrade_holes(&[c], target);
+            assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(), [c, inherited]);
             let upgraded = g.upgrade_holes(&[b], target);
             assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(), [b, wrapped]);
         }
