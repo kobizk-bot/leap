@@ -1298,7 +1298,7 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     rt.host.formatting_message = true;
     let result = state::isolated_metavariables(rt, |rt| rt.fallback(args));
     rt.host.formatting_message = false;
-    rt.host.reserved_in_format = Default::default();
+    rt.host.format_names = Default::default();
     result
 }
 

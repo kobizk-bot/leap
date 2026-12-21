@@ -1893,24 +1893,33 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
     Ok(LeanContext { env: environment.into_obj(), options, namespace, opens })
 }
 
+/// A command split at a theorem signature reserves a conversion epoch
+/// before its attributes can trigger further elaboration. The variable
+/// names in the header and proof must agree even after nested conversions.
+pub(super) fn reserve_epoch<C: Core>(rt: &mut Rt<H<C>>) -> usize {
+    rt.host.info_epoch += 1;
+    rt.host.info_epoch
+}
+
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
 /// filled in by the trees `holes` assigns. Lean's trees are the objects its elaborator made; making them anew is the
 /// boundary's work, which counts no heartbeats, the engine's terms it makes neither.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
-    convert_keeping(rt, ts, holes, None)
+    let epoch = reserve_epoch(rt);
+    convert_keeping(rt, ts, holes, None, epoch)
 }
 
 /// [`convert`], asynchronous theorems' proof trees kept apart as `elabAsync` keeps them: holes in the trees, each
 /// hole's name and tree in `lazy` (`InfoState.lazyAssignment`).
 pub(super) fn convert_lazy<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, lazy: &mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>) -> R<Vec<LeanTree>> {
-    convert_keeping(rt, ts, holes, Some(lazy))
+    let epoch = rt.elab().info.proof_epoch.take().unwrap_or_else(|| reserve_epoch(rt));
+    convert_keeping(rt, ts, holes, Some(lazy), epoch)
 }
 
-fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, lazy: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>) -> R<Vec<LeanTree>> {
+pub(super) fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, lazy: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>, epoch: usize) -> R<Vec<LeanTree>> {
     // Already frozen trees have their own context. They need no conversion
     // environment, metavariable projection or declaration walk.
     if ts.iter().all(|t| matches!(t, Tree::Frozen(_))) {
-        rt.host.info_epoch += 1;
         return Ok(ts.iter().map(|t| match t {
             Tree::Frozen(t) => t.clone(),
             _ => unreachable!(),
@@ -1921,7 +1930,7 @@ fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignme
     let shell = Shell::of(empty.borrow().erase());
     let mctx = shell.object().downcast::<MetavarContext>().expect("MetavarContext shell");
     drop(empty);
-    let r = convert_with(rt, ts, holes, mctx, Some(shell), false, lazy);
+    let r = convert_with(rt, ts, holes, mctx, Some(shell), false, lazy, epoch);
     // Drop any live instantiation cache populated while freezing Lean info trees so its
     // cached terms and `MetavarContext` maps do not outlive the conversion.
     rt.host.live_inst_cache = None;
@@ -1929,9 +1938,7 @@ fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignme
     r
 }
 
-fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: Obj<MetavarContext>, mctx_shell: Option<Shell>, live: bool, lazy: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>) -> R<Vec<LeanTree>> {
-    rt.host.info_epoch += 1;
-    let epoch = rt.host.info_epoch;
+fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: Obj<MetavarContext>, mctx_shell: Option<Shell>, live: bool, lazy: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::InfoTree>)>>, epoch: usize) -> R<Vec<LeanTree>> {
     let module = rt.elab().module;
     let env = env::environment(rt, module)?.into_obj();
     // The variables' names are Lean's `_uniq.n`, each kind of each conversion numbered in a range of 2^32 of its own,
@@ -2036,6 +2043,28 @@ impl CommandInfo {
             complete: Default::default(),
         }));
         Self { stx, trees, bodies }
+    }
+
+    /// The command creates the asynchronous body node and any binder
+    /// information already available at the header. Attach the task's
+    /// children before the first consumer can substitute that assignment.
+    pub(super) fn finish_proof(&mut self, trees: Vec<Obj<lean::InfoTree>>) -> std::result::Result<(), String> {
+        if trees.is_empty() { return Ok(()); }
+        let bodies = self.bodies.as_ref().ok_or("missing proof assignment")?;
+        if bodies.complete.get().is_some() || bodies.lazy.borrow().len() != 1 {
+            return Err("proof assignment is ambiguous or already read".into());
+        }
+        let entry = bodies.lazy.borrow().get(0).expect("one proof");
+        let lean::InfoTreeView::Context(ctx) = entry.snd().view() else { return Err("missing proof context".into()); };
+        let lean::InfoTreeView::Node(node) = ctx.t().view() else { return Err("missing proof body".into()); };
+        let children = trees.into_iter().fold(node.children().to_owned(), state::pa_push);
+        let body = Obj::<lean::InfoTree>::node(node.i().to_owned(), children);
+        let full = Obj::<lean::InfoTree>::context(ctx.i().to_owned(), body);
+        self.bodies = Some(Rc::new(ProofBodies {
+            lazy: Obj::array_of(std::iter::once(Obj::pair(entry.fst().to_owned(), full))),
+            complete: Default::default(),
+        }));
+        Ok(())
     }
 
     pub(super) fn complete(&self) -> Trees {
@@ -2727,7 +2756,8 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: Ref<'_, lean_rt
         return Ok(());
     }
     let all: Vec<Tree> = ts.iter().cloned().chain(filled.iter().map(|(_, t)| (**t).clone())).collect();
-    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx, None, true, None)?;
+    let epoch = reserve_epoch(rt);
+    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx, None, true, None, epoch)?;
     let mut iter = converted.into_iter();
     let trees: Vec<Obj<lean::InfoTree>> = iter.by_ref().take(ts.len()).map(|t| t.0).collect();
     let vals: Vec<Obj<lean::InfoTree>> = iter.map(|t| t.0).collect();

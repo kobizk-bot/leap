@@ -544,6 +544,13 @@ impl Handles {
         assert!(self.retained_lmvars.iter().all(|&name| st.names.is_stable(name)));
     }
 
+    /// Terms, levels, literals and lists enter the lasting tables only
+    /// after a stability check. Temporary names made while closing level
+    /// metavariables belong to the job even when retention failed.
+    pub(super) fn retire_reader_private(&mut self, st: &crate::env::Store) {
+        self.retained_lmvars.retain(|&name| st.names.is_stable(name));
+    }
+
     /// End the declaration: its handles become dead, its names are forgotten.
     pub fn end_declaration(&mut self) {
         self.applications.clear();
@@ -1497,7 +1504,7 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
     }
     match k {
         // `ModuleData`'s one constructor.
-        super::env::K_MODULE_DATA => Ok(0),
+        super::env::K_MODULE_DATA | super::env::reader::K_SAVED_REALIZATION => Ok(0),
         // `DiscrTree.Trie` has two constructors (`chain` = 0, `node` = 1).
         super::simp::trie::lazy::K_LAZY_TRIE | super::simp::trie::lazy::K_LAZY_INST_TRIE => {
             super::simp::trie::lazy::tag(rt, o)

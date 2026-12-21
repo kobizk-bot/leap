@@ -806,7 +806,7 @@ impl Objects {
     /// conversion skips them: a value a module converts many times (a realization's action, reaching much of the
     /// environment) is certified once.
     pub(crate) fn copy_immutable_indexed<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
-        self.copy_graph::<_, true>(rt, root, Ref::scalar(0))
+        self.copy_graph::<_, true, false>(rt, root, Ref::scalar(0))
     }
 
     /// [`Objects::copy_immutable`]'s value, of `root`'s type.
@@ -825,13 +825,13 @@ impl Objects {
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
     pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
-        self.copy_graph::<_, false>(rt, root, Ref::scalar(0))
+        self.copy_graph::<_, false, false>(rt, root, Ref::scalar(0))
     }
 
     /// Convert a value that outlives the declaration (an extension state, a logged message), indexing its immutable
     /// compound values as published.
     pub(crate) fn copy_published<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
-        self.copy_graph::<_, true>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
+        self.copy_graph::<_, true, false>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
     }
 
     /// Convert a changed extension state. The previous state has already escaped the declaration,
@@ -846,7 +846,7 @@ impl Objects {
     }
 
     pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
-        self.copy_graph::<_, true>(rt, root, previous)
+        self.copy_graph::<_, true, false>(rt, root, previous)
     }
 
     #[inline(always)]
@@ -938,7 +938,14 @@ impl Objects {
         self.copy_delta(rt, root, previous.as_ref().map_or_else(|| Ref::scalar(0), Obj::borrow)).map(|(value, _)| value)
     }
 
-    fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
+    /// The certificates for values that outlive a declaration allow
+    /// persistent handles. Sharing a cell with another runtime requires
+    /// ordinary Lean terms even for those handles, and a fresh memo.
+    pub(crate) fn share_cell<C: Core>(rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
+        Self::default().copy_graph::<_, false, true>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
+    }
+
+    fn copy_graph<C: Core, const PUBLISH: bool, const PORTABLE: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         if root.is_scalar() { return Ok((root.to_owned(), true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
@@ -1021,13 +1028,14 @@ impl Objects {
                         lean_rt::obj::GraphNode::Compound(fields) if !fields.is_empty() => {
                             (Shape::Compound, Children::Slice(fields))
                         }
-                        lean_rt::obj::GraphNode::External if local_handle(o) => {
+                        lean_rt::obj::GraphNode::External if local_handle(o)
+                            || PORTABLE && matches!(kind_of(o), Some((K_EXPR | K_LEVEL, _))) => {
                             let (kind, id) = handle_id(o)?;
                             let st = rt.elab().m.st();
                             let closed = if kind == K_EXPR {
                                 !st.ex.has_fvar(Expr(id)) && !st.ex.has_any_mvar(Expr(id))
                             } else { !st.lv.has_mvar(Level(id)) };
-                            if closed {
+                            if closed && !PORTABLE {
                                 // A reader's own persistent segment also expires at job end.
                                 // Preserve handles only for the published prefix. Represent a
                                 // private term by Lean constructors, just like an open term.
@@ -1061,6 +1069,7 @@ impl Objects {
                             };
                             (Shape::Native { kind, tag: t, data, scalar }, Children::Owned(owned))
                         }
+                        _ if PORTABLE => return trap("an initialized value needs a runtime binding"),
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
                             owned.extend(o.promise_task().map(|task| holder.keep(task)));
@@ -1118,7 +1127,7 @@ impl Objects {
                             lean_rt::obj::GraphNode::Leaf => continue,
                             lean_rt::obj::GraphNode::Compound(fs) if fs.is_empty() => continue,
                             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if child.ref_count() <= 0 => continue,
-                            lean_rt::obj::GraphNode::External if !extensions(child) && !local_handle(child) => continue,
+                            lean_rt::obj::GraphNode::External if !PORTABLE && !extensions(child) && !local_handle(child) => continue,
                             _ => {}
                         }
                         let crc = child.ref_count();
