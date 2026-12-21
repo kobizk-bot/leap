@@ -12505,11 +12505,11 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         && (is_imported_for_eval(rt, env, n)? || ir_decl_map_allows_direct(rt, env, n)?);
     let f = if direct {
         match found_f {
-            Some(f) if rt.fns[f as usize].head.is_some() => f,
+            Some(f) if rt.fns.has_head(f as usize) => f,
             _ => {
                 let n = n.to_owned().persist();
                 let f = rt.fun_id_of(n);
-                if rt.fns[f as usize].head.is_none() {
+                if !rt.fns.has_head(f as usize) {
                     <H<C> as lean_rt::interp::Host>::resolve(rt, f)?;
                 }
                 f
@@ -12523,10 +12523,10 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         let scoped = load_reachable(rt, env, n)?;
         rt.fun_id_of(scoped)
     };
-    if rt.fns[f as usize].head.is_none() {
+    if !rt.fns.has_head(f as usize) {
         return Ok(except_error(&format!("unknown declaration '{}' (no IR)", n.to_string())));
     }
-    if direct && let Some(culprit) = rt.fns[f as usize].head.as_ref().and_then(|h| h.sorry_dep()) {
+    if direct && let Some(culprit) = rt.fns.quick_sorry_dep(f as usize) {
         return Ok(except_error(&format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors")));
     }
     let v = match rt.arity(f).expect("a function with IR") {
@@ -12541,7 +12541,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         }
         0 => {
             // An unboxed result is boxed, as Lean's interpreter boxes it for `evalConst`'s caller.
-            let ret = rt.fns[f as usize].head.as_ref().map(|h| h.ret.clone());
+            let ret = rt.fns.quick_return_type(f as usize);
             match ret {
                 Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => {
                     let v = rt.call(f, &[])?;
@@ -12554,7 +12554,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
             // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
             let boxed = super::boxed_function(rt, f)?;
             if !direct && boxed != f {
-                let name = rt.fns[boxed as usize].name();
+                let name = rt.fns.imported_name(boxed as usize);
                 load_reachable(rt, env, name)?;
             }
             super::closure(rt, boxed)?

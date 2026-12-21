@@ -389,6 +389,34 @@ impl MappedRows {
         Some(self.signatures[signature + 1])
     }
 
+    /// Parameter count for row `id` without decoding `Fun<H>` or touching IR image pages.
+    #[inline(always)]
+    pub(crate) fn quick_arity(&self, id: usize) -> Option<usize> {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(decl_region) {
+            return None;
+        }
+        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]) as usize;
+        let sig = &self.signatures[signature..];
+        Some(u16::from_le_bytes([sig[2], sig[3]]) as usize)
+    }
+
+    /// `fdecl.info.sorryDep?` for row `id` without decoding `Fun<H>` or validating `IrFnBody`.
+    #[inline]
+    pub(crate) fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(decl_region) {
+            return None;
+        }
+        let decl_offset = u64::from_le_bytes([chunk[16], chunk[17], chunk[18], chunk[19], chunk[20], chunk[21], chunk[22], chunk[23]]);
+        let decl = self.resolve_raw(decl_region, decl_offset)?;
+        crate::ir::sorry_dep_raw(decl)
+    }
+
     #[inline]
     pub(crate) fn decode_fun<H: Host>(&self, id: usize, registered: &FxHashMap<u32, (Kind<H>, bool)>) -> Fun<H> {
         let base = id * FLAT_ROW_BYTES;

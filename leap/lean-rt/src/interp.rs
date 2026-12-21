@@ -750,6 +750,22 @@ impl<H: Host> ImportedFunctions<H> {
     }
 
     #[inline(always)]
+    fn quick_arity(&self, id: usize) -> Option<usize> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::params_len),
+            ImportedStorage::Mapped { src, .. } => src.quick_arity(id),
+        }
+    }
+
+    #[inline]
+    fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().and_then(Head::sorry_dep),
+            ImportedStorage::Mapped { src, .. } => src.quick_sorry_dep(id),
+        }
+    }
+
+    #[inline(always)]
     fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
         match &self.storage {
             ImportedStorage::Eager(fns) => fun_slot_meta(&fns[id]),
@@ -933,7 +949,7 @@ impl<H: Host> Functions<H> {
     }
 
     #[inline(always)]
-    pub(crate) fn has_head(&self, id: usize) -> bool {
+    pub fn has_head(&self, id: usize) -> bool {
         let n = self.imported.len();
         if id < n {
             if !self.is_changed(id) {
@@ -1012,7 +1028,7 @@ impl<H: Host> Functions<H> {
     }
 
     #[inline(always)]
-    pub(crate) fn quick_return_type(&self, id: usize) -> Option<crate::ir::Ty> {
+    pub fn quick_return_type(&self, id: usize) -> Option<crate::ir::Ty> {
         let n = self.imported.len();
         if id < n {
             if !self.is_changed(id) {
@@ -1022,6 +1038,34 @@ impl<H: Host> Functions<H> {
             }
         } else {
             self.added[id - n].head.as_ref().map(Head::return_type)
+        }
+    }
+
+    #[inline(always)]
+    pub fn quick_arity(&self, id: usize) -> Option<usize> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_arity(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().map(Head::params_len)
+            }
+        } else {
+            self.added[id - n].head.as_ref().map(Head::params_len)
+        }
+    }
+
+    #[inline]
+    pub fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_sorry_dep(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().and_then(Head::sorry_dep)
+            }
+        } else {
+            self.added[id - n].head.as_ref().and_then(Head::sorry_dep)
         }
     }
 
@@ -3087,7 +3131,7 @@ impl<H: Host> Rt<H> {
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
-        self.fns[f as usize].head.as_ref().map(|h| h.params_len())
+        self.fns.quick_arity(f as usize)
     }
 
     /// Call function `f` with arguments the caller keeps: those `f` takes owned are retained for it.
