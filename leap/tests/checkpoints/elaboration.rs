@@ -869,3 +869,8 @@ fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
 fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
     check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
 }
+
+#[test]
+fn inference_shares_deep_arguments_and_respects_disabled_caching() {
+    check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
+}

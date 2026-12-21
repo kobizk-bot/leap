@@ -1555,6 +1555,7 @@ pub(crate) struct SavedCommandSettings {
     level_assign_depth: u32,
     transparency: Transparency,
     cfg: defeq::Cfg,
+    cache_infer_type: bool,
     zeta_delta: bool,
     zeta_delta_set: FxHashSet<u32>,
     zeta_tracked: Option<ZetaTracking>,
@@ -1580,6 +1581,7 @@ pub struct TaskRegisters {
     whnf_let_mvar: bool,
     infer_dep_mvar: bool,
     infer_dep_alias: bool,
+    cache_infer_type: bool,
     reduction_diagnostics: diagnostics::Reduction,
     at_matcher: bool,
     can_unfold_custom: Option<CanUnfold>,
@@ -1831,6 +1833,8 @@ pub struct Meta {
     whnf_let_mvar: bool,
     infer_dep_mvar: bool,
     infer_dep_alias: bool,
+    /// `Meta.Context.cacheInferType`, including inference nested in reduction and unification.
+    pub(crate) cache_infer_type: bool,
     pub(crate) reduction_diagnostics: diagnostics::Reduction,
     /// Inside match reduction below default transparency (Lean's `canUnfoldAtMatcher`).
     pub at_matcher: bool,
@@ -2191,6 +2195,7 @@ impl Meta {
             whnf_let_mvar: false,
             infer_dep_mvar: false,
             infer_dep_alias: false,
+            cache_infer_type: true,
             reduction_diagnostics: Default::default(),
             at_matcher: false,
             can_unfold_custom: None,
@@ -2392,6 +2397,7 @@ impl Meta {
         self.level_assign_depth = 0;
         self.transparency = Transparency::Default;
         self.cfg = defeq::Cfg::default();
+        self.cache_infer_type = true;
         self.zeta_delta = true;
         self.zeta_delta_set.clear();
         self.config_stash = [const { None }; 8];
@@ -2411,6 +2417,7 @@ impl Meta {
             level_assign_depth: self.level_assign_depth,
             transparency: self.transparency,
             cfg: self.cfg,
+            cache_infer_type: self.cache_infer_type,
             zeta_delta: self.zeta_delta,
             zeta_delta_set: std::mem::take(&mut self.zeta_delta_set),
             zeta_tracked: self.zeta_tracked.take(),
@@ -2429,6 +2436,7 @@ impl Meta {
         self.level_assign_depth = saved.level_assign_depth;
         self.transparency = saved.transparency;
         self.cfg = saved.cfg;
+        self.cache_infer_type = saved.cache_infer_type;
         self.zeta_delta = saved.zeta_delta;
         self.zeta_delta_set = saved.zeta_delta_set;
         self.zeta_tracked = saved.zeta_tracked;
@@ -4625,6 +4633,7 @@ impl Meta {
             whnf_let_mvar: self.whnf_let_mvar,
             infer_dep_mvar: self.infer_dep_mvar,
             infer_dep_alias: self.infer_dep_alias,
+            cache_infer_type: self.cache_infer_type,
             reduction_diagnostics: Default::default(),
             at_matcher: self.at_matcher,
             can_unfold_custom: None,
@@ -4646,7 +4655,7 @@ impl Meta {
         use std::mem::swap;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut self.$f, &mut r.$f);)* } }
         fields!(lctx, depth, native_mctx_scopes, level_assign_depth, transparency, eta_struct, smart_unfolding, zeta_delta, zeta_delta_set,
-            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
+            config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, cache_infer_type, reduction_diagnostics, at_matcher, can_unfold_custom, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
     }

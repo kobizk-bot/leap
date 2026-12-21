@@ -4182,6 +4182,19 @@ fn expr_lbr<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u32> {
     }
 }
 
+/// Instantiate index `i` at or above the first substituted variable `s1`,
+/// lifting the argument over the `off` binders crossed during traversal.
+#[inline]
+pub(super) fn instantiate_bvar<C: Core>(rt: &mut Rt<H<C>>, i: u32, s1: u32, off: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
+    let k = (i - s1) as usize;
+    let n = subst.len();
+    if k >= n {
+        return mk_bvar(rt, i as usize - n);
+    }
+    let v = subst[if rev { n - 1 - k } else { k }];
+    if off == 0 { Ok(v.to_owned()) } else { lift(rt, v, 0, off) }
+}
+
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
 pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
@@ -4207,14 +4220,7 @@ fn instantiate_go<C: Core>(
         match e.view(rt)? {
             ExprView::Bvar(v) => {
                 if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                    let n = subst.len();
-                    let k = (i - s1) as usize;
-                    return Ok(Some(if k < n {
-                        let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                    } else {
-                        mk_bvar(rt, i as usize - n)?
-                    }));
+                    return Ok(Some(instantiate_bvar(rt, i, s1, off, subst, rev)?));
                 }
                 return Ok(None);
             }
@@ -4315,14 +4321,7 @@ fn instantiate_go<C: Core>(
     let r = match e.view(rt)? {
         ExprView::Bvar(v) => {
             if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                let n = subst.len();
-                let k = (i - s1) as usize;
-                Some(if k < n {
-                    let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                    if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                } else {
-                    mk_bvar(rt, i as usize - n)?
-                })
+                Some(instantiate_bvar(rt, i, s1, off, subst, rev)?)
             } else {
                 return Ok(None);
             }
