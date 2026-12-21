@@ -1164,8 +1164,8 @@ fn dep_memo_fast_key_verified_across_cached_restricted_and_lean_flows() {
     let (_, stderr4b) = run(&["build", "App.A"]);
     assert!(stderr4b.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit on restricted plan:\n{stderr4b}");
 
-    // 5. `leap lean App/A.lean` takes the cached workspace plan, restricts it to `App.A`, clears `source_hash`,
-    //    and checks the file without a stale `fast_key` hit.
+    // 5. `leap lean App/A.lean` takes the cached workspace plan, restricts it to `App.A`, and clears `source_hash`;
+    //    the command succeeding under `LEAP_VERIFY_DEP_MEMO_KEY=log` verifies no stale fast-key hit occurred.
     let (stdout5, stderr5) = run(&["lean", "App/A.lean"]);
     let both5 = format!("{stdout5}\n{stderr5}");
     assert!(both5.contains("51"), "expected #eval 51 from leap lean:\n{both5}");
@@ -1179,4 +1179,78 @@ fn dep_memo_fast_key_verified_across_cached_restricted_and_lean_flows() {
     let (stdout6, stderr6) = run(&["build"]);
     let both6 = format!("{stdout6}\n{stderr6}");
     assert!(both6.contains("110"), "expected #eval 110 after dependency edit:\n{both6}");
+}
+
+/// Without `LEAP_VERIFY_DEP_MEMO_KEY`, a small workspace (<64 dependency files) keeps the production JSON-only
+/// dependency memo path: no `dependency-set.bin` is written, and warm builds still report dependencies as cached.
+#[test]
+fn dep_memo_small_workspace_uses_json_without_bin_when_unverified() {
+    use std::fs;
+    let fixture = Project::temporary("dep-memo-small-json");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let dep_dir = root.join("dep");
+    let app_dir = root.join("app");
+    fs::create_dir_all(&dep_dir).unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+
+    fs::write(dep_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        dep_dir.join("lakefile.lean"),
+        "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n",
+    ).unwrap();
+    fs::write(dep_dir.join("Dep.lean"), "def depVal : Nat := 7\n").unwrap();
+
+    fs::write(app_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        app_dir.join("lakefile.lean"),
+        format!(
+            "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"{}\"\n\n@[default_target]\nlean_lib App\n",
+            dep_dir.display()
+        ),
+    ).unwrap();
+    fs::write(app_dir.join("App.lean"), "import Dep\ndef appVal : Nat := depVal + 1\n").unwrap();
+
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    for p in [
+        dep_dir.join("lean-toolchain"),
+        dep_dir.join("lakefile.lean"),
+        dep_dir.join("Dep.lean"),
+        app_dir.join("lean-toolchain"),
+        app_dir.join("lakefile.lean"),
+        app_dir.join("App.lean"),
+    ] {
+        fs::OpenOptions::new().write(true).open(&p).unwrap().set_modified(old).unwrap();
+    }
+
+    let run = || -> String {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env_remove("LEAP_VERIFY_DEP_MEMO_KEY")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&app_dir)
+            .args(["build"]);
+        let out = run_fixture_command(&mut command);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "leap build failed\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        format!("{stdout}\n{stderr}")
+    };
+
+    let _ = run();
+    assert!(app_dir.join(".lake/leap/dependency-set.json").is_file(), "expected dependency-set.json");
+    assert!(!app_dir.join(".lake/leap/dependency-set.bin").exists(), "small workspace must not write dependency-set.bin");
+
+    let out2 = run();
+    assert!(out2.contains("Dependencies cached (1 module)."), "expected cached dependency set via JSON:\n{out2}");
+    assert!(!app_dir.join(".lake/leap/dependency-set.bin").exists(), "warm small workspace must stay JSON-only");
 }
