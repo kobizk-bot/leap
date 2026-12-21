@@ -1201,9 +1201,12 @@ impl Conv {
         for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
             let i = new.or(old).expect("a declaration to update").0;
             let mut id_cache: Option<Obj<lean::Name>> = None;
-            if let Some((_, d, _, _)) = new
-                && decls.get(&i) != Some(d)
-            {
+            if let Some((_, d, _, _)) = new && !d.declared() {
+                if decls.remove(&i).is_some() {
+                    let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                    m = state::erase_field(m, state::mctx::DECLS, id.borrow());
+                }
+            } else if let Some((_, d, _, _)) = new && decls.get(&i) != Some(d) {
                 let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
                 let user = syntax::lean_name_owned(&mut rt.host, d.user_name);
                 let lctx = self.local_context(rt, d.lctx, true)?;
@@ -1329,8 +1332,8 @@ impl Conv {
             }
         }
         // A name can be shared by several metavariables. Rebuild its table in declaration order when the names change.
-        let old_names = old_exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
-        let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
+        let old_names = old_exprs.iter().filter(|d| d.1.declared() && !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
+        let new_names = projection.exprs.iter().filter(|d| d.1.declared() && !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         if !old_names.eq(new_names.clone()) {
             let empty = match &empty_mctx {
                 Some(e) => e,
@@ -1343,7 +1346,7 @@ impl Conv {
                 m = state::add_user_name(m, name, id.borrow());
             }
         }
-        max_expr = max_expr.max(projection.exprs.last().map_or(0, |d| d.0 as usize + 1));
+        max_expr = max_expr.max(projection.exprs.iter().rev().find(|d| d.1.declared()).map_or(0, |d| d.0 as usize + 1));
         max_level = max_level.max(projection.levels.iter().rev().find(|d| d.1 != u32::MAX).map_or(0, |d| d.0 as usize + 1));
         m = state::with_counters(m, max_expr, max_level);
         let out = m.clone();
@@ -2901,6 +2904,55 @@ pub(super) fn freeze_command_trees<C: Core>(rt: &mut Rt<H<C>>, cell: Ref<'_, lea
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frozen_assignments_follow_undeclared_pending_variables() {
+        use crate::elab::lean_meta::lend::Lend as _;
+        use crate::meta::{MKind, projection::TacticVersion};
+        use super::super::phm;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            meta.rt.with_test_elab(&mut elab, |rt| {
+                let mut conv = Conv::new(std::array::from_fn(|_| Obj::<lean::Name>::of_str("_uniq")),
+                    [0; 3], Obj::scalar(0), None, None, false, false);
+                let m = &mut rt.elab().m;
+                let prop = m.st.prop();
+                let one = m.st.lv.succ(Level(0));
+                let ty = m.st.sort(one);
+                let tag = m.n("goal");
+                let x = m.new_mvar_named(ty, MKind::Natural, tag);
+                let y = m.new_mvar(ty, MKind::Natural);
+                let E::MVar(a) = m.st.get(x) else { unreachable!() };
+                let E::MVar(b) = m.st.get(y) else { unreachable!() };
+                m.assign(a, prop);
+                m.assign_delayed(b, vec![], a);
+                let before = TacticVersion::capture(m);
+                m.undeclare_mvar(a, tag);
+                m.undeclare_mvar(b, tag);
+                let erased = TacticVersion::capture(m);
+                let mut history = History::default();
+                let ax = conv.mvar(rt, a);
+                let by = conv.mvar(rt, b);
+                let name = syntax::lean_name_owned(&mut rt.host, tag);
+                for (version, declared, next) in [(&erased, false, 0), (&before, true, b + 1), (&erased, false, b + 1)] {
+                    let snapshot = version.project(&mut rt.elab().m, &mut history, vec![y], &[]);
+                    let mctx = conv.projected_context(rt, Rc::new(snapshot)).unwrap();
+                    let m = mctx.borrow();
+                    assert_eq!(m.mvar_counter().small(), Some(next as usize));
+                    assert_eq!(phm::id_value(m.decls(), ax.borrow()).is_some(), declared);
+                    assert_eq!(phm::id_value(m.decls(), by.borrow()).is_some(), declared);
+                    assert_eq!(phm::name_value(m.user_names(), name.borrow()).is_some(), declared);
+                    assert!(phm::id_value(m.e_assignment(), ax.borrow()).is_some());
+                    assert!(phm::id_value(m.d_assignment(), by.borrow()).unwrap().mvar_id_pending().eq(ax.borrow()));
+                }
+            });
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]

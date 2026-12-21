@@ -61,12 +61,13 @@ theorem callback (a : Nat) : tag a 0 = a := by check_redeclare "callback"; rfl
 theorem depth (a : Nat) : tag a 0 = a := by check_redeclare "depth"; rfl
 
 -- A disjoint set of fresh names need not come from a detached MetaM run.
-private def checkErased : MetaM Unit := do
+private def checkErased (intervene : MetaM Unit) : MetaM Unit := do
   let m ← mkFreshExprMVar (some (mkConst ``Nat))
   let u ← mkFreshLevelMVar
   let tmp ← mkFreshExprMVar (some (mkConst ``Nat))
   unless ← isDefEq tmp (mkNatLit 2) do throwError "cannot assign temporary"
   let ctx ← getMCtx
+  intervene
   setMCtx { ctx with decls := {}, eAssignment := {}, dAssignment := {}, lDecls := {}, lAssignment := {} }
   let fresh ← mkFreshExprMVar (some (mkConst ``Nat))
   unless ← isDefEq fresh (mkNatLit 8) do throwError "cannot assign fresh"
@@ -75,7 +76,21 @@ private def checkErased : MetaM Unit := do
   unless exprErr && lvlErr do throwError "erased declarations remained visible: {exprErr}, {lvlErr}"
   setMCtx ctx
 
-run_meta checkErased
+run_meta checkErased (pure ())
+
+run_meta checkErased do
+  setMCtx {}
+  unless ← isDefEq (mkNatLit 0) (mkConst ``Nat.zero) do throwError "cannot enter empty state"
+
+run_meta checkErased do
+  let other ← mkFreshExprMVar (some (mkConst ``Nat))
+  unless ← isDefEq other (mkNatLit 1) do throwError "cannot enter newer state"
+
+run_meta checkErased do
+  setMCtx {}
+  for i in [:5] do
+    let detached ← mkFreshExprMVar (some (mkConst ``Nat))
+    unless ← isDefEq detached (mkNatLit i) do throwError "cannot assign detached variable"
 
 -- An assignment can arrive at the native boundary before either declaration.
 -- Put a delayed assignment and its pending value in separate snapshots.
