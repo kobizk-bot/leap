@@ -47,7 +47,7 @@ def evalTree (expr : ExprTree) : Nat :=
   match expr with
   | .lit n => n
   | .call s args =>
-    match _h : s, h_args : args with
+    match _h : s, _h_args : args with
     | "boolNot", [e] => evalTree e
     | "intNeg", [e] => evalTree e + 1
     | "realNeg", [e] => evalTree e + 2
@@ -59,7 +59,7 @@ def evalTree (expr : ExprTree) : Nat :=
 termination_by expr
 
 def namedStrList (s : String) (args : List Nat) : Nat :=
-  match _h : s, h_args : args with
+  match _h : s, _h_args : args with
   | "boolNot", [e] => e
   | "intNeg", [e] => e + 1
   | _, [e] => e + 10
