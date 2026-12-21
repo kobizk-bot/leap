@@ -346,6 +346,7 @@ impl Dependencies {
 
 }
 
+#[derive(PartialEq, Eq)]
 pub(crate) struct Metavariables {
     pub depth: u32,
     pub level_assign_depth: u32,
@@ -412,7 +413,7 @@ impl DiagnosticReader {
             roots.extend(decl.val);
         }
         let (exprs, levels) = reachable_at(m, roots, &[], |_| true, Some(&bindings));
-        let Metavariables { exprs, levels, .. } = Metavariables::from_bindings(m, self.depth, self.level_assign_depth, bindings, exprs, levels);
+        let variables = Metavariables::from_bindings(m, self.depth, self.level_assign_depth, bindings, exprs, levels);
         let mut seen = FxHashSet::default();
         let auxiliary = self.auxiliary.iter().rev().filter(|entry| seen.insert(entry.constant.name)).filter_map(|entry| {
             let constant = entry.get(self.exporting)?.clone();
@@ -423,7 +424,7 @@ impl DiagnosticReader {
             };
             Some(DiagnosticAuxiliary { matcher: self.matchers.get(&constant.name).map(|m| m.to_owned()), constant, export })
         }).collect();
-        DiagnosticContext { local: self.local, depth: self.depth, level_assign_depth: self.level_assign_depth, config: self.config, exprs, levels, auxiliary }
+        DiagnosticContext { local: self.local, variables, config: self.config, auxiliary }
     }
 }
 
@@ -437,11 +438,8 @@ pub(crate) struct DiagnosticAuxiliary {
 /// its Lean reader. Keep the exception's local context and the bindings it could observe.
 pub struct DiagnosticContext {
     pub local: Ctx,
-    pub depth: u32,
-    pub level_assign_depth: u32,
+    pub(crate) variables: Metavariables,
     pub config: u64,
-    pub exprs: Vec<(u32, MVarDecl, Option<Expr>, Option<Delayed>)>,
-    pub levels: Vec<(u32, u32, Option<Level>)>,
     pub(crate) auxiliary: Vec<DiagnosticAuxiliary>,
 }
 
@@ -721,7 +719,7 @@ mod tests {
         // Reading the mvar type and projecting both captured snapshots succeed without touching lazy_mvar_tys.
         assert_eq!(m.mvar_ty(id), arg);
         let ctx = reader.project(&mut m, &[mv]);
-        assert!(ctx.exprs.iter().any(|(mid, decl, _, _)| *mid == id && decl.ty == arg));
+        assert!(ctx.variables.exprs.iter().any(|(mid, decl, _, _)| *mid == id && decl.ty == arg));
         let mut history = History::default();
         let proj = tactic_v.project(&mut m, &mut history, vec![mv], &[]);
         assert!(proj.exprs.iter().any(|(mid, decl, _, _)| *mid == id && decl.ty == arg));
