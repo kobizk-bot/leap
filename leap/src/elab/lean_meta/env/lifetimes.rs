@@ -142,7 +142,7 @@ pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
 
 /// For each extension in [`WARMED_SCOPED_EXTENSIONS`], the longest prefix of its imported dependency-image entries
 /// that every target's scoped chain starts with: `(extension, first_target, scoped_layer)`. Sources are compared by
-/// their entry arrays, which is how a fold's entry key identifies them (`entry_key`).
+/// their entry arrays, which is how a fold's entry key identifies them (`nonempty_entry_key`).
 pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32])
     -> R<Vec<(&'static str, u32, usize)>>
 {
@@ -378,7 +378,7 @@ fn warm_parser_prefix<C: Core>(
                 ImportSource::Entries(..) => unreachable!("zygote warming folds dependency images"),
             };
             if !entries.same(empty) && entries.array_size() > 0 {
-                key = rt.host.exts.entry_key(i, key, entries, false);
+                key = rt.host.exts.nonempty_entry_key(i, key, entries, false);
             }
             rt.host.exts.cache_entry_key(i, layer, key);
             rt.host.exts.plan_project_key(i, layer, key, layer == target);
@@ -830,10 +830,10 @@ fn plan_views(imports: &mut ImportLayers, views: impl IntoIterator<Item = (Strin
 }
 
 impl Exts {
-    /// Empty sources share the preceding entry key. The immutable entry arrays remain owned by their images
+    /// Extend a fold with a nonempty array. Immutable entry arrays remain owned by their images
     /// or the build module's exported entries, independently of the cached accumulators.
-    pub(super) fn entry_key(&mut self, i: usize, parent: usize, entries: Ref<'static>, project: bool) -> usize {
-        if entries.array_size() == 0 { return parent; }
+    pub(super) fn nonempty_entry_key(&mut self, i: usize, parent: usize, entries: Ref<'static>, project: bool) -> usize {
+        debug_assert!(entries.array_size() > 0);
         let lookup = (i, parent, entries.addr());
         if self.lane_mode {
             if let Some(&key) = self.entry_key_ids.get(&lookup).or_else(|| self.lane_entry_key_ids.get(&lookup)) {
@@ -938,7 +938,7 @@ pub(super) fn plan_scoped<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>) -> R
                 cuts.next();
             }
             let parent = key;
-            key = rt.host.exts.entry_key(i, parent, entries, false);
+            key = rt.host.exts.nonempty_entry_key(i, parent, entries, false);
             plan.last.insert(key, reader);
             if let Some(previous) = children.insert(parent, key) && previous != key {
                 plan.checkpoints.insert(parent);

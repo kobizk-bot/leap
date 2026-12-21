@@ -183,7 +183,16 @@ impl<C: Core> Elab<C> {
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
             if self.m.find(name).is_some() {
+                let warn_names: Vec<Name> = match self.realization_of(name) {
+                    Some(made) => made.iter().copied().filter(|n| !self.branch_realized.contains(n)).collect(),
+                    None => if !self.branch_realized.contains(&name) { vec![name] } else { Vec::new() },
+                };
                 self.replay_found_realization(name);
+                for n in warn_names {
+                    if let Some(decl) = self.m.find(n).cloned() {
+                        self.warn_if_realization_uses_sorry(&decl)?;
+                    }
+                }
                 return Ok(Some(name));
             }
             self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
@@ -645,12 +654,22 @@ impl<C: Core> Elab<C> {
                 // Lean 4.37 `mkEqns` realizes all equations in a single `realizeConst declName eq1`.
                 // A proof branch that realizes them again receives the first realization's diagnostics
                 // and replays its memo (including `c.eq_def`, matchers, and `eq_1..eq_n`).
+                let made = self.realization_of(eq1);
+                let warn_names: Vec<Name> = made
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+                    .filter(|n| !self.branch_realized.contains(n))
+                    .collect();
                 self.replay_realization_of(eq1);
-                if let Some(made) = self.realization_of(eq1) {
+                for n in warn_names {
+                    if let Some(c) = self.m.find(n).cloned() {
+                        self.warn_if_realization_uses_sorry(&c)?;
+                    }
+                }
+                if let Some(made) = made {
                     for &n in made.iter() {
-                        if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
-                            self.warn_if_realization_uses_sorry(&c)?;
-                        }
                         self.note_realized(n);
                         self.replayed.push(n);
                     }
