@@ -2187,12 +2187,6 @@ impl ExitedMeta<'_> {
         ctx: Obj<lean::MetaContext>, local: Obj<lean::MetavarContext>, reference: Option<&crate::syntax::Syntax>,
     ) -> R<Obj<IoResult<T>>> {
         let action = throw_action(rt, "", msg)?;
-        // MessageData.formatAux has independent metavariable bindings. Freeze
-        // both the action's arguments and the context that throwError attaches.
-        let action = super::env::retain_value(rt, action.ref_handle())?;
-        let mut ctx = ctx.into_mut();
-        ctx.set_lctx(super::env::retain_value(rt, ctx.get().lctx())?);
-        ctx.set_local_instances(super::env::retain_value(rt, ctx.get().local_instances())?);
         let mut cctx = self.m.cctx.to_owned();
         if let Some(reference) = reference {
             let mut at = cctx.into_mut();
@@ -2201,16 +2195,14 @@ impl ExitedMeta<'_> {
         }
         let mut st = self.m.sref.get_owned().into_mut();
         let base = st.get().mctx().to_owned();
-        st.set_mctx(super::env::retain_value(rt, local.borrow())?);
+        st.set_mctx(local);
         let temporary = rt.new_ref(st.into_obj());
-        // Constructing the message can infer types in the temporary state.
-        // Freeze the result with those bindings, then restore the caller on
-        // every exit, including a trap during evaluation or retention.
+        // A message can call MetaM in the temporary context. Keep that
+        // context in the error, and restore the caller even on a trap.
         let lctx = rt.elab().m.lctx();
-        let result: R<Obj<IoResult<T>>> = rt.apply_obj(action, [
-            ctx.into_obj().erase(), temporary.erase(), cctx.erase(), self.m.csref.to_owned().erase(), Obj::scalar(0),
+        let result: R<Obj<IoResult<T>>> = rt.apply_obj(action.into_obj(), [
+            ctx.erase(), temporary.erase(), cctx.erase(), self.m.csref.to_owned().erase(), Obj::scalar(0),
         ]);
-        let result = result.and_then(|out| super::env::retain_value(rt, out.borrow()));
         let restored = state::sync(rt, base.borrow());
         rt.elab().m.set_lctx(lctx);
         restored?;

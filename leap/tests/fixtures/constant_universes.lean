@@ -144,4 +144,27 @@ run_elab do
       guard (ctx.opts.getBool `pp.universes false)
       guard ((← data.toString) == "Unknown identifier `notInScope`")
 
+-- A lazy message can capture a term returned by inference. Formatting it
+-- has its own metavariable state but the term keeps its caller's names.
+run_meta do
+  let nat := mkConst ``Nat
+  let α ← mkFreshExprMVar (mkSort 1)
+  let u ← mkFreshLevelMVar
+  let type := mkApp2 (mkConst ``Prod [0, u]) α (mkSort u)
+  let t ← withLocalDeclD `g (← mkArrow nat type) fun g =>
+    inferType (mkApp g (mkNatLit 0))
+  let m := α.mvarId!
+  let l := u.mvarId!
+  let valid := fun (e : Expr) => Id.run do
+    let .app (.app _ (.mvar a)) (.sort (.mvar b)) := e | return false
+    return a == m && b == l
+  let saved ← addMessageContext <| .lazy fun _ => pure m!"{valid t}"
+  m.assign nat
+  assignLevelMVar l .zero
+  for _ in [:2] do
+    guard ((← saved.toString) == "true")
+    guard (valid t)
+    guard ((← instantiateMVars α) == nat)
+    guard ((← instantiateLevelMVars u) == .zero)
+
 end UniverseArguments
