@@ -426,50 +426,35 @@ impl Meta {
         }
     }
 
-    /// Evaluate `s` in closure form and extract field `i` if it reduces to a constructor or literal.
-    fn eval_project_val(&mut self, s: Val, i: u32, unfold: bool, proj_trans: Option<T>) -> R<Option<Val>> {
-        let old_t = self.transparency;
-        if let Some(t) = proj_trans {
-            self.transparency = t;
+    /// Delta projection enters `whnf` on the target, with its own recursion frame
+    /// and cache entry. The core-only mode keeps the target under its substitutions.
+    fn eval_project_val(&mut self, s: Val, i: u32, delta: Option<T>) -> R<Option<Val>> {
+        if let Some(t) = delta {
+            let target = self.quote_val(s);
+            let field = self.with_transparency(t, |m| m.project(target, i))?;
+            return Ok(field.map(Val::closed));
         }
-        let res = (|| -> R<Option<Val>> {
-            if unfold && s.is_closed() && !self.opts.diagnostics && (self.can_unfold_custom.is_none() || self.at_matcher) {
-                self.sync_reducibility();
-                let bits = self.whnf_cache_bits();
-                if !self.st.has_mvar(s.e) {
-                    if let Some(&cached) = self.caches.whnf.get(&(s.e, self.transparency, bits)) {
-                        return Ok(self.project_core(cached, i)?.map(Val::closed));
-                    }
-                } else if bits == 0 && self.can_unfold_custom.is_none() {
-                    let memo_key = s.e.0 as u64 | (self.transparency as u64) << 32;
-                    if let Some(r) = self.read_memo(self.whnf_memo.get(memo_key)) {
-                        return Ok(self.project_core(r, i)?.map(Val::closed));
-                    }
-                }
-            }
-            let out = self.eval_loop(s, Spine::new(), s.is_closed().then_some(s.e), unfold)?;
-            if let Some(v) = self.eval_extract_ctor_field(&out, i) {
-                return Ok(Some(v));
-            }
-            match self.st.get(out.val.e) {
-                E::Nat(_) | E::BigNat(_) | E::Str(_) if out.spine.is_empty() => {
-                    let ctor = self.to_ctor_if_lit(out.val.e)?;
-                    Ok(self.project_core(ctor, i)?.map(Val::closed))
-                }
-                _ => Ok(None),
-            }
-        })();
-        self.transparency = old_t;
-        res
+        let out = self.eval_loop(s, Spine::new(), s.is_closed().then_some(s.e), None)?;
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+            return Ok(None);
+        }
+        if let Some(v) = self.eval_extract_ctor_field(&out, i) {
+            return Ok(Some(v));
+        }
+        if out.spine.is_empty() && out.val.is_closed() {
+            return Ok(self.project_core(out.val.e, i)?.map(Val::closed));
+        }
+        Ok(None)
     }
 
     /// Core explicit-substitution WHNF loop. Caller manages `eval_arena` mark/truncate if needed.
-    pub(crate) fn eval_loop(
+    /// A delta-reducing call records smart unfolding steps. Core-only calls pass `None`.
+    fn eval_loop(
         &mut self,
         mut val: Val,
         mut spine: Spine,
         mut orig: Option<Expr>,
-        unfold: bool,
+        mut smart_steps: Option<&mut SmallVec<[Expr; 4]>>,
     ) -> R<EvalOut> {
         let mut unfolds: u64 = 0;
         let mut head_reduced = false;
@@ -596,18 +581,14 @@ impl Meta {
                     }
                     E::Proj(_, ProjIndex::Small(i), s) if !self.cfg.proj_none => {
                         let s_val = self.make_val(s, val.benv, val.lenv);
-                        let (proj_unfold, proj_trans) = if self.cfg.proj_yes {
-                            (false, None)
+                        let delta = if self.cfg.proj_yes {
+                            None
                         } else if self.cfg.proj_i {
-                            let t = match self.transparency {
-                                T::All | T::Default | T::Implicit => Some(T::Instances),
-                                _ => None,
-                            };
-                            (true, t)
+                            Some(self.transparency.min(T::Instances))
                         } else {
-                            (true, None)
+                            Some(self.transparency)
                         };
-                        if let Some(field_val) = self.eval_project_val(s_val, i, proj_unfold, proj_trans)? {
+                        if let Some(field_val) = self.eval_project_val(s_val, i, delta)? {
                             orig = None;
                             head_reduced = true;
                             val = field_val;
@@ -628,7 +609,7 @@ impl Meta {
                                         continue;
                                     }
                                     super::whnf::Matcher::Partial | super::whnf::Matcher::Stuck(_) => {
-                                        if !unfold || self.smart_unfolding {
+                                        if smart_steps.is_none() || self.smart_unfolding {
                                             let kind = if unfolds > 0 { WhnfKind::Unfolded(unfolds) } else { WhnfKind::Core };
                                             return Ok(EvalOut { val: Val::closed(cur_e), spine: Spine::new(), orig: Some(cur_e), kind });
                                         }
@@ -692,9 +673,9 @@ impl Meta {
                                 }
                             }
                         }
-                        if !unfold {
+                        let Some(steps) = smart_steps.as_deref_mut() else {
                             break;
-                        }
+                        };
                         if !spine.is_empty() && self.st.names.prefix(c) == self.k.nat {
                             let cur_e = self.quote_val_spine(val, &spine, orig);
                             if let Some(v) = self.reduce_nat(cur_e)? {
@@ -722,7 +703,7 @@ impl Meta {
                                     && let Some(proj_i) = self.eval_direct_proj(c, nparams, us_len)
                                 {
                                     let target = spine[spine.len() - 1 - nparams];
-                                    if let Some(field_val) = self.eval_project_val(target, proj_i, true, Some(T::Instances))? {
+                                    if let Some(field_val) = self.eval_project_val(target, proj_i, Some(T::Instances))? {
                                         if self.hb.timeout == Some(super::Timeout::RecDepth) {
                                             break;
                                         }
@@ -779,6 +760,18 @@ impl Meta {
                             }
                             let cur_e = self.quote_val_spine(val, &spine, orig);
                             let kind = if unfolds > 0 { WhnfKind::Unfolded(unfolds) } else { WhnfKind::Core };
+                            // `whnfImp` caches recursive calls. Smart unfolding already needs
+                            // the full application, so the loop can share it with direct calls.
+                            if unfolds > 0 && self.can_unfold_custom.is_none()
+                                && self.st.ex.closed(cur_e) && !self.st.has_fvar(cur_e) && !self.st.has_mvar(cur_e)
+                            {
+                                self.sync_reducibility();
+                                let key = (cur_e, self.transparency, self.whnf_cache_bits());
+                                if let Some(&v) = self.caches.whnf.get(&key) {
+                                    return Ok(EvalOut { val: Val::closed(v), spine: Spine::new(), orig: Some(v), kind });
+                                }
+                                steps.push(cur_e);
+                            }
                             let Some(r) = self.unfold_definition(cur_e)? else {
                                 return Ok(EvalOut { val: Val::closed(cur_e), spine: Spine::new(), orig: Some(cur_e), kind });
                             };
@@ -812,7 +805,7 @@ impl Meta {
                                 && let Some(proj_i) = self.eval_direct_proj(c, nparams, us_len)
                             {
                                 let target = spine[spine.len() - 1 - nparams];
-                                if let Some(field_val) = self.eval_project_val(target, proj_i, true, Some(T::Instances))? {
+                                if let Some(field_val) = self.eval_project_val(target, proj_i, Some(T::Instances))? {
                                     if self.hb.timeout == Some(super::Timeout::RecDepth) {
                                         break;
                                     }
@@ -881,12 +874,20 @@ impl Meta {
     /// Evaluate `e` to weak head normal form using the explicit-substitution closure machine.
     pub(super) fn eval_whnf_to_expr(&mut self, e: Expr) -> R<(Expr, WhnfKind)> {
         let mark = self.eval_arena.mark();
-        let r = self.eval_loop(Val::closed(e), Spine::new(), Some(e), true)
+        let mut steps = SmallVec::new();
+        let r = self.eval_loop(Val::closed(e), Spine::new(), Some(e), Some(&mut steps))
             .map(|out| (self.quote_val_spine(out.val, &out.spine, out.orig), out.kind));
         self.eval_arena.truncate(mark);
-        r
+        let (result, kind) = r?;
+        if !steps.is_empty() && !self.whnf_let_mvar && self.reduction_complete() {
+            self.sync_reducibility();
+            let bits = self.whnf_cache_bits();
+            for step in steps {
+                self.caches.whnf.insert((step, self.transparency, bits), result);
+            }
+        }
+        Ok((result, kind))
     }
-
 
     /// Closure-based `packed_instance_of`: follows class projections without materializing
     /// intermediate unfolded terms unless `target` is actually reached.
@@ -916,43 +917,39 @@ impl Meta {
                 let us_len = self.st.lv.list_get(actual_us).len();
                 let nparams = p.nparams as usize;
                 if unfoldable {
-                    if !spine.is_empty()
+                    let field = if !spine.is_empty()
                         && self.opts.reducible_class_field
                         && self.transparency == T::Reducible
                         && spine.len() > nparams
                         && let Some(proj_i) = self.eval_direct_proj(c, nparams, us_len)
                     {
                         let target_v = spine[spine.len() - 1 - nparams];
-                        if let Some(field_val) = self.eval_project_val(target_v, proj_i, true, Some(T::Instances))? {
-                            spine.truncate(spine.len() - (nparams + 1));
-                            self.record_unfold(c);
-                            let out = self.eval_loop(field_val, spine, None, false)?;
-                            val = out.val;
-                            spine = out.spine;
-                            orig = out.orig;
-                            let E::Const(c2, _) = self.st.get(val.e) else { return Ok(None) };
-                            if c2 == target {
-                                return Ok(Some(self.quote_val_spine(val, &spine, orig)));
-                            }
-                            c = c2;
-                            continue;
+                        let field = self.eval_project_val(target_v, proj_i, Some(T::Instances))?;
+                        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+                            return Ok(None);
                         }
-                    }
-                    let Some(ci) = self.find(c) else { return Ok(None) };
-                    if ci.lparams.len() != us_len {
-                        return Ok(None);
-                    }
-                    let Some(body) = self.env.value(&self.st, ci) else { return Ok(None) };
-                    let lenv = if ci.lparams.is_empty() || (self.st.ex.flags(body) & F_LPARAM) == 0 {
-                        LEnv::EMPTY
+                        field
+                    } else { None };
+                    let next_val = if let Some(field) = field {
+                        spine.truncate(spine.len() - (nparams + 1));
+                        field
                     } else {
-                        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
-                        let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(actual_us));
-                        self.eval_arena.push_lenv(&ps, &usv)
+                        let Some(ci) = self.find(c) else { return Ok(None) };
+                        if ci.lparams.len() != us_len {
+                            return Ok(None);
+                        }
+                        let Some(body) = self.env.value(&self.st, ci) else { return Ok(None) };
+                        let lenv = if ci.lparams.is_empty() || (self.st.ex.flags(body) & F_LPARAM) == 0 {
+                            LEnv::EMPTY
+                        } else {
+                            let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+                            let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(actual_us));
+                            self.eval_arena.push_lenv(&ps, &usv)
+                        };
+                        self.make_val(body, BEnv::EMPTY, lenv)
                     };
                     self.record_unfold(c);
-                    let next_val = self.make_val(body, BEnv::EMPTY, lenv);
-                    let out = self.eval_loop(next_val, spine, None, false)?;
+                    let out = self.eval_loop(next_val, spine, None, None)?;
                     val = out.val;
                     spine = out.spine;
                     orig = out.orig;
@@ -963,24 +960,27 @@ impl Meta {
                         && let Some(proj_i) = self.eval_direct_proj(c, nparams, us_len)
                     {
                         let target_v = spine[spine.len() - 1 - nparams];
-                        let Some(field_val) = self.eval_project_val(target_v, proj_i, true, Some(T::Instances))? else {
+                        let Some(field_val) = self.eval_project_val(target_v, proj_i, Some(T::Instances))? else {
                             return Ok(None);
                         };
                         spine.truncate(spine.len() - (nparams + 1));
                         self.record_unfold(c);
-                        let out = self.eval_loop(field_val, spine, None, false)?;
+                        let out = self.eval_loop(field_val, spine, None, None)?;
                         val = out.val;
                         spine = out.spine;
                         orig = out.orig;
                     } else {
                         let cur_e = self.quote_val_spine(val, &spine, orig);
                         let Some(next) = self.unfold_proj_inst(cur_e)? else { return Ok(None) };
-                        let out = self.eval_loop(Val::closed(next), Spine::new(), Some(next), false)?;
+                        let out = self.eval_loop(Val::closed(next), Spine::new(), Some(next), None)?;
                         val = out.val;
                         spine = out.spine;
                         orig = out.orig;
                     }
                 } else {
+                    return Ok(None);
+                }
+                if self.hb.timeout == Some(super::Timeout::RecDepth) {
                     return Ok(None);
                 }
                 let E::Const(c2, _) = self.st.get(val.e) else { return Ok(None) };
