@@ -1577,7 +1577,6 @@ impl Exts {
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"baseStates": self.base.len(), "versions": self.versions.len(), "freeVersions": self.free_versions.len(),
             "environments": self.envs.len(), "constants": self.consts.len(), "importedConstants": self.imported_consts.len(),
-            "readerCache": realize::reader::cache_sizes(self),
             "realizationContexts": self.realizations.retained_contexts(),
             "dependencyStates": self.dependency_states.len(), "importedStates": self.imported_states.len(),
             "scopedStates": self.scoped_imports.values().map(|i| i.states.len()).sum::<usize>(),
