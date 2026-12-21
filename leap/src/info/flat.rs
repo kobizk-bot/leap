@@ -3433,6 +3433,7 @@ pub(super) fn try_read_elab(dir: &Path, stamp: u64, schema: u64, validate_conten
         recursive: InfoNameSet::from_mapped(flat.clone(), SET_RECURSIVE),
         structural_rec: StructuralRecMap::from_mapped(flat.clone()),
         extra_mod_uses: tail.extra_mod_uses,
+        extra_mod_use_order: Default::default(),
         indirect_mod_uses: tail.indirect_mod_uses,
         custom_eliminators: tail.custom_eliminators,
         entry_rank: Default::default(),
