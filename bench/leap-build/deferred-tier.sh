@@ -204,9 +204,10 @@ PY
 }
 
 # 1. The shipped image: a build that reads no proof fetches nothing. The snapshot came with the visibility cache the
-# producer's build added to it, which this build reads rather than makes.
+# producer's build added to it and its parser import plan, which this build reads rather than makes.
 consumer image
 ls "$HOME"/.cache/leap/snapshots/*/module-visibility.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its visibility cache"
+ls "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its parser import plan"
 before=$(partial)
 stop
 leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "image: the build over the shipped image failed with the server down"; }
@@ -235,8 +236,8 @@ grep -q "^downloaded what a build derived from dep's dependency set" "$work/imag
 # after its seal, which the pack carries) of junk, its seal not listing it and listing it, and one of a visibility cache
 # that decodes but is of other modules than the set's. A get installs the image and not the snapshot, and records nothing as
 # had; the build makes the snapshot itself.
-# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file, sealed-extra-file or
-# other-set-file); its original kept beside it.
+# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file, sealed-extra-file,
+# other-set-file or junk-parser-plan); its original kept beside it.
 tamper() {
   python3 - "$work/served" "$1" <<'PY'
 import hashlib, io, json, os, shutil, subprocess, sys, tarfile
@@ -264,6 +265,9 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
         snapshot = os.path.dirname(info.name)
         if how == 'drop-nodes' and name == 'nodes.bin':
             continue
+        if how == 'junk-parser-plan' and name.startswith('parser-plan-'):
+            data = b'junk'
+            info.size = len(data)
         # The producer's visibility cache, which the junk one below replaces.
         if how in ('extra-file', 'sealed-extra-file', 'other-set-file') and name == 'module-visibility.bin':
             continue
@@ -324,6 +328,18 @@ for how in drop-nodes extra-file sealed-extra-file other-set-file; do
   leap build Root > "$work/snapshot-$how.log" 2>&1 || { cat "$work/snapshot-$how.log" >&2; fail "snapshot-$how: the build without the snapshot failed"; }
   untamper
 done
+# 1e. A parser import plan of junk under its own name: the snapshot installs, and the build makes the plan again rather
+# than abort on it.
+settle
+tamper junk-parser-plan
+consumer snapshot-junk-parser-plan
+! grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-junk-parser-plan-get.log" \
+  || { cat "$work/snapshot-junk-parser-plan-get.log" >&2; fail "junk-parser-plan: a get refused the snapshot"; }
+plan=$(grep -lx junk "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin || true)
+[ -n "$plan" ] || fail "junk-parser-plan: the get did not install the plan as the pack holds it"
+leap build Root > "$work/snapshot-junk-parser-plan.log" 2>&1 || { cat "$work/snapshot-junk-parser-plan.log" >&2; fail "junk-parser-plan: the build over a junk parser plan failed"; }
+[ "$(head -c 8 "$plan")" = LEAPEXP1 ] || fail "junk-parser-plan: the build did not make the plan again"
+untamper
 
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage
