@@ -172,9 +172,7 @@ impl Meta {
         }
         let text = format!("Unknown constant `{}`", self.st.names.display(c));
         let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
-        let ctx = super::projection::DiagnosticReader::capture(self);
-        let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
-        Ex::error(super::ErrMsg::from(text).with_structure(data))
+        Ex::error(super::ErrMsg::deferred_throw(text, msg))
     }
 
     pub fn infer(&mut self, e: Expr) -> R<Expr> {
@@ -590,7 +588,9 @@ impl Meta {
                     _ => break,
                 }
             }
-            let ty = if !xs.is_empty() && matches!(self.st.get(body), E::App(..)) {
+            // Only a body with loose variables needs the delayed substitution.
+            // A closed application can already have an inferred type in the cache.
+            let ty = if !xs.is_empty() && !self.st.ex.closed(body) && matches!(self.st.get(body), E::App(..)) {
                 self.with_inc_rec_depth(|me| {
                     me.sync_reducibility();
                     me.with_infer_type_config(|m| m.infer_app_inst(body, &xs))
