@@ -811,6 +811,7 @@ derive_key_frame Kernel.nbe.Engine.conv_entry_loop
 derive_key_frame Kernel.nbe.Engine.conv_entry
 derive_core_key_frame Kernel.nbe.Engine.sort_level
 derive_core_key_frame Kernel.nbe.Engine.apply
+derive_core_key_frame Kernel.nbe.Engine.apply_spine
 derive_core_key_frame Kernel.nbe.Engine.instantiate
 derive_core_key_frame Kernel.nbe.Engine.source_sort_level
 derive_core_key_frame Kernel.nbe.Engine.ty_value

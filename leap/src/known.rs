@@ -62,6 +62,7 @@ known! {
     coe_t = "CoeT",
     coe_fun = "CoeFun",
     coe_sort = "CoeSort",
+    coe_m = "Lean.Internal.coeM",
     true_ = "True",
     false_ = "False",
     unit = "Unit",

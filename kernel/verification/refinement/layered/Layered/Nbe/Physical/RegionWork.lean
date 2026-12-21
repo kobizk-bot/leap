@@ -104,6 +104,11 @@ private theorem visitValue_next
                 obtain ⟨_, ref, converted⟩ := bind_eq_ok converted
                 cases Result.ok_injective converted
                 exact .stuck (plan_val_child vals ref)
+              | Let =>
+                obtain ⟨_, refV, converted⟩ := bind_eq_ok converted
+                obtain ⟨_, refT, converted⟩ := bind_eq_ok converted
+                cases Result.ok_injective converted
+                exact .letVal (plan_val_child vals refV) (plan_val_child vals refT)
             simp only [lift, bind_ok] at copied
             obtain ⟨spine, get, copied⟩ := bind_eq_ok copied
             obtain ⟨_, last, copied⟩ := bind_eq_ok copied

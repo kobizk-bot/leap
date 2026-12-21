@@ -611,6 +611,22 @@ theorem sound_headLoc {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
       | loc hγe htyRep heT =>
         exact ⟨htyB, _, _, .loc hγe htyRep heT, htyRep, heT⟩
 
+theorem sound_headLet {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
+    {v ty : CVal} :
+    SoundnessMotive W g Δ (.headTy gr (.letVal v ty) ty) := by
+  refine ⟨fun _ hc => .ofKey (.inr (.letTy hc)),
+    fun _ _ d n Γ ρ h' hΓ _ _ hhB hhRep _ => ?_,
+    fun _ _ _ _ _ _ d n Γ ρ hΓ _ _ hhB hsc => ?_⟩
+  · cases hhB with
+    | letVal _ htyB =>
+      cases hhRep with
+      | letVal _ htyRep heT => exact ⟨htyB, _, htyRep, heT⟩
+  · cases hhB with
+    | letVal _ htyB =>
+      cases hsc with
+      | letVal hvRep htyRep heT =>
+        exact ⟨htyB, _, _, .letVal hvRep htyRep heT, htyRep, heT⟩
+
 private theorem list_exists_lvlDenotes {ps : List Std.U32} {us : List Lvl}
     (hus : ∀ u ∈ us, ∃ lv : Level ps.length, LvlDenotes ps u lv) :
     ∃ ls : List (Level ps.length), List.Forall₂ (LvlDenotes ps) us ls := by

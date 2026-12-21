@@ -415,11 +415,15 @@ theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
       have hsp0 : SpineHandles R sp vs := by
         obtain ⟨nd, hnd, hlen, hargs⟩ := hsp
         exact ⟨nd, hspines ▸ hnd, hlen, fun i hi => hsa ▸ hargs i hi⟩
-      obtain ⟨h1, h2⟩ := hinv.neuOrigin v h sp vs (hslotEq v ▸ hv) hsp0
+      obtain ⟨h1, h2, h3⟩ := hinv.neuOrigin v h sp vs (hslotEq v ▸ hv) hsp0
       have hhdEq : headOrigin G' R' h = headOrigin G R h := by
         cases h <;> simp [headOrigin, hGhan, R, R', hlocals]
+      have hhcEq : HeadChildrenUsable G' R' h (headOrigin G R h) := by
+        cases h with
+        | Let _ _ => simp only [HeadChildrenUsable, hGhan] at h3 ⊢; exact h3
+        | _ => trivial
       rw [hhdEq, hGhan]
-      exact ⟨h1, h2⟩
+      exact ⟨h1, h2, hhcEq⟩
     localHead := fun lid info hi => by
       obtain ⟨c, ty, hty, hcl, hu0, hhd, hGh, hGl⟩ := hinv.localHead lid info (hlocals ▸ hi)
       exact ⟨c, ty, hty.mono hx, hcl, by rw [hGhan]; exact hu0,
