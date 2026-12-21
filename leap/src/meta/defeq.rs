@@ -651,6 +651,7 @@ impl Meta {
         if self.can_unfold_custom.is_none()
             && self.state_id() == state
             && self.postponed.len() == np
+            && self.reduction_complete()
             && let Ok(r) = r
         {
             self.caches.binding.insert(key, (state, r, let_mvar));
@@ -1855,7 +1856,7 @@ impl Meta {
             eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
         }
         let r = r?;
-        if np == self.postponed.len() {
+        if np == self.postponed.len() && self.reduction_complete() {
             if let_mvar {
                 if self.can_unfold_custom.is_none() && self.state_id() == state {
                     self.caches.defeq_local.values.insert(local_key, (state, r));
