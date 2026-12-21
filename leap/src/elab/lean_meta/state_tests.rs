@@ -2463,6 +2463,7 @@ fn cheap_instantiate_sync_classifies_same_small_and_large_disjoint() {
         declared: IdSet::default(),
         renamed: super::super::handles::Renames::default(),
         clamped: false,
+        scan_open: false,
     });
     assert!(sync.cheap_instantiate_sync(base.borrow()), "identical address is cheap");
 
@@ -2874,5 +2875,38 @@ fn changing_a_level_index_preserves_a_hidden_native_assignment() {
         assert_eq!(rt.elab().m.lassignment(i), Some(crate::level::Level(0)));
         let written = write_back(rt, changed, &[sort]).unwrap();
         assert!(super::super::phm::id_value(written.borrow().l_assignment(), name.borrow()).is_some());
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn hidden_assignments_survive_derived_and_restored_contexts() {
+    level_input_fixture(|rt| {
+        let u = rt.elab().m.new_lmvar();
+        let LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let sort = rt.elab().m.st.sort(u);
+        let one = rt.elab().m.st.lv.succ(crate::level::Level(0));
+        let ty = rt.elab().m.st.sort(one);
+        let x = rt.elab().m.new_mvar(ty, MKind::Natural);
+        let E::MVar(j) = rt.elab().m.st.get(x) else { unreachable!() };
+        let entry = initial(rt, &[sort, x]).unwrap();
+        let level = super::super::handles::level_name(&mut rt.host, i);
+        let name = mvar_name(&mut rt.host, j);
+        let prop = rt.elab().m.st.prop();
+        rt.elab().m.assign(j, prop);
+        rt.elab().m.lassign_set(i, one);
+        let first = with_counters(entry.clone(), 2, 1);
+        sync(rt, first.borrow()).unwrap();
+        let second = with_counters(first, 3, 1);
+        sync(rt, second.borrow()).unwrap();
+        sync(rt, entry.borrow()).unwrap();
+        assert_eq!(rt.elab().m.assignment(j), None);
+        assert_eq!(rt.elab().m.lassignment(i), None);
+        sync(rt, second.borrow()).unwrap();
+        let out = write_back(rt, second, &[]).unwrap();
+        assert!(super::super::phm::id_value(out.borrow().e_assignment(), name.borrow()).is_some());
+        assert!(super::super::phm::id_value(out.borrow().l_assignment(), level.borrow()).is_some());
+        let again = write_back(rt, out.clone(), &[]).unwrap();
+        assert!(again.borrow().same(out.borrow()));
     });
 }
