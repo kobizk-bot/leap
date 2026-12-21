@@ -268,8 +268,58 @@ fn small_nat(r: u64) -> Option<u64> {
     if r <= MAX_SMALL_NAT { Some(bx(r as usize) as u64) } else { None }
 }
 
-/// The value of scalar form `bi` on its first two argument words `a`, where it runs inline.
+/// Fast path for the hottest pure scalar forms (`Nat`/word arithmetic and comparisons) without touching objects.
+/// Returns `Some(result)` when `bi` was decided here (either `Some(value)` or `None` to fall back to the primitive),
+/// or `None` when `bi` must be dispatched to [`eval_bi`].
 #[inline(always)]
+pub fn eval_bi_scalar_fast(bi: Bi, a: [u64; 2]) -> Option<Option<u64>> {
+    let mask = |bits: u8, x: u64| if bits == 64 { x } else { x & ((1u64 << bits) - 1) };
+    let nat2 = |a: [u64; 2]| {
+        if a[0] & 1 == 1 && a[1] & 1 == 1 { Some((a[0] >> 1, a[1] >> 1)) } else { None }
+    };
+    Some(match bi {
+        Bi::NatAdd => nat2(a).and_then(|(x, y)| x.checked_add(y)).and_then(small_nat),
+        Bi::NatSub => nat2(a).and_then(|(x, y)| small_nat(x.saturating_sub(y))),
+        Bi::NatEq => if a[0] & 1 == 1 || a[1] & 1 == 1 { Some((a[0] == a[1]) as u64) } else { None },
+        Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
+        Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
+        Bi::Add(b) => Some(mask(b, a[0].wrapping_add(a[1]))),
+        Bi::Sub(b) => Some(mask(b, a[0].wrapping_sub(a[1]))),
+        Bi::Eq(_) => Some((a[0] == a[1]) as u64),
+        Bi::Lt(_) => Some((a[0] < a[1]) as u64),
+        Bi::Le(_) => Some((a[0] <= a[1]) as u64),
+        Bi::ToNat(_) => small_nat(a[0]),
+        Bi::Trunc(b) => Some(mask(b, a[0])),
+        Bi::OfNat(b) => if a[0] & 1 == 1 { Some(mask(b, a[0] >> 1)) } else { None },
+        _ => return None,
+    })
+}
+
+/// Fast path for the hottest Boolean forms in [`Op::BiCase`].
+#[inline(always)]
+pub fn eval_bi_bool_fast(bi: Bi, a: [u64; 2]) -> Option<Option<u64>> {
+    let nat2 = |a: [u64; 2]| {
+        if a[0] & 1 == 1 && a[1] & 1 == 1 { Some((a[0] >> 1, a[1] >> 1)) } else { None }
+    };
+    Some(match bi {
+        Bi::NatEq => if a[0] & 1 == 1 || a[1] & 1 == 1 { Some((a[0] == a[1]) as u64) } else { None },
+        Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
+        Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
+        Bi::Eq(_) => Some((a[0] == a[1]) as u64),
+        Bi::Lt(_) => Some((a[0] < a[1]) as u64),
+        Bi::Le(_) => Some((a[0] <= a[1]) as u64),
+        Bi::NameEq => {
+            if a[0] == a[1] { Some(1) }
+            else if (a[0] | a[1]) & 1 == 1 { Some(0) }
+            else { return None }
+        }
+        _ => return None,
+    })
+}
+
+/// The value of scalar form `bi` on its first two argument words `a`, where it runs inline; out of line so the
+/// interpreter loop stays compact.
+#[inline(never)]
 pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
     let mask = |bits: u8, x: u64| if bits == 64 { x } else { x & ((1u64 << bits) - 1) };
     let nat2 = |a: [u64; 2]| {
@@ -509,86 +559,153 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
     }
 }
 
-/// An operation. `x` is the variable defined or updated, `a` the start of an argument list of `n` in [`Prog::args`].
+/// Full-width fallback for operations whose variable indices, counts, or constructor metadata exceed compact [`Op`]
+/// limits (`u16` / `u8`). Empty for typical Lean functions.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
-pub enum Op {
-    /// A constructor with fields: `cidx`, object fields `size`, scalar area `scalar` bytes.
+pub enum WideOp {
     Ctor { x: u32, cidx: u32, size: u32, scalar: u32, a: u32 },
-    /// Allocate a constructor and return it immediately.
     CtorRet { cidx: u32, size: u32, scalar: u32, a: u32 },
     Reset { x: u32, n: u32, y: u32 },
     Reuse { x: u32, y: u32, cidx: u32, size: u32, scalar: u32, upd: bool, a: u32 },
     Proj { x: u32, i: u32, y: u32 },
-    /// Two consecutive borrowed projections, evaluated in order.
-    ProjPair { first: [u32; 3], second: [u32; 3] },
     UProj { x: u32, i: u32, y: u32 },
     SProj { x: u32, n: u32, off: u32, y: u32, sc: Sc },
     Fap { x: u32, f: u32, a: u32, n: u32 },
     Pap { x: u32, f: u32, a: u32, n: u32 },
     Ap { x: u32, c: u32, a: u32, n: u32 },
+    Tail { f: u32, a: u32, n: u32 },
+    TailAp { c: u32, a: u32, n: u32 },
     Box { x: u32, y: u32, sc: Sc },
     Unbox { x: u32, y: u32, sc: Sc },
-    /// A value known when flattened: a literal, or a constructor without fields.
     Val { x: u32, v: u64 },
-    /// A nullary call: cached IR constants are read directly; unresolved or native functions are invoked.
     Constant { x: u32, f: u32 },
-    /// Two consecutive constant assignments.
-    ValPair { x: u32, y: u32, first: u64, second: u64 },
-    /// Return a literal or constructor without fields directly.
-    ValRet { v: u64 },
     IsShared { x: u32, y: u32 },
-    /// Compute `isShared` and branch on its Boolean result, keeping the result variable live.
-    SharedCase { x: u32, y: u32, t: u32 },
     Set { x: u32, i: u32, y: u32 },
     SetTag { x: u32, c: u32 },
     USet { x: u32, i: u32, y: u32 },
     SSet { x: u32, n: u32, off: u32, y: u32, sc: Sc },
     Inc { x: u32, n: u32 },
-    /// `inc` of the `n` pairs (variable, count) from `a`.
     Incs { a: u32, n: u32 },
-    /// `proj` and `inc` of the result.
-    ProjInc { x: u32, i: u32, y: u32, n: u32 },
-    /// `proj`, `inc` of the result and `dec` of the source constructor.
-    TakeProj { x: u32, i: u32, y: u32, n: u32 },
     Dec { x: u32 },
-    /// `dec` of the `n` variables from `a`.
     Decs { a: u32, n: u32 },
     Del { x: u32 },
     Ret { y: u32 },
+    Jmp { to: u32, a: u32, n: u32 },
+    Case { y: u32, t: u32, len: u32 },
+    CaseU { y: u32, t: u32, len: u32 },
+    Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
+    TailSelf { a: u32, n: u32 },
+}
+
+/// A compact 16-byte operation. `x` is the variable defined or updated, `a` the start of an argument list of `n` in
+/// [`Prog::args`]. Operands exceeding compact limits spill to [`Op::Wide`].
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
+pub enum Op {
+    /// A constructor with fields: `cidx`, object fields `size`, scalar area `scalar` bytes.
+    Ctor { x: u16, cidx: u8, size: u8, scalar: u16, a: u32 },
+    /// A 1-object-field constructor with no scalar bytes.
+    Ctor1 { x: u16, y0: u16, cidx: u8 },
+    /// A 2-object-field constructor with no scalar bytes.
+    Ctor2 { x: u16, y0: u16, y1: u16, cidx: u8 },
+    /// Allocate a constructor and return it immediately.
+    CtorRet { cidx: u8, size: u8, scalar: u16, a: u32 },
+    /// Allocate a 1-object-field constructor with no scalar bytes and return it immediately.
+    CtorRet1 { y0: u16, cidx: u8 },
+    /// Allocate a 2-object-field constructor with no scalar bytes and return it immediately.
+    CtorRet2 { y0: u16, y1: u16, cidx: u8 },
+    Reset { x: u16, n: u16, y: u16 },
+    Reuse { x: u16, y: u16, cidx: u8, size: u8, upd: bool, scalar: u16, a: u32 },
+    Proj { x: u16, i: u16, y: u16 },
+    /// Two consecutive borrowed projections, evaluated in order.
+    ProjPair { first: [u16; 3], second: [u16; 3] },
+    UProj { x: u16, i: u16, y: u16 },
+    SProj { x: u16, n: u16, off: u16, y: u16, sc: Sc },
+    Fap { x: u16, n: u16, f: u32, a: u32 },
+    Pap { x: u16, n: u16, f: u32, a: u32 },
+    Ap { x: u16, c: u16, n: u16, a: u32 },
+    Box { x: u16, y: u16, sc: Sc },
+    Unbox { x: u16, y: u16, sc: Sc },
+    /// A value known when flattened: a literal, or a constructor without fields.
+    Val { x: u16, v: u64 },
+    /// A nullary call: cached IR constants are read directly; unresolved or native functions are invoked.
+    Constant { x: u16, f: u32 },
+    /// Two consecutive small (non-pointer, `<= u32::MAX`) constant assignments.
+    ValPair { x: u16, y: u16, first: u32, second: u32 },
+    /// Return a literal or constructor without fields directly.
+    ValRet { v: u64 },
+    IsShared { x: u16, y: u16 },
+    /// Compute `isShared` and branch directly on its Boolean result, keeping the result variable live.
+    SharedCase { x: u16, y: u16, t0: u32, t1: u32 },
+    Set { x: u16, i: u16, y: u16 },
+    SetTag { x: u16, c: u8 },
+    USet { x: u16, i: u16, y: u16 },
+    SSet { x: u16, n: u16, off: u16, y: u16, sc: Sc },
+    Inc { x: u16, n: u16 },
+    /// `inc` of two variables without touching `args`.
+    Inc2 { x0: u16, n0: u16, x1: u16, n1: u16 },
+    /// `inc` of the `n` pairs (variable, count) from `a`.
+    Incs { a: u32, n: u16 },
+    /// `proj` and `inc` of the result.
+    ProjInc { x: u16, i: u16, y: u16, n: u16 },
+    /// `proj`, `inc` of the result and `dec` of the source constructor.
+    TakeProj { x: u16, i: u16, y: u16, n: u16 },
+    Dec { x: u16 },
+    /// `dec` of two variables without touching `args`.
+    Dec2 { x0: u16, x1: u16 },
+    /// `dec` of three variables without touching `args`.
+    Dec3 { x0: u16, x1: u16, x2: u16 },
+    /// `dec` of the `n` variables from `a`.
+    Decs { a: u32, n: u16 },
+    Del { x: u16 },
+    Ret { y: u16 },
     /// Continue at `to` without moving arguments.
     Jump { to: u32 },
     /// Assign one join-point parameter, then continue at `to`.
-    MoveJump { to: u32, x: u32, y: u32 },
+    MoveJump { to: u32, x: u16, y: u16 },
+    /// Assign two join-point parameters without touching `args`, then continue at `to`.
+    Move2Jump { to: u32, x0: u16, y0: u16, x1: u16, y1: u16 },
     /// Assign the jump's `n` destination/source pairs from `args[a..]`, then continue at `to`.
-    Jmp { to: u32, a: u32, n: u32 },
+    Jmp { to: u32, a: u32, n: u16 },
     /// Continue at `tables[t + tag]`, `tables[t + len]` for a tag past the table (`NONE`: no alternative).
-    Case { y: u32, t: u32, len: u32 },
+    Case { y: u16, len: u16, t: u32 },
+    /// `case` on an object with `len == 1`: tag 0 goes to `t0`, any other tag goes to `def`.
+    Case1 { y: u16, t0: u32, def: u32 },
+    /// Exhaustive 2-way `case` on an object: tag 0 goes to `t0`, tag 1 goes to `t1`.
+    Case2 { y: u16, t0: u32, t1: u32 },
     /// `case` on a scalar.
-    CaseU { y: u32, t: u32, len: u32 },
+    CaseU { y: u16, len: u16, t: u32 },
+    /// `case` on a scalar with `len == 1`: 0 goes to `t0`, any other value goes to `def`.
+    Case1U { y: u16, t0: u32, def: u32 },
+    /// Exhaustive 2-way `case` on a scalar: 0 goes to `t0`, 1 goes to `t1`.
+    Case2U { y: u16, t0: u32, t1: u32 },
     /// A call of primitive `f` that runs inline when its arguments allow ([`Bi`]), and as a call otherwise.
-    Bi { x: u32, bi: Bi, a: u32, n: u32, f: u32 },
+    Bi { x: u16, n: u8, bi: Bi, f: u32, a: u32 },
     /// A reference read or take, with its cell variable directly in the operation.
-    RefRead { x: u32, reference: u32, take: bool, a: u32, n: u32, f: u32 },
-    /// A reference write through the host's escaped-value retention path.
-    RefWrite { x: u32, reference: u32, value: u32, swap: bool, a: u32, f: u32 },
-    /// An array read with its three argument variables kept directly in the operation.
-    ArrayGet { x: u32, erased: u32, array: u32, index: u32, owned: bool, usize: bool, f: u32 },
+    RefRead { x: u16, reference: u16, take: bool, n: u8, f: u32, a: u32 },
+    /// A reference write through the host's escaped-value retention path (`reference = args[a+2]`, `value = args[a+3]`).
+    RefWrite { x: u16, swap: bool, f: u32, a: u32 },
+    /// An array read with its argument variables kept directly in the operation (`flags`: bit 0 `owned`, bit 1 `usize`).
+    ArrayGet { x: u16, erased: u16, array: u16, index: u16, flags: u8, f: u32 },
     /// An operation with its `n` arguments `y` and `z` (`y` again for one argument).
-    Bi2 { x: u32, bi: Bi, y: u32, z: u32, n: u32, f: u32 },
-    /// A Boolean operation followed by its case dispatch; the Boolean stays in `x` for the branches.
-    BiCase { x: u32, bi: Bi, y: u32, z: u32, f: u32, t: u32 },
+    Bi2 { x: u16, y: u16, z: u16, n: u8, bi: Bi, f: u32 },
+    /// A Boolean operation followed by its case dispatch (`tables[t..t+3] = [t0, t1, f]`); the Boolean stays in `x`.
+    BiCase { x: u16, y: u16, z: u16, bi: Bi, t: u32 },
     /// A call of the function itself in tail position: apply the destination/source pairs and start over.
-    TailSelf { a: u32, n: u32 },
+    TailSelf { a: u32, n: u16 },
     /// A call followed immediately by returning its result.
-    Tail { x: u32, f: u32, a: u32, n: u32 },
+    Tail { f: u32, a: u32, n: u16 },
     Unreachable,
     /// A closure application whose result is returned directly.
-    TailAp { x: u32, c: u32, a: u32, n: u32 },
+    TailAp { c: u16, n: u16, a: u32 },
     /// Retain a value before a direct call.
-    IncFap { x: u32, f: u32, a: u32, n: u32, value: u32, count: u32 },
-    /// Load a small literal into `z`, add it to `y` at word width, then move the self call's arguments.
-    TailAdd { x: u32, y: u32, z: u32, step: u32, f: u32, a: u32, n: u32 },
+    IncFap { x: u16, value: u16, count: u8, n: u8, f: u32, a: u32 },
+    /// Load a small literal into `z`, add it to `y` at word width, then move the self call's arguments (`args[a + 2*n] = f`).
+    TailAdd { x: u16, y: u16, z: u16, step: u16, n: u8, a: u32 },
+    /// Index into [`Prog::wide`] for an operation whose operands exceeded compact limits.
+    Wide { idx: u32 },
 }
+
+const _: () = assert!(std::mem::size_of::<Op>() == 16);
 
 /// A flattened function body.
 pub struct Prog {
@@ -596,6 +713,8 @@ pub struct Prog {
     pub args: Vec<u32>,
     /// Operation indices into `ops` for case alternatives; [`NONE`] denotes a missing alternative.
     pub tables: Vec<u32>,
+    /// Full-width fallback operations referenced by [`Op::Wide`].
+    pub wide: Vec<WideOp>,
     /// The frame size: one more than the largest variable index, and the variable of erased arguments.
     pub nvars: u32,
     /// The number of parameters, which are the first variables, in order.
@@ -603,6 +722,11 @@ pub struct Prog {
     /// Whether an argument is erased: the frame's last variable then holds the box of 0.
     pub erased: bool,
 }
+
+#[inline(always)]
+fn u16_opt(v: u32) -> Option<u16> { u16::try_from(v).ok() }
+#[inline(always)]
+fn u8_opt(v: u32) -> Option<u8> { u8::try_from(v).ok() }
 
 struct Fl<'a> {
     f: u32,
@@ -620,9 +744,9 @@ impl Fl<'_> {
         self.p.args.push(match a {
             Arg::Var(v) => *v,
             Arg::Erased => {
-                    self.p.erased = true;
-                    self.code.nvars + 1
-                }
+                self.p.erased = true;
+                self.code.nvars + 1
+            }
         });
     }
     fn args(&mut self, a: &[Arg]) -> u32 {
@@ -635,6 +759,11 @@ impl Fl<'_> {
     fn op(&mut self, o: Op) -> u32 {
         self.p.ops.push(o);
         self.p.ops.len() as u32 - 1
+    }
+    fn wide(&mut self, w: WideOp) -> Op {
+        let idx = self.p.wide.len() as u32;
+        self.p.wide.push(w);
+        Op::Wide { idx }
     }
 
     /// Emit block `b` at the end of the operations, the blocks it branches to after it; its start.
@@ -668,12 +797,18 @@ impl Fl<'_> {
                         // A loop's index update and back edge must belong to this same block.
                         if let [.., Op::Val { x: lit, v }, Op::Bi2 { x, bi: Bi::Add(64), y, z, n: 2, f }] =
                             self.p.ops[start as usize..]
-                            && lit == z && let Ok(step) = u32::try_from(v)
+                            && lit == z
+                            && let Ok(step) = u16::try_from(v)
+                            && let Ok(n8) = u8::try_from(n)
                         {
+                            self.p.args.push(f);
                             self.p.ops.pop();
-                            self.replace_last(Op::TailAdd { x, y, z, step, f, a, n });
+                            self.replace_last(Op::TailAdd { x, y, z, step, n: n8, a });
+                        } else if let Some(n16) = u16_opt(n) {
+                            self.op(Op::TailSelf { a, n: n16 });
                         } else {
-                            self.op(Op::TailSelf { a, n });
+                            let w = self.wide(WideOp::TailSelf { a, n });
+                            self.op(w);
                         }
                         return start;
                     }
@@ -681,17 +816,34 @@ impl Fl<'_> {
                     // Leave a projection followed by an increment to `inc`'s ownership fusion.
                     if let Expr::Proj(i, y) = e
                         && !matches!(b.instrs.get(k + 1), Some(Instr::Inc(v, ..)) if v == x)
+                        && let (Some(x16), Some(i16), Some(y16)) = (u16_opt(*x), u16_opt(*i), u16_opt(*y))
                         && let Some(Op::Proj { x: prior, i: field, y: source }) = self.last(start)
                     {
-                        self.replace_last(Op::ProjPair { first: [prior, field, source], second: [*x, *i, *y] });
+                        self.replace_last(Op::ProjPair { first: [prior, field, source], second: [x16, i16, y16] });
                     } else if matches!(e, Expr::Lit(_) | Expr::Ctor(_, _)) && !tail {
+                        let small_non_lit_ptr = match e {
+                            Expr::Ctor(info, _) => info.size == 0 && info.usize == 0 && info.ssize == 0,
+                            Expr::Lit(Lit::Num(n)) => !ty.is_obj() || n.is_scalar(),
+                            Expr::Lit(Lit::Str(_)) => false,
+                            _ => false,
+                        };
                         self.vdecl(start, *x, ty, e, false);
                         let end = self.p.ops.len();
-                        if end >= start as usize + 2
+                        if small_non_lit_ptr
+                            && k > 0
+                            && end >= start as usize + 2
                             && let (Op::Val { x, v: first }, Op::Val { x: y, v: second }) = (self.p.ops[end - 2], self.p.ops[end - 1])
+                            && let (Ok(first), Ok(second)) = (u32::try_from(first), u32::try_from(second))
                         {
-                            self.p.ops.pop();
-                            self.replace_last(Op::ValPair { x, y, first, second });
+                            let prev_is_non_ptr = match &b.instrs[k - 1] {
+                                Instr::VDecl(_, _, Expr::Ctor(info, _)) => info.size == 0 && info.usize == 0 && info.ssize == 0,
+                                Instr::VDecl(_, pty, Expr::Lit(Lit::Num(n))) => !pty.is_obj() || n.is_scalar(),
+                                _ => false,
+                            };
+                            if prev_is_non_ptr {
+                                self.p.ops.pop();
+                                self.replace_last(Op::ValPair { x, y, first, second });
+                            }
                         }
                     } else {
                         self.vdecl(start, *x, ty, e, tail);
@@ -701,25 +853,47 @@ impl Fl<'_> {
                     let y = match y {
                         Arg::Var(v) => *v,
                         Arg::Erased => {
-                    self.p.erased = true;
-                    self.code.nvars + 1
-                }
+                            self.p.erased = true;
+                            self.code.nvars + 1
+                        }
                     };
-                    self.op(Op::Set { x: *x, i: *i, y });
+                    let o = if let (Some(x), Some(i), Some(y)) = (u16_opt(*x), u16_opt(*i), u16_opt(y)) {
+                        Op::Set { x, i, y }
+                    } else {
+                        self.wide(WideOp::Set { x: *x, i: *i, y })
+                    };
+                    self.op(o);
                 }
                 Instr::SetTag(x, c) => {
-                    self.op(Op::SetTag { x: *x, c: *c });
+                    let o = if let (Some(x), Some(c)) = (u16_opt(*x), u8_opt(*c)) {
+                        Op::SetTag { x, c }
+                    } else {
+                        self.wide(WideOp::SetTag { x: *x, c: *c })
+                    };
+                    self.op(o);
                 }
                 Instr::USet(x, i, y) => {
-                    self.op(Op::USet { x: *x, i: *i, y: *y });
+                    let o = if let (Some(x), Some(i), Some(y)) = (u16_opt(*x), u16_opt(*i), u16_opt(*y)) {
+                        Op::USet { x, i, y }
+                    } else {
+                        self.wide(WideOp::USet { x: *x, i: *i, y: *y })
+                    };
+                    self.op(o);
                 }
                 Instr::SSet(x, nn, off, y, ty) => {
-                    self.op(Op::SSet { x: *x, n: *nn, off: *off, y: *y, sc: sc(ty) });
+                    let sc = sc(ty);
+                    let o = if let (Some(x), Some(n), Some(off), Some(y)) = (u16_opt(*x), u16_opt(*nn), u16_opt(*off), u16_opt(*y)) {
+                        Op::SSet { x, n, off, y, sc }
+                    } else {
+                        self.wide(WideOp::SSet { x: *x, n: *nn, off: *off, y: *y, sc })
+                    };
+                    self.op(o);
                 }
                 Instr::Inc(x, k, _) => self.emit_inc(start, *x, *k),
                 Instr::Dec(x, _, _) => self.emit_dec(start, *x),
                 Instr::Del(x) => {
-                    self.op(Op::Del { x: *x });
+                    let o = if let Some(x) = u16_opt(*x) { Op::Del { x } } else { self.wide(WideOp::Del { x: *x }) };
+                    self.op(o);
                 }
             }
         }
@@ -729,11 +903,30 @@ impl Fl<'_> {
                 Arg::Erased => { self.p.erased = true; self.code.nvars + 1 }
             };
             match self.last(start) {
-                Some(Op::Ctor { x, cidx, size, scalar, a }) if x == y => {
+                Some(Op::Ctor { x, cidx, size, scalar, a }) if x as u32 == y => {
                     self.replace_last(Op::CtorRet { cidx, size, scalar, a });
                 }
-                Some(Op::Val { x, v }) if x == y => self.replace_last(Op::ValRet { v }),
-                _ => { self.op(Op::Ret { y }); }
+                Some(Op::Ctor1 { x, y0, cidx }) if x as u32 == y => {
+                    self.replace_last(Op::CtorRet1 { y0, cidx });
+                }
+                Some(Op::Ctor2 { x, y0, y1, cidx }) if x as u32 == y => {
+                    self.replace_last(Op::CtorRet2 { y0, y1, cidx });
+                }
+                Some(Op::Wide { idx }) if matches!(self.p.wide[idx as usize], WideOp::Ctor { x, .. } if x == y) => {
+                    if let WideOp::Ctor { cidx, size, scalar, a, .. } = self.p.wide[idx as usize] {
+                        self.p.wide[idx as usize] = WideOp::CtorRet { cidx, size, scalar, a };
+                    }
+                }
+                Some(Op::Val { x, v }) if x as u32 == y => self.replace_last(Op::ValRet { v }),
+                Some(Op::Wide { idx }) if matches!(self.p.wide[idx as usize], WideOp::Val { x, .. } if x == y) => {
+                    if let WideOp::Val { v, .. } = self.p.wide[idx as usize] {
+                        self.replace_last(Op::ValRet { v });
+                    }
+                }
+                _ => {
+                    let o = if let Some(y) = u16_opt(y) { Op::Ret { y } } else { self.wide(WideOp::Ret { y }) };
+                    self.op(o);
+                }
             }
             return start;
         }
@@ -742,11 +935,12 @@ impl Fl<'_> {
                 let y = match a {
                     Arg::Var(v) => *v,
                     Arg::Erased => {
-                    self.p.erased = true;
-                    self.code.nvars + 1
-                }
+                        self.p.erased = true;
+                        self.code.nvars + 1
+                    }
                 };
-                self.op(Op::Ret { y });
+                let o = if let Some(y) = u16_opt(y) { Op::Ret { y } } else { self.wide(WideOp::Ret { y }) };
+                self.op(o);
             }
             Term::Unreachable => {
                 self.op(Op::Unreachable);
@@ -761,44 +955,98 @@ impl Fl<'_> {
                     let to = self.join_point(*j);
                     self.p.ops[at as usize] = match n {
                         0 => Op::Jump { to },
-                        1 => Op::MoveJump { to, x: self.p.args[a as usize], y: self.p.args[a as usize + 1] },
-                        _ => Op::Jmp { to, a, n },
+                        1 if let (Some(x), Some(y)) = (u16_opt(self.p.args[a as usize]), u16_opt(self.p.args[a as usize + 1])) => {
+                            if a as usize + 2 == self.p.args.len() { self.p.args.truncate(a as usize); }
+                            Op::MoveJump { to, x, y }
+                        }
+                        2 if let (Some(x0), Some(y0), Some(x1), Some(y1)) = (
+                            u16_opt(self.p.args[a as usize]), u16_opt(self.p.args[a as usize + 1]),
+                            u16_opt(self.p.args[a as usize + 2]), u16_opt(self.p.args[a as usize + 3]),
+                        ) => {
+                            if a as usize + 4 == self.p.args.len() { self.p.args.truncate(a as usize); }
+                            Op::Move2Jump { to, x0, y0, x1, y1 }
+                        }
+                        _ if let Some(n16) = u16_opt(n) => Op::Jmp { to, a, n: n16 },
+                        _ => self.wide(WideOp::Jmp { to, a, n }),
                     };
                 }
             }
             Term::Case(_, x, ty, alts) => {
                 // The first alternative in order that covers a tag, as the tree's `case` picks it.
                 let max = alts.iter().filter_map(|(c, _, _)| *c).max().map_or(0, |m| m as usize + 1);
-                let t = self.tables.len() as u32;
-                self.tables.resize(self.tables.len() + max + 1, NONE);
-                let fused = match self.last(start) {
-                    Some(Op::IsShared { x: value, y }) if value == *x && *ty == Ty::U8 && (1..=2).contains(&max) => {
-                        self.replace_last(Op::SharedCase { x: value, y, t });
-                        true
+                enum CaseKind {
+                    Shared(u16, u16),
+                    Bi(u16, Bi, u16, u16, u32),
+                    Plain,
+                }
+                let kind = match self.last(start) {
+                    Some(Op::IsShared { x: value, y }) if value as u32 == *x && *ty == Ty::U8 && (1..=2).contains(&max) => {
+                        CaseKind::Shared(value, y)
                     }
-                    Some(Op::Bi2 { x: value, bi, y, z, n, f }) if value == *x && *ty == Ty::U8 && (1..=2).contains(&max) && bi.bool_args() == Some(n as usize) => {
-                        self.replace_last(Op::BiCase { x: value, bi, y, z, f, t });
-                        true
+                    Some(Op::Bi2 { x: value, bi, y, z, n, f }) if value as u32 == *x && *ty == Ty::U8 && (1..=2).contains(&max) && bi.bool_args() == Some(n as usize) => {
+                        CaseKind::Bi(value, bi, y, z, f)
                     }
-                    _ => false,
+                    _ => CaseKind::Plain,
                 };
-                if !fused { self.op(if ty.is_obj() { Op::Case { y: *x, t, len: max as u32 } } else { Op::CaseU { y: *x, t, len: max as u32 } }); }
+                let at = match kind {
+                    CaseKind::Shared(..) | CaseKind::Bi(..) => self.p.ops.len() - 1,
+                    CaseKind::Plain => self.op(Op::Unreachable) as usize,
+                };
                 let mut starts = Vec::with_capacity(alts.len());
                 for (_, _, blk) in alts {
                     starts.push(self.block(blk));
                 }
-                for tag in 0..=max {
+                let pick_tag = |tag: usize| -> u32 {
                     let pick = alts.iter().zip(&starts).find(|((c, _, _), _)| match c {
                         Some(c) => tag < max && *c as usize == tag,
                         None => true,
                     });
-                    if let Some((_, &s)) = pick {
-                        // An alternative that only jumps, without arguments, goes to the join point directly.
-                        let s = match self.p.ops[s as usize] {
+                    match pick {
+                        Some((_, &s)) => match self.p.ops[s as usize] {
                             Op::Jump { to } => to,
                             _ => s,
-                        };
-                        self.tables[t as usize + tag] = s;
+                        },
+                        None => NONE,
+                    }
+                };
+                match kind {
+                    CaseKind::Shared(value, y) => {
+                        self.p.ops[at] = Op::SharedCase { x: value, y, t0: pick_tag(0), t1: pick_tag(1) };
+                    }
+                    CaseKind::Bi(value, bi, y, z, f) => {
+                        let t = self.tables.len() as u32;
+                        self.tables.extend([pick_tag(0), pick_tag(1), f]);
+                        self.p.ops[at] = Op::BiCase { x: value, bi, y, z, t };
+                    }
+                    CaseKind::Plain => {
+                        let is_obj = ty.is_obj();
+                        if let Some(y16) = u16_opt(*x) {
+                            if max == 1 {
+                                let (t0, def) = (pick_tag(0), pick_tag(1));
+                                self.p.ops[at] = if is_obj { Op::Case1 { y: y16, t0, def } } else { Op::Case1U { y: y16, t0, def } };
+                            } else if max == 2 && pick_tag(2) == NONE {
+                                let (t0, t1) = (pick_tag(0), pick_tag(1));
+                                self.p.ops[at] = if is_obj { Op::Case2 { y: y16, t0, t1 } } else { Op::Case2U { y: y16, t0, t1 } };
+                            } else if let Some(len16) = u16_opt(max as u32) {
+                                let t = self.tables.len() as u32;
+                                for tag in 0..=max {
+                                    self.tables.push(pick_tag(tag));
+                                }
+                                self.p.ops[at] = if is_obj { Op::Case { y: y16, t, len: len16 } } else { Op::CaseU { y: y16, t, len: len16 } };
+                            } else {
+                                let t = self.tables.len() as u32;
+                                for tag in 0..=max {
+                                    self.tables.push(pick_tag(tag));
+                                }
+                                self.p.ops[at] = self.wide(if is_obj { WideOp::Case { y: *x, t, len: max as u32 } } else { WideOp::CaseU { y: *x, t, len: max as u32 } });
+                            }
+                        } else {
+                            let t = self.tables.len() as u32;
+                            for tag in 0..=max {
+                                self.tables.push(pick_tag(tag));
+                            }
+                            self.p.ops[at] = self.wide(if is_obj { WideOp::Case { y: *x, t, len: max as u32 } } else { WideOp::CaseU { y: *x, t, len: max as u32 } });
+                        }
                     }
                 }
             }
@@ -831,17 +1079,32 @@ impl Fl<'_> {
     fn emit_inc(&mut self, start: u32, x: u32, k: u32) {
         let end = self.p.args.len() as u32;
         match self.last(start) {
-            Some(Op::Proj { x: px, i, y }) if px == x => self.replace_last(Op::ProjInc { x, i, y, n: k }),
-            Some(Op::Inc { x: y, n }) => {
-                self.replace_last(Op::Incs { a: end, n: 2 });
-                self.p.args.extend([y, n, x, k]);
+            Some(Op::Proj { x: px, i, y }) if px as u32 == x && let Some(k16) = u16_opt(k) => {
+                self.replace_last(Op::ProjInc { x: px, i, y, n: k16 });
             }
-            Some(Op::Incs { a, n }) if a + 2 * n == end => {
-                self.replace_last(Op::Incs { a, n: n + 1 });
+            Some(Op::Inc { x: y, n }) => {
+                if let (Some(x16), Some(k16)) = (u16_opt(x), u16_opt(k)) {
+                    self.replace_last(Op::Inc2 { x0: y, n0: n, x1: x16, n1: k16 });
+                } else {
+                    self.replace_last(Op::Incs { a: end, n: 2 });
+                    self.p.args.extend([y as u32, n as u32, x, k]);
+                }
+            }
+            Some(Op::Inc2 { x0, n0, x1, n1 }) => {
+                self.replace_last(Op::Incs { a: end, n: 3 });
+                self.p.args.extend([x0 as u32, n0 as u32, x1 as u32, n1 as u32, x, k]);
+            }
+            Some(Op::Incs { a, n }) if a + 2 * n as u32 == end && let Some(next) = n.checked_add(1) => {
+                self.replace_last(Op::Incs { a, n: next });
                 self.p.args.extend([x, k]);
             }
             _ => {
-                self.op(Op::Inc { x, n: k });
+                let o = if let (Some(x), Some(n)) = (u16_opt(x), u16_opt(k)) {
+                    Op::Inc { x, n }
+                } else {
+                    self.wide(WideOp::Inc { x, n: k })
+                };
+                self.op(o);
             }
         }
     }
@@ -850,19 +1113,36 @@ impl Fl<'_> {
     fn emit_dec(&mut self, start: u32, x: u32) {
         let end = self.p.args.len() as u32;
         match self.last(start) {
-            Some(Op::ProjInc { x: result, i, y, n }) if x == y && result != y && n > 0 => {
+            Some(Op::ProjInc { x: result, i, y, n }) if x == y as u32 && result != y && n > 0 => {
                 self.replace_last(Op::TakeProj { x: result, i, y, n });
             }
             Some(Op::Dec { x: y }) => {
-                self.replace_last(Op::Decs { a: end, n: 2 });
-                self.p.args.extend([y, x]);
+                if let Some(x16) = u16_opt(x) {
+                    self.replace_last(Op::Dec2 { x0: y, x1: x16 });
+                } else {
+                    self.replace_last(Op::Decs { a: end, n: 2 });
+                    self.p.args.extend([y as u32, x]);
+                }
             }
-            Some(Op::Decs { a, n }) if a + n == end => {
-                self.replace_last(Op::Decs { a, n: n + 1 });
+            Some(Op::Dec2 { x0, x1 }) => {
+                if let Some(x2) = u16_opt(x) {
+                    self.replace_last(Op::Dec3 { x0, x1, x2 });
+                } else {
+                    self.replace_last(Op::Decs { a: end, n: 3 });
+                    self.p.args.extend([x0 as u32, x1 as u32, x]);
+                }
+            }
+            Some(Op::Dec3 { x0, x1, x2 }) => {
+                self.replace_last(Op::Decs { a: end, n: 4 });
+                self.p.args.extend([x0 as u32, x1 as u32, x2 as u32, x]);
+            }
+            Some(Op::Decs { a, n }) if a + n as u32 == end && let Some(next) = n.checked_add(1) => {
+                self.replace_last(Op::Decs { a, n: next });
                 self.p.args.push(x);
             }
             _ => {
-                self.op(Op::Dec { x });
+                let o = if let Some(x) = u16_opt(x) { Op::Dec { x } } else { self.wide(WideOp::Dec { x }) };
+                self.op(o);
             }
         }
     }
@@ -881,65 +1161,196 @@ impl Fl<'_> {
         let o = match e {
             Expr::Ctor(info, ys) => {
                 if info.size == 0 && info.usize == 0 && info.ssize == 0 {
-                    Op::Val { x, v: bx(info.cidx as usize) as u64 }
+                    let v = bx(info.cidx as usize) as u64;
+                    if let Some(x) = u16_opt(x) { Op::Val { x, v } } else { self.wide(WideOp::Val { x, v }) }
                 } else {
+                    let scalar = 8 * info.usize + info.ssize;
+                    if scalar == 0
+                        && info.cidx <= MAX_CTOR_TAG as u32
+                        && let Some(x16) = u16_opt(x)
+                    {
+                        let arg_var = |fl: &mut Self, a: &Arg| -> u32 {
+                            match a {
+                                Arg::Var(v) => *v,
+                                Arg::Erased => { fl.p.erased = true; fl.code.nvars + 1 }
+                            }
+                        };
+                        if info.size == 1 && ys.len() == 1 {
+                            let y0 = arg_var(self, &ys[0]);
+                            if let Some(y0) = u16_opt(y0) {
+                                self.op(Op::Ctor1 { x: x16, y0, cidx: info.cidx as u8 });
+                                return;
+                            }
+                        } else if info.size == 2 && ys.len() == 2 {
+                            let y0 = arg_var(self, &ys[0]);
+                            let y1 = arg_var(self, &ys[1]);
+                            if let (Some(y0), Some(y1)) = (u16_opt(y0), u16_opt(y1)) {
+                                self.op(Op::Ctor2 { x: x16, y0, y1, cidx: info.cidx as u8 });
+                                return;
+                            }
+                        }
+                    }
                     let a = self.args(ys);
-                    Op::Ctor { x, cidx: info.cidx, size: info.size, scalar: 8 * info.usize + info.ssize, a }
+                    if let (Some(x), Some(cidx), Some(size), Some(scalar)) = (u16_opt(x), u8_opt(info.cidx), u8_opt(info.size), u16_opt(scalar)) {
+                        Op::Ctor { x, cidx, size, scalar, a }
+                    } else {
+                        self.wide(WideOp::Ctor { x, cidx: info.cidx, size: info.size, scalar, a })
+                    }
                 }
             }
-            Expr::Reset(nn, y) => Op::Reset { x, n: *nn, y: *y },
+            Expr::Reset(nn, y) => {
+                if let (Some(x), Some(n), Some(y)) = (u16_opt(x), u16_opt(*nn), u16_opt(*y)) {
+                    Op::Reset { x, n, y }
+                } else {
+                    self.wide(WideOp::Reset { x, n: *nn, y: *y })
+                }
+            }
             Expr::Reuse(y, info, upd, ys) => {
                 let a = self.args(ys);
-                Op::Reuse { x, y: *y, cidx: info.cidx, size: info.size, scalar: 8 * info.usize + info.ssize, upd: *upd, a }
+                let scalar = 8 * info.usize + info.ssize;
+                if let (Some(x), Some(y), Some(cidx), Some(size), Some(scalar)) = (u16_opt(x), u16_opt(*y), u8_opt(info.cidx), u8_opt(info.size), u16_opt(scalar)) {
+                    Op::Reuse { x, y, cidx, size, scalar, upd: *upd, a }
+                } else {
+                    self.wide(WideOp::Reuse { x, y: *y, cidx: info.cidx, size: info.size, scalar, upd: *upd, a })
+                }
             }
-            Expr::Proj(i, y) => Op::Proj { x, i: *i, y: *y },
-            Expr::UProj(i, y) => Op::UProj { x, i: *i, y: *y },
-            Expr::SProj(nn, off, y) => Op::SProj { x, n: *nn, off: *off, y: *y, sc: sc(ty) },
+            Expr::Proj(i, y) => {
+                if let (Some(x), Some(i), Some(y)) = (u16_opt(x), u16_opt(*i), u16_opt(*y)) {
+                    Op::Proj { x, i, y }
+                } else {
+                    self.wide(WideOp::Proj { x, i: *i, y: *y })
+                }
+            }
+            Expr::UProj(i, y) => {
+                if let (Some(x), Some(i), Some(y)) = (u16_opt(x), u16_opt(*i), u16_opt(*y)) {
+                    Op::UProj { x, i, y }
+                } else {
+                    self.wide(WideOp::UProj { x, i: *i, y: *y })
+                }
+            }
+            Expr::SProj(nn, off, y) => {
+                let sc = sc(ty);
+                if let (Some(x), Some(n), Some(off), Some(y)) = (u16_opt(x), u16_opt(*nn), u16_opt(*off), u16_opt(*y)) {
+                    Op::SProj { x, n, off, y, sc }
+                } else {
+                    self.wide(WideOp::SProj { x, n: *nn, off: *off, y: *y, sc })
+                }
+            }
             Expr::Fap(g, ys) => {
                 let a = self.args(ys);
+                let n = ys.len() as u32;
                 match (self.bi)(*g) {
-                    Some(Bi::Get { owned, usize }) if ys.len() == 4 => Op::ArrayGet {
-                        x, erased: self.p.args[a as usize], array: self.p.args[a as usize + 1],
-                        index: self.p.args[a as usize + 2], owned, usize, f: *g,
-                    },
-                    Some(bi @ (Bi::RefGet | Bi::RefTake)) if ys.len() == 4 => Op::RefRead {
-                        x, reference: self.p.args[a as usize + 2], take: bi == Bi::RefTake,
-                        a, n: ys.len() as u32, f: *g,
-                    },
-                    Some(bi @ (Bi::RefPut | Bi::RefSwap)) if ys.len() == 5 => Op::RefWrite {
-                        x, reference: self.p.args[a as usize + 2], value: self.p.args[a as usize + 3], swap: bi == Bi::RefSwap, a, f: *g,
-                    },
-                    Some(bi) if bi.two_args() && (1..=2).contains(&ys.len()) => {
-                        let (y, z) = (self.p.args[a as usize], self.p.args[a as usize + ys.len() - 1]);
-                        Op::Bi2 { x, bi, y, z, n: ys.len() as u32, f: *g }
+                    Some(Bi::Get { owned, usize }) if ys.len() == 4
+                        && let (Some(x), Some(erased), Some(array), Some(index)) = (
+                            u16_opt(x), u16_opt(self.p.args[a as usize]),
+                            u16_opt(self.p.args[a as usize + 1]), u16_opt(self.p.args[a as usize + 2]),
+                        ) =>
+                    {
+                        if a as usize + 4 == self.p.args.len() { self.p.args.truncate(a as usize); }
+                        Op::ArrayGet { x, erased, array, index, flags: (owned as u8) | ((usize as u8) << 1), f: *g }
                     }
-                    Some(bi) => Op::Bi { x, bi, a, n: ys.len() as u32, f: *g },
-                    None if ys.is_empty() => Op::Constant { x, f: *g },
-                    None if tail => Op::Tail { x, f: *g, a, n: ys.len() as u32 },
+                    Some(bi @ (Bi::RefGet | Bi::RefTake)) if ys.len() == 4
+                        && let (Some(x), Some(reference)) = (u16_opt(x), u16_opt(self.p.args[a as usize + 2])) =>
+                    {
+                        Op::RefRead { x, reference, take: bi == Bi::RefTake, a, n: 4, f: *g }
+                    }
+                    Some(bi @ (Bi::RefPut | Bi::RefSwap)) if ys.len() == 5
+                        && let Some(x) = u16_opt(x) =>
+                    {
+                        Op::RefWrite { x, swap: bi == Bi::RefSwap, a, f: *g }
+                    }
+                    Some(bi) if bi.two_args() && (1..=2).contains(&ys.len())
+                        && let (Some(x), Some(y), Some(z)) = (
+                            u16_opt(x), u16_opt(self.p.args[a as usize]),
+                            u16_opt(self.p.args[a as usize + ys.len() - 1]),
+                        ) =>
+                    {
+                        if a as usize + ys.len() == self.p.args.len() { self.p.args.truncate(a as usize); }
+                        Op::Bi2 { x, bi, y, z, n: ys.len() as u8, f: *g }
+                    }
+                    Some(bi) => {
+                        if let (Some(x), Some(n8)) = (u16_opt(x), u8_opt(n)) {
+                            Op::Bi { x, bi, a, n: n8, f: *g }
+                        } else {
+                            self.wide(WideOp::Bi { x, bi, a, n, f: *g })
+                        }
+                    }
+                    None if ys.is_empty() => {
+                        if let Some(x) = u16_opt(x) { Op::Constant { x, f: *g } } else { self.wide(WideOp::Constant { x, f: *g }) }
+                    }
+                    None if tail => {
+                        if let Some(n16) = u16_opt(n) { Op::Tail { f: *g, a, n: n16 } } else { self.wide(WideOp::Tail { f: *g, a, n }) }
+                    }
                     None => {
-                        let n = ys.len() as u32;
-                        if let Some(Op::Inc { x: value, n: count }) = self.last(start) {
-                            self.replace_last(Op::IncFap { x, f: *g, a, n, value, count });
+                        if let Some(Op::Inc { x: value, n: count }) = self.last(start)
+                            && let (Some(x16), Some(count8), Some(n8)) = (u16_opt(x), u8_opt(count as u32), u8_opt(n))
+                        {
+                            self.replace_last(Op::IncFap { x: x16, f: *g, a, n: n8, value, count: count8 });
                             return;
                         }
-                        Op::Fap { x, f: *g, a, n }
+                        if let (Some(x), Some(n16)) = (u16_opt(x), u16_opt(n)) {
+                            Op::Fap { x, f: *g, a, n: n16 }
+                        } else {
+                            self.wide(WideOp::Fap { x, f: *g, a, n })
+                        }
                     }
                 }
             }
             Expr::Pap(g, ys) => {
                 let a = self.args(ys);
-                Op::Pap { x, f: *g, a, n: ys.len() as u32 }
+                let n = ys.len() as u32;
+                if let (Some(x), Some(n16)) = (u16_opt(x), u16_opt(n)) {
+                    Op::Pap { x, f: *g, a, n: n16 }
+                } else {
+                    self.wide(WideOp::Pap { x, f: *g, a, n })
+                }
             }
             Expr::Ap(c, ys) => {
                 let a = self.args(ys);
-                if tail { Op::TailAp { x, c: *c, a, n: ys.len() as u32 } }
-                else { Op::Ap { x, c: *c, a, n: ys.len() as u32 } }
+                let n = ys.len() as u32;
+                if tail {
+                    if let (Some(c), Some(n16)) = (u16_opt(*c), u16_opt(n)) {
+                        Op::TailAp { c, a, n: n16 }
+                    } else {
+                        self.wide(WideOp::TailAp { c: *c, a, n })
+                    }
+                } else if let (Some(x), Some(c), Some(n16)) = (u16_opt(x), u16_opt(*c), u16_opt(n)) {
+                    Op::Ap { x, c, a, n: n16 }
+                } else {
+                    self.wide(WideOp::Ap { x, c: *c, a, n })
+                }
             }
-            Expr::Box(sty, y) => Op::Box { x, y: *y, sc: sc(sty) },
-            Expr::Unbox(y) => Op::Unbox { x, y: *y, sc: sc(ty) },
-            Expr::Lit(Lit::Str(s)) => Op::Val { x, v: s.addr() as u64 },
-            Expr::Lit(Lit::Num(n)) => Op::Val { x, v: if ty.is_obj() { n.addr() as u64 } else { n.to_u64_wrapping() } },
-            Expr::IsShared(y) => Op::IsShared { x, y: *y },
+            Expr::Box(sty, y) => {
+                let sc = sc(sty);
+                if let (Some(x), Some(y)) = (u16_opt(x), u16_opt(*y)) {
+                    Op::Box { x, y, sc }
+                } else {
+                    self.wide(WideOp::Box { x, y: *y, sc })
+                }
+            }
+            Expr::Unbox(y) => {
+                let sc = sc(ty);
+                if let (Some(x), Some(y)) = (u16_opt(x), u16_opt(*y)) {
+                    Op::Unbox { x, y, sc }
+                } else {
+                    self.wide(WideOp::Unbox { x, y: *y, sc })
+                }
+            }
+            Expr::Lit(Lit::Str(s)) => {
+                let v = s.addr() as u64;
+                if let Some(x) = u16_opt(x) { Op::Val { x, v } } else { self.wide(WideOp::Val { x, v }) }
+            }
+            Expr::Lit(Lit::Num(n)) => {
+                let v = if ty.is_obj() { n.addr() as u64 } else { n.to_u64_wrapping() };
+                if let Some(x) = u16_opt(x) { Op::Val { x, v } } else { self.wide(WideOp::Val { x, v }) }
+            }
+            Expr::IsShared(y) => {
+                if let (Some(x), Some(y)) = (u16_opt(x), u16_opt(*y)) {
+                    Op::IsShared { x, y }
+                } else {
+                    self.wide(WideOp::IsShared { x, y: *y })
+                }
+            }
         };
         self.op(o);
     }
@@ -965,7 +1376,14 @@ fn sequential_moves(mut pending: Vec<(u32, u32)>, temporary: u32) -> Vec<(u32, u
 pub fn flatten(f: u32, mut code: Code, bi: &dyn Fn(u32) -> Option<Bi>) -> Prog {
     renumber(&mut code);
     let code = &code;
-    let mut fl = Fl { f, bi, code, p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), nvars: code.nvars + 2, np: code.params.len() as u32, erased: false }, tables: Vec::new(), jp_at: vec![NONE; code.jps.len()] };
+    let mut fl = Fl {
+        f,
+        bi,
+        code,
+        p: Prog { ops: Vec::new(), args: Vec::new(), tables: Vec::new(), wide: Vec::new(), nvars: code.nvars + 2, np: code.params.len() as u32, erased: false },
+        tables: Vec::new(),
+        jp_at: vec![NONE; code.jps.len()],
+    };
     fl.block(&code.body);
     fl.p.tables = fl.tables;
     fl.p
@@ -1085,7 +1503,7 @@ mod tests {
         let mut frame = vec![11, 22, 33, 0, 0, bx(0) as u64];
         let Op::TailSelf { a, n } = p.ops[0] else { panic!("self tail loop"); };
         for _ in 0..3 {
-            for pair in p.args[a as usize..(a + 2 * n) as usize].chunks_exact(2) { frame[pair[0] as usize] = frame[pair[1] as usize]; }
+            for pair in p.args[a as usize..(a + 2 * n as u32) as usize].chunks_exact(2) { frame[pair[0] as usize] = frame[pair[1] as usize]; }
             assert_eq!(frame[2], bx(0) as u64);
             assert_eq!(frame[p.nvars as usize - 1], bx(0) as u64);
         }
