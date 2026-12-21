@@ -903,7 +903,7 @@ impl Graph {
 
     /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
     /// combinators can compute theirs again from the graph if a later parser uses them.
-    pub(super) fn retain_decl_infos(&mut self) {
+    pub(crate) fn retain_decl_infos(&mut self) {
         let mut keep: FxHashSet<Pid> = self.decls.values().copied().collect();
         if let Some(flat) = &self.flat {
             for kv in flat.g_decls_table() {
@@ -913,7 +913,6 @@ impl Graph {
             }
         }
         self.infos.retain(|id, _| keep.contains(id));
-        self.shrink_to_fit();
     }
 
     pub(super) fn shrink_to_fit(&mut self) {
@@ -1245,6 +1244,32 @@ mod info_cache {
             assert_eq!(r_inner.first, inner.first);
             assert_eq!(r_inner.tokens, inner.tokens);
             assert_eq!(r_inner.kinds, inner.kinds);
+        }
+
+        #[test]
+        fn lane_reuses_named_parser_after_its_combinators_are_evicted() {
+            let mut graph = Graph::default();
+            let token = graph.add(P::SymbolNoAntiquot("prefix".into()));
+            let wrapper = graph.add(P::Node(Name(1), token));
+            let parser = graph.add(P::Alias(wrapper));
+            graph.decl_insert(Name(2), parser);
+            let info = graph.info(parser);
+            assert!(graph.infos.contains_key(&wrapper));
+
+            graph.retain_decl_infos();
+            assert_eq!(graph.infos.len(), 1);
+            assert!(!graph.infos.contains_key(&token));
+            graph.layer_for_lane();
+            let named = graph.decl_get(&Name(2)).unwrap();
+            assert!(Rc::ptr_eq(&graph.info_cached(named), &info));
+            let mut tokens = Vec::new();
+            graph.for_each_info_cached_token(named, |tk| tokens.push(tk.to_owned()));
+            assert_eq!(tokens, ["prefix"]);
+            let rebuilt = graph.info(wrapper);
+            assert_eq!(rebuilt.first, info.first);
+            assert_eq!(rebuilt.tokens, info.tokens);
+            assert_eq!(rebuilt.kinds, info.kinds);
+            assert_eq!(graph.infos.len(), 1);
         }
 
         #[test]

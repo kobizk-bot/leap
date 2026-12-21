@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""select.py: the CI's contents, chosen from the failure history: its Mathlib shards (bench/gate/mathlib-K.txt, the
+"""select-contents.py: the CI's contents, chosen from the failure history: its Mathlib shards (bench/gate/mathlib-K.txt, the
 modules each builds with their import closures, and bench/gate/workspace-K.txt, the project workspace it builds in, whose
 representatives it adds), its Lean core slice (core-roots.txt, Init and Std's; lean-roots.txt,
 Lean and Lake's, over them) and its Lean tests (tests.txt), and bench/gate/causes.json: per part, each historical
