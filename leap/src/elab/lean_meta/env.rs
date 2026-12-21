@@ -105,6 +105,22 @@ pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
     Checkpoint(realize::View::capture(exts))
 }
 
+/// A branch whose delayed work needs both the native declarations and the
+/// extension states of the original environment, even after a rollback.
+#[derive(Clone)]
+pub(super) struct FrozenEnvironment(Obj);
+
+impl FrozenEnvironment {
+    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Self> {
+        let saved = retain_value(rt, env)?;
+        Ok(Self(realize::freeze(rt, Env::of(saved.borrow())?, false)?))
+    }
+
+    pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Rt<H<C>>, Obj) -> R<T>) -> R<T> {
+        realize::with_environment(rt, Env::of(self.0.borrow())?, |rt| f(rt, self.0.clone()))
+    }
+}
+
 /// Whether the current extension view is the one `saved` captured, unchanged since.
 pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
     saved.0.is_current(exts)
@@ -1754,9 +1770,6 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
-        if let Some(cache) = &mut self.library_search {
-            cache.clear_query_trees();
-        }
         self.consts.clear();
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| v.ref_handle().is_shared() && !v.ref_handle().is_persistent());
@@ -3909,7 +3922,7 @@ pub(super) fn bind_record_layer<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, layer: 
 /// Changes in which record layers the selected environment sees, with the epochs that own them.
 pub(super) fn select_record_layers<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: super::layers::Selection) -> Vec<(RecordLayer, usize, bool)> {
     if rt.host.exts.record_layers.bound.is_empty() { return Vec::new(); }
-    
+
     let exts = &mut rt.host.exts;
     let selected = |b: &BoundRecordLayer| match scope {
         super::layers::Selection::After(epoch) => b.epoch > epoch,
@@ -8796,7 +8809,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     if let Some(dec) = fast_decoder.as_ref() {
         dec.save_disk_cache(in_lane);
-        dec.report_verify();
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));
@@ -12845,13 +12857,28 @@ fn visible_parser_const_name<C: Core>(
     if !checked_env.engine() || has_lean_async(checked_env) {
         return Ok(None);
     }
+    let id = checked_env.scope();
+    if id != 0 && rt.host.exts.realizations.active() != id {
+        return Ok(None);
+    }
     let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
     let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
-        || extra_constant(consts, n).is_some()
-        || hidden(rt, checked_env, n)
-        || commit_abandoned(&rt.host, n)
-    {
+    // Run the entire visibility guard inside `in_environments_view`, mirroring `lookup_entry` /
+    // `environment_entry` (`env.rs:4275-4343`), so both binding checks and `resolve`/`contains_public`
+    // observe the environment's view rather than any active native `branch_view`.
+    let visible = in_environments_view(rt, |rt| {
+        if kernel_only_binding(rt, consts, n)
+            || retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+            || extra_constant(consts, n).is_some()
+            || hidden(rt, checked_env, n)
+            || commit_abandoned(&rt.host, n)
+        {
+            return false;
+        }
+        matches!(rt.elab().m.resolve(n), Some(Resolved::Indexed { .. }))
+            && (!checked_env.exporting() || rt.elab().m.contains_public(n))
+    });
+    if !visible {
         return Ok(None);
     }
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {

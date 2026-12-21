@@ -9,18 +9,23 @@ use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Part};
 use rustc_hash::FxHashMap;
 
+// A kernel batch can touch just a few terms in each populated block of the persistent store.
+const EXPR_BLOCK: usize = 128;
+const EXPR_WINDOW: usize = 4_096_000;
+
 pub struct Writer<'a> {
     st: &'a Store,
     env: Option<&'a Env>,
     out: Vec<u8>,
     names: FxHashMap<Name, u64>,
     levels: FxHashMap<Level, u64>,
-    exprs: FxHashMap<Expr, u64>,
+    exprs: FxHashMap<Expr, u32>,
     persist_start: u32,
-    persisted_exprs: Vec<Option<Box<[u64; 1024]>>>,
+    persisted_exprs: Vec<Option<Box<[u32; EXPR_BLOCK]>>>,
     stack: Vec<(Expr, bool)>,
-    /// The number of expression records written.
-    n_exprs: u64,
+    /// Each distinct Expr contributes at most one record. The store excludes u32::MAX,
+    /// so zero-based record IDs fit in u32 with u32::MAX free for an empty slot.
+    n_exprs: u32,
     metadata: bool,
 }
 
@@ -28,6 +33,50 @@ pub struct Writer<'a> {
 mod tests {
     use super::*;
     use crate::expr::{KV, KVal};
+
+    #[test]
+    fn expression_ids_span_sparse_blocks_and_the_hash_table() {
+        let st = Store::empty();
+        let start = st.ex.persist_start();
+        let mut w = Writer::new(&st);
+        let offsets = [0, EXPR_BLOCK - 1, EXPR_BLOCK, EXPR_BLOCK * 3, EXPR_WINDOW - 1, EXPR_WINDOW];
+        for (i, offset) in offsets.into_iter().enumerate() {
+            let e = Expr(start + offset as u32);
+            assert_eq!(w.get_expr(e), None);
+            w.put_expr(e, i as u32);
+        }
+        w.put_expr(Expr(start - 1), u32::MAX - 1);
+        assert_eq!(w.get_expr(Expr(start - 1)), Some(u32::MAX - 1));
+        assert_eq!(w.get_expr(Expr(start + 1)), None);
+        assert_eq!(w.get_expr(Expr(start + 2 * EXPR_BLOCK as u32)), None);
+        for (i, offset) in offsets.into_iter().enumerate() {
+            assert_eq!(w.get_expr(Expr(start + offset as u32)), Some(i as u32));
+        }
+    }
+
+    #[test]
+    fn ordered_transport_preserves_shared_terms_across_expression_blocks() {
+        let mut st = Store::empty();
+        let mut term = st.prop();
+        st.set_checkpoint();
+        for _ in 0..(2 * EXPR_BLOCK + 256) {
+            term = st.mk(E::App(term, term));
+        }
+        assert!(term.0 >= st.ex.persist_start() + 2 * EXPR_BLOCK as u32);
+        let a = Const { name: st.names.of("a"), lparams: vec![], ty: term, kind: Kind::Axiom, unsafe_: false };
+        let b = Const { name: st.names.of("b"), lparams: vec![], ty: term, kind: Kind::Axiom, unsafe_: false };
+        let (packet, order) = Writer::transport_ordered(&st, &[&b, &a, &b]);
+        assert_eq!(order.iter().map(|c| c.name).collect::<Vec<_>>(), [b.name, a.name]);
+        let mut hashed = Writer::new(&st);
+        hashed.persist_start = u32::MAX;
+        hashed.metadata = true;
+        hashed.constants(&[&b, &a], |_| {});
+        assert_eq!(packet, hashed.out);
+        let (st, cs) = crate::ingest::read_module(st, &packet);
+        assert_eq!(cs.len(), 2);
+        assert_eq!([cs[0].ty, cs[1].ty], [term, term]);
+        assert_eq!(Writer::transport(&st, &[&cs[0], &cs[1]]), packet);
+    }
 
     #[test]
     fn smart_unfolding_annotations_round_trip_in_module_definitions() {
@@ -253,7 +302,8 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn nat(&mut self, mut x: u64) {
+    fn nat(&mut self, x: impl Into<u64>) {
+        let mut x = x.into();
         while x >= 128 {
             self.out.push((x % 128 + 128) as u8);
             x /= 128;
@@ -344,29 +394,29 @@ impl<'a> Writer<'a> {
     }
 
     #[inline(always)]
-    fn get_expr(&self, e: Expr) -> Option<u64> {
+    fn get_expr(&self, e: Expr) -> Option<u32> {
         if e.0 >= self.persist_start {
             let idx = (e.0 - self.persist_start) as usize;
-            if idx < 4_096_000 {
-                let page = self.persisted_exprs.get(idx >> 10)?.as_deref()?;
-                let v = page[idx & 1023];
-                return (v != u64::MAX).then_some(v);
+            if idx < EXPR_WINDOW {
+                let page = self.persisted_exprs.get(idx / EXPR_BLOCK)?.as_deref()?;
+                let v = page[idx % EXPR_BLOCK];
+                return (v != u32::MAX).then_some(v);
             }
         }
         self.exprs.get(&e).copied()
     }
 
     #[inline(always)]
-    fn put_expr(&mut self, e: Expr, id: u64) {
+    fn put_expr(&mut self, e: Expr, id: u32) {
         if e.0 >= self.persist_start {
             let idx = (e.0 - self.persist_start) as usize;
-            if idx < 4_096_000 {
-                let page_idx = idx >> 10;
+            if idx < EXPR_WINDOW {
+                let page_idx = idx / EXPR_BLOCK;
                 if page_idx >= self.persisted_exprs.len() {
                     self.persisted_exprs.resize_with(page_idx + 1, || None);
                 }
-                let page = self.persisted_exprs[page_idx].get_or_insert_with(|| Box::new([u64::MAX; 1024]));
-                page[idx & 1023] = id;
+                let page = self.persisted_exprs[page_idx].get_or_insert_with(|| Box::new([u32::MAX; EXPR_BLOCK]));
+                page[idx % EXPR_BLOCK] = id;
                 return;
             }
         }
@@ -375,13 +425,10 @@ impl<'a> Writer<'a> {
 
     /// The index of `e`, its records written first, children before parents.
     fn expr(&mut self, e: Expr) -> u64 {
-        if let Some(i) = self.get_expr(e) {
-            return i;
-        }
-        self.expr_rec(e, 0)
+        u64::from(self.expr_rec(e, 0))
     }
 
-    fn expr_rec(&mut self, e: Expr, depth: u32) -> u64 {
+    fn expr_rec(&mut self, e: Expr, depth: u32) -> u32 {
         if let Some(i) = self.get_expr(e) {
             return i;
         }
@@ -455,7 +502,7 @@ impl<'a> Writer<'a> {
 
     #[cold]
     #[inline(never)]
-    fn expr_iter(&mut self, e: Expr) -> u64 {
+    fn expr_iter(&mut self, e: Expr) -> u32 {
         let st = self.st;
         self.stack.clear();
         self.stack.push((e, false));
