@@ -694,3 +694,8 @@ fn task_thunk_sharing() {
         ("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean")),
     ]);
 }
+
+#[test]
+fn trim_ascii_preserves_slice_offsets_and_shared_input() {
+    check_project(&[("Aeneas", include_str!("../fixtures/slice_trim_ascii.lean"))]);
+}
