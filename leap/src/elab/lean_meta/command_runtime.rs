@@ -539,6 +539,54 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn refused_result_interrupts_the_reader_before_naming_a_proof_ready() {
+        use super::{Decline, Lane, Meta, NativeMeta, Version, env};
+        use crate::elab::Elab;
+        use crate::env::{Env, Store};
+        use lean_rt::obj::Obj;
+        use std::sync::Arc;
+
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut main = Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let module = main.m.st.names.of("RefusedResult");
+            main.module = module;
+            main.m.st.set_checkpoint();
+            {
+                let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+                super::super::set_source_file(&mut layer.rt, "RefusedResult.lean",
+                    super::super::persistent_source("import Lean")).unwrap();
+            }
+            let lane = Lane::pool(&mut main, 1, true).unwrap();
+            // Both inputs are admitted before the first reader can refuse.
+            let [first, next] = std::array::from_fn(|_| {
+                let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+                let rt = &mut layer.rt;
+                let frozen = env::freeze_current(rt, module).unwrap();
+                let mut roots = env::reader::Roots::default();
+                roots.add(frozen.borrow());
+                Version::capture(rt, frozen.borrow(), &mut roots).unwrap().prepare(rt).unwrap()
+            });
+            let gate = Arc::clone(&lane.shared_refs);
+            let result = lane.submit_then(first, |e, values| {
+                let mut layer = Meta::<NativeMeta>::enter(e).unwrap();
+                let cell = Obj::new_cell(Obj::scalar(0));
+                let mut output = env::reader::Roots::default();
+                output.add(cell.borrow());
+                env::reader::Returned::capture(&mut layer.rt, &output, &values, 0)
+                    .map(drop).map_err(Decline::Capture)
+            }, move |response| {
+                assert!(matches!(response, Err(Decline::Capture(_))));
+                assert_eq!(gate.interruption(), Some("result capture refused"));
+            }).unwrap();
+            let skipped = lane.submit(next, |_, _| Ok(())).unwrap();
+            assert!(matches!(result.finish(&mut main), Err(Decline::Capture(_))));
+            assert!(matches!(skipped.finish(&mut main), Err(Decline::Retired(_))));
+        }).unwrap().join().unwrap();
+    }
+
     /// Lazy value roots ([`super::super::lazy_value`]) are read the same in the runtime that made them and in another:
     /// natively (`to_expr`) and by Lean's observation (`case`, `proj`, `Expr.data`), one root first read where it was
     /// made, another first read by the receiver. They cross under a persistent parent: a shared task's persistent result

@@ -803,10 +803,13 @@ impl Owner {
 /// the point of demand, using the same publication and kernel ordering
 /// as an ordinary command boundary. The loan is exclusive, so a resumed
 /// proof cannot recursively drain its successors.
-struct Prefix;
+pub(crate) enum Prefix {
+    Proofs,
+    Commands,
+}
 
 impl leap_sys::lent::Family for Prefix {
-    type Value<'a> = dyn FnMut(&mut Elab<Native>, bool) -> crate::meta::R<()> + 'a;
+    type Value<'a> = dyn FnMut(&mut Elab<Native>, Prefix) -> crate::meta::R<()> + 'a;
 }
 
 thread_local! {
@@ -814,14 +817,15 @@ thread_local! {
 }
 
 pub(crate) fn with_prefix<T>(
-    finish: &mut dyn FnMut(&mut Elab<Native>, bool) -> crate::meta::R<()>,
+    finish: &mut dyn FnMut(&mut Elab<Native>, Prefix) -> crate::meta::R<()>,
     f: impl FnOnce() -> T,
 ) -> T {
     PREFIX.with(|slot| slot.lend(finish, f))
 }
 
-pub(crate) fn before_command(e: &mut Elab<Native>) -> crate::meta::R<()> {
-    PREFIX.with(|slot| slot.with(|finish| finish(e, true))).expect("the command's completion queue")
+pub(in crate::elab) fn before_command<C: Core>(e: &mut Elab<C>) -> crate::meta::R<()> {
+    let e = (e as &mut dyn std::any::Any).downcast_mut::<Elab<Native>>().expect("native proof owner");
+    PREFIX.with(|slot| slot.with(|finish| finish(e, Prefix::Commands))).expect("the command's completion queue")
 }
 
 #[derive(Default)]
@@ -868,8 +872,11 @@ impl Owners {
             None if let Some((parent, _)) = m.env().proof_parent(m.st_ref(), name) => parent,
             _ => return Ok(()),
         };
-        let Some(job) = rt.host.proofs.0.iter().filter_map(Weak::upgrade).find(|j| j.name == name) else { return Ok(()) };
-        if job.proof.needs_owner() { Self::resume(rt)?; }
+        // Release the queue entry before publication. Only the active
+        // declaration can still own a pending proof after the prefix.
+        let interrupted = rt.host.proofs.0.iter().filter_map(Weak::upgrade)
+            .find(|j| j.name == name).is_some_and(|job| job.proof.needs_owner());
+        if interrupted { Self::resume(rt)?; }
         Ok(())
     }
 
@@ -881,7 +888,8 @@ impl Owners {
     ) -> lean_rt::interp::R<()> {
         if rt.host.proofs.0.is_empty() || !rt.host.elab_ref().m.env().has_pending_theorems() { return Ok(()); }
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
-        PREFIX.with(|slot| slot.with(|finish| finish(rt.elab(), false)))
+        if rt.elab().m.in_realization() { return Ok(()); }
+        PREFIX.with(|slot| slot.with(|finish| finish(rt.elab(), Prefix::Proofs)))
             .transpose().map_err(|_| Trap("could not finish the preceding proofs".into()))?;
         Ok(())
     }

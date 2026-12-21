@@ -914,10 +914,7 @@ fn suspend_live_scope<C: Core>(rt: &mut Rt<H<C>>) -> Option<Rc<Context>> {
 /// operation. The module owns those completions, including their records
 /// and kernel receipts. Publish them before lending its store to the fork.
 fn before_fork<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    if rt.host.exts.realizations.active == 0 {
-        super::super::proof_worker::Owners::submit_prefix(rt)?;
-    }
-    Ok(())
+    super::super::proof_worker::Owners::submit_prefix(rt)
 }
 
 #[cold]

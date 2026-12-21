@@ -3999,11 +3999,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             } else { None };
             let r = if let Some(readers) = readers {
                 use crate::elab::{command::Schedule, lean_meta::proof_worker};
-                let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, all: bool| {
-                    let result = if all {
-                        pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
-                    } else {
-                        pipeline.proofs.finish_due(e, &cx.unloaded, stages, &mut consts, &mut pipeline.pending_lints, true)
+                let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, prefix| {
+                    let result = match prefix {
+                        proof_worker::Prefix::Commands =>
+                            pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true),
+                        proof_worker::Prefix::Proofs =>
+                            pipeline.proofs.finish_due(e, &cx.unloaded, stages, &mut consts, &mut pipeline.pending_lints, true),
                     };
                     result.map_err(|status| {
                         failed = Some(status);
@@ -4011,8 +4012,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     })
                 };
                 proof_worker::with_prefix(&mut finish, || {
-                    let schedule = Schedule::Theorem { readers, finish: &mut proof_worker::before_command };
-                    e.run_handler_command(cmd, hscope, schedule)
+                    e.run_handler_command(cmd, hscope, Schedule::Theorem(readers))
                 })
             } else {
                 e.run_handler_command(cmd, hscope, crate::elab::command::Schedule::Ordered)

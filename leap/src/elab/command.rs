@@ -189,17 +189,14 @@ impl std::ops::IndexMut<usize> for Entries {
 /// Only a single theorem can keep the earlier proof jobs pending.
 /// Lean's MacroM has no IO. Expand on the owner, then either hand the
 /// theorem its readers or finish the prefix before running CommandElabM.
-pub(crate) enum Schedule<'a, C: Core> {
+pub(crate) enum Schedule {
     Ordered,
-    Theorem {
-        readers: std::rc::Rc<super::lean_meta::Lane>,
-        finish: &'a mut dyn FnMut(&mut Elab<C>) -> R<()>,
-    },
+    Theorem(std::rc::Rc<super::lean_meta::Lane>),
 }
 
-impl<C: Core> Schedule<'_, C> {
-    fn ordered(self, e: &mut Elab<C>) -> R<()> {
-        if let Self::Theorem { finish, .. } = self { finish(e)?; }
+impl Schedule {
+    fn ordered<C: Core>(self, e: &mut Elab<C>) -> R<()> {
+        if let Self::Theorem(_) = self { super::lean_meta::proof_worker::before_command(e)?; }
         Ok(())
     }
 }
@@ -270,7 +267,7 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 }
 
 impl<C: Core> Elab<C> {
-    pub(crate) fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>, schedule: Schedule<'_, C>) -> R<()> {
+    pub(crate) fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>, schedule: Schedule) -> R<()> {
         let saved = (self.command.scope.ns, self.command.scope.meta, self.command.scope.public, self.command.scope.expose, self.exporting());
         if let Some(h) = &scope {
             self.command.scope.ns = h.namespace;
@@ -419,7 +416,7 @@ impl<C: Core> Elab<C> {
         self.elab_scheduled_command(stx, Schedule::Ordered)
     }
 
-    fn elab_scheduled_command(&mut self, stx: &Stx, schedule: Schedule<'_, C>) -> R<()> {
+    fn elab_scheduled_command(&mut self, stx: &Stx, schedule: Schedule) -> R<()> {
         // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         // A runtime exception swallowed outside any command would be raised in this one.
@@ -636,7 +633,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_command_core(&mut self, stx: &Stx, syntax: &Syntax, schedule: Schedule<'_, C>) -> R<()> {
+    fn elab_command_core(&mut self, stx: &Stx, syntax: &Syntax, schedule: Schedule) -> R<()> {
         self.m.set_unification_hint_scope(self.command.scope.unification_hint_scope.shared());
         self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
@@ -674,7 +671,7 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_command_scoped(&mut self, stx: &Stx, syntax: &Syntax, schedule: Schedule<'_, C>) -> R<()> {
+    fn elab_command_scoped(&mut self, stx: &Stx, syntax: &Syntax, schedule: Schedule) -> R<()> {
         // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
         // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
         // first alternative, its error the command's.
@@ -748,10 +745,10 @@ impl<C: Core> Elab<C> {
         self.elab_command_kind(stx, syntax, true, schedule)
     }
 
-    fn elab_command_expansion(&mut self, original: &Syntax, expanded: &Syntax, schedule: Schedule<'_, C>) -> R<()> {
+    fn elab_command_expansion(&mut self, original: &Syntax, expanded: &Syntax, schedule: Schedule) -> R<()> {
         let stx = Stx::of_syntax(expanded);
         let schedule = match schedule {
-            Schedule::Theorem { .. } if !self.proof_candidate(&stx) => {
+            Schedule::Theorem(_) if !self.proof_candidate(&stx) => {
                 schedule.ordered(self)?;
                 Schedule::Ordered
             }
@@ -782,13 +779,13 @@ impl<C: Core> Elab<C> {
 
     /// `elabCommand` past `expandMacroImpl?` for `stx`; `builtin_macros` when the native elaborator stands for the
     /// builtin macros of a `declaration` or `mutual` command (their expansions' scopes are its).
-    fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool, schedule: Schedule<'_, C>) -> R<()> {
+    fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool, schedule: Schedule) -> R<()> {
         let readers = match schedule {
-            Schedule::Theorem { readers, finish } if stx.node_kind() == Some(self.k.declaration) => {
+            Schedule::Theorem(readers) if stx.node_kind() == Some(self.k.declaration) => {
                 // An attribute can synchronously add a declaration that
                 // refers to any earlier theorem, including a private one.
                 if stx.args()[0].args().get(1).is_some_and(|attrs| !attrs.args().is_empty()) {
-                    finish(self)?;
+                    super::lean_meta::proof_worker::before_command(self)?;
                 }
                 Some(readers)
             }
