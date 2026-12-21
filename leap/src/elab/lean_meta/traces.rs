@@ -196,27 +196,33 @@ fn exprs<C: Core>(h: &mut MetaHost<C>, es: &[Expr]) -> Obj<lean_rt::view::Array<
 }
 
 fn meta_entry<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, reference: &Syntax, event: crate::meta::trace::Event,
+    rt: &mut Rt<MetaHost<C>>, reference: Ref<'_, lean::Syntax>,
+    projection: &mut super::state::TraceProjection, event: crate::meta::trace::Event,
 ) -> lean_rt::interp::R<Obj<lean::TraceElem>> {
     event.message.bind(rt, reference)?;
-    let data = event.message.data(rt)?;
-    let children = event.children.into_iter().map(|child| meta_entry(rt, reference, child))
+    let data = event.message.in_projection(rt, projection)?;
+    let children = event.children.into_iter().map(|child| meta_entry(rt, reference, projection, child))
         .collect::<lean_rt::interp::R<Vec<_>>>()?;
     let children = Obj::array_of(children.into_iter());
     let class = Obj::<lean_rt::views::Name>::of_str(event.class.name());
-    let reference = syntax::to_lean_owned(&mut rt.host, reference);
     let (start, stop) = (Obj::<lean_rt::view::Nat>::of_u64(event.start), Obj::<lean_rt::view::Nat>::of_u64(event.stop));
     let outcome = Obj::<lean_rt::view::Nat>::small(event.outcome as usize);
-    let entry = lean_rt::calls::native_meta_trace(rt, reference, class, data, outcome.borrow(), start, stop, event.heartbeats, children)?;
+    let entry = lean_rt::calls::native_meta_trace(rt, reference.to_owned(), class, data, outcome.borrow(), start, stop, event.heartbeats, children)?;
     env::retain_value(rt, entry.borrow())
 }
 
 pub(super) fn emit_meta<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, reference: &Syntax, events: Vec<crate::meta::trace::Event>,
+    rt: &mut Rt<MetaHost<C>>, reference: Ref<'_, lean::Syntax>, events: Vec<crate::meta::trace::Event>,
 ) -> lean_rt::interp::R<()> {
     if events.is_empty() { return Ok(()); }
-    let entries = events.into_iter().map(|event| meta_entry(rt, reference, event))
-        .collect::<lean_rt::interp::R<Vec<_>>>()?;
+    // Reconstruct diagnostic contexts without running a caller's unfolding
+    // predicate, which can re-enter MetaM and change the bindings being projected.
+    let suspended = rt.elab().m.suspend_can_unfold();
+    let mut projection = super::state::TraceProjection::default();
+    let entries = events.into_iter().map(|event| meta_entry(rt, reference, &mut projection, event))
+        .collect::<lean_rt::interp::R<Vec<_>>>();
+    rt.elab().m.resume_can_unfold(suspended);
+    let entries = entries?;
     if let Some(messages::Caller::Core(cell)) = rt.host.message_scope.clone() {
         let entries = Obj::array_of(entries.into_iter());
         cell.borrow()
@@ -249,7 +255,8 @@ impl<C: Core> Elab<C> {
         let reference = self.get_ref().clone();
         let mut meta = Meta::enter(self).ok_or_else(|| crate::meta::Ex::error("tracing requires the Lean meta layer"))?;
         let rt = &mut meta.rt;
-        let result = emit_meta(rt, &reference, events);
+        let reference = syntax::to_lean_owned(&mut rt.host, &reference);
+        let result = emit_meta(rt, reference.borrow(), events);
         drop(meta);
         result.map_err(|Trap(s)| crate::meta::Ex::error(s))
     }

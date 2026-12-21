@@ -397,3 +397,4 @@ Lean.Expr.getUsedConstantsAsSet as ExprUsedConstantsAsSet
 Lean.instantiateMVarsCore as InstantiateMVarsCore
 Lean.instantiateMVarsCore._lam_0 as InstantiateMVarsCoreST
 Lean.mkAppB as MkAppB
+Leap.deferInfoReport as LeapDeferInfoReport
