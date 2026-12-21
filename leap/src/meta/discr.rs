@@ -1837,7 +1837,7 @@ impl Meta {
             return Ok(r.clone());
         }
         let r = self.dt_key_args_mode_go(e, root, is_match)?;
-        if !self.whnf_aborted() {
+        if self.reduction_complete() {
             self.caches.dt_key.insert(mk, r.clone());
         }
         Ok(r)

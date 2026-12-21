@@ -1803,13 +1803,7 @@ fn callback_in<C: Core, T>(rt: &mut Rt<H<C>>, f: &Obj, e: &Rc<SimpEnv>, ctx: &mu
         super::postponed::write_state(rt, ms, &postponed, None, e.core_ctx.borrow(), e.meta_ctx.borrow())?;
     }
     let (mctx, checkpoint) = state::run_callback_context(rt, e.id(), &roots)?;
-    if !ms.with_value(rt, |st| st.mctx().same(mctx.borrow())) {
-        ms.modify(rt, |st| {
-            let mut st = st.into_mut();
-            st.set_mctx(mctx);
-            (st.into_obj(), ())
-        })?;
-    }
+    state::publish_context(rt, ms, mctx)?;
     let c = rt.elab().m.lctx();
     let result = (|| -> R<_> {
         let meta_ctx_obj = {
