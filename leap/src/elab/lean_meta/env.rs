@@ -8393,13 +8393,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
         );
     let mut seen_tokens = if fast_parser { Some(super::parser_ext::SeenTokens::default()) } else { None };
-    let fast_decoder = if fast_parser && !pending.is_empty() {
+    let mut fast_decoder = if fast_parser && !pending.is_empty() {
         let impl_by = collect_implemented_by_names(rt)?;
         super::parser_ext::FastParserDecoder::new(rt, impl_by)?
     } else {
         None
     };
-    let (mut fast_parser_hits, mut fast_parser_misses) = (0usize, 0usize);
     let mut epoch = lean_rt::obj::impure_epoch();
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
@@ -8431,7 +8430,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         }
                     }
                 }
-                if let Some(dec) = fast_decoder.as_ref()
+                if let Some(dec) = fast_decoder.as_mut()
                     && let Ok(cat_name) = alpha.field(0).downcast::<lean::Name>()
                     && let Ok(decl_name) = alpha.field(1).downcast::<lean::Name>()
                     && let Ok(prio) = alpha.field(2).downcast::<lean_rt::view::Nat>()
@@ -8444,7 +8443,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         super::parser_ext::MAX_PARSER_REC,
                     )?
                 {
-                    fast_parser_hits += 1;
                     if pure {
                         if !dec.aliases_pure() || decoded.used_eval_const {
                             if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
@@ -8467,7 +8465,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     )?;
                     continue;
                 }
-                fast_parser_misses += 1;
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
                 if pure {
@@ -8505,7 +8502,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 && let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr())
             {
                 cached.clone().into_obj()
-            } else if let Some(dec) = fast_decoder.as_ref()
+            } else if let Some(dec) = fast_decoder.as_mut()
                 && alpha.obj_tag() == 3
                 && let Ok(cat_name) = alpha.field(0).downcast::<lean::Name>()
                 && let Ok(decl_name) = alpha.field(1).downcast::<lean::Name>()
@@ -8636,16 +8633,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 imports.simp_inv1.insert(next, set.clone());
             }
         }
-    }
-    if is_parser && std::env::var_os("LEAP_LOG_STARTUP").is_some() {
-        eprintln!(
-            "  parserExtension fold: fast_decoder={} aliases_pure={} hits={} misses={} pure={}",
-            fast_decoder.is_some(),
-            fast_decoder.as_ref().is_some_and(|d| d.aliases_pure()),
-            fast_parser_hits,
-            fast_parser_misses,
-            pure,
-        );
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));

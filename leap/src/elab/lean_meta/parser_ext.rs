@@ -406,6 +406,7 @@ pub(super) struct FastParserDecoder {
     aliases_binary: NameMap<Obj>,
     aliases_pure: bool,
     implemented_by: NameSet,
+    decoded_cache: NameMap<(bool, Obj, bool)>,
     fns: CombinatorFns,
     ids: DescrIds,
 }
@@ -454,6 +455,7 @@ struct DescrIds {
     nat_zero: Option<NativeName>,
     nat_succ: Option<NativeName>,
     of_nat: Option<NativeName>,
+    prec_consts: [Option<NativeName>; 4],
 }
 
 enum DescrExpr {
@@ -522,6 +524,12 @@ impl DescrIds {
             nat_zero: f("Nat.zero"),
             nat_succ: f("Nat.succ"),
             of_nat: f("OfNat.ofNat"),
+            prec_consts: [
+                f("Lean.Parser.maxPrec"),
+                f("Lean.Parser.argPrec"),
+                f("Lean.Parser.leadPrec"),
+                f("Lean.Parser.minPrec"),
+            ],
         }
     }
 
@@ -587,7 +595,10 @@ impl DescrIds {
                 if Some(c) == self.nat_zero {
                     return Some(Obj::<Nat>::of_u64(0));
                 }
-                // Unfold simple Nat constants like `Lean.Parser.maxPrec` / `argPrec` / `leadPrec`.
+                // Unfold built-in Lean.Parser precedence constants (`maxPrec`, `argPrec`, `leadPrec`, `minPrec`).
+                if !self.prec_consts.contains(&Some(c)) {
+                    return None;
+                }
                 let ci = env.get(st, c)?;
                 if !ci.lparams.is_empty() || ci.unsafe_ {
                     return None;
@@ -785,24 +796,19 @@ impl FastParserDecoder {
         rt: &mut Rt<H<C>>,
         implemented_by: NameSet,
     ) -> R<Option<Self>> {
-        let log = std::env::var_os("LEAP_LOG_STARTUP").is_some();
-        let miss = |what: &str| {
-            if log { eprintln!("  FastParserDecoder::new missed: {what}"); }
-            Ok(None)
-        };
         if !rt.host.has_elab() {
-            return miss("no elab");
+            return Ok(None);
         }
-        let Some(leading_node) = rt.find_str("Lean.Parser.leadingNode") else { return miss("leadingNode") };
-        let Some(trailing_node) = rt.find_str("Lean.Parser.trailingNode") else { return miss("trailingNode") };
-        let Some(node_with_antiquot) = rt.find_str("Lean.Parser.nodeWithAntiquot") else { return miss("nodeWithAntiquot") };
-        let Some(with_cache) = rt.find_str("Lean.Parser.withCache") else { return miss("withCache") };
-        let Some(sep_by) = rt.find_str("Lean.Parser.sepBy") else { return miss("sepBy") };
-        let Some(sep_by1) = rt.find_str("Lean.Parser.sepBy1") else { return miss("sepBy1") };
-        let Some(symbol) = rt.find_str("Lean.Parser.symbol") else { return miss("symbol") };
-        let Some(non_reserved_symbol) = rt.find_str("Lean.Parser.nonReservedSymbol") else { return miss("nonReservedSymbol") };
-        let Some(unicode_symbol) = rt.find_str("Lean.Parser.unicodeSymbol") else { return miss("unicodeSymbol") };
-        let Some(category_parser) = rt.find_str("Lean.Parser.categoryParser") else { return miss("categoryParser") };
+        let Some(leading_node) = rt.find_str("Lean.Parser.leadingNode") else { return Ok(None) };
+        let Some(trailing_node) = rt.find_str("Lean.Parser.trailingNode") else { return Ok(None) };
+        let Some(node_with_antiquot) = rt.find_str("Lean.Parser.nodeWithAntiquot") else { return Ok(None) };
+        let Some(with_cache) = rt.find_str("Lean.Parser.withCache") else { return Ok(None) };
+        let Some(sep_by) = rt.find_str("Lean.Parser.sepBy") else { return Ok(None) };
+        let Some(sep_by1) = rt.find_str("Lean.Parser.sepBy1") else { return Ok(None) };
+        let Some(symbol) = rt.find_str("Lean.Parser.symbol") else { return Ok(None) };
+        let Some(non_reserved_symbol) = rt.find_str("Lean.Parser.nonReservedSymbol") else { return Ok(None) };
+        let Some(unicode_symbol) = rt.find_str("Lean.Parser.unicodeSymbol") else { return Ok(None) };
+        let Some(category_parser) = rt.find_str("Lean.Parser.categoryParser") else { return Ok(None) };
 
         let cell = lean_rt::calls::parser_aliases_ref(rt)?;
         let map_obj = cell.borrow().get_owned();
@@ -813,7 +819,7 @@ impl FastParserDecoder {
         let aliases_pure = super::env::is_immutable_for_parser(rt, map_obj.borrow().erase());
         let ids = DescrIds::from_names(&rt.elab().m.st_ref().names);
         if ids.parser_descr.is_none() || ids.trailing_parser_descr.is_none() {
-            return miss("ParserDescr ids");
+            return Ok(None);
         }
         Ok(Some(Self {
             aliases_const,
@@ -821,6 +827,7 @@ impl FastParserDecoder {
             aliases_binary,
             aliases_pure,
             implemented_by,
+            decoded_cache: NameMap::default(),
             fns: CombinatorFns {
                 leading_node,
                 trailing_node,
@@ -845,7 +852,7 @@ impl FastParserDecoder {
     /// Returns `Ok(None)` when the constant is non-literal, overridden, or would error so the caller
     /// falls back to Lean's `ParserExtension.OLeanEntry.toEntry`.
     pub(super) fn try_decode_const<C: Core>(
-        &self,
+        &mut self,
         rt: &mut Rt<H<C>>,
         env_obj: Ref<'_>,
         categories: Ref<'_, PhmNode<Name, ParserCategory>>,
@@ -854,6 +861,13 @@ impl FastParserDecoder {
     ) -> R<Option<DecodedParser>> {
         if rec_depth == 0 {
             return Ok(None);
+        }
+        if let Some((leading, parser, used_eval_const)) = self.decoded_cache.get(&NameRef(decl_name)) {
+            return Ok(Some(DecodedParser {
+                leading: *leading,
+                parser: parser.clone(),
+                used_eval_const: *used_eval_const,
+            }));
         }
         if self.implemented_by.contains(&NameRef(decl_name)) {
             return Ok(None);
@@ -894,35 +908,37 @@ impl FastParserDecoder {
         })? else {
             return Ok(None);
         };
-        match kind {
+        let decoded = match kind {
             ConstKind::Descr { leading, descr } => {
                 let mut used_eval_const = false;
                 let Some(parser) = self.compile_descr(rt, env_obj, categories, descr, rec_depth, &mut used_eval_const)? else {
                     return Ok(None);
                 };
-                Ok(Some(DecodedParser { leading, parser, used_eval_const }))
+                DecodedParser { leading, parser, used_eval_const }
             }
             ConstKind::Parser { leading } => {
-                // Only use the direct evalConst path when already inside a `ParserDescr.parser` recursion;
-                // top-level `Parser`/`TrailingParser` entries fall through to Lean's `decode`.
-                if rec_depth == MAX_PARSER_REC {
-                    return Ok(None);
-                }
                 let out = super::env::eval_const_at(rt, env_obj, decl_name)?;
                 if out.borrow().obj_tag() != 1 {
                     return Ok(None);
                 }
-                Ok(Some(DecodedParser {
+                DecodedParser {
                     leading,
                     parser: out.borrow().field(0).to_owned(),
                     used_eval_const: true,
-                }))
+                }
             }
-        }
+        };
+        // Categories are append-only during an import fold, so a successfully compiled parser
+        // remains valid for any later `ParserDescr.parser` reference to the same constant.
+        self.decoded_cache.insert(
+            NameKey::of(decl_name),
+            (decoded.leading, decoded.parser.clone(), decoded.used_eval_const),
+        );
+        Ok(Some(decoded))
     }
 
     fn compile_descr<C: Core>(
-        &self,
+        &mut self,
         rt: &mut Rt<H<C>>,
         env_obj: Ref<'_>,
         categories: Ref<'_, PhmNode<Name, ParserCategory>>,
@@ -1343,5 +1359,149 @@ mod tests {
                 }));
             }
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn descr_extractor_covers_all_constructors_and_literals() {
+        use crate::env::{Block, Const, Env, Hints, Kind, Store};
+        use crate::level::Levels;
+
+        let mut st = Store::empty();
+        let mut env = Env::new(Vec::new());
+        let c = |st: &mut Store, s: &str| {
+            let n = st.names.of(s);
+            st.mk(E::Const(n, Levels(0)))
+        };
+        let app = |st: &mut Store, f: Expr, args: &[Expr]| {
+            args.iter().fold(f, |acc, &a| st.mk(E::App(acc, a)))
+        };
+        let lit_str = |st: &mut Store, s: &str| {
+            let id = st.ex.strs.intern(s.into());
+            st.mk(E::Str(id))
+        };
+        let lit_nat = |st: &mut Store, n: u64| st.mk(E::Nat(n));
+
+        // Seed Lean.Parser.maxPrec = 1024.
+        let nat_ty = c(&mut st, "Nat");
+        let max_prec_name = st.names.of("Lean.Parser.maxPrec");
+        let max_prec_val = lit_nat(&mut st, 1024);
+        env.push(Const {
+            name: max_prec_name,
+            lparams: Vec::new(),
+            ty: nat_ty,
+            kind: Kind::Def { value: max_prec_val, hints: Hints::Opaque, all: Block::Alone, partial: false },
+            unsafe_: false,
+        });
+
+        // Build names using anonymous, mkStr1, mkStr2, mkStr, str, and num.
+        let mk_str1 = c(&mut st, "Lean.Name.mkStr1");
+        let mk_str2 = c(&mut st, "Lean.Name.mkStr2");
+        let mk_str = c(&mut st, "Lean.Name.mkStr");
+        let name_num = c(&mut st, "Lean.Name.num");
+        let s_andthen = lit_str(&mut st, "andthen");
+        let n_andthen = app(&mut st, mk_str1, &[s_andthen]);
+        let s_a = lit_str(&mut st, "A");
+        let s_b = lit_str(&mut st, "B");
+        let n_ab = app(&mut st, mk_str2, &[s_a, s_b]);
+        let s_c = lit_str(&mut st, "C");
+        let n_abc = app(&mut st, mk_str, &[n_ab, s_c]);
+        let n_abc1 = app(&mut st, name_num, &[n_abc, lit_nat(&mut st, 1)]);
+
+        // Build OfNat.ofNat Nat 65 dummyInst.
+        let of_nat = c(&mut st, "OfNat.ofNat");
+        let dummy_inst = c(&mut st, "instOfNatNat");
+        let nat_65 = app(&mut st, of_nat, &[nat_ty, lit_nat(&mut st, 65), dummy_inst]);
+        let max_prec_ref = c(&mut st, "Lean.Parser.maxPrec");
+        let b_true = c(&mut st, "Bool.true");
+        let b_false = c(&mut st, "Bool.false");
+
+        let d_sym = {
+            let f = c(&mut st, "Lean.ParserDescr.symbol");
+            let s = lit_str(&mut st, "+");
+            app(&mut st, f, &[s])
+        };
+        let d_nonres = {
+            let f = c(&mut st, "Lean.ParserDescr.nonReservedSymbol");
+            let s = lit_str(&mut st, "foo");
+            app(&mut st, f, &[s, b_true])
+        };
+        let d_uni = {
+            let f = c(&mut st, "Lean.ParserDescr.unicodeSymbol");
+            let s1 = lit_str(&mut st, "→");
+            let s2 = lit_str(&mut st, "->");
+            app(&mut st, f, &[s1, s2, b_false])
+        };
+        let d_const = {
+            let f = c(&mut st, "Lean.ParserDescr.const");
+            let s = lit_str(&mut st, "ppSpace");
+            let n = app(&mut st, mk_str1, &[s]);
+            app(&mut st, f, &[n])
+        };
+        let d_cat = {
+            let f = c(&mut st, "Lean.ParserDescr.cat");
+            let s = lit_str(&mut st, "term");
+            let n = app(&mut st, mk_str1, &[s]);
+            app(&mut st, f, &[n, nat_65])
+        };
+        let d_parser = {
+            let f = c(&mut st, "Lean.ParserDescr.parser");
+            app(&mut st, f, &[n_abc1])
+        };
+        let d_unary = {
+            let f = c(&mut st, "Lean.ParserDescr.unary");
+            let s = lit_str(&mut st, "group");
+            let n = app(&mut st, mk_str1, &[s]);
+            app(&mut st, f, &[n, d_sym])
+        };
+        let d_binary = {
+            let f = c(&mut st, "Lean.ParserDescr.binary");
+            app(&mut st, f, &[n_andthen, d_unary, d_cat])
+        };
+        let d_sep = {
+            let f = c(&mut st, "Lean.ParserDescr.sepBy1");
+            let sep = lit_str(&mut st, ",");
+            app(&mut st, f, &[d_nonres, sep, d_uni, b_true])
+        };
+        let d_nwa = {
+            let f = c(&mut st, "Lean.ParserDescr.nodeWithAntiquot");
+            let nm = lit_str(&mut st, "myNode");
+            app(&mut st, f, &[nm, n_ab, d_sep])
+        };
+        let d_trailing = {
+            let f = c(&mut st, "Lean.ParserDescr.trailingNode");
+            app(&mut st, f, &[n_abc, max_prec_ref, nat_65, d_parser])
+        };
+        let d_node = {
+            let f = c(&mut st, "Lean.ParserDescr.node");
+            let pair = {
+                let b = c(&mut st, "Lean.ParserDescr.binary");
+                app(&mut st, b, &[n_andthen, d_binary, d_nwa])
+            };
+            let triple = {
+                let b = c(&mut st, "Lean.ParserDescr.binary");
+                let rhs = {
+                    let b2 = c(&mut st, "Lean.ParserDescr.binary");
+                    app(&mut st, b2, &[n_andthen, d_const, d_trailing])
+                };
+                app(&mut st, b, &[n_andthen, pair, rhs])
+            };
+            app(&mut st, f, &[n_ab, max_prec_ref, triple])
+        };
+
+        // Ensure DescrIds picks up all names seeded above.
+        let _ = st.names.of("Lean.ParserDescr");
+        let _ = st.names.of("Lean.TrailingParserDescr");
+        let ids = DescrIds::from_names(&st.names);
+        let parsed = ids.extract_descr(&st, &env, d_node, 64).expect("extract full descr tree");
+        match parsed {
+            DescrExpr::Node(k, prec, _) => {
+                assert_eq!(lean_rt::name::to_string(k.borrow()), "A.B");
+                assert_eq!(prec.borrow().to_machine::<u64>(), Some(1024));
+            }
+            _ => panic!("expected Node"),
+        }
+        // Non-literal expression (unknown function call) must return None for safe fallback.
+        let unknown_fn = c(&mut st, "MyUser.dynamicParserDescr");
+        assert!(ids.extract_descr(&st, &env, unknown_fn, 64).is_none());
     }
 }
