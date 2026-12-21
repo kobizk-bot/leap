@@ -970,3 +970,32 @@ fn frontend_info_report_preserves_linter_locals_and_message_order() {
     ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
     assert!(!synchronous.contains("localIndex"), "{messages}");
 }
+
+/// Reusing reductions inside UTF-8 decoding and encoding keeps both decisions within the default recursion depth.
+#[test]
+fn decide_utf8_length_and_prefix() {
+    check_project(&[("CompPoly", include_str!("../fixtures/decide_utf8.lean"))]);
+}
+
+/// Projection targets and smart unfolding steps share completed reductions at the caller's transparency.
+#[test]
+fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
+    check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
+}
+
+/// `elabAppArgs` enables `resultIsOutParamSupport` only when `Lean.Internal.coeM` is in scope, matching
+/// stock Lean's expected-type propagation of `@&` (`borrowed`) metadata in prelude modules.
+#[test]
+fn result_out_param_support_requires_coe_m() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/out_param_coe_m_prelude.lean")),
+        ("CompPoly", include_str!("../fixtures/out_param_coe_m_check.lean")),
+    ]);
+}
+
+/// Native `let_expr`-based simprocs (`reduceIte`, `reduceDIte`, `reduceCtorEq`, `USize.reduceToNat`,
+/// `Nat.reducePow`, etc.) clean up annotations (`MData`), while `isAppOfArity` simprocs preserve outer `MData`.
+#[test]
+fn native_simprocs_match_mdata_like_stock() {
+    check_project(&[("Aeneas", include_str!("../fixtures/simproc_mdata.lean"))]);
+}

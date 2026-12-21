@@ -96,6 +96,7 @@ pub(super) struct EnvSaved {
     matchers: usize,
     entries: usize,
     layers: (crate::record::RecordLayerMask, crate::record::RecordLayerMask),
+    pending_mod_uses: super::command_state::PendingModUses,
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
@@ -281,6 +282,7 @@ impl<C: Core> Elab<C> {
             matchers: self.module_matchers.len(),
             entries: self.new_entries.len(),
             layers: (self.new_entries.save_visibility(), self.effects.entries.save_visibility()),
+            pending_mod_uses: self.command.pending_mod_uses.clone(),
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
@@ -373,6 +375,7 @@ impl<C: Core> Elab<C> {
         self.branch_decls.extend(f.branch_decls.iter().copied());
         self.command.eqn_thm_owner = f.after.eqn_thm_owner.clone();
         self.restore_hint_scopes(&f.after);
+        self.command.pending_mod_uses.clone_from(&f.after.pending_mod_uses);
         self.new_entries.restore_visibility(&f.after.layers.0);
         self.effects.entries.restore_visibility(&f.after.layers.1);
         let aux = self.m.aux_len();
@@ -423,6 +426,7 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
+        self.command.pending_mod_uses.clone_from(&s.pending_mod_uses);
         self.restore_environment_storage(s);
         self.command.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.command.marked_meta.truncate(s.marked_meta);
@@ -1781,6 +1785,7 @@ impl<C: Core> Elab<C> {
             Some(c) => !self.m.info().elab_without_expected_type.contains(&c),
             None => true,
         };
+        let has_coe_m = self.has_constant(self.m.k().coe_m);
         let mut s = AppState {
             f,
             ftype: ft,
@@ -1796,7 +1801,7 @@ impl<C: Core> Elab<C> {
             explicit,
             ellipsis,
             num_implicit,
-            out_param_support: result_out_param_support && !explicit,
+            out_param_support: has_coe_m && result_out_param_support && !explicit,
             found_named: Vec::new(),
         };
         let saved = self.m.lctx();

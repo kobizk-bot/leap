@@ -4129,13 +4129,6 @@ def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
     for item in block[1].getArgs do
       withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
 
-/-- Record the imported non-builtin syntax kinds of a top-level command in encounter order.
-Lean's declaration lookup also records indirect dependencies and the declaration's meta visibility. -/
-def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
-  for id in kinds.getArgs do
-    recordExtraModUseFromDecl id.getId (isMeta := true)
-  addTraceAsMessages
-
 /-- The name of the extension of simp set `n` (`getSimpExtension?`'s `ext.ext.name`), the declaration its use records. -/
 def simpExtensionName? (n : Name) : IO (Option Name) :=
   return (← simpExtensionMapRef.get)[n]?.map (·.ext.name)
@@ -4587,6 +4580,34 @@ initialize do
     Lean.registerOption `interpreter.prefer_native {
       name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
       descr := "(interpreter) whether to use precompiled code where available" }
+
+/-- Lean's `registerPersistentEnvExtensionUnsafe`. Scan the registry with a direct loop so
+the duplicate check does not allocate a monadic continuation for every installed extension. -/
+unsafe def registerPersistentExtension {α β σ : Type} (descr : PersistentEnvExtensionDescr α β σ) : IO (PersistentEnvExtension α β σ) := do
+  for ext in (← persistentEnvExtensionsRef.get) do
+    if ext.name == descr.name then
+      throw (IO.userError s!"invalid environment extension, '{descr.name}' has already been used")
+  let replay? := descr.replay?.map fun replay =>
+    fun oldState newState newConsts s => { s with state := replay oldState.state newState.state newConsts s.state }
+  let ext ← registerEnvExtension (asyncMode := descr.asyncMode) (replay? := replay?)
+      (name := descr.name) (trackGen := descr.trackGen)
+      (logWrites := descr.logWrites) do
+    let initial ← descr.mkInitial
+    let s : PersistentEnvExtensionState α σ := {
+      importedEntries := #[],
+      state           := initial
+    }
+    pure s
+  let pExt : PersistentEnvExtension α β σ := {
+    toEnvExtension  := ext,
+    name            := descr.name,
+    addImportedFn   := descr.addImportedFn,
+    addEntryFn      := descr.addEntryFn,
+    exportEntriesFn := descr.exportEntriesFnEx,
+    statsFn         := descr.statsFn
+  }
+  persistentEnvExtensionsRef.modify fun pExts => pExts.push (unsafeCast pExt)
+  return pExt
 
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}

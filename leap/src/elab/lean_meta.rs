@@ -8154,6 +8154,9 @@ impl<C: Core> Elab<C> {
     /// states of the extensions that take the module's records (`env::catch_up`). The caller retains the
     /// payload on the returned journal entry. Other entries are already in the carried Lean state.
     pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::rc::Rc<Logged>> {
+        if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
+            self.note_extra_mod_use(module, exported, meta);
+        }
         let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         self.m.add_held_entry(&r);
@@ -9196,7 +9199,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
-    fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
+    pub(in crate::elab) fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
         let key = (self.module, decl, is_meta, self.records_exporting());
         if let Some(es) = self.extra_mod_uses_of.get(&key) {
             return Ok(es.clone());
@@ -9258,16 +9261,19 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// The branches whose local `extraModUses` contain this entry. The checked environment
+    /// accumulates entries from every branch and cannot answer a local membership query.
+    fn note_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
+        if !self.realizing.is_empty() { return; }
+        let proof = self.async_proof.then_some(self.decl_name);
+        self.command.pending_mod_uses.get_or_insert_with(Default::default)
+            .push(((module, exported, meta), proof), self.effects.entries.layer);
+    }
+
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if !self.realizing.is_empty() { return; }
-        // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
-        if self.async_proof {
-            let branches = self.command.proof_mod_uses.entry((module, exported, meta)).or_default();
-            if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
-        } else {
-            self.command.proof_mod_uses.remove(&(module, exported, meta));
-        }
+        self.note_extra_mod_use(module, exported, meta);
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -9281,9 +9287,7 @@ impl<C: Core> Elab<C> {
     /// Whether the module's `extraModUses` has the entry in the local state of the current branch
     /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
-        if let Some(branches) = self.command.proof_mod_uses.get(&(module, exported, is_meta))
-            && !(self.async_proof && branches.contains(&self.decl_name))
-        {
+        if self.command.other_proofs_only((module, exported, is_meta), self.async_proof.then_some(self.decl_name)) {
             return Ok(false);
         }
         // Corpus builds keep their native records in Info without journaling them into Lean extension states.

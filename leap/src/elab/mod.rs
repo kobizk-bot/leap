@@ -1207,6 +1207,9 @@ impl<C: Core> Elab<C> {
 
     /// Select the registrations in force from the engine journal and from uncommitted auxiliaries.
     fn select_native_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
+        if let Some(uses) = &mut self.command.pending_mod_uses {
+            uses.select_layers(visibility);
+        }
         if self.aux_restore.is_empty() {
             self.m.select_record_layers(visibility);
             return;
@@ -2757,7 +2760,7 @@ impl<C: Core> Elab<C> {
                 let pi = self.m.mk_forall(&[a], body);
                 self.m.set_lctx(saved_lctx);
                 let Some(inst) = self.m.synth_instance(pi?)? else { return Ok(None) };
-                let coe_m = self.n("Lean.Internal.coeM");
+                let coe_m = self.m.k().coe_m;
                 let f = self.m.st().cnst(coe_m, &[u, v]);
                 let r = self.m.st().apps(f, &[m, alpha, beta, inst, monad, e]);
                 Ok(Some(self.expand_coe(r)?))

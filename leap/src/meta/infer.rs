@@ -733,7 +733,9 @@ impl Meta {
             None => {
                 let cf = self.st.cnst_l(ctor, us);
                 let ct = self.infer_app(cf, &targs[..nparams as usize])?;
-                self.caches.ctor_type.insert(t, ct);
+                if self.reduction_complete() {
+                    self.caches.ctor_type.insert(t, ct);
+                }
                 ct
             }
         };

@@ -3489,6 +3489,12 @@ pub fn collect_guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, opts: 
     rt.call_stub(579, (stx, opts, traces, field3, ))
 }
 
+/// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
+#[inline(always)]
+pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
+    rt.call_stub(579, (descr, field1, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -4071,4 +4077,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.declValueInfo", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Info> as Param>::PASS }),
     ("Leap.guardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.collectGuardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.registerPersistentExtension._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Param>::PASS }),
 ];

@@ -1139,7 +1139,14 @@ impl Meta {
         if let Some(v) = self.caches.inst_pos.get(&t) {
             return Ok(v.clone());
         }
-        let saved = self.lctx;
+        let out = self.scoped(|m| m.inst_binder_positions_core(t))?;
+        if self.reduction_complete() {
+            self.caches.inst_pos.insert(t, out.clone());
+        }
+        Ok(out)
+    }
+
+    fn inst_binder_positions_core(&mut self, t: Expr) -> R<Vec<u32>> {
         let mut out = Vec::new();
         let mut xs = Vec::new();
         let mut cur = t;
@@ -1170,8 +1177,6 @@ impl Meta {
             }
             cur = w;
         }
-        self.lctx = saved;
-        self.caches.inst_pos.insert(t, out.clone());
         Ok(out)
     }
 

@@ -493,7 +493,12 @@ impl Info {
                 self.added.push((module, Added::Coe { name: *name, kind, num_args: *num_args, coercee: *coercee }));
             }
             Record::Alias { name, target } => self.added.push((module, Added::Alias(*name, *target))),
-            Record::ExtraModUse { module: dep, exported, meta } => { self.extra_mod_uses.insert((module, *dep, *exported, *meta), ()); }
+            Record::ExtraModUse { module: dep, exported, meta } => {
+                let key = (module, *dep, *exported, *meta);
+                if self.extra_mod_uses.insert(key, ()).is_none() {
+                    self.extra_mod_use_order.push_back(key);
+                }
+            }
             Record::IndirectModUse { name, kind } => { self.indirect_mod_uses.insert((module, *name, kind.clone()), ()); }
             Record::StructuralRec { name, rec_arg_pos } => { self.structural_rec.insert(*name, *rec_arg_pos); }
             Record::MethodSpecs { name, class, private_specs } => {
@@ -1244,6 +1249,7 @@ impl Clone for Info {
             recursive: self.recursive.clone(),
             structural_rec: self.structural_rec.clone(),
             extra_mod_uses: self.extra_mod_uses.clone(),
+            extra_mod_use_order: self.extra_mod_use_order.clone(),
             indirect_mod_uses: self.indirect_mod_uses.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             entry_rank: self.entry_rank.clone(),
