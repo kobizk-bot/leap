@@ -79,7 +79,7 @@ impl Stream {
     }
     /// `fflush`: its result and `errno`.
     pub fn flush(&self) -> (i32, i32) {
-        flush_fp(self.fp, false)
+        flush_target(FlushTarget::Single(self.fp))
     }
     /// Read at most `n` bytes into `buf`: whether the stream is at its end (which is cleared), and `errno`.
     pub fn read(&self, buf: &mut Vec<u8>, n: usize) -> (bool, i32) {
@@ -149,31 +149,51 @@ impl Stream {
     }
 }
 
-/// Flush every open output-capable [`Stream`] whose lock can be acquired without blocking
-/// (`ftrylockfile` + `fflush`). Streams currently held by another thread (such as one blocked in
-/// a pipe read) are skipped instead of hanging exit. Must not be called from a signal handler.
+/// Flush libc's `stdout`/`stderr` and every tracked output-capable [`Stream`] whose lock can be
+/// acquired without blocking (`ftrylockfile` + `fflush`). Streams currently held by another thread
+/// (such as one blocked in a pipe read) are skipped instead of hanging exit; streams opened
+/// directly by foreign code and left unclosed are not tracked here. Must not be called from a
+/// signal handler.
 pub fn flush_all() {
-    let streams = OUTPUT_STREAMS.lock().unwrap_or_else(|e| e.into_inner());
-    for &fp in streams.iter() {
-        let _ = flush_fp(fp as *mut libc::FILE, true);
-    }
+    drop(flush_all_locked());
 }
 
-fn flush_fp(fp: *mut libc::FILE, try_lock: bool) -> (i32, i32) {
-    // SAFETY: `fp` is a live `FILE*`. When `try_lock` is true, the caller holds `OUTPUT_STREAMS`
-    // so `Stream::drop` cannot close `fp` concurrently, and `ftrylockfile` avoids blocking behind
-    // another thread holding the stream lock.
+/// Like [`flush_all`], returning the held `OUTPUT_STREAMS` mutex guard so callers such as
+/// [`crate::process::fork_process`] can hold the registry lock across `fork()` and prevent a
+/// forked child from inheriting a mutex locked by another thread.
+pub(crate) fn flush_all_locked() -> std::sync::MutexGuard<'static, Vec<usize>> {
+    let streams = OUTPUT_STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = flush_target(FlushTarget::StdAndTracked(&streams));
+    streams
+}
+
+enum FlushTarget<'a> {
+    Single(*mut libc::FILE),
+    StdAndTracked(&'a [usize]),
+}
+
+fn flush_target(target: FlushTarget<'_>) -> (i32, i32) {
+    // SAFETY: each `FILE*` is live: `Single` comes from an owned `Stream`, while `StdAndTracked`
+    // flushes libc's `stdout`/`stderr` and streams protected by the caller's `OUTPUT_STREAMS`
+    // guard so `Stream::drop` cannot close them concurrently. `ftrylockfile` avoids blocking
+    // behind another thread holding a stream's lock.
     unsafe {
-        if try_lock {
-            if ftrylockfile(fp) != 0 {
-                return (0, 0);
+        match target {
+            FlushTarget::Single(fp) => (libc::fflush(fp), errno()),
+            FlushTarget::StdAndTracked(streams) => {
+                let try_flush = |fp: *mut libc::FILE| {
+                    if !fp.is_null() && ftrylockfile(fp) == 0 {
+                        let _ = libc::fflush(fp);
+                        funlockfile(fp);
+                    }
+                };
+                try_flush(stdout);
+                try_flush(stderr);
+                for &fp in streams {
+                    try_flush(fp as *mut libc::FILE);
+                }
+                (0, 0)
             }
-            let r = libc::fflush(fp);
-            let e = errno();
-            funlockfile(fp);
-            (r, e)
-        } else {
-            (libc::fflush(fp), errno())
         }
     }
 }
@@ -185,6 +205,8 @@ pub fn errno() -> i32 {
 
 unsafe extern "C" {
     static mut stdin: *mut libc::FILE;
+    static mut stdout: *mut libc::FILE;
+    static mut stderr: *mut libc::FILE;
     fn ftrylockfile(stream: *mut libc::FILE) -> libc::c_int;
     fn funlockfile(stream: *mut libc::FILE);
 }

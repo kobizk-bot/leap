@@ -264,8 +264,9 @@ pub fn exit_now(code: i32) -> ! {
     unsafe { libc::_exit(code) }
 }
 
-/// Flush all open C `stdio` output streams and end the process at once with exit code `code`,
-/// running no exit handlers. Must not be called from a signal handler.
+/// Flush libc's `stdout`/`stderr` and tracked output-capable [`crate::stdio::Stream`] buffers
+/// via [`crate::stdio::flush_all`] and end the process at once with exit code `code`, running no
+/// exit handlers. Must not be called from a signal handler.
 pub fn exit_flushing_stdio(code: i32) -> ! {
     crate::stdio::flush_all();
     exit_now(code)
@@ -318,20 +319,23 @@ fn assert_no_extra_threads(what: &str) {
 }
 
 /// Fork the process, returning `Ok(None)` in the child and `Ok(Some(pid))` in the parent.
-/// Flushes all tracked output [`crate::stdio::Stream`] buffers first so the child inherits empty
-/// buffers and cannot duplicate the parent's pending writes. Callers ensure no background threads
-/// hold locks across the fork.
+/// Flushes libc `stdout`/`stderr` and tracked output [`crate::stdio::Stream`] buffers first and
+/// keeps the stream registry lock held across `fork()` so the child inherits empty buffers and
+/// cannot deadlock on a registry lock held by another thread. Callers ensure no background threads
+/// hold other locks across the fork.
 pub fn fork_process() -> io::Result<Option<libc::pid_t>> {
-    crate::stdio::flush_all();
+    let _streams_guard = crate::stdio::flush_all_locked();
     // SAFETY: callers close worker pools / verify single-threaded state before calling `fork_process`.
-    match unsafe { libc::fork() } {
+    let res = match unsafe { libc::fork() } {
         -1 => Err(io::Error::last_os_error()),
         0 => {
             crate::allocator::profile_after_fork();
             Ok(None)
         }
         pid => Ok(Some(pid)),
-    }
+    };
+    drop(_streams_guard);
+    res
 }
 
 /// Fork a build worker child after verifying no extra threads exist; in the child sets `PR_SET_PDEATHSIG(SIGKILL)`
