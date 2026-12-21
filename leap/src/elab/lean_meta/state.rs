@@ -616,6 +616,27 @@ impl Fns {
 }
 
 impl<C: Core> Sync<C> {
+    /// A one-off reduction can cost more to synchronize than to run in Lean. Keep the
+    /// engine for small contexts, saved versions and small extensions of its current
+    /// declarations. This only predicts cost. Entry still synchronizes assignments.
+    pub(super) fn cheap_whnf_sync(&self, m: Ref<'_, lean::MetavarContext>) -> bool {
+        const IMPORT_LIMIT: usize = 128;
+        if m.mvar_counter().small().is_some_and(|n| n < IMPORT_LIMIT) { return true; }
+        let Some(last) = self.versions.last() else { return false };
+        let base = last.context();
+        if base.decls().same(m.decls()) || self.held.contains_key(&m.addr())
+            || self.versions.iter().rev().skip(1).any(|v| v.obj.as_ref().is_some_and(|o| o.borrow().same(m)))
+        {
+            return true;
+        }
+        if let (Some(a), Some(b)) = (base.mvar_counter().small(), m.mvar_counter().small())
+            && b.saturating_sub(a) >= IMPORT_LIMIT
+        {
+            return false;
+        }
+        super::phm::phm_extension(base.decls(), m.decls(), &|x, y| x.eq(y), &|_| false, IMPORT_LIMIT, &mut 0)
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"versions": self.versions.len(), "heldVersions": self.held.len(), "localContexts": self.locals.lctx_of.len(),
             "convertedContexts": self.locals.converted.len(), "contextSteps": self.locals.converted_step.len(), "instanceArrays": self.locals.insts_of.len()})
@@ -3058,7 +3079,7 @@ pub(super) fn record_compression<C: Core>(
             }
         }
     }
-    for j in expr_reassigned {
+    for j in expr_reassigned.into_iter().chain(comp.prior_expr_mvars) {
         if !updated_e.insert(j) {
             continue;
         }
@@ -3073,7 +3094,7 @@ pub(super) fn record_compression<C: Core>(
             changed = true;
         }
     }
-    for j in level_reassigned {
+    for j in level_reassigned.into_iter().chain(comp.prior_level_mvars) {
         if !updated_l.insert(j) {
             continue;
         }
