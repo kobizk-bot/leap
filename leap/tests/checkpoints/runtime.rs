@@ -704,3 +704,8 @@ fn trim_ascii_preserves_slice_offsets_and_shared_input() {
 fn syntax_left_preserves_edits_and_shared_parents() {
     check_project(&[("Aeneas", include_str!("../fixtures/syntax_left.lean"))]);
 }
+
+#[test]
+fn formatter_concat_preserves_structure_and_state() {
+    check_project(&[("Aeneas", include_str!("../fixtures/formatter_concat.lean"))]);
+}

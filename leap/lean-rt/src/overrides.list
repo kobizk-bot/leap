@@ -413,3 +413,4 @@ Lean.mkAppB as MkAppB
 String.Slice.trimAscii as TrimAscii
 Lean.registerPersistentEnvExtensionUnsafe._redArg as RegisterPersistentExtension
 Lean.Syntax.Traverser.left as SyntaxLeft
+Lean.PrettyPrinter.Formatter.concat as FormatterConcat
