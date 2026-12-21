@@ -502,7 +502,7 @@ impl Artifacts {
 
     /// The dependency set's modules, whose kernel sections are `placed`, as the kernel's bootstrap replay takes them.
     pub(super) fn bootstrap_sections(&self, placed: &[SectionAt], modules: &crate::modules::Modules) -> BootstrapSections {
-        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, &self.unexposed_defs, placed, modules, 0)
+        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms, &self.unexposed_defs, placed, Some(modules), 0)
     }
 
     pub(super) fn bootstrap_sections_prefix(
@@ -512,7 +512,7 @@ impl Artifacts {
         partial_axioms_len: usize,
     ) -> BootstrapSections {
         let end = partial_axioms_len.min(self.partial_axioms.len());
-        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms[..end], &self.unexposed_defs, placed, modules, 0)
+        bootstrap_sections_from(&self.names, &self.direct, &self.partial_axioms[..end], &self.unexposed_defs, placed, Some(modules), 0)
     }
 
     fn native_with<A>(&self, k: usize, partial_axioms: Vec<A>, expose_all: bool, expose_private_of: Vec<u32>) -> NativeModule<A> {
@@ -563,7 +563,8 @@ pub(super) fn unexposed_names(visibility: &serde_json::Value, defs: impl Iterato
 }
 
 /// Build [`BootstrapSections`] directly from module names, direct import indices, exported partial axioms,
-/// unexposed definitions, placed kernel sections, and module visibility.
+/// unexposed definitions, placed kernel sections, and optional module visibility (`None` when every module
+/// at `k >= start` is a legacy `!is_module` file).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn bootstrap_sections_from<T>(
     names: &[String],
@@ -571,7 +572,7 @@ pub(super) fn bootstrap_sections_from<T>(
     partial_axioms: &[(u32, WireName)],
     unexposed_defs: &HiddenByModule,
     placed: &[SectionAt],
-    modules: &crate::modules::Modules,
+    modules: Option<&crate::modules::Modules>,
     start: usize,
 ) -> BootstrapSections {
     let sections = placed.iter().enumerate().map(|(k, at)| {
@@ -587,8 +588,14 @@ pub(super) fn bootstrap_sections_from<T>(
             };
             return (native, at.clone());
         }
-        let seen = seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
-        let (expose_all, expose_private_of) = modules.body_visibility(k as u32);
+        let (seen, expose_all, expose_private_of) = match modules {
+            Some(modules) => {
+                let seen = seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
+                let (expose_all, expose_private_of) = modules.body_visibility(k as u32);
+                (seen, expose_all, expose_private_of)
+            }
+            None => (Vec::new(), true, Vec::new()),
+        };
         let imports = direct[k].iter().map(|&(j, _)| (j as u32, placed[j].hash)).collect();
         let native = NativeModule {
             index: k as u32,
@@ -873,5 +880,45 @@ mod tests {
             }
         }
         assert_eq!(artifacts.partial_axioms_for(m3, &modules), vec![(m0, ax0), (m1, ax1)]);
+    }
+
+    #[test]
+    fn bootstrap_sections_from_legacy_suffix_matches_full_graph() {
+        let edges = vec![
+            vec![],
+            vec![(0, true, false, false)],
+            vec![(1, true, false, false)],
+            vec![(1, true, false, false), (2, true, false, false)],
+        ];
+        // Prefix uses the module system (`true`), suffix (`k >= 2`) is legacy (`false`).
+        let is_module = [true, true, false, false];
+        let graph = crate::modules::Modules::from_import_graph(&edges, &is_module);
+        let names = vec!["M0".into(), "M1".into(), "M2".into(), "M3".into()];
+        let direct: Vec<Vec<(usize, ())>> = edges
+            .iter()
+            .map(|es| es.iter().map(|&(j, _, _, _)| (j as usize, ())).collect())
+            .collect();
+        let partial_axioms = vec![(0u32, WireName::Str(Box::new(WireName::Anon), "ax0".into()))];
+        let unexposed: HiddenByModule = Default::default();
+        let placed: Vec<SectionAt> = (0..4)
+            .map(|k| SectionAt {
+                hash: [k as u8; 32],
+                path: std::path::PathBuf::from(format!("m{k}.oleap")),
+                offset: 0,
+                len: 64,
+            })
+            .collect();
+        let with_graph = bootstrap_sections_from(&names, &direct, &partial_axioms, &unexposed, &placed, Some(&graph), 2);
+        let legacy_fast = bootstrap_sections_from(&names, &direct, &partial_axioms, &unexposed, &placed, None, 2);
+        assert_eq!(with_graph.sections.len(), legacy_fast.sections.len());
+        for ((a, pa), (b, pb)) in with_graph.sections.iter().zip(&legacy_fast.sections) {
+            assert_eq!(a.index, b.index);
+            assert_eq!(a.name, b.name);
+            assert_eq!(a.imports, b.imports);
+            assert_eq!(a.partial_axioms, b.partial_axioms);
+            assert_eq!(a.expose_all, b.expose_all);
+            assert_eq!(a.expose_private_of, b.expose_private_of);
+            assert_eq!(pa.hash, pb.hash);
+        }
     }
 }

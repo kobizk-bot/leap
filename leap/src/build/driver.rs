@@ -653,13 +653,12 @@ fn build_with(
     let set_data = super::deps::SetModuleData::read_bin(&cache_lease.path.join(SET_DATA))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
+    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
     if let Some(placed) = pending_live_ws_placed.take()
         && deferred_dep_replay.is_none()
         && let Ok(kernel) = kernel_worker.as_mut()
     {
-        let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-        let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), &is_module);
-        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &graph, cache_source) {
+        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &set_is_module, cache_source) {
             for (k, at) in placed.iter().enumerate() {
                 artifacts.set_kernel(k, at.hash);
             }
@@ -672,7 +671,6 @@ fn build_with(
     // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
     let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
         .map(|m| m.header.module.clone()).collect();
-    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
     let bundled = started_list.is_bundled();
     let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
         (full_deps..layout.names.len())
@@ -812,6 +810,9 @@ fn build_with(
     }
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
+    if matches!(inputs, super::Inputs::Plan { .. }) && !toolchain {
+        crate::elab::lean_meta::set_parser_ft_cache_dir(Some(snap.clone()));
+    }
     if lanes.is_none() {
         set_digests.clear();
         set_digests.shrink_to_fit();
@@ -3069,7 +3070,7 @@ fn try_start_live_ws_replay(
     placed: &[crate::kernel::worker::SectionAt],
     partial_axioms: &[(u32, crate::kernel::worker::WireName)],
     unexposed_defs: &crate::kernel::worker::HiddenByModule,
-    modules: &crate::modules::Modules,
+    is_module: &[bool],
     source: &Path,
 ) -> Option<DeferredDepKernelReplay> {
     let key = KernelImageKeys::dependencies().key(&set.key());
@@ -3083,13 +3084,18 @@ fn try_start_live_ws_replay(
         return None;
     }
     let manifest_meta = dep_manifest_meta_for(set, placed);
+    // Legacy (`!is_module`) modules see every transitive private body and no exported partial axioms as axioms,
+    // so only build the dependency import graph when a replayed suffix module uses the module system.
+    let graph = (start..placed.len())
+        .any(|k| is_module[k])
+        .then(|| crate::modules::Modules::from_import_graph(&set.import_edges(), is_module));
     let sections = super::artifacts::bootstrap_sections_from(
         &layout.names,
         &layout.imports,
         partial_axioms,
         unexposed_defs,
         placed,
-        modules,
+        graph.as_ref(),
         start,
     );
     let recorded_order = merge_base_dep_order(placed, Some(&base_secs));
@@ -3681,7 +3687,8 @@ pub(super) fn enter_module_lean_meta(cx: &Cx) {
 fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, drop_export_after_start: bool, stages: &mut Stages, stop_after: Option<usize>) -> Status {
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
-    let i0 = crate::instr::raw();
+    let mut mod_phase = crate::instr::raw();
+    let i0 = mod_phase;
     // Use `file` as supplied by the layout: Lake plans carry Lake's exact lexical `mod.leanFile` (workspace and
     // package roots resolved by Lake, individual file/subdir symlinks preserved), so `getFileName` and relative
     // `include_str` match stock Lake. Synthetic stock-export layouts canonicalize their symlink farms in `Layout::place`.
@@ -3751,7 +3758,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         cx.e.m.info.clear_views();
         crate::elab::return_freed_memory();
     }
-    let mut mod_phase = crate::instr::raw();
     startup_phase("module begin", &mut mod_phase);
     // Import initializers register aliases before the imported parser descriptions use them.
     let i0 = crate::instr::raw();

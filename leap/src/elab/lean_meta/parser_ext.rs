@@ -25,8 +25,15 @@ use std::convert::Infallible;
 
 type H<C> = MetaHost<C>;
 
-/// A compact inline-stored token key for skipping duplicate `Entry.token` entries during an import fold.
-pub(super) type SeenTokens = FxHashSet<SmallVec<[u8; 24]>>;
+/// Compact duplicate-skipping sets for `Entry.token` and `Entry.kind` during a `parserExtension` import fold.
+/// Persistent image addresses are only inserted after the corresponding payload has passed shape validation.
+#[derive(Default)]
+pub(super) struct SeenParserEntries {
+    tokens: FxHashSet<SmallVec<[u8; 24]>>,
+    token_addrs: FxHashSet<usize>,
+    kinds: NameSet,
+    kind_addrs: FxHashSet<usize>,
+}
 
 struct NamePhmKeys;
 
@@ -190,7 +197,7 @@ fn phm_update_present<V>(
 pub(super) fn add_entry_core(
     state: Obj<ParserExtensionState>,
     entry: Ref<'_, ParserExtensionEntry>,
-    seen_tokens: Option<&mut SeenTokens>,
+    seen: Option<&mut SeenParserEntries>,
 ) -> R<Result<Obj<ParserExtensionState>, Obj<ParserExtensionState>>> {
     match entry.view() {
         ParserExtensionEntryView::Token(t) => {
@@ -199,19 +206,32 @@ pub(super) fn add_entry_core(
             if bytes.is_empty() {
                 return Ok(Err(state));
             }
-            if let Some(seen) = seen_tokens {
-                if seen.contains(bytes) {
+            if let Some(seen) = seen {
+                let persistent = tk.is_persistent();
+                if persistent && seen.token_addrs.contains(&tk.addr()) {
+                    return Ok(Ok(state));
+                }
+                if seen.tokens.contains(bytes) {
+                    if persistent {
+                        seen.token_addrs.insert(tk.addr());
+                    }
                     return Ok(Ok(state));
                 }
                 match trie_contains(state.borrow().tokens(), bytes) {
                     Some(true) => {
-                        seen.insert(SmallVec::from_slice(bytes));
+                        seen.tokens.insert(SmallVec::from_slice(bytes));
+                        if persistent {
+                            seen.token_addrs.insert(tk.addr());
+                        }
                         return Ok(Ok(state));
                     }
                     Some(false) => {
                         let mut s = state.into_mut();
                         s.update_tokens(|tokens| trie_insert_token(tokens, bytes, tk.to_owned()));
-                        seen.insert(SmallVec::from_slice(bytes));
+                        seen.tokens.insert(SmallVec::from_slice(bytes));
+                        if persistent {
+                            seen.token_addrs.insert(tk.addr());
+                        }
                         return Ok(Ok(s.into_obj()));
                     }
                     None => return Ok(Err(state)),
@@ -229,6 +249,37 @@ pub(super) fn add_entry_core(
         }
         ParserExtensionEntryView::Kind(k) => {
             let kind = k.val();
+            if let Some(seen) = seen {
+                let persistent = kind.is_persistent();
+                if persistent && seen.kind_addrs.contains(&kind.addr()) {
+                    return Ok(Ok(state));
+                }
+                if seen.kinds.contains(&NameRef(kind)) {
+                    if persistent {
+                        seen.kind_addrs.insert(kind.addr());
+                    }
+                    return Ok(Ok(state));
+                }
+                let h = lean_rt::name::hash(kind);
+                let exists = phm::phm_find(state.borrow().kinds(), h, |existing| {
+                    Ok::<_, Infallible>(lean_rt::name::eq(kind, existing))
+                })
+                .unwrap()
+                .is_some();
+                seen.kinds.insert(NameKey::of(kind));
+                if persistent {
+                    seen.kind_addrs.insert(kind.addr());
+                }
+                if exists {
+                    return Ok(Ok(state));
+                }
+                let mut s = state.into_mut();
+                s.update_kinds(|kinds| {
+                    phm::phm_insert(&mut NamePhmKeys, kinds, h, 1, kind.to_owned(), Obj::scalar(0))
+                        .unwrap()
+                });
+                return Ok(Ok(s.into_obj()));
+            }
             let h = lean_rt::name::hash(kind);
             let mut s = state.into_mut();
             s.update_kinds(|kinds| {
@@ -415,23 +466,22 @@ fn add_parser_parts(
     Ok(Ok(s.into_obj()))
 }
 
-/// Add a decoded `ParserExtensionEntry.parser` directly into `state` without allocating the outer
-/// `Entry.parser` wrapper on the common path.
+/// Add a decoded `ParserExtensionEntry.parser` directly into a typed `ParserExtensionState`
+/// without downcasting `state` or allocating the outer `Entry.parser` wrapper on the common path.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn add_decoded_parser_direct<C: Core>(
+pub(super) fn add_decoded_parser_direct_typed<C: Core>(
     rt: &mut Rt<H<C>>,
     add: &Obj,
-    state: Obj,
+    state: Obj<ParserExtensionState>,
     cat_name: Ref<'_, Name>,
     decl_name: Ref<'_, Name>,
     leading: bool,
     first_tokens: Option<&Ft>,
     parser: Obj,
     prio: Ref<'_, Nat>,
-) -> R<Obj> {
-    let typed_state = state.downcast::<ParserExtensionState>().map_err(Trap)?;
-    match add_parser_parts(typed_state, cat_name, decl_name, leading, first_tokens, parser.borrow(), prio)? {
-        Ok(next) => Ok(next.erase()),
+) -> R<Obj<ParserExtensionState>> {
+    match add_parser_parts(state, cat_name, decl_name, leading, first_tokens, parser.borrow(), prio)? {
+        Ok(next) => Ok(next),
         Err(state) => {
             let entry = Obj::<ParserExtensionEntry>::parser(
                 cat_name.to_owned(),
@@ -440,7 +490,9 @@ pub(super) fn add_decoded_parser_direct<C: Core>(
                 parser,
                 prio.to_owned(),
             );
-            rt.apply_obj(add.clone(), [state.erase(), entry.erase()])
+            rt.apply_obj(add.clone(), [state.erase(), entry.erase()])?
+                .downcast::<ParserExtensionState>()
+                .map_err(Trap)
         }
     }
 }
@@ -636,13 +688,249 @@ struct VerifyStats {
     fb_eval_const_err: usize,
 }
 
+const PARSER_FT_MAGIC: &[u8; 8] = b"LPFT0001";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DiskFtEntry {
+    leading: bool,
+    ft: Ft,
+    required_cats: SmallVec<[String; 2]>,
+}
+
+fn push_req_cat(cats: &mut SmallVec<[String; 2]>, cat: &str) {
+    if !cats.iter().any(|c| c == cat) {
+        cats.push(cat.to_owned());
+    }
+}
+
+fn hash_ft(h: &mut blake3::Hasher, ft: &Ft) {
+    match ft {
+        Ft::Epsilon => { h.update(&[0]); }
+        Ft::Unknown => { h.update(&[1]); }
+        Ft::Tokens(tks) => {
+            h.update(&[2]);
+            h.update(&(tks.len() as u32).to_le_bytes());
+            for tk in tks {
+                h.update(&(tk.len() as u32).to_le_bytes());
+                h.update(tk.as_bytes());
+            }
+        }
+        Ft::OptTokens(tks) => {
+            h.update(&[3]);
+            h.update(&(tks.len() as u32).to_le_bytes());
+            for tk in tks {
+                h.update(&(tk.len() as u32).to_le_bytes());
+                h.update(tk.as_bytes());
+            }
+        }
+    }
+}
+
+fn compute_disk_ft_cache_key(
+    const_first: &NameMap<Ft>,
+    unary_rules: &NameMap<UnaryFt>,
+    binary_rules: &NameMap<BinaryFt>,
+    implemented_by: &NameSet,
+) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(PARSER_FT_MAGIC);
+
+    let mut consts: Vec<(String, &Ft)> = const_first
+        .iter()
+        .map(|(k, v)| (lean_rt::name::to_string(k.name()), v))
+        .collect();
+    consts.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    h.update(&(consts.len() as u32).to_le_bytes());
+    for (name, ft) in consts {
+        h.update(&(name.len() as u32).to_le_bytes());
+        h.update(name.as_bytes());
+        hash_ft(&mut h, ft);
+    }
+
+    let mut unaries: Vec<(String, &UnaryFt)> = unary_rules
+        .iter()
+        .map(|(k, v)| (lean_rt::name::to_string(k.name()), v))
+        .collect();
+    unaries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    h.update(&(unaries.len() as u32).to_le_bytes());
+    for (name, rule) in unaries {
+        h.update(&(name.len() as u32).to_le_bytes());
+        h.update(name.as_bytes());
+        match rule {
+            UnaryFt::Identity => { h.update(&[0]); }
+            UnaryFt::AlwaysUnknown => { h.update(&[1]); }
+            UnaryFt::ToOptional => { h.update(&[2]); }
+            UnaryFt::Optional => { h.update(&[3]); }
+            UnaryFt::Many1 => { h.update(&[4]); }
+            UnaryFt::SepBy1Indent => { h.update(&[5]); }
+            UnaryFt::SeqLeft(prefix) => { h.update(&[6]); hash_ft(&mut h, prefix); }
+            UnaryFt::Const(fixed) => { h.update(&[7]); hash_ft(&mut h, fixed); }
+        }
+    }
+
+    let mut binaries: Vec<(String, BinaryFt)> = binary_rules
+        .iter()
+        .map(|(k, &v)| (lean_rt::name::to_string(k.name()), v))
+        .collect();
+    binaries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    h.update(&(binaries.len() as u32).to_le_bytes());
+    for (name, rule) in binaries {
+        h.update(&(name.len() as u32).to_le_bytes());
+        h.update(name.as_bytes());
+        let tag = match rule {
+            BinaryFt::Seq => 0u8,
+            BinaryFt::Merge => 1u8,
+            BinaryFt::First => 2u8,
+            BinaryFt::Second => 3u8,
+        };
+        h.update(&[tag]);
+    }
+
+    let mut impls: Vec<String> = implemented_by
+        .iter()
+        .map(|k| lean_rt::name::to_string(k.name()))
+        .collect();
+    impls.sort_unstable();
+    h.update(&(impls.len() as u32).to_le_bytes());
+    for name in impls {
+        h.update(&(name.len() as u32).to_le_bytes());
+        h.update(name.as_bytes());
+    }
+
+    *h.finalize().as_bytes()
+}
+
+fn encode_disk_ft_cache(cache_key: &[u8; 32], entries: &FxHashMap<String, DiskFtEntry>) -> Vec<u8> {
+    let mut rows: Vec<(&str, &DiskFtEntry)> = entries.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    rows.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    let mut payload = Vec::with_capacity(4 + rows.len() * 48);
+    payload.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+    let write_str = |buf: &mut Vec<u8>, s: &str| {
+        buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    };
+    for (name, e) in rows {
+        write_str(&mut payload, name);
+        payload.push(u8::from(e.leading));
+        match &e.ft {
+            Ft::Epsilon => payload.push(0),
+            Ft::Unknown => payload.push(1),
+            Ft::Tokens(tks) => {
+                payload.push(2);
+                payload.extend_from_slice(&(tks.len() as u32).to_le_bytes());
+                for tk in tks {
+                    write_str(&mut payload, tk);
+                }
+            }
+            Ft::OptTokens(tks) => {
+                payload.push(3);
+                payload.extend_from_slice(&(tks.len() as u32).to_le_bytes());
+                for tk in tks {
+                    write_str(&mut payload, tk);
+                }
+            }
+        }
+        payload.extend_from_slice(&(e.required_cats.len() as u32).to_le_bytes());
+        for cat in &e.required_cats {
+            write_str(&mut payload, cat);
+        }
+    }
+    let payload_hash = blake3::hash(&payload);
+    let mut out = Vec::with_capacity(8 + 32 + 32 + payload.len());
+    out.extend_from_slice(PARSER_FT_MAGIC);
+    out.extend_from_slice(cache_key);
+    out.extend_from_slice(payload_hash.as_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+fn decode_disk_ft_cache(raw: &[u8], expected_key: &[u8; 32]) -> Option<FxHashMap<String, DiskFtEntry>> {
+    let rest = raw.strip_prefix(PARSER_FT_MAGIC)?;
+    if rest.len() < 64 {
+        return None;
+    }
+    let (stored_key, rest) = rest.split_at(32);
+    if stored_key != expected_key {
+        return None;
+    }
+    let (stored_hash, mut cur) = rest.split_at(32);
+    if blake3::hash(cur).as_bytes() != stored_hash {
+        return None;
+    }
+    fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (h, t) = cur.split_at_checked(n)?;
+        *cur = t;
+        Some(h)
+    }
+    fn read_u8(cur: &mut &[u8]) -> Option<u8> {
+        Some(take(cur, 1)?[0])
+    }
+    fn read_u32(cur: &mut &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
+    }
+    fn read_str(cur: &mut &[u8]) -> Option<String> {
+        let len = read_u32(cur)? as usize;
+        let bytes = take(cur, len)?;
+        std::str::from_utf8(bytes).ok().map(str::to_owned)
+    }
+    let count = read_u32(&mut cur)? as usize;
+    // Each entry requires at least 4 (name len) + 1 (leading) + 1 (ft tag) + 4 (n_cats) = 10 bytes.
+    if count > cur.len() / 10 {
+        return None;
+    }
+    let mut out = FxHashMap::with_capacity_and_hasher(count, Default::default());
+    for _ in 0..count {
+        let name = read_str(&mut cur)?;
+        let leading = match read_u8(&mut cur)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        let ft = match read_u8(&mut cur)? {
+            0 => Ft::Epsilon,
+            1 => Ft::Unknown,
+            tag @ (2 | 3) => {
+                let n = read_u32(&mut cur)? as usize;
+                if n > cur.len() / 4 {
+                    return None;
+                }
+                let mut tks = SmallVec::with_capacity(n);
+                for _ in 0..n {
+                    tks.push(read_str(&mut cur)?);
+                }
+                if tag == 2 { Ft::Tokens(tks) } else { Ft::OptTokens(tks) }
+            }
+            _ => return None,
+        };
+        let n_cats = read_u32(&mut cur)? as usize;
+        if n_cats > cur.len() / 4 {
+            return None;
+        }
+        let mut required_cats = SmallVec::with_capacity(n_cats);
+        for _ in 0..n_cats {
+            required_cats.push(read_str(&mut cur)?);
+        }
+        out.insert(name, DiskFtEntry { leading, ft, required_cats });
+    }
+    if !cur.is_empty() {
+        return None;
+    }
+    Some(out)
+}
+
 pub(super) struct FastParserDecoder {
     const_first: NameMap<Ft>,
     unary_rules: NameMap<UnaryFt>,
     binary_rules: NameMap<BinaryFt>,
     implemented_by: NameSet,
-    decoded_cache: NameMap<(bool, Option<Ft>, Obj, bool)>,
-    descr_ft_cache: FxHashMap<NativeName, Ft>,
+    decoded_cache: NameMap<(bool, Option<Ft>, Obj, bool, SmallVec<[String; 2]>)>,
+    descr_ft_cache: FxHashMap<NativeName, (Ft, SmallVec<[String; 2]>)>,
+    disk_cache: FxHashMap<String, DiskFtEntry>,
+    cache_path: Option<std::path::PathBuf>,
+    cache_key: [u8; 32],
+    disk_dirty: bool,
+    cat_names: FxHashMap<String, Obj<Name>>,
+    name_buf: String,
     lazy_parser_fn: u32,
     lazy_collect_tokens_fn: u32,
     lazy_collect_kinds_fn: u32,
@@ -1200,6 +1488,16 @@ impl FastParserDecoder {
             }
         }
 
+        let cache_key = compute_disk_ft_cache_key(&const_first, &unary_rules, &binary_rules, &implemented_by);
+        let cache_path = super::parser_ft_cache_dir().map(|dir| {
+            dir.join(format!("parser-ft-{}.bin", crate::artifact::hex(&cache_key[..8])))
+        });
+        let disk_cache = cache_path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .and_then(|raw| decode_disk_ft_cache(&raw, &cache_key))
+            .unwrap_or_default();
+
         Ok(Some(Self {
             const_first,
             unary_rules,
@@ -1207,6 +1505,12 @@ impl FastParserDecoder {
             implemented_by,
             decoded_cache: NameMap::default(),
             descr_ft_cache: FxHashMap::default(),
+            disk_cache,
+            cache_path,
+            cache_key,
+            disk_dirty: false,
+            cat_names: FxHashMap::default(),
+            name_buf: String::with_capacity(96),
             lazy_parser_fn,
             lazy_collect_tokens_fn,
             lazy_collect_kinds_fn,
@@ -1214,6 +1518,46 @@ impl FastParserDecoder {
             verify: std::env::var_os("LEAP_VERIFY_FAST_PARSER").is_some(),
             stats: VerifyStats::default(),
         }))
+    }
+
+    /// Persist newly decoded dependency-snapshot `ParserDescr` `FirstTokens` metadata to `snap/parser-ft-*.bin`.
+    pub(super) fn save_disk_cache(&self, lane_mode: bool) {
+        if lane_mode || !self.disk_dirty {
+            return;
+        }
+        let Some(path) = self.cache_path.as_ref() else {
+            return;
+        };
+        let bytes = encode_disk_ft_cache(&self.cache_key, &self.disk_cache);
+        if let Err(e) = crate::env::replace_parts(path, &[&bytes])
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            panic!("{}: {e}", path.display());
+        }
+    }
+
+    fn all_cats_present(
+        &mut self,
+        categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+        cats: &[String],
+    ) -> bool {
+        for cat in cats {
+            let name = self
+                .cat_names
+                .entry(cat.clone())
+                .or_insert_with(|| Obj::<Name>::of_str(cat));
+            let name_ref = name.borrow();
+            let h = lean_rt::name::hash(name_ref);
+            let exists = phm::phm_find(categories, h, |k| {
+                Ok::<_, Infallible>(lean_rt::name::eq(name_ref, k))
+            })
+            .unwrap()
+            .is_some();
+            if !exists {
+                return false;
+            }
+        }
+        true
     }
 
     pub(super) fn report_verify(&self) {
@@ -1317,12 +1661,34 @@ impl FastParserDecoder {
         decl_name: Ref<'_, Name>,
         rec_depth: u8,
     ) -> R<Option<DecodedParser>> {
+        let mut req_cats = SmallVec::new();
+        let mut touched_eval_const = false;
+        self.try_decode_const_inner(rt, env_obj, categories, decl_name, rec_depth, &mut req_cats, &mut touched_eval_const)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_decode_const_inner<C: Core>(
+        &mut self,
+        rt: &mut Rt<H<C>>,
+        env_obj: Ref<'_>,
+        categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+        decl_name: Ref<'_, Name>,
+        rec_depth: u8,
+        req_cats: &mut SmallVec<[String; 2]>,
+        touched_eval_const: &mut bool,
+    ) -> R<Option<DecodedParser>> {
         let top = self.verify && rec_depth == MAX_PARSER_REC;
         if rec_depth == 0 {
             if top { self.stats.fb_rec_depth += 1; }
             return Ok(None);
         }
-        if let Some((leading, ft, parser, used_eval_const)) = self.decoded_cache.get(&NameRef(decl_name)) {
+        if let Some((leading, ft, parser, used_eval_const, cached_cats)) = self.decoded_cache.get(&NameRef(decl_name)) {
+            for cat in cached_cats {
+                push_req_cat(req_cats, cat);
+            }
+            if *used_eval_const {
+                *touched_eval_const = true;
+            }
             return Ok(Some(DecodedParser {
                 leading: *leading,
                 first_tokens: ft.clone(),
@@ -1345,12 +1711,35 @@ impl FastParserDecoder {
                 return Ok(None);
             }
         }
+        if !self.disk_cache.is_empty() {
+            lean_rt::name::write_to_str(decl_name, &mut self.name_buf);
+            if let Some(entry) = self.disk_cache.get(self.name_buf.as_str()).cloned() {
+                if super::env::check_visible_parser_dep_const(rt, env_obj, decl_name)?
+                    && self.all_cats_present(categories, &entry.required_cats)
+                {
+                    for cat in &entry.required_cats {
+                        push_req_cat(req_cats, cat);
+                    }
+                    let parser = self.build_lazy_parser(decl_name, &entry.ft);
+                    self.decoded_cache.insert(
+                        NameKey::of(decl_name),
+                        (entry.leading, Some(entry.ft.clone()), parser.clone(), false, entry.required_cats),
+                    );
+                    return Ok(Some(DecodedParser {
+                        leading: entry.leading,
+                        first_tokens: Some(entry.ft),
+                        parser,
+                        used_eval_const: false,
+                    }));
+                }
+            }
+        }
         enum ConstKind {
             Descr { leading: bool, descr: DescrExpr },
             Parser { leading: bool },
             NonLiteralDescr,
         }
-        let Some(kind) = super::env::with_visible_parser_const(rt, env_obj, decl_name, |st, env, ci| {
+        let Some((kind, in_dep_set)) = super::env::with_visible_parser_const(rt, env_obj, decl_name, |st, env, ci| {
             if !ci.lparams.is_empty() || ci.unsafe_ {
                 return None;
             }
@@ -1376,16 +1765,38 @@ impl FastParserDecoder {
             if top { self.stats.fb_visibility_or_type += 1; }
             return Ok(None);
         };
+        let mut local_cats: SmallVec<[String; 2]> = SmallVec::new();
+        let mut local_eval_const = false;
         let decoded = match kind {
             ConstKind::NonLiteralDescr => {
                 if top { self.stats.fb_non_literal_descr += 1; }
                 return Ok(None);
             }
             ConstKind::Descr { leading, descr } => {
-                let Some(ft) = self.eval_first_tokens(rt, env_obj, categories, descr, rec_depth)? else {
+                let Some(ft) = self.eval_first_tokens(
+                    rt,
+                    env_obj,
+                    categories,
+                    descr,
+                    rec_depth,
+                    &mut local_cats,
+                    &mut local_eval_const,
+                )? else {
                     if top { self.stats.fb_eval_ft_none += 1; }
                     return Ok(None);
                 };
+                if in_dep_set && !local_eval_const && self.cache_path.is_some() {
+                    lean_rt::name::write_to_str(decl_name, &mut self.name_buf);
+                    self.disk_cache.insert(
+                        self.name_buf.clone(),
+                        DiskFtEntry {
+                            leading,
+                            ft: ft.clone(),
+                            required_cats: local_cats.clone(),
+                        },
+                    );
+                    self.disk_dirty = true;
+                }
                 let parser = self.build_lazy_parser(decl_name, &ft);
                 // The lazy `Parser` object only captures `decl_name` and pure `FirstTokens`, so it is
                 // always immutable regardless of whether a nested `ParserDescr.parser` touched `eval_const_at`.
@@ -1397,6 +1808,7 @@ impl FastParserDecoder {
                 }
             }
             ConstKind::Parser { leading } => {
+                local_eval_const = true;
                 let out = super::env::eval_const_at(rt, env_obj, decl_name)?;
                 if out.borrow().obj_tag() != 1 {
                     if top { self.stats.fb_eval_const_err += 1; }
@@ -1418,11 +1830,17 @@ impl FastParserDecoder {
                 }
             }
         };
+        if local_eval_const {
+            *touched_eval_const = true;
+        }
+        for cat in &local_cats {
+            push_req_cat(req_cats, cat);
+        }
         // Categories are append-only during an import fold, so a successfully compiled parser
         // remains valid for any later `ParserDescr.parser` reference to the same constant.
         self.decoded_cache.insert(
             NameKey::of(decl_name),
-            (decoded.leading, decoded.first_tokens.clone(), decoded.parser.clone(), decoded.used_eval_const),
+            (decoded.leading, decoded.first_tokens.clone(), decoded.parser.clone(), decoded.used_eval_const, local_cats),
         );
         Ok(Some(decoded))
     }
@@ -1430,6 +1848,7 @@ impl FastParserDecoder {
     /// Resolve the `FirstTokens` of a direct `E::Const(c, [])` reference to another `ParserDescr`
     /// constant (such as `syntax foo := ...` helpers like `optConfig` or `binderIdent`), caching
     /// by native `Name` so shared helpers are only decoded once across the entire import fold.
+    #[allow(clippy::too_many_arguments)]
     fn try_decode_descr_const_ft<C: Core>(
         &mut self,
         rt: &mut Rt<H<C>>,
@@ -1437,11 +1856,16 @@ impl FastParserDecoder {
         categories: Ref<'_, PhmNode<Name, ParserCategory>>,
         native_c: NativeName,
         rec_depth: u8,
+        req_cats: &mut SmallVec<[String; 2]>,
+        touched_eval_const: &mut bool,
     ) -> R<Option<Ft>> {
         if rec_depth == 0 {
             return Ok(None);
         }
-        if let Some(ft) = self.descr_ft_cache.get(&native_c) {
+        if let Some((ft, cached_cats)) = self.descr_ft_cache.get(&native_c) {
+            for cat in cached_cats {
+                push_req_cat(req_cats, cat);
+            }
             return Ok(Some(ft.clone()));
         }
         let name_obj = super::syntax::lean_name_owned(&mut rt.host, native_c);
@@ -1459,7 +1883,7 @@ impl FastParserDecoder {
                 return Ok(None);
             }
         }
-        let Some(descr) = super::env::with_visible_parser_const(rt, env_obj, decl_name, |st, env, ci| {
+        let Some((descr, _)) = super::env::with_visible_parser_const(rt, env_obj, decl_name, |st, env, ci| {
             if !ci.lparams.is_empty() || ci.unsafe_ {
                 return None;
             }
@@ -1477,13 +1901,32 @@ impl FastParserDecoder {
         })? else {
             return Ok(None);
         };
-        let Some(ft) = self.eval_first_tokens(rt, env_obj, categories, descr, rec_depth - 1)? else {
+        let mut local_cats: SmallVec<[String; 2]> = SmallVec::new();
+        let mut local_eval_const = false;
+        let Some(ft) = self.eval_first_tokens(
+            rt,
+            env_obj,
+            categories,
+            descr,
+            rec_depth - 1,
+            &mut local_cats,
+            &mut local_eval_const,
+        )? else {
             return Ok(None);
         };
-        self.descr_ft_cache.insert(native_c, ft.clone());
+        if local_eval_const {
+            *touched_eval_const = true;
+        }
+        for cat in &local_cats {
+            push_req_cat(req_cats, cat);
+        }
+        if !local_eval_const {
+            self.descr_ft_cache.insert(native_c, (ft.clone(), local_cats));
+        }
         Ok(Some(ft))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn eval_first_tokens<C: Core>(
         &mut self,
         rt: &mut Rt<H<C>>,
@@ -1491,6 +1934,8 @@ impl FastParserDecoder {
         categories: Ref<'_, PhmNode<Name, ParserCategory>>,
         descr: DescrExpr,
         rec_depth: u8,
+        req_cats: &mut SmallVec<[String; 2]>,
+        touched_eval_const: &mut bool,
     ) -> R<Option<Ft>> {
         let ft = match descr {
             DescrExpr::Const(n) => {
@@ -1499,26 +1944,26 @@ impl FastParserDecoder {
             }
             DescrExpr::Unary(n, d) => {
                 let Some(rule) = self.unary_rules.get(&NameRef(n.borrow())).cloned() else { return Ok(None) };
-                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth)? else { return Ok(None) };
+                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
                 rule.apply(inner)
             }
             DescrExpr::Binary(n, d1, d2) => {
                 let Some(&rule) = self.binary_rules.get(&NameRef(n.borrow())) else { return Ok(None) };
-                let Some(ft1) = self.eval_first_tokens(rt, env_obj, categories, *d1, rec_depth)? else { return Ok(None) };
-                let Some(ft2) = self.eval_first_tokens(rt, env_obj, categories, *d2, rec_depth)? else { return Ok(None) };
+                let Some(ft1) = self.eval_first_tokens(rt, env_obj, categories, *d1, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
+                let Some(ft2) = self.eval_first_tokens(rt, env_obj, categories, *d2, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
                 rule.apply(ft1, ft2)
             }
             DescrExpr::Node(d) | DescrExpr::TrailingNode(d) => {
-                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth)? else { return Ok(None) };
+                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
                 inner
             }
             DescrExpr::NodeWithAntiquot(d) => {
-                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth)? else { return Ok(None) };
+                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
                 Ft::single("$").merge(inner)
             }
             DescrExpr::SepBy { one, p, sep, psep } => {
-                let Some(ftp) = self.eval_first_tokens(rt, env_obj, categories, *p, rec_depth)? else { return Ok(None) };
-                let Some(_) = self.eval_first_tokens(rt, env_obj, categories, *psep, rec_depth)? else { return Ok(None) };
+                let Some(ftp) = self.eval_first_tokens(rt, env_obj, categories, *p, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
+                let Some(_) = self.eval_first_tokens(rt, env_obj, categories, *psep, rec_depth, req_cats, touched_eval_const)? else { return Ok(None) };
                 if one {
                     let sep_str = sep.as_deref().unwrap_or("");
                     let suffix = format!("{}*", trim_lean_whitespace(sep_str));
@@ -1540,14 +1985,30 @@ impl FastParserDecoder {
                 Ft::pair(trim_lean_whitespace(&tk), trim_lean_whitespace(&ascii))
             }
             DescrExpr::Parser(sub_name) => {
-                let Some(sub) = self.try_decode_const(rt, env_obj, categories, sub_name.borrow(), rec_depth - 1)? else {
+                let Some(sub) = self.try_decode_const_inner(
+                    rt,
+                    env_obj,
+                    categories,
+                    sub_name.borrow(),
+                    rec_depth - 1,
+                    req_cats,
+                    touched_eval_const,
+                )? else {
                     return Ok(None);
                 };
                 let Some(ft) = sub.first_tokens else { return Ok(None) };
                 ft
             }
             DescrExpr::DescrConst(native_c) => {
-                let Some(ft) = self.try_decode_descr_const_ft(rt, env_obj, categories, native_c, rec_depth)? else {
+                let Some(ft) = self.try_decode_descr_const_ft(
+                    rt,
+                    env_obj,
+                    categories,
+                    native_c,
+                    rec_depth,
+                    req_cats,
+                    touched_eval_const,
+                )? else {
                     return Ok(None);
                 };
                 ft
@@ -1562,6 +2023,7 @@ impl FastParserDecoder {
                 if !exists {
                     return Ok(None);
                 }
+                push_req_cat(req_cats, &lean_rt::name::to_string(cat_name.borrow()));
                 Ft::Unknown
             }
         };
@@ -1646,18 +2108,35 @@ pub(super) const MAX_PARSER_REC: u8 = 32;
 
 /// Direct `scoped_state` entry point for `Lean.Parser.parserExtension` on an untyped `Obj` accumulator and borrowed
 /// `Entry` (or `OLeanEntry` with tag < 3, which shares identical layout).
-pub(super) fn add_parser_entry_direct<C: Core>(
+/// Fast direct `ParserExtension.addEntryImpl` on a typed `ParserExtensionState` during import folding,
+/// skipping repeated `ParserExtensionState` shape validation and skipping already-validated persistent
+/// duplicate token/kind entries before running `ParserExtensionEntry::shape`.
+pub(super) fn add_parser_entry_typed<C: Core>(
     rt: &mut Rt<H<C>>,
     add: &Obj,
-    state: Obj,
+    state: Obj<ParserExtensionState>,
     entry: Ref<'_>,
-    seen_tokens: &mut SeenTokens,
-) -> R<Obj> {
-    let typed_state = state.downcast::<ParserExtensionState>().map_err(Trap)?;
+    seen: &mut SeenParserEntries,
+) -> R<Obj<ParserExtensionState>> {
+    if !entry.is_scalar() && entry.num_objs() == 1 {
+        let tag = entry.obj_tag();
+        let payload = entry.field(0);
+        if payload.is_persistent() {
+            if tag == 0 && seen.token_addrs.contains(&payload.addr()) {
+                return Ok(state);
+            }
+            if tag == 1 && seen.kind_addrs.contains(&payload.addr()) {
+                return Ok(state);
+            }
+        }
+    }
     let typed_entry = entry.downcast::<ParserExtensionEntry>().map_err(Trap)?;
-    match add_entry_core(typed_state, typed_entry, Some(seen_tokens))? {
-        Ok(next) => Ok(next.erase()),
-        Err(state) => rt.apply_obj(add.clone(), [state.erase(), entry.to_owned()]),
+    match add_entry_core(state, typed_entry, Some(seen))? {
+        Ok(next) => Ok(next),
+        Err(state) => rt
+            .apply_obj(add.clone(), [state.erase(), entry.to_owned()])?
+            .downcast::<ParserExtensionState>()
+            .map_err(Trap),
     }
 }
 
@@ -2155,5 +2634,118 @@ mod tests {
             let lean_ft = ft.to_lean();
             assert_eq!(Ft::from_lean(lean_ft.borrow()), Some(ft));
         }
+    }
+
+    #[test]
+    fn disk_ft_cache_roundtrip_and_rejection() {
+        let mut const_first = NameMap::default();
+        const_first.insert(NameKey::of(Obj::<Name>::of_str("ident").borrow()), Ft::single("ident"));
+        let mut unary_rules = NameMap::default();
+        unary_rules.insert(NameKey::of(Obj::<Name>::of_str("optional").borrow()), UnaryFt::Optional);
+        let mut binary_rules = NameMap::default();
+        binary_rules.insert(NameKey::of(Obj::<Name>::of_str("andthen").borrow()), BinaryFt::Seq);
+        let mut impl_by = NameSet::default();
+        impl_by.insert(NameKey::of(Obj::<Name>::of_str("My.Impl").borrow()));
+        let key = compute_disk_ft_cache_key(&const_first, &unary_rules, &binary_rules, &impl_by);
+
+        // Changing either aliases or implemented_by must change the cache key.
+        let mut impl_by2 = impl_by.clone();
+        impl_by2.insert(NameKey::of(Obj::<Name>::of_str("My.OtherImpl").borrow()));
+        assert_ne!(key, compute_disk_ft_cache_key(&const_first, &unary_rules, &binary_rules, &impl_by2));
+
+        let mut entries = FxHashMap::default();
+        entries.insert(
+            "Mathlib.Tactic.foo".to_owned(),
+            DiskFtEntry {
+                leading: true,
+                ft: Ft::pair("$", "foo"),
+                required_cats: smallvec::smallvec!["term".to_owned(), "tactic".to_owned()],
+            },
+        );
+        entries.insert(
+            "Mathlib.Tactic.bar".to_owned(),
+            DiskFtEntry {
+                leading: false,
+                ft: Ft::OptTokens(smallvec::smallvec!["+".to_owned()]),
+                required_cats: SmallVec::new(),
+            },
+        );
+        entries.insert(
+            "Mathlib.Tactic.eps".to_owned(),
+            DiskFtEntry {
+                leading: true,
+                ft: Ft::Epsilon,
+                required_cats: SmallVec::new(),
+            },
+        );
+        entries.insert(
+            "Mathlib.Tactic.unk".to_owned(),
+            DiskFtEntry {
+                leading: false,
+                ft: Ft::Unknown,
+                required_cats: smallvec::smallvec!["command".to_owned()],
+            },
+        );
+
+        let raw = encode_disk_ft_cache(&key, &entries);
+        let decoded = decode_disk_ft_cache(&raw, &key).expect("valid LPFT0001 round-trip");
+        assert_eq!(decoded, entries);
+
+        // Wrong key, tampered payload, bad magic, and truncated inputs must all be rejected.
+        let mut wrong_key = key;
+        wrong_key[0] ^= 1;
+        assert!(decode_disk_ft_cache(&raw, &wrong_key).is_none());
+
+        let mut tampered = raw.clone();
+        *tampered.last_mut().unwrap() ^= 1;
+        assert!(decode_disk_ft_cache(&tampered, &key).is_none());
+
+        let mut bad_magic = raw.clone();
+        bad_magic[7] = b'2';
+        assert!(decode_disk_ft_cache(&bad_magic, &key).is_none());
+
+        assert!(decode_disk_ft_cache(&raw[..raw.len() - 1], &key).is_none());
+
+        // Re-hash a payload with an invalid `leading` flag (2) and confirm rejection.
+        let mut bad_payload = raw[72..].to_vec();
+        // First sorted entry is "Mathlib.Tactic.bar" (len 18): 4 (count) + 4 (len) + 18 (bytes) = offset 26.
+        assert!(bad_payload[26] <= 1);
+        bad_payload[26] = 2;
+        let bad_hash = blake3::hash(&bad_payload);
+        let mut bad_flag = Vec::new();
+        bad_flag.extend_from_slice(PARSER_FT_MAGIC);
+        bad_flag.extend_from_slice(&key);
+        bad_flag.extend_from_slice(bad_hash.as_bytes());
+        bad_flag.extend_from_slice(&bad_payload);
+        assert!(decode_disk_ft_cache(&bad_flag, &key).is_none());
+    }
+
+    #[test]
+    fn seen_parser_entries_dedups_kinds_and_tokens() {
+        let mut state = Obj::<ParserExtensionState>::new(
+            Obj::<DataTrie<Str>>::leaf(Obj::none()),
+            empty_phm(),
+            empty_phm(),
+        );
+        let mut seen = SeenParserEntries::default();
+        let tok_entry = Obj::<ParserExtensionEntry>::token(Obj::<Str>::string_of("my_tok"));
+        let kind_name = Obj::<Name>::of_str("My.Syntax.Kind");
+        let kind_entry = Obj::<ParserExtensionEntry>::kind(kind_name.clone());
+
+        state = add_entry_core(state, tok_entry.borrow(), Some(&mut seen)).unwrap().unwrap();
+        state = add_entry_core(state, kind_entry.borrow(), Some(&mut seen)).unwrap().unwrap();
+        let h = lean_rt::name::hash(kind_name.borrow());
+        assert!(phm::phm_find(state.borrow().kinds(), h, |k| Ok::<_, Infallible>(lean_rt::name::eq(kind_name.borrow(), k))).unwrap().is_some());
+        assert_eq!(trie_contains(state.borrow().tokens(), b"my_tok"), Some(true));
+
+        // Re-inserting an equal token and an equal kind with a fresh `Name` allocation must keep
+        // the `ParserExtensionState` root pointer identical (zero mutation / CoW).
+        let state_addr = state.borrow().addr();
+        let tok_dup = Obj::<ParserExtensionEntry>::token(Obj::<Str>::string_of("my_tok"));
+        let kind_dup = Obj::<ParserExtensionEntry>::kind(Obj::<Name>::of_str("My.Syntax.Kind"));
+        state = add_entry_core(state, tok_dup.borrow(), Some(&mut seen)).unwrap().unwrap();
+        assert_eq!(state.borrow().addr(), state_addr);
+        state = add_entry_core(state, kind_dup.borrow(), Some(&mut seen)).unwrap().unwrap();
+        assert_eq!(state.borrow().addr(), state_addr);
     }
 }
