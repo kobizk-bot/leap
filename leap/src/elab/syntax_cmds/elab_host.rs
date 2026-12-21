@@ -557,9 +557,10 @@ impl<C: Core> Elab<C> {
         for name in out.metas {
             self.mark_meta(name);
             if !out.groups.iter().any(|g| g.members.iter().any(|(m, _)| *m == name)) {
+                // A lifted let-rec group queues its own pre-definitions.
                 self.fork_command_aux_names(1);
+                self.with_command_aux_names(|me| me.compile_later(&[name]));
             }
-            self.with_command_aux_names(|me| me.compile_later(&[name]));
             let r = &self.syntax_ranges;
             let declaration_range = match &r.category {
                 Some((decl, range, selection)) if *decl == name => Some((range.clone(), selection.clone())),

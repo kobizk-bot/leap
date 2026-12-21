@@ -984,6 +984,27 @@ def secondGenerator (x : Nat) := firstGenerator (x + 5)
 run_cmd do
   let g ← getDeclNGen
   logInfo m!"command generator {g.namePrefix} {g.idx} {g.parentIdxs}"
+syntax "passthrough%" term : term
+macro_rules
+  | `(passthrough% $x) => do
+    let rec loop (n : Nat) : MacroM (TSyntax `term) := do
+      match n with
+      | 0 => pure x
+      | k+1 => loop k
+    loop 3
+def generated : Nat := passthrough% 6
+def distinct (x y : Nat) := match x, y with
+  | 0, 0 => 10
+  | 0, k+1 => k
+  | k+1, _ => k
+def overlap (x y : Nat) := match x, y with
+  | 0, 0 => 10
+  | _, _ => 5
+def split1 := @distinct.match_1.splitter
+def split2 := @overlap.match_1.splitter
+run_cmd do
+  let g ← getDeclNGen
+  logInfo m!"command generator {g.namePrefix} {g.idx} {g.parentIdxs}"
 "#;
     let project = fixture(&[("Aeneas", source), ("AeneasMeta", target)]);
     let run = |mode: &str| {
@@ -997,11 +1018,27 @@ run_cmd do
         std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap()
     };
     let expected = run("sync");
-    let forks: Vec<_> = expected.lines().filter_map(|line| line.split_once("compiler generator ").map(|(_, g)| g)).collect();
-    assert!(forks.len() >= 2 && forks[0] != forks[1], "{expected}");
-    for fork in &forks[..2] {
-        assert!(fork.starts_with("_private.AeneasMeta.0 1 ["), "{expected}");
-    }
-    assert!(expected.contains("command generator _private.AeneasMeta.0"), "{expected}");
+    let generators: Vec<_> = expected.lines().filter_map(|line| line.split_once(": info: ").map(|(_, g)| g)).collect();
+    // Lean's addDecl and compiler each take a child at the declaration.
+    // The macro's lifted group compiles once, and the two splitters each
+    // use their realization's private generator after the equations.
+    assert_eq!(generators, [
+        "compiler generator _private.AeneasMeta.0 1 [3]",
+        "compiler generator _private.AeneasMeta.0 1 [7]",
+        "command generator _private.AeneasMeta.0 9 []",
+        "compiler generator _private.AeneasMeta.0._eval 1 [2]",
+        "compiler generator _private.AeneasMeta.0 1 [11]",
+        "compiler generator _private.AeneasMeta.0 1 [20]",
+        "compiler generator _private.AeneasMeta.0 1 [23]",
+        "compiler generator _private.AeneasMeta.0 1 [26]",
+        "compiler generator _private.AeneasMeta.0 1 [29]",
+        "compiler generator _private.AeneasMeta.0 1 [32]",
+        "compiler generator _private.AeneasMeta.0.distinct.match_1.splitter 1 [5]",
+        "compiler generator _private.AeneasMeta.0 1 [35]",
+        "compiler generator _private.AeneasMeta.0.overlap.match_1.splitter 1 [4]",
+        "compiler generator _private.AeneasMeta.0 1 [38]",
+        "command generator _private.AeneasMeta.0 40 []",
+        "compiler generator _private.AeneasMeta.0._eval 1 [2]",
+    ], "{expected}");
     assert_eq!(run("worker"), expected);
 }
