@@ -41,7 +41,8 @@ elab "guard_values " "[" ids:ident,* "]" proof:("proof")? cmd:command : command 
         throwError "unexpected value for {d.declName}"
     else
       unless value.isOfKind ``Parser.Command.declValSimple && value[1].isOfKind ``Parser.Term.defaultOrOfNonempty &&
-          value.getPos? == cmd.raw.getPos? && value.getTailPos? == cmd.raw.getTailPos? && (value.getTailPos? true).isNone do
+          value.getPos? == cmd.raw.getPos? && value.getTailPos? == cmd.raw.getTailPos? && (value.getTailPos? true).isNone &&
+          value[2].getPos? == cmd.raw.getPos? && value[3].getTailPos? == cmd.raw.getTailPos? do
         throwError "expected a synthetic default"
   let deferred := cmds.size == 1 && cmds[0]![1].isOfKind ``Parser.Command.theorem && Elab.async.get (← getOptions)
   let expected := if deferred then #[] else ids.getElems.map fun id => some id.getId
@@ -67,4 +68,32 @@ guard_values [proofNow] proof theorem proofNow (h : True) : True := h
 guard_values [firstProof, nextProof] proof mutual
   theorem firstProof : True := trivial
   theorem nextProof : True := firstProof
+end
+
+section
+variable (P : _)
+guard_values [_example] proof example (h : True ∧ P) : P := h.2
+end
+
+section
+variable (Q : Sort _) (h : True ∧ Q)
+guard_values [_example] proof example : Q := h.2
+end
+
+-- Force the body's info tree too. Its binder may see section variables that
+-- were unavailable in the proof itself.
+elab "guard_scope " sectionVar:ident cmd:command : command => do
+  elabCommand cmd
+  let infos := (← getInfoState).substituteLazy.get.trees.toArray.flatMap collectInfo
+  let some (.ofTermInfo i) := infos.find? fun i =>
+    if let .ofTermInfo t := i then t.isBinder && t.stx.isOfKind ``Parser.Command.declId else false
+    | throwError "expected an auxiliary local"
+  unless (i.lctx.findFromUserName? sectionVar.getId).isSome do
+    throwError "missing section variable {sectionVar}"
+
+section
+variable (unused : Nat)
+guard_scope unused theorem proofScope : True := trivial
+set_option Elab.async true
+guard_scope unused theorem asyncProofScope : True := trivial
 end

@@ -8,7 +8,7 @@ use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{R, err};
+use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
