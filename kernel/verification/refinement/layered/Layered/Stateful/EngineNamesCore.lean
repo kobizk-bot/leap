@@ -10,6 +10,11 @@ open Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Check Layered
 
 derive_names_frame Kernel.nbe.Engine.binds_unused
 derive_names_frame Kernel.nbe.Engine.absent_arguments
+derive_names_frame Kernel.nbe.Engine.absent_pair_loop
+derive_names_frame Kernel.nbe.Engine.absent_pair
+derive_names_frame Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_names_frame Kernel.nbe.Engine.congruent_chain_loop0
+derive_names_frame Kernel.nbe.Engine.congruent_chain
 derive_names_frame Kernel.nbe.Engine.nat_predecessor
 derive_names_frame Kernel.nbe.Engine.pi_uses_binder
 
