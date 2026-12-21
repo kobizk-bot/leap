@@ -1350,7 +1350,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             sync(rt, out_mctx2.borrow()).unwrap();
             assert_eq!(rt.elab().m.undo_epoch(), undo_before2);
 
-            drop((mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, pair, out_mctx, out_expr, prop_lean, lpair, out_mctx2));
+            drop((mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, out_mctx, out_expr, prop_lean, lpair, out_mctx2));
             rt.host.sync.end_declaration();
             rt.host.hs.end_declaration();
         });
