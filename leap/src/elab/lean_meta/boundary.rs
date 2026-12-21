@@ -1079,7 +1079,7 @@ fn whnf_of<C: Core>(rt: &mut Rt<H<C>>, mut e: Obj<lean::Expr>, m: MetaRefs<'_>, 
         WhnfCase::Reduce => {}
     }
     if let Some(value) = whnf_unchanged(rt, e.borrow(), m, mode)? { return Ok(Ok(value)); }
-    if !m.cheap_whnf_sync(rt) { return Ok(Err(e)); }
+    if !m.cheap_whnf_sync(rt) || keep_lean_expr(rt, e.borrow())? { return Ok(Err(e)); }
     let keyed = m.ctx.keyed_config();
     if keyed.config().transparency() == mode {
         return whnf_enter(rt, e.borrow(), m).map(Ok);
@@ -1380,7 +1380,7 @@ fn whnf_core_of<C: Core>(
     if whnf_core_unchanged(rt, e.borrow(), m)? {
         return Ok(Ok(Obj::<IoResult<lean::Expr>>::ok(e)));
     }
-    if !m.cheap_whnf_sync(rt) { return Ok(Err(e)); }
+    if !m.cheap_whnf_sync(rt) || keep_lean_expr(rt, e.borrow())? { return Ok(Err(e)); }
     whnf_core_enter(rt, e.borrow(), m).map(Ok)
 }
 
@@ -1432,21 +1432,37 @@ fn get_unfoldable<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>, m: Meta
     }
 }
 
-/// The term examined by `inferTypeImp` after stripping metadata in its local loop.
-fn infer_view<'a, C: Core>(rt: &mut Rt<H<C>>, mut e: Ref<'a, lean::Expr>) -> R<ExprView<'a>> {
+/// Lean's approximate depth saturates at 255. Beyond that point importing a
+/// Lean expression into the native store can visit an unbounded spine even
+/// when `inferAppType` only uses one argument. Keep such inputs and their
+/// substitutions in Lean form so the budgeted caches can see the shared
+/// arguments through reduction. Native handles already live in the store.
+#[inline]
+fn keep_lean_expr<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>) -> R<bool> {
+    Ok(!e.is_external() && (handles::expr_data(rt, e.erase())? >> 32) as u8 == u8::MAX)
+}
+
+/// Strip metadata as in `inferTypeImp` and choose one cache for inference
+/// and the slow paths of `isProp` and `isProof`. The caller can bypass the
+/// inference cache, including on an expression already inferred.
+fn native_infer_view<'a, C: Core>(rt: &mut Rt<H<C>>, mut e: Ref<'a, lean::Expr>, m: MetaRefs<'_>) -> R<Option<ExprView<'a>>> {
+    if !m.native_with_rec_depth(rt) || !m.ctx.cache_infer_type() {
+        return Ok(None);
+    }
     loop {
         match e.view(rt)? {
             ExprView::Mdata(v) => e = v.expr(rt)?,
-            view => return Ok(view),
+            _ if keep_lean_expr(rt, e)? => return Ok(None),
+            view => return Ok(Some(view)),
         }
     }
 }
 
 /// `inferType e` in the caller's `MetaM` (`m`).
-fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
+fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, view: ExprView<'_>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     // inferFVarType and inferMVarType return the actual declaration type. Its subterms may
     // be hash-consed in the caller's state (for example, in grind's E-graph).
-    let declared = match infer_view(rt, e)? {
+    let declared = match view {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
             let found = {
@@ -1513,7 +1529,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs
 pub(super) fn is_prop_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<Any>>>> {
     // Variables already have a declared type. Let inferType read it in the caller's
     // state, so only a type that needs reduction can import the local context.
-    if !m.native_with_rec_depth(rt) || matches!(infer_view(rt, e)?, ExprView::Fvar(_) | ExprView::Mvar(_)) {
+    if matches!(native_infer_view(rt, e, m)?, None | Some(ExprView::Fvar(_) | ExprView::Mvar(_))) {
         return Ok(None);
     }
     let old = m.enter(rt)?;
@@ -1532,7 +1548,7 @@ pub(super) fn is_prop_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::E
 
 /// Single-entry native `isProof` after `isProofQuick` returned `undef`: `infer` + `isProp` in one `Meta` entry.
 pub(super) fn is_proof_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Option<Obj<IoResult<Any>>>> {
-    if !m.native_with_rec_depth(rt) || matches!(infer_view(rt, e)?, ExprView::Fvar(_) | ExprView::Mvar(_)) {
+    if matches!(native_infer_view(rt, e, m)?, None | Some(ExprView::Fvar(_) | ExprView::Mvar(_))) {
         return Ok(None);
     }
     let old = m.enter(rt)?;
@@ -2211,6 +2227,7 @@ pub(super) fn lean_expr<C: Core>(h: &mut H<C>, e: Expr) -> Obj<lean::Expr> {
 fn known_terms<C: Core>(rt: &mut Rt<H<C>>, os: &[Ref<'_, lean::Expr>]) -> R<Option<smallvec::SmallVec<[Expr; 8]>>> {
     let mut v = smallvec::SmallVec::with_capacity(os.len());
     for &o in os {
+        if keep_lean_expr(rt, o)? { return Ok(None); }
         match handles::known_expr(&mut rt.host, o.erase())? {
             Some(e) => v.push(e),
             None => return Ok(None),
@@ -2225,6 +2242,11 @@ fn inst_go<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, subst: &[Ref<'_, 
         return Ok(e.to_owned());
     }
     if let Some(native) = handles::expr_handle(&mut rt.host, e.erase())? {
+        // A variable selects one argument. Do not import the rest of the
+        // substitution into the store, in particular during `inferAppType`.
+        if let E::BVar(i) = rt.elab().m.st_ref().get(native) {
+            return terms::instantiate_bvar(rt, i, 0, 0, subst, rev);
+        }
         if let Some(mut values) = known_terms(rt, subst)? {
             if !rev { values.reverse(); }
             let r = rt.elab().m.st().instantiate_rev(native, &values);
@@ -4008,10 +4030,10 @@ lean_rt::prim! {
     /// `inferType (e)` in `MetaM`.
     pub(super) fn infer_type[C: Core](rt: H<C>) for lean_rt::overrides::MetaInferType => (e, ctx, sref, cctx, csref, w) -> Obj<IoResult<lean::Expr>> {
         let m = MetaRefs::of(&ctx, &sref, &cctx, &csref);
-        if !m.native_with_rec_depth(rt) {
+        let Some(view) = native_infer_view(rt, e.borrow(), m)? else {
             return rt.fallback_fn((e, ctx, sref, cctx, csref, w));
-        }
-        infer_type_of(rt, e.borrow(), m)
+        };
+        infer_type_of(rt, e.borrow(), view, m)
     }
 }
 

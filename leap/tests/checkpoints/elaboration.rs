@@ -982,3 +982,8 @@ fn decide_utf8_length_and_prefix() {
 fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
     check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
 }
+
+#[test]
+fn deep_inference_shares_arguments_and_respects_the_cache_setting() {
+    check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
+}
