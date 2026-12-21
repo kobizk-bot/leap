@@ -1195,6 +1195,89 @@ fn kind_of(b: u8) -> MKind {
     }
 }
 
+fn append_local<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, l: Obj<lean::LocalContext>, x: u32, name: crate::name::Name, local_bi: crate::expr::BI,
+) -> R<Obj<lean::LocalContext>> {
+    let d = rt.elab().m.fdecl(x).clone();
+    let id = fvar_name(&mut rt.host, x);
+    let un = super::syntax::lean_name_owned(&mut rt.host, name);
+    let ty = super::handles::term(&mut rt.host, d.ty);
+    let bi = match local_bi {
+        crate::expr::BI::Default => 0,
+        crate::expr::BI::Implicit => 1,
+        crate::expr::BI::StrictImplicit => 2,
+        crate::expr::BI::Inst => 3,
+    };
+    // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
+    Ok(match (d.val, d.kind) {
+        (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
+            let full = super::syntax::lean_name_owned(&mut rt.host, full);
+            lean_rt::calls::lctx_mk_aux_decl(rt, l, id, un, ty, full)?
+        }
+        (None, kind) => lctx_mk_local_decl(l, id, un, ty, bi, kind.lean_index() as u8),
+        (Some(v), kind) => {
+            let v = super::handles::term(&mut rt.host, v);
+            lctx_mk_let_decl(l, id, un, ty, v, d.nondep, kind.lean_index() as u8)
+        }
+    })
+}
+
+fn local_instance<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx, x: u32) -> Option<Obj<lean::LocalInstance>> {
+    let d = rt.elab().m.fdecl(x).clone();
+    if !d.inst {
+        return None;
+    }
+    let saved = rt.elab().m.lctx();
+    rt.elab().m.set_lctx(c);
+    let cls = rt.elab().m.is_class(d.ty);
+    rt.elab().m.set_lctx(saved);
+    // A local instance's class: `isClass?` answered when the local was declared one.
+    let cls = cls.ok()??;
+    let fv = rt.elab().m.st().fvar(x);
+    Some(Obj::<lean::LocalInstance>::new(super::syntax::lean_name_owned(&mut rt.host, cls), super::handles::term(&mut rt.host, fv)))
+}
+
+/// A reduction can import just the variables its argument reaches. Preserve the
+/// caller's complete reader for printing, extending it by the telescope that
+/// was open at the throw. A separate native context has its own declarations.
+pub(super) fn diagnostic_reader<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, caller: Ref<'_, lean::MetaContext>, local: Ctx,
+) -> R<Obj<lean::MetaContext>> {
+    let entry = rt.elab().m.lctx();
+    if local == entry {
+        return Ok(caller.to_owned());
+    }
+    let mut ctx = caller.to_owned().into_mut();
+    let mut suffix = Vec::new();
+    let mut c = local;
+    while c != entry {
+        let Some((parent, x)) = rt.elab().m.ctx_tail(c) else {
+            ctx.set_lctx(lean_lctx(rt, local)?);
+            ctx.set_local_instances(lean_insts(rt, local)?);
+            return Ok(ctx.into_obj());
+        };
+        suffix.push((c, x));
+        c = parent;
+    }
+    let mut lctx = caller.lctx().to_owned();
+    for &(c, x) in suffix.iter().rev() {
+        let name = rt.elab().m.local_name(c, x);
+        let bi = rt.elab().m.local_bi(c, x);
+        lctx = append_local(rt, lctx, x, name, bi)?;
+    }
+    let mut insts = caller.local_instances().to_owned();
+    let instances = rt.elab().m.ctx_insts(local);
+    let added = instances.iter().position(|&x| rt.elab().m.local_index(entry, x).is_some()).unwrap_or(instances.len());
+    for &x in instances[..added].iter().rev() {
+        if let Some(inst) = local_instance(rt, local, x) {
+            insts = insts.push(inst);
+        }
+    }
+    ctx.set_lctx(lctx);
+    ctx.set_local_instances(insts);
+    Ok(ctx.into_obj())
+}
+
 /// The Lean `LocalContext` of engine context `c`, owned independently of the cache.
 pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<lean::LocalContext>> {
     if let Some(l) = rt.host.sync.locals.lctx_of.get(&c.0) {
@@ -1223,28 +1306,7 @@ pub fn lean_lctx<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<lean::Local
             rt.host.sync.locals.converted_ctx.insert(ctx.0, prev);
             continue;
         }
-        let d = rt.elab().m.fdecl(x).clone();
-        let id = fvar_name(&mut rt.host, x);
-        let un = super::syntax::lean_name_owned(&mut rt.host, name);
-        let ty = super::handles::term(&mut rt.host, d.ty);
-        let bi = match local_bi {
-            crate::expr::BI::Default => 0,
-            crate::expr::BI::Implicit => 1,
-            crate::expr::BI::StrictImplicit => 2,
-            crate::expr::BI::Inst => 3,
-        };
-        // A recursive declaration's own local (`withAuxDecl`): `LocalDeclKind.auxDecl`, with its full name.
-        l = match (d.val, d.kind) {
-            (None, crate::meta::LocalKind::AuxDecl(Some(full))) => {
-                let full = super::syntax::lean_name_owned(&mut rt.host, full);
-                lean_rt::calls::lctx_mk_aux_decl(rt, l, id, un, ty, full)?
-            }
-            (None, kind) => lctx_mk_local_decl(l, id, un, ty, bi, kind.lean_index() as u8),
-            (Some(v), kind) => {
-                let v = super::handles::term(&mut rt.host, v);
-                lctx_mk_let_decl(l, id, un, ty, v, d.nondep, kind.lean_index() as u8)
-            }
-        };
+        l = append_local(rt, l, x, name, local_bi)?;
         let e = rt.host.sync.locals.converted.len();
         rt.host.sync.locals.converted.push(Converted { lctx: l.clone() });
         rt.host.sync.locals.converted_step.insert((prev, x, name, local_bi), e);
@@ -1267,18 +1329,9 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<Array<lean
     xs.reverse();
     let mut v = Vec::new();
     for x in xs {
-        let d = rt.elab().m.fdecl(x).clone();
-        if !d.inst {
-            continue;
+        if let Some(inst) = local_instance(rt, c, x) {
+            v.push(inst);
         }
-        let saved = rt.elab().m.lctx();
-        rt.elab().m.set_lctx(c);
-        let cls = rt.elab().m.is_class(d.ty);
-        rt.elab().m.set_lctx(saved);
-        // A local instance's class: `isClass?` answered when the local was declared one.
-        let Ok(Some(cls)) = cls else { continue };
-        let fv = rt.elab().m.st().fvar(x);
-        v.push(Obj::<lean::LocalInstance>::new(super::syntax::lean_name_owned(&mut rt.host, cls), super::handles::term(&mut rt.host, fv)));
     }
     let a = Obj::<Array<lean::LocalInstance>>::array_of(v.into_iter());
     rt.host.sync.locals.insts_of.insert(c.0, a.clone());
