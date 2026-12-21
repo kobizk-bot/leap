@@ -145,6 +145,27 @@ pub struct Tasks {
     pub(crate) sync: sync::Waits,
 }
 
+/// Only the thread running a command can park its runtime. Nested
+/// waits and a command entered without a runtime have nothing to undo.
+pub(crate) fn while_parked<T>(id: usize, wait: impl FnOnce() -> T) -> T {
+    struct Resume(usize);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            if let Some((_, active)) = SHARED_STATE.lock().unwrap().runtimes.get_mut(&self.0) {
+                *active = true;
+            }
+        }
+    }
+
+    let parked = id != 0 && SHARED_STATE.lock().unwrap().runtimes.get_mut(&id)
+        .is_some_and(|(_, active)| std::mem::take(active));
+    let _resume = parked.then(|| {
+        notify_shared_completion();
+        Resume(id)
+    });
+    wait()
+}
+
 impl Tasks {
     pub(crate) fn new() -> Self {
         let mut tasks = Self::default();
@@ -1097,6 +1118,21 @@ mod tests {
         fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
         fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
         fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    #[test]
+    fn only_the_outer_command_wait_reactivates_the_runtime() {
+        let mut tasks = Tasks::new();
+        let id = tasks.owner_id();
+        while_parked(id, || {
+            assert!(!tasks.is_active());
+            while_parked(id, || assert!(!tasks.is_active()));
+            assert!(!tasks.is_active());
+        });
+        assert!(tasks.is_active());
+        tasks.set_active(false);
+        while_parked(id, || assert!(!tasks.is_active()));
+        assert!(!tasks.is_active());
     }
 
     #[test]

@@ -25,8 +25,6 @@ pub mod congr;
 pub mod congr_simp;
 pub mod conv;
 pub mod decl;
-mod branch_result;
-mod branch_scope;
 mod command_worker;
 pub mod deriving;
 mod deprecated_syntax;
@@ -102,7 +100,7 @@ use crate::name::Name;
 use crate::syntax::Syntax;
 use kinds::Kinds;
 use local_entries::LocalEntries;
-use module_list::{ListKind, ModuleList, ModuleMarks, TaskEntryMark};
+use module_list::{ListKind, ModuleCache, ModuleList, ModuleMarks, TaskEntryMark};
 use crate::record::RecordLayer;
 use rustc_hash::FxHashSet;
 
@@ -497,6 +495,11 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) live_add_decl: Option<LiveAddDecl>,
     /// The `elab_command`s running, which report the task logs started inside them.
     commands_running: usize,
+    /// Available only while the driver elaborates a top-level theorem.
+    pub(crate) proof_readers: Option<std::rc::Rc<lean_meta::Lane>>,
+    pub(crate) scheduled_proof: Option<lean_meta::proof_worker::Pending>,
+    /// Native expressions created by the current inline proof, when sampling its cost.
+    pub(crate) proof_nodes: Option<usize>,
     /// Whether the file command leaves its task logs for the frontend to report after its linters, which may run
     /// before its snapshot tasks are done (`runLintersAsync` without `Elab.async`).
     pub(crate) defer_task_logs: bool,
@@ -513,7 +516,7 @@ pub struct Elab<C: Core> {
     pub k: Kinds,
     pub command: CommandState,
     /// Command-line options used to import the environment.
-    pub project_options: Vec<(String, String)>,
+    pub project_options: crate::shared::Shared<Vec<(String, String)>>,
     /// The position where the top-level command being elaborated begins (`Command.Context.cmdPos`, `doElab`'s
     /// `beginPos`): its first token's, the whitespace before it being the previous command's trailing whitespace.
     pub command_pos: u32,
@@ -552,7 +555,7 @@ pub struct Elab<C: Core> {
     pub parser_view: Option<syntax_cmds::elab_host::ParserView>,
     /// The source of the file being elaborated (Lean's `FileMap` text), which positions in commands refer to.
     pub file_text: std::sync::Arc<str>,
-    pub file_lines: Vec<u32>,
+    pub file_lines: crate::shared::Shared<Vec<u32>>,
     /// The deriving clause class a deriving handler runs for: the reference of the commands it makes.
     pub(crate) deriving_ref: Syntax,
     /// The declaration ranges of the definitions the running syntax command makes.
@@ -693,11 +696,11 @@ pub struct Elab<C: Core> {
     aux_restore: Vec<AuxRegistration>,
     /// The matchers and sparse `casesOn`s the module made before the current declaration (Lean's module-local
     /// `matcherExt` and `sparseCasesOnCacheExt`), from the corpus line.
-    pub module_matchers: ModuleList<matcher::ModuleMatcher>,
+    pub module_matchers: ModuleCache<matcher::ModuleMatcher>,
     module_marks: ModuleMarks,
     /// The auxiliary lemmas the module made before the current declaration (Lean's module-local `auxLemmasExt`),
     /// from the corpus line, then the current declaration's.
-    pub module_aux_lemmas: ModuleList<AuxLemma>,
+    pub module_aux_lemmas: ModuleCache<AuxLemma>,
     /// The fresh names Lean's `mkAppM` would have drawn in the engine's application builder (`app_builder.rs`).
     pub(in crate::elab) app_builder_fresh: u64,
     /// The declaration being elaborated, which auxiliary declarations are named after (Lean's `declName?`).
@@ -757,8 +760,9 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) replayed: Vec<Name>,
     /// Elaboration is on an asynchronous proof or realization branch; escaped realizations use global lookup.
     pub async_branch: bool,
-    /// An asynchronous theorem proof exports reserved realizations through their original constant info.
-    pub async_proof: bool,
+    /// The theorem owning this proof branch. A nested callback can change
+    /// `decl_name` without changing which local extension state it reads.
+    pub async_proof: Option<Name>,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -965,6 +969,9 @@ impl<C: Core> Elab<C> {
             sorry_marker_decls: Default::default(),
             live_add_decl: None,
             commands_running: 0,
+            proof_readers: None,
+            scheduled_proof: None,
+            proof_nodes: None,
             pending_diagnostics: Default::default(),
             traces: Default::default(),
             trace_floor: 0,
@@ -973,7 +980,7 @@ impl<C: Core> Elab<C> {
             decl_kernel: Default::default(),
             decl_kernel_seq: 0,
             k,
-            project_options: Vec::new(),
+            project_options: Default::default(),
             command_pos: 0,
             end_of_input: false,
             next_scope_id: 1,
@@ -991,7 +998,7 @@ impl<C: Core> Elab<C> {
             deriving_quot_scope: None,
             parser_view: None,
             file_text: "".into(),
-            file_lines: vec![0],
+            file_lines: vec![0].into(),
             deriving_ref: Syntax::missing(),
             syntax_ranges: Default::default(),
             parser_frontend: None,
@@ -1051,8 +1058,8 @@ impl<C: Core> Elab<C> {
             native_tactic_unhandled: false,
             macro_candidates_of: Default::default(),
             aux_restore: Vec::new(),
-            module_matchers: ModuleList::new(&module_marks, ListKind::Matchers),
-            module_aux_lemmas: ModuleList::new(&module_marks, ListKind::Lemmas),
+            module_matchers: ModuleCache::new(&module_marks, ListKind::Matchers),
+            module_aux_lemmas: ModuleCache::new(&module_marks, ListKind::Lemmas),
             module_marks,
             app_builder_fresh: 0,
             decl_name: Name::ANON,
@@ -1078,7 +1085,7 @@ impl<C: Core> Elab<C> {
             realizing_env_len: Default::default(),
             replayed: Vec::new(),
             async_branch: false,
-            async_proof: false,
+            async_proof: None,
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
@@ -3086,6 +3093,7 @@ pub(in crate::elab) struct RealizationUndo {
     name: Name,
     branch: bool,
     asynchronous: bool,
+    added_projection: bool,
     proof_only: bool,
     export: Option<crate::modules::Exported>,
 }
@@ -3173,6 +3181,7 @@ impl<C: Core> Elab<C> {
                 name: n,
                 branch: true,
                 asynchronous: self.command.async_realized.contains(&n),
+                added_projection: false,
                 proof_only: false,
                 export: None,
             });
@@ -3317,7 +3326,7 @@ impl<C: Core> Elab<C> {
             if !self.effects.consts.iter().any(|c| c.name == n) {
                 // An earlier discarded command cannot put the realization on the main branch. If the first kept
                 // request is in a proof, a reserved name reaches the public view through `allRealizations`.
-                if self.async_proof
+                if self.async_proof.is_some()
                     && !was_async
                     && let Some(c) = held.consts.first()
                     && let Some(owner) = self.realization_owner(n, self.m.env().index_of(n))

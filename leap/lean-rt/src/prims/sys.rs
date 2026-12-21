@@ -60,8 +60,7 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        rt.check_shared_ref_read(r)?;
+    pub(crate) fn ref_get(_rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
         Ok(r.read_ref_cell(false))
     }
 }
@@ -106,7 +105,6 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
-        rt.check_shared_ref_read(r)?;
         rt.check_shared_ref_write(r)?;
         rt.note_ref_before_write(r);
         let value = r.read_ref_cell(true);
@@ -148,10 +146,17 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
 fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
     loop {
         if let Some(v) = thunk.thunk_value_owned() { return Ok(v); }
+        let local = rt.reader_forces_locally(thunk)?;
         let Some(function) = thunk.thunk_take_shared_closure() else {
             std::thread::yield_now();
             continue;
         };
+        if local {
+            // Release the slot before calling Lean. A nested force or
+            // reference operation must never wait for this evaluation.
+            thunk.thunk_restore_shared_closure(function.clone());
+            return rt.apply_obj::<Obj>(function, [Obj::scalar(0)]);
+        }
         // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
         let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
             .and_then(|value| retain_stored(rt, value, bx(0) as usize));
