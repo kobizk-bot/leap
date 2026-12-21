@@ -3996,26 +3996,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     None
                 }
             } else { None };
-            let r = if let Some(readers) = readers {
-                use crate::elab::{command::Schedule, lean_meta::proof_worker};
-                let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, prefix| {
-                    let result = match prefix {
-                        proof_worker::Prefix::Commands =>
-                            pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true),
-                        proof_worker::Prefix::Proofs =>
-                            pipeline.proofs.finish_due(e, &cx.unloaded, stages, &mut consts, &mut pipeline.pending_lints, true),
-                    };
-                    result.map_err(|status| {
+            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
+                pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
+                    .map_err(|status| {
                         failed = Some(status);
                         crate::meta::Ex::abort()
                     })
-                };
-                proof_worker::with_prefix(&mut finish, || {
-                    e.run_handler_command(cmd, hscope, Schedule::Theorem(readers))
-                })
-            } else {
-                e.run_handler_command(cmd, hscope, crate::elab::command::Schedule::Ordered)
             };
+            let schedule = match readers {
+                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
+                None => crate::elab::command::Schedule::Ordered,
+            };
+            let r = e.run_handler_command(cmd, hscope, schedule);
             if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
             if let Some(proof) = e.scheduled_proof.take() {
                 assert!(scheduled.is_none());

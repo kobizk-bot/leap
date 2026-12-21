@@ -272,6 +272,13 @@ impl<T> Reply<T> {
     pub(super) fn ready(&mut self) -> bool { self.0.ready() }
     pub(super) fn release(&self) -> Sender<SendObjs> { self.1.clone() }
 
+    /// Read a result without committing the task's observations. A kernel
+    /// request inside a later command can precede source-order publication.
+    pub(super) fn peek(&mut self) -> Result<&T, String> {
+        let (_, result) = lean_rt::interp::wait_for_command(|| self.0.peek()).map_err(Clone::clone)?;
+        result.as_ref().map_err(ToString::to_string)
+    }
+
     pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, Decline> {
         let mut ticket = self.0;
         let parked = !ticket.ready();

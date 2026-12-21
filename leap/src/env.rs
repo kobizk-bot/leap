@@ -1760,16 +1760,22 @@ impl Env {
         Some(sink.intern_node(Node::of(E::App(f, tt))))
     }
 
+    /// An early kernel request reads the very same value the driver
+    /// installs, while the signature remains visible on the main branch.
+    pub(crate) fn completed_theorem(&self, st: &Store, i: usize) -> Option<Const> {
+        let mut c = self.pending_theorem(i)?.clone();
+        let Kind::Thm { value: proof, .. } = &mut c.kind else { unreachable!() };
+        *proof = self.proof_value(st, i, false)?.into();
+        Some(c)
+    }
+
     /// Finalize the one slot allocated by the signature. Versions which
     /// already hold it keep their own relative view of the same proof.
     pub(crate) fn complete_proof(&mut self, st: &Store, i: usize) -> bool {
         let local = i - self.imported_len();
-        let value = self.proof_value(st, i, false).expect("only completed proofs enter the kernel queue");
+        let c = self.completed_theorem(st, i).expect("only completed proofs enter the kernel queue");
         let pending = self.consts.pending.remove(&local).expect("pending theorem");
         self.consts.views.remove(&local);
-        let mut c = pending.signature.clone();
-        let Kind::Thm { value: proof, .. } = &mut c.kind else { unreachable!() };
-        *proof = value.into();
         self.consts.own_slot(local).set(Box::new(c)).expect("one completion per signature");
         let committed = !pending.proof.abandoned();
         if !committed { self.mark_commit_abandoned(i); }

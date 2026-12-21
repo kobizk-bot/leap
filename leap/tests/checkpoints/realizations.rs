@@ -1066,3 +1066,41 @@ run_cmd do
     assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
     assert!(log.contains("resumed=1 ") || log.contains("resumed=2 "), "{log}");
 }
+
+/// A speculative header checks both the earlier theorem and a helper
+/// produced by its proof, rolls back, then needs the same prefix again.
+/// Neither the previous command's records nor its checks belong to the header.
+#[test]
+fn restoring_a_header_keeps_the_earlier_proofs_checked_branch() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+elab "makeHelper" : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `helper
+  let check : CoreM Unit := do
+    addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkConst ``True.intro })
+  liftM check
+  closeMainGoalUsing `makeHelper fun _ _ => pure (mkConst name)
+
+elab "checkBacktracked " n:ident : term => do
+  let check : CoreM Unit := withOptions (Elab.async.set · false) do
+    for (name, value) in [(`checkHelper, n.getId ++ `helper), (`checkProof, n.getId)] do
+      addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkConst value })
+  let saved ← Term.saveState
+  liftM check
+  saved.restore
+  liftM check
+  return mkConst ``True
+"#;
+    let use_proof = r#"import Aeneas
+
+theorem earlier : True := by makeHelper
+theorem consumer : checkBacktracked earlier := earlier
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_proof)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
+    assert!(log.contains("proof reader: completed="), "{log}");
+}
