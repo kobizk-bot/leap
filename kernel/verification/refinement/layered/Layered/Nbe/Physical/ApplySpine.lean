@@ -284,7 +284,7 @@ private theorem apply_many_neutral_ok {W G Δ} {en en' : nbe.Engine}
   have hs1Val : s1.val = args.val.drop i.val := slice_index_range_from_val hs1
   have hextra : List.Forall₂ (ReadsVal (EngineRd en)) s1.val (argCodes.drop i.val) := by
     rw [hs1Val]; exact forall₂_drop i.val hargs
-  have ⟨hGfEq, hargUs⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
+  have ⟨hGfEq, hargUs, hheadCh⟩ := hinv.neuOrigin f hd sp bvs hsv hbvs
   obtain ⟨_, hfRef, hargUsO⟩ := apply_many_origin_allows_refines hallowF hallowArgs
   have hjoinEq :
       ((headOrigin G (EngineRd en) hd).join (LocalOrigin.joinList (bvs.map G.handles.val))).join
@@ -302,7 +302,7 @@ private theorem apply_many_neutral_ok {W G Δ} {en en' : nbe.Engine}
     · rw [hs1Val] at hus
       exact hargUsO u hus
   obtain ⟨G', hp, hreadV2, hGv2⟩ := Inv.of_neutral_apply_slice hinv hh hspR hbvs hextra
-    (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh') hcompat hnas
+    (fun n ls c hh' => hinv.valsClass f hd sp n ls c hsv hh') hheadCh hcompat hnas
   rw [hjoinEq] at hGv2
   refine ⟨G', hp, .neutral ch (base ++ argCodes.drop i.val), hreadV2, ?_, ?_,
     fun _ _ _ => Derives.applySpine_neutral_append hna⟩

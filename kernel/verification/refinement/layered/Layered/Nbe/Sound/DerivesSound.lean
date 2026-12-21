@@ -62,6 +62,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | whnfRefl => exact sound_whnfRefl
   | whnfStep _ _ ih1 ih2 => exact sound_whnfStep ih1 ih2
   | stepLocal _ _ h3 ih1 ih2 => exact sound_stepLocal ih1 ih2 h3
+  | stepLet _ ih1 => exact sound_stepLet ih1
   | stepProj _ _ _ ih1 ih2 ih3 => exact sound_stepProj ih1 ih2 ih3
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => exact sound_stepNative hkm h1 h2 h3 ih1 ih2 h6
   | stepSucc h1 _ _ _ _ _ ih1 => exact sound_stepSucc h1 ih1
@@ -164,6 +165,7 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | headConst h1 h2 h3 _ ih => exact sound_headConst h1 h2 h3 ih
   | headProj _ _ ih1 ih2 => exact sound_headProj ih1 ih2
   | headStuck _ ih1 => exact sound_headStuck ih1
+  | headLet => exact sound_headLet
   | inferBound h1 h2 _ ih => exact sound_inferBound h1 h2 ih
   | inferFree h1 h2 h3 =>
     exact sound_inferFree h1 h2 h3
