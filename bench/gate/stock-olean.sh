@@ -2522,14 +2522,21 @@ HOME_NAME=la-scratch la_run_lean la-bad-import "$w/la-scratch" ./sub/BadImport.l
 # reports the tab and stops before the first command.
 printf 'import\tInit\n#check List\n' > "$w/la-scratch/sub/BadTab.lean"
 HOME_NAME=la-scratch la_run_lean la-bad-tab "$w/la-scratch" ./sub/BadTab.lean; tab_error=$?
-if [ "$lake_error" = 1 ] && [ "$raw_error" = 1 ] && [ "$tab_error" = 1 ] &&
+# After a valid header the parser recovers a command token. Report both
+# errors, then elaborate the next command.
+printf 'import Lean\nimport\tStd\n#check List\n' > "$w/la-scratch/sub/LateImport.lean"
+HOME_NAME=la-scratch la_run_lean la-late-import "$w/la-scratch" ./sub/LateImport.lean; late_error=$?
+if [ "$lake_error" = 1 ] && [ "$raw_error" = 1 ] && [ "$tab_error" = 1 ] && [ "$late_error" = 1 ] &&
    grep -Fxq 'error: ./sub/BadImport.lean:1:6: unexpected end of input' "$out/la-bad-import.log" &&
    grep -Fxq './sub/BadImport.lean:1:6: error: unexpected end of input; expected identifier' "$out/la-raw-import.log" &&
    grep -Fq 'BadTab.lean:1:6: tabs are not allowed; please configure your editor to expand them' "$out/la-bad-tab.log" &&
-   ! grep -Fq 'List.{' "$out/la-bad-tab.log"; then
+   ! grep -Fq 'List.{' "$out/la-bad-tab.log" &&
+   grep -Fq 'LateImport.lean:2:6: tabs are not allowed' "$out/la-late-import.log" &&
+   grep -Fq 'LateImport.lean:2:0: unexpected command' "$out/la-late-import.log" &&
+   grep -Fq 'LateImport.lean:3:0: List.{' "$out/la-late-import.log"; then
   row scratch-import 1 "Lake and raw Lean diagnostics"
 else
-  row scratch-import 0 "Lake exit $lake_error, raw exit $raw_error, tab exit $tab_error, see la-bad-import.log, la-raw-import.log and la-bad-tab.log"
+  row scratch-import 0 "Lake exit $lake_error, raw exit $raw_error, tab exit $tab_error, late import exit $late_error, see la-bad-import.log, la-raw-import.log, la-bad-tab.log and la-late-import.log"
 fi
 # True standalone outside any Lake workspace must keep default 200k / no workspace options.
 HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?

@@ -7147,6 +7147,7 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
 /// What Lean's `elabCommand` does with a command its macros or command elaborators take: elaborate a macro's
 /// expansion, or take up the records of the elaborator that ran.
 enum CommandStep {
+    NoElaborator,
     Expanded(crate::parse::stx::Stx),
     Ran(Vec<LeanRecord>),
 }
@@ -7277,8 +7278,13 @@ impl<C: Core> Meta<C> {
                 Err(msg) => return err(msg),
             }
         }
-        // Lean's `elabCommand`: elaborators that all decline, or none at all.
-        if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
+        // A declined macro can leave no elaborator. Let the caller report the syntax kind
+        // in the same way as a command with no registered macros.
+        if es.is_empty() {
+            return Ok(CommandStep::NoElaborator);
+        }
+        use crate::meta::msg_data::MsgData;
+        self.rt.elab().throw_msg(crate::md!["unexpected syntax", MsgData::indent_d(MsgData::Syntax(stx.to_syntax()))])
     }
 }
 
@@ -8228,6 +8234,7 @@ impl<C: Core> Elab<C> {
         let step = meta.lean_meta_command_go(&kind, stx, &ms, &es, core);
         drop(meta);
         let done = match step {
+            Ok(CommandStep::NoElaborator) => return None,
             Ok(CommandStep::Expanded(s)) => self.with_macro_expansion_info(&stx.to_syntax(), &s.to_syntax(), |me| me.elab_command(&s)),
             Ok(CommandStep::Ran(recs)) => self.take_records(recs),
             Err(e) => Err(e),

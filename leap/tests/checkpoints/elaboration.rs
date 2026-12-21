@@ -866,3 +866,26 @@ fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
 fn lazy_imported_parsers_match_stock_when_forced() {
     check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
 }
+
+/// Parser and macro output can be leaves. Missing elaborators and elaborators that
+/// decline also have distinct diagnostics. In all cases the next command still runs.
+#[test]
+fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
+    let project = fixture_failing(&[("CompPoly", include_str!("../fixtures/command_recovery.lean"))]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    let errors: Vec<_> = messages.lines().filter_map(|s| s.split_once(": error: ").map(|(_, msg)| msg)).collect();
+    assert_eq!(errors, [
+        "elaboration function for `unhandledCommand` has not been implemented",
+        "unexpected command",
+        "unexpected command",
+        "unexpected command",
+        "unexpected syntax",
+        "elaboration function for `declinedMacro` has not been implemented",
+    ], "{messages}");
+    assert!(messages.contains("unexpected syntax\n  declined\n"), "{messages}");
+    assert!(messages.contains(": info: List.{u}"), "{messages}");
+}
