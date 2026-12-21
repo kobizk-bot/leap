@@ -6519,7 +6519,16 @@ impl Workspace {
                         let got = staged.admit(&cache, &keys)?;
                         // What the build derived from the dependency set, of the top package, once the package is admitted:
                         // one that does not come leaves the package's admission as it is.
-                        match staged.admit_derived(&cache, |refs| self.reconstruct_set(plan, native_keys, &package, refs, cfg)) {
+                        // The derived image is slim over this binary's toolchain image: a release bundles it, and a
+                        // home of another binary makes it first when it has none.
+                        let made = |refs: &crate::build::dependency_cache::DerivedRefs| {
+                            let set = self.reconstruct_set(plan, native_keys, &package, refs, cfg)?;
+                            if crate::build::dependency_cache::toolchain_image(&cache.join("snapshots"), &set.toolchain_artifacts).is_none() {
+                                toolchain_startup_snapshots(&self.base, Path::new(&std::env::var_os("HOME").unwrap_or_default()));
+                            }
+                            Ok(set)
+                        };
+                        match staged.admit_derived(&cache, made) {
                             Some(Ok(bytes)) => log_line(cfg, &format!("downloaded what a build derived from {package}'s dependency set ({} MB) from the leap cache", bytes / 1_000_000)),
                             Some(Err(e)) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
                             None => {}
@@ -9952,9 +9961,35 @@ fn copy_bundled_dir(src: &Path, dst: &Path) {
 /// fallback runs on a fresh `HOME` map them directly without replaying Lean core.
 fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     let temp = TempDir::new("leap-bundle-snap");
-    let work = temp.path();
-    let fake_home = work.join("home");
+    let fake_home = temp.path().join("home");
     std::fs::create_dir_all(&fake_home).unwrap_or_else(|e| fail(&format!("{}: {e}", fake_home.display())));
+    toolchain_startup_snapshots(base, &fake_home);
+    let snap_src = fake_home.join(".cache/leap/snapshots");
+    if snap_src.is_dir() {
+        let snap_dst = out.join("snapshots");
+        for entry in std::fs::read_dir(&snap_src).unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display()))) {
+            let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display())));
+            let from = entry.path();
+            let name = entry.file_name();
+            if let Some(key) = name.to_str()
+                && from.is_dir()
+                && crate::build::cache::snapshot_complete(&from, key)
+            {
+                copy_bundled_dir(&from, &snap_dst.join(key));
+            }
+        }
+    }
+    let startup_src = fake_home.join(".cache/leap/startup");
+    if startup_src.is_dir() {
+        copy_bundled_dir(&startup_src, &out.join("startup"));
+    }
+}
+
+/// The startup snapshot of the toolchain set `base` (its dependency snapshot, kernel image and `startup/` indices),
+/// made in the user's cache of the home `home` by a build of a module that imports `Init` alone over it.
+fn toolchain_startup_snapshots(base: &Path, home: &Path) {
+    let temp = TempDir::new("leap-toolchain-snap");
+    let work = temp.path();
     let seed_file = work.join("StartupSeed.lean");
     write_output(&seed_file, "import Init\n");
     let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
@@ -9985,7 +10020,7 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
         .arg(&build_out)
         .arg("--startup-only")
         .arg("Leap.StartupSeed")
-        .env("HOME", &fake_home)
+        .env("HOME", home)
         .env("LEAP_TOOLCHAIN", base)
         .env_remove("LEAP_BUILD_CACHE")
         .env_remove("LEAP_LEAN_PATH");
@@ -9993,26 +10028,7 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log_path, None, |_| {})
         .unwrap_or_else(|e| e.exit());
     if !status.success() {
-        fail_with_log(&format!("bundle-programs: startup snapshot build ended with {status}"), &log_path);
-    }
-    let snap_src = fake_home.join(".cache/leap/snapshots");
-    if snap_src.is_dir() {
-        let snap_dst = out.join("snapshots");
-        for entry in std::fs::read_dir(&snap_src).unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display()))) {
-            let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", snap_src.display())));
-            let from = entry.path();
-            let name = entry.file_name();
-            if let Some(key) = name.to_str()
-                && from.is_dir()
-                && crate::build::cache::snapshot_complete(&from, key)
-            {
-                copy_bundled_dir(&from, &snap_dst.join(key));
-            }
-        }
-    }
-    let startup_src = fake_home.join(".cache/leap/startup");
-    if startup_src.is_dir() {
-        copy_bundled_dir(&startup_src, &out.join("startup"));
+        fail_with_log(&format!("the toolchain's startup snapshot: its build ended with {status}"), &log_path);
     }
 }
 
