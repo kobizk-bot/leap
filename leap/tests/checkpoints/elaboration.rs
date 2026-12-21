@@ -755,6 +755,11 @@ fn kernel_check_closes_over_the_current_declaration_of_a_dependency() {
     check_project(&[("Aeneas", include_str!("../fixtures/kernel_check_local_alias.lean"))]);
 }
 
+#[test]
+fn instantiated_local_contexts_keep_their_own_types_and_let_values() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiated_local_contexts.lean"))]);
+}
+
 /// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
 /// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
 #[test]
@@ -762,6 +767,13 @@ fn info_tree_terms_keep_their_metavariables() {
     let project = check_project(&[("CompPoly", include_str!("../fixtures/info_terms_uninstantiated.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
     assert!(!messages.contains("Forbidden variable"), "{messages}");
+}
+
+/// Metaprograms can see the value and original header before an asynchronous
+/// proof completes. Synchronous bodies also record their auxiliary locals.
+#[test]
+fn declaration_values_use_source_headers_and_proof_local_contexts() {
+    check_project(&[("CompPoly", include_str!("../fixtures/declaration_values.lean"))]);
 }
 
 /// Forwarded commands (`elabCommand` inside `withNewMCtxDepth`, such as `ToJson`/`FromJson` deriving)
@@ -927,4 +939,24 @@ run_cmd do
         assert!(messages.contains(&format!("constructor '{name}.mk' has too many scalar fields")), "{messages}");
     }
     assert!(messages.contains("checked both environments"), "{messages}");
+}
+
+/// The frontend reports the completed tree after the command's own messages and
+/// isolated output. An asynchronous linter contributes a tree and a later snapshot.
+#[test]
+fn frontend_info_report_preserves_linter_locals_and_message_order() {
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/frontend_info_report.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let mut reports = messages.split("command message").skip(1);
+    let asynchronous = reports.next().unwrap();
+    let synchronous = reports.next().unwrap();
+    assert!(reports.next().is_none(), "{messages}");
+    let ordered = |mut text: &str, parts: &[&str]| {
+        for part in parts {
+            text = text.split_once(part).unwrap_or_else(|| panic!("missing {part} in {text}")).1;
+        }
+    };
+    ordered(asynchronous, &["captured output", "[Elab.info]", "[Term] localIndex.succ : Nat", "linter message"]);
+    ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
+    assert!(!synchronous.contains("localIndex"), "{messages}");
 }

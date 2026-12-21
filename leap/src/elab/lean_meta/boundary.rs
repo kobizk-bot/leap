@@ -1802,8 +1802,7 @@ fn emit_meta_traces<C: Core>(rt: &mut Rt<H<C>>, core: Ref<'_, lean::CoreContext>
         return Ok(());
     }
     let reference = lean_rt::calls::core_reference(rt, core)?;
-    let reference = super::syntax::of_lean(&mut rt.host, reference.borrow().erase())?;
-    super::traces::emit_meta(rt, &reference, events)?;
+    super::traces::emit_meta(rt, reference.borrow(), events)?;
     Ok(())
 }
 
@@ -3585,12 +3584,12 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         Ok(Outcome::Mismatch(f, x, mut ctx)) => {
             // Outer variables are read-only at a new depth. Extend the caller's persistent
             // context with the builder's private bindings only for the throwing action.
-            ctx.exprs.retain(|(_, d, _, _)| d.depth >= ctx.depth);
-            ctx.levels.retain(|(_, depth, _)| *depth >= ctx.depth);
+            ctx.variables.exprs.retain(|(_, d, _, _)| d.depth >= ctx.variables.depth);
+            ctx.variables.levels.retain(|(_, depth, _)| *depth >= ctx.variables.depth);
             // Normal write-back numbers the private variables without exporting them.
             leave(rt, old, &[])?;
             let caller = m.sref.get_owned();
-            let local = state::extend_captured_context(rt, caller.borrow().mctx().to_owned(), &ctx)?;
+            let local = state::extend_captured_context(rt, caller.borrow().mctx().to_owned(), &ctx.variables)?;
             let mut st = caller.into_mut();
             st.set_mctx(local);
             let temporary = rt.new_ref(st.into_obj());
@@ -4597,6 +4596,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(saved_state_restore::<C>());
     terms::register(rt);
     rt.over_sig(super::messages::commit_prim::<C>());
+    rt.over_sig(super::messages::defer_info_report_prim::<C>());
     rt.over_sig(super::messages::commit_snapshot_tasks_prim::<C>());
     let ps: &[(&str, Typed<H<C>>)] = &[
         ("Leap.currentMessages", super::messages::current_prim::<C>()),
