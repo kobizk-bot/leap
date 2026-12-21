@@ -11,6 +11,8 @@ mod diagnostics;
 mod do_handlers;
 pub(in crate::elab) use do_handlers::DoOp;
 mod env;
+#[cfg(test)]
+pub(crate) use env::{SPEC_CACHE_EXT, split_entries};
 pub(crate) mod stock;
 pub(super) use env::State as PreliminaryConstant;
 mod frame;
@@ -29,6 +31,9 @@ mod lcnf_types;
 mod lcnf_worklists;
 mod config;
 mod grind;
+mod guard_msgs;
+#[cfg(test)]
+pub(crate) use guard_msgs::guard_char_case;
 mod discr_tree;
 mod handles;
 mod info;
@@ -80,6 +85,8 @@ pub use env::ScopeOp;
 mod state;
 mod tactic_dispatch;
 mod syntax;
+#[cfg(test)]
+pub(crate) use syntax::syntax_visit_case;
 mod terms;
 mod keyed_decls;
 mod parser_ext;
@@ -960,6 +967,8 @@ thread_local! {
     /// When `IMPORTS` was expanded to canonical external-layer roots, the target's actual direct dependency roots
     /// and reachable module closure so startup can fall back on cross-module collisions and mask out-of-scope images.
     static DIRECT_IMPORTS: std::cell::RefCell<Option<(Vec<String>, rustc_hash::FxHashSet<String>)>> = const { std::cell::RefCell::new(None) };
+    /// Snapshot directory where `FastParserDecoder` caches dependency-set `FirstTokens` metadata (`parser-ft-*.bin`).
+    static PARSER_FT_CACHE_DIR: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
     /// The modules whose import closure's images run their initializers when a file build's runtime starts, with the
     /// meta layer's own (`LeapMeta`'s import closure): stock `lean`'s ([`STOCK_STARTUP_ROOTS`]), with `LeapServer` in
     /// the language server, or a running program's static imports. The other images' regular initializers wait for an
@@ -2645,6 +2654,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         instances::register(rt);
         lsp_server::register(rt);
         grind::register(rt);
+        guard_msgs::register(rt);
         parser::register(rt);
         parser_ext::register(rt);
         trie::register(rt);
@@ -3376,6 +3386,7 @@ impl<C: Core> Meta<C> {
             _ => Ok(None),
         };
         rt.host.lean_commands -= 1;
+        rt.host.parsing.parsed_header = None;
         let scope_frame = std::mem::replace(&mut rt.host.scope_frame, parent_scope_frame).unwrap();
         rt.host.exts.frames_epoch = frames0;
         rt.host.command_aux = aux;
@@ -6477,9 +6488,19 @@ fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) 
 pub fn set_build_imports(names: &[String], startup: Vec<String>, build_modules: &[String], dependencies: Vec<(String, DependencyImage)>) {
     IMPORTS.with(|i| *i.borrow_mut() = Some(names.to_vec()));
     DIRECT_IMPORTS.with(|d| *d.borrow_mut() = None);
+    PARSER_FT_CACHE_DIR.with(|p| *p.borrow_mut() = None);
     STARTUP_ROOTS.with(|r| *r.borrow_mut() = Some(startup));
     BUILD_MODULES.with(|b| *b.borrow_mut() = build_modules.iter().cloned().collect());
     DEPENDENCY_IMAGES.with(|d| *d.borrow_mut() = dependencies.into_iter().collect());
+}
+
+/// Set the dependency snapshot directory for caching decoded `ParserDescr` `FirstTokens` (`parser-ft-*.bin`).
+pub fn set_parser_ft_cache_dir(dir: Option<std::path::PathBuf>) {
+    PARSER_FT_CACHE_DIR.with(|p| *p.borrow_mut() = dir);
+}
+
+pub(super) fn parser_ft_cache_dir() -> Option<std::path::PathBuf> {
+    PARSER_FT_CACHE_DIR.with(|p| p.borrow().clone())
 }
 
 /// Record the target's actual direct dependency roots and reachable module closure when `set_build_imports`
@@ -7138,11 +7159,11 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
 }
 
 
-/// What Lean's `elabCommand` does with a command its macros or command elaborators take: elaborate a macro's
-/// expansion, or take up the records of the elaborator that ran.
-enum CommandStep {
-    Expanded(crate::parse::stx::Stx),
-    Ran(Vec<LeanRecord>),
+/// `elabCommand` reports a missing handler differently from `elabCommandUsing` exhausting its entries.
+pub(super) enum CommandStep {
+    Missing,
+    Declined,
+    Ran,
 }
 
 impl<C: Core> Meta<C> {
@@ -7238,41 +7259,6 @@ impl<C: Core> Meta<C> {
                 Obj::<lean_rt::view::Nat>::small(idx), parents.clone(), lean_rt::typed::Erased,
             )
         })
-    }
-
-    fn lean_meta_command_go(&mut self, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32], core: bool) -> R<CommandStep> {
-        use crate::parse::stx::Stx as PStx;
-        for &f in ms {
-            let decl = self.decl_name(f);
-            let el = self.rt.elab();
-            let expansion = match el.native_macro(decl) {
-                Some(native) => native(self.rt.elab(), &stx.to_syntax())?.map(|s| PStx::of_syntax(&s)),
-                None => {
-                    let source = self.rt.host.source.clone();
-                    let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
-                    match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
-                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?),
-                        Ok(None) => None,
-                        Err(e) => return Err(e.into_ex()),
-                    }
-                }
-            };
-            if let Some(s) = expansion {
-                return Ok(CommandStep::Expanded(s));
-            }
-        }
-        // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
-        for &f in es {
-            let source = self.rt.host.source.clone();
-            let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
-            match self.core_run(core, kind, |meta| meta.run_command(f, l)) {
-                Ok(Some(recs)) => return Ok(CommandStep::Ran(recs)),
-                Ok(None) => continue,
-                Err(msg) => return err(msg),
-            }
-        }
-        // Lean's `elabCommand`: elaborators that all decline, or none at all.
-        if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 }
 
@@ -8200,71 +8186,55 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare, else
-    /// Lean's own for a kind the native elaborator does not elaborate (Lean core's code, run from its IR): the latest
-    /// macro that does not reject the command expands it (a native expansion when there is one), and the expansion is
-    /// elaborated; `None` when the kind has neither.
-    pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
-        let k = stx.node_kind()?;
-        let kind = self.m.st_ref().names.display(k);
-        let mut meta = Meta::enter(self)?;
+    /// `elabCommandUsing` tries each entry once. Dependencies and the module come before native command
+    /// elaborators, then the remaining core entries. Macro dispatch is complete before this step.
+    fn try_command_elabs(&mut self, stx: &crate::parse::stx::Stx, core: bool) -> R<CommandStep> {
+        let Some(k) = stx.node_kind() else { return Ok(CommandStep::Missing) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(CommandStep::Missing) };
         let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
-        let (ms, es) = (meta.imported(Table::Macros, key), meta.imported(Table::Commands, key));
-        let core = ms.is_empty() && es.is_empty();
-        let (ms, es) = if core { (meta.core_imported(Table::Macros, key), meta.core_imported(Table::Commands, key)) } else { (ms, es) };
-        if ms.is_empty() && es.is_empty() {
-            return None;
+        let es = if core { meta.core_imported(Table::Commands, key) } else { meta.imported(Table::Commands, key) };
+        if es.is_empty() {
+            return Ok(CommandStep::Missing);
         }
         if let Some(e) = &meta.rt.host.exts.module_error {
-            return Some(err(e.clone()));
+            return err(e.clone());
         }
+        let kind = meta.rt.elab().m.st_ref().names.display(k);
         let before = meta.rt.elab().aux_decls.len();
-        let step = meta.lean_meta_command_go(&kind, stx, &ms, &es, core);
-        drop(meta);
-        let done = match step {
-            Ok(CommandStep::Expanded(s)) => self.with_macro_expansion_info(&stx.to_syntax(), &s.to_syntax(), |me| me.elab_command(&s)),
-            Ok(CommandStep::Ran(recs)) => self.take_records(recs),
-            Err(e) => Err(e),
-        };
-        Some(done.and_then(|()| self.commit_aux_since(before)))
-    }
-
-    /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of
-    /// `stx`, which come before Lean's own (the native elaborator's) in `commandElabAttribute`'s entries: `None`
-    /// when there are none or all of them decline (`unsupportedSyntax`).
-    pub(super) fn lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
-        let k = stx.node_kind()?;
-        let kind = self.m.st_ref().names.display(k);
-        let mut meta = Meta::enter(self)?;
-        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
-        let es = meta.imported(Table::Commands, key);
-        if es.is_empty() {
-            return None;
-        }
-        let before = meta.rt.elab().aux_decls.len();
-        let mut ran = None;
-        for &f in &es {
-            // Its source information spans the module's text, which `reprint` and `prettyPrint` read.
+        for f in es {
+            // The source information spans the module's text, which `reprint` and `prettyPrint` read.
             let source = meta.rt.host.source.clone();
             let l = parser::encode_stx(&mut meta.rt.host, source.borrow(), stx);
-            match meta.core_run(false, &kind, |meta| meta.run_command(f, l)) {
+            match meta.core_run(core, &kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => {
-                    ran = Some(Ok(recs));
-                    break;
+                    drop(meta);
+                    self.take_records(recs)?;
+                    self.commit_aux_since(before)?;
+                    return Ok(CommandStep::Ran);
                 }
                 Ok(None) => continue,
-                Err(msg) => {
-                    ran = Some(Err(msg));
-                    break;
-                }
+                Err(msg) => return err(msg),
             }
         }
-        drop(meta);
-        let done = match ran? {
-            Ok(recs) => self.take_records(recs),
-            Err(msg) => err(msg),
-        };
-        Some(done.and_then(|()| self.commit_aux_since(before)))
+        Ok(CommandStep::Declined)
+    }
+
+    pub(super) fn lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> R<CommandStep> {
+        self.try_command_elabs(stx, false)
+    }
+
+    pub(super) fn lean_meta_core_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
+        match self.try_command_elabs(stx, true) {
+            Ok(CommandStep::Missing) => None,
+            Ok(CommandStep::Declined) => Some(self.unexpected_command_syntax(stx)),
+            Ok(CommandStep::Ran) => Some(Ok(())),
+            Err(e) => Some(Err(e)),
+        }
+    }
+
+    pub(super) fn unexpected_command_syntax(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["unexpected syntax", MsgData::indent_d(MsgData::Syntax(stx.to_syntax()))])
     }
 
     /// Run an interpreted builtin command on the native environment and retain its extension entries.
@@ -8632,7 +8602,7 @@ impl<C: Core> Elab<C> {
         // `logAt`: the reference's position, and its tail position or else the position as the end.
         let start = reference.head_pos().unwrap_or(0);
         let stop = reference.tail_end().unwrap_or(start);
-        self.emit_range(reference, start, Some(stop), severity, msg, linter)
+        self.emit_range(reference, start, Some(stop), severity, msg, linter, false)
     }
 
     /// Format the texts of the command's messages that have none yet (`messages::render_texts`).
@@ -8651,6 +8621,7 @@ impl<C: Core> Elab<C> {
         severity: super::log::Severity,
         msg: crate::meta::ErrMsg,
         linter: Option<crate::name::Name>,
+        keep_full_range: bool,
     ) -> R<()> {
         use super::log::{Message, Severity};
         self.log_refused_exponents()?;
@@ -8669,7 +8640,8 @@ impl<C: Core> Elab<C> {
                 Severity::Error
             } else { severity };
             let text = msg.formatted().expect("without the meta layer every message is native").to_owned();
-            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags: Default::default(), text: text.into(), lean: None, reported: false });
+            let flags = super::log::MessageFlags { keep_full_range, ..Default::default() };
+            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags, text: text.into(), lean: None, reported: false });
             return Ok(());
         };
         let rt = &mut meta.rt;
@@ -8690,6 +8662,13 @@ impl<C: Core> Elab<C> {
                     let (pos, sev) = (Obj::<lean_rt::view::Nat>::small(start as usize), Obj::<lean_rt::view::Nat>::small(severity as usize));
                     let stop = stop.map_or_else(Obj::none, |p| Obj::some(Obj::<lean_rt::view::Nat>::small(p as usize)));
                     let m = lean_rt::calls::native_text_message(rt, pos.borrow(), stop, sev.borrow(), text, opts.borrow(), lean_rt::typed::Erased)?;
+                    let m = if keep_full_range {
+                        let mut m = m.into_mut();
+                        m.set_keep_full_range(true);
+                        m.into_obj()
+                    } else {
+                        m
+                    };
                     messages::append(rt, m.borrow())
                 })();
                 logged.map_err(crate::meta::Ex::trap)?;
@@ -10618,5 +10597,67 @@ mod region_header_cache_tests {
         assert!(!section_in_file_with(&h2, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &unknown));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn parsed_header_cache_is_task_local_and_command_gated() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                type Native = crate::meta::Meta;
+                set_imports(&["Lean".into()]);
+                let mut el = Elab::new(Native::new(
+                    crate::env::Store::empty(),
+                    crate::env::Env::new(Vec::new()),
+                    Default::default(),
+                ));
+                let mut meta = Meta::enter(&mut el).expect("meta layer");
+                let rt = &mut meta.rt;
+                let parse_fn = fun(rt, "Lean.parseImports'");
+                let file = Obj::string("Test.lean");
+
+                // Outside a command (`rt.host.command == false`), `parseImports'` must not cache.
+                rt.host.command = false;
+                rt.host.parsing.parsed_header = None;
+                let _ = rt.call_objs(parse_fn, vec![Obj::string("import A\ndef x := 1"), file.clone(), Obj::scalar(0)]).unwrap();
+                assert!(rt.host.parsing.parsed_header.is_none());
+
+                // Inside a command, parent populates its own cache entry.
+                rt.host.command = true;
+                let parent_src = "import Parent.One\ndef p := 1";
+                let _ = rt.call_objs(parse_fn, vec![Obj::string(parent_src), file.clone(), Obj::scalar(0)]).unwrap();
+                let parent_header_addr = rt.host.parsing.parsed_header.as_ref().expect("parent cached").2.borrow().addr();
+
+                // Switching to a freshly forked child task starts with an empty cache and preserves parent's entry.
+                let parent_ctx = TaskContext::switch(rt, None, false, true);
+                assert!(rt.host.parsing.parsed_header.is_none(), "child task must start with empty parsed_header");
+                assert!(rt.host.command, "forked task inherits command flag");
+
+                let child_src = "import Child.Two\ndef c := 2";
+                let _ = rt.call_objs(parse_fn, vec![Obj::string(child_src), file.clone(), Obj::scalar(0)]).unwrap();
+                let child_header_addr = rt.host.parsing.parsed_header.as_ref().expect("child cached").2.borrow().addr();
+                assert_ne!(child_header_addr, parent_header_addr);
+
+                // Switching back to parent restores parent's cached header untouched.
+                let child_ctx = TaskContext::switch(rt, parent_ctx, false, false);
+                let restored = rt.host.parsing.parsed_header.as_ref().expect("parent cache preserved");
+                assert_eq!(restored.0.borrow().as_str(), parent_src);
+                assert_eq!(restored.2.borrow().addr(), parent_header_addr);
+
+                // Switching back to child restores child's cached header.
+                let parent_ctx2 = TaskContext::switch(rt, child_ctx, false, true);
+                let child_restored = rt.host.parsing.parsed_header.as_ref().expect("child cache preserved");
+                assert_eq!(child_restored.0.borrow().as_str(), child_src);
+                assert_eq!(child_restored.2.borrow().addr(), child_header_addr);
+
+                // Finish child and return to parent.
+                let _ = TaskContext::switch(rt, parent_ctx2, true, false);
+                rt.host.command = false;
+                rt.host.parsing.parsed_header = None;
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

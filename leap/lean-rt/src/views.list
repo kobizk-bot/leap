@@ -257,3 +257,4 @@ Std.Format as Format
 String.Slice as StringSlice
 Lean.Syntax.Traverser as SyntaxTraverser
 Lean.PrettyPrinter.Formatter.State as FormatterState
+Lean.ModuleHeader
