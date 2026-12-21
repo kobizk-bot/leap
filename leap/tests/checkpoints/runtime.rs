@@ -722,6 +722,44 @@ def lastStep (n : Nat) := withDefault (immediate n)
     assert_eq!(run("worker"), expected);
 }
 
+/// A realization compiles the splitter with the cache its matcher saw.
+/// Intervening compiler results extend the history of the same module.
+#[test]
+fn command_reader_keeps_the_matcher_cache_for_later_realizations() {
+    let source = r#"import Lean
+
+def earlier (a b : Nat) : String :=
+  match a, b with
+  | 0, 0 => "at zero"
+  | _, _ => "otherwise"
+
+def unrelated (n : Nat) : String := toString n ++ "otherwise"
+def nextGroup : List String := ["at zero", "otherwise"]
+#print equations earlier
+def earlierSplit := @earlier.match_1.splitter
+#eval earlier 0 0
+#eval earlier 9 2
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"], "{stderr}");
+        if mode == "worker" {
+            for i in 0..3 {
+                assert!(stderr.contains(&format!("compiler worker: AeneasMeta:{i}\n")), "{stderr}");
+            }
+            assert!(!stderr.contains("compiler owner:"), "{stderr}");
+        }
+        let row = rows(&out).pop().unwrap();
+        assert!(row["artifact"].is_string(), "{row}");
+        (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
+    };
+    let expected = run("sync");
+    assert!(expected.0.contains("earlier.eq_2"), "{}", expected.0);
+    assert_eq!(run("worker"), expected);
+}
+
 /// A compiler task inherits the command log with its messages already
 /// reported. It must return only the diagnostics of the task itself.
 #[test]

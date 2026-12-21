@@ -9,8 +9,8 @@ use crate::meta::Meta as Native;
 use lean_rt::interp::{Rt, Trap};
 use lean_rt::obj::{Any, Obj};
 use lean_rt::typed::Erased;
-use lean_rt::view::{Nat, StRef};
-use lean_rt::views::{FrameSpec, Syntax};
+use lean_rt::view::{Nat, Prod, StRef};
+use lean_rt::views::{FrameSpec, Name, Syntax, TreeImpl, TreeImplView};
 
 type Runtime<C> = Rt<MetaHost<C>>;
 type Result<T> = std::result::Result<T, String>;
@@ -24,9 +24,17 @@ fn enter_frame<C: Core>(rt: &mut Runtime<C>, spec: Obj<FrameSpec>) -> lean_rt::i
     Ok(frame.into_obj())
 }
 
-/// State shared by successive compiler invocations: the closed-term
-/// cache at declaration time and occurrences of each declaration group.
-struct Cells([usize; COMPILER_CELLS.len()]);
+type Caches = TreeImpl<Name, Any>;
+type History = Prod<Name, Caches>;
+
+/// The occurrence count affects the name generator even for ordinary
+/// definitions. Only realization groups read earlier closed-term caches,
+/// and those always compile on the owner (see `compile_groups`). A reader
+/// accumulates just this batch's entries in an empty map.
+struct Cells<T> {
+    history: T,
+    counts: T,
+}
 
 fn cell<C: Core>(rt: &mut Runtime<C>, name: &str) -> Result<Obj<StRef<Any>>> {
     let f = rt.find_str(name).ok_or_else(|| format!("unknown compiler reference {name}"))?;
@@ -34,32 +42,52 @@ fn cell<C: Core>(rt: &mut Runtime<C>, name: &str) -> Result<Obj<StRef<Any>>> {
     Ok(value.borrow().as_any_ref().ok_or_else(|| format!("bad compiler reference {name}"))?.to_owned())
 }
 
-impl Cells {
-    fn capture<C: Core>(rt: &mut Runtime<C>, roots: &mut env::reader::Roots) -> Result<Self> {
-        let mut slots = [0; COMPILER_CELLS.len()];
-        for (slot, name) in slots.iter_mut().zip(COMPILER_CELLS) {
-            let object = cell(rt, name)?.borrow().get_owned();
-            *slot = roots.add(object.borrow());
-        }
-        Ok(Self(slots))
+impl Cells<Obj> {
+    fn current<C: Core>(rt: &mut Runtime<C>) -> Result<Self> {
+        let [history, counts] = COMPILER_CELLS;
+        Ok(Self {
+            history: cell(rt, history)?.borrow().get_owned(),
+            counts: cell(rt, counts)?.borrow().get_owned(),
+        })
     }
 
-    fn install<C: Core>(self, rt: &mut Runtime<C>, values: &[Obj]) -> Result<()> {
-        for (slot, name) in self.0.into_iter().zip(COMPILER_CELLS) {
-            cell(rt, name)?.borrow().swap(rt, values[slot].clone()).map_err(|Trap(t)| t)?;
-        }
-        Ok(())
-    }
-
-    fn current<C: Core>(rt: &mut Runtime<C>) -> Result<Vec<Obj>> {
-        COMPILER_CELLS.iter().map(|name| Ok(cell(rt, name)?.borrow().get_owned())).collect()
-    }
-
-    fn restore<C: Core>(rt: &mut Runtime<C>, values: Vec<Obj>) -> Result<()> {
-        for (name, value) in COMPILER_CELLS.into_iter().zip(values) {
+    fn install<C: Core>(self, rt: &mut Runtime<C>) -> Result<()> {
+        for (name, value) in COMPILER_CELLS.into_iter().zip([self.history, self.counts]) {
             cell(rt, name)?.borrow().swap(rt, value).map_err(|Trap(t)| t)?;
         }
         Ok(())
+    }
+
+    fn publish(&self, roots: &mut env::reader::Roots) -> Cells<usize> {
+        Cells { history: roots.add(self.history.borrow()), counts: roots.add(self.counts.borrow()) }
+    }
+}
+
+impl Cells<usize> {
+    fn merge(self, rt: &mut Runtime<Native>, previous: Obj, values: &[Obj]) -> Result<Cells<Obj>> {
+        let delta = values[self.history].borrow().downcast::<History>()?;
+        let old = previous.borrow().downcast::<History>()?;
+        // The returned caches can contain declaration-local expression
+        // handles. Promote only the additions, before extending the history.
+        super::handles::make_lasting(&mut rt.host, delta.erase(), lean_rt::obj::Ref::scalar(0))
+            .map_err(|Trap(t)| t)?;
+        let history = if matches!(delta.snd().view(), TreeImplView::Leaf) {
+            previous
+        } else if !old.fst().eq(delta.fst()) {
+            delta.to_owned().erase()
+        } else {
+            let mut map = old.snd().to_owned();
+            let mut work = vec![delta.snd()];
+            while let Some(node) = work.pop() {
+                if let TreeImplView::Inner(entry) = node.view() {
+                    map = lean_rt::calls::insert_realization_context(rt, Erased, map,
+                        entry.k().to_owned(), entry.v().to_owned()).map_err(|Trap(t)| t)?;
+                    work.extend([entry.l(), entry.r()]);
+                }
+            }
+            Obj::pair(old.fst().to_owned(), map).erase()
+        };
+        Ok(Cells { history, counts: values[self.counts].clone() })
     }
 }
 
@@ -70,7 +98,7 @@ struct Input {
     opts: crate::meta::Opts,
     options: options::PublishedOptions,
     action: usize,
-    cells: Cells,
+    counts: usize,
     messages: LogRoots,
     position: u32,
     scope: u64,
@@ -80,13 +108,15 @@ struct Input {
 struct Output {
     values: env::reader::Returned,
     changes: env::CheckedChanges,
-    cells: Cells,
+    cells: Cells<usize>,
     tasks: Option<usize>,
     had_err_or_sorry: bool,
 }
 
 pub(crate) struct Pending {
     before: env::State,
+    base: env::ExtensionStates,
+    cells: Cells<Obj>,
     inputs: Vec<env::State>,
     result: command_runtime::Reply<Output>,
     spec: Obj<FrameSpec>,
@@ -96,7 +126,7 @@ pub(crate) struct Pending {
 
 impl Input {
     fn capture<C: Core>(
-        rt: &mut Runtime<C>, spec: &Obj<FrameSpec>, action: &Obj,
+        rt: &mut Runtime<C>, spec: &Obj<FrameSpec>, action: &Obj, cells: &Cells<Obj>,
     ) -> std::result::Result<(Self, command_runtime::Prepared, Vec<env::State>), command_runtime::Decline> {
         use command_runtime::Decline;
         let opts = *rt.elab().m.opts();
@@ -110,14 +140,14 @@ impl Input {
         let spec = roots.add(frame.into_obj().borrow().erase());
         let action = roots.add(action.borrow());
         let messages = LogRoots::capture(&rt.elab().messages, &mut roots).map_err(Decline::Capture)?;
-        let cells = Cells::capture(rt, &mut roots)?;
+        let counts = roots.add(cells.counts.borrow());
         let position = rt.elab().command_pos;
         let scope = rt.elab().command_scope;
         let quotation = hygiene::save_quot_scope();
         let environment = roots.add(frozen.borrow());
         let version = command_runtime::Version::capture(rt, frozen.borrow(), &mut roots)
             .and_then(|v| v.prepare(rt)).map_err(Decline::Capture)?;
-        Ok((Self { command, spec, frozen: environment, opts, options, action, cells, messages, position, scope, quotation },
+        Ok((Self { command, spec, frozen: environment, opts, options, action, counts, messages, position, scope, quotation },
             version, roots.into_values()))
     }
 
@@ -135,7 +165,10 @@ impl Input {
         drop(lean_rt::calls::set_command_pos(rt, position, Erased).map_err(|Trap(t)| t)?);
         let saved_cells = Cells::current(rt)?;
         let run = || -> std::result::Result<Output, command_runtime::Decline> {
-            self.cells.install(rt, &values)?;
+            Cells {
+                history: Obj::pair(Obj::<Name>::anonymous_impl(), Obj::<Caches>::leaf()).erase(),
+                counts: values[self.counts].clone(),
+            }.install(rt)?;
             env::with_reader_context(rt, values[self.frozen].borrow(), |rt| {
                 Ok(hygiene::with_quot_scope(self.quotation, || self.options.install().with(|| {
                     compile(rt, spec, action, &values, self.frozen)
@@ -143,7 +176,7 @@ impl Input {
             }).map_err(|Trap(t)| command_runtime::Decline::Unexpected(t))?
         };
         let result = run();
-        Cells::restore(rt, saved_cells)?;
+        saved_cells.install(rt)?;
         result
     }
 }
@@ -172,7 +205,7 @@ fn compile(
     if effects(rt.elab()) != before {
         return Err(Decline::Capture("compiler changed the elaborator state".into()));
     }
-    let cells = Cells::capture(rt, &mut roots)?;
+    let cells = Cells::current(rt)?.publish(&mut roots);
     // The isolated log includes the parent command's reported messages.
     // Finish the task here, just as on the owner. Only its new snapshot
     // and children cross back, never the parent's native log entries.
@@ -194,7 +227,22 @@ impl Pending {
     pub(crate) fn finish(self, e: &mut Elab<Native>) -> crate::meta::R<()> {
         use crate::meta::Ex;
         let release = self.result.release();
-        let output = match self.result.finish(e) {
+        // An earlier linter may have run a realization on the owner.
+        // Commit the reader's observations only with its compiler writes.
+        let result = self.result.wait(e).and_then(|(observations, output)| {
+            let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+            let rt = &mut layer.rt;
+            let current = Cells::current(rt)?;
+            if !self.cells.history.borrow().same(current.history.borrow())
+                || !self.cells.counts.borrow().same(current.counts.borrow())
+                || !output.changes.applies_to(rt, &self.base)
+            {
+                return Err(command_runtime::Decline::Capture("compiler inputs changed".into()));
+            }
+            observations.merge(rt);
+            Ok(output)
+        });
+        let output = match result {
             Ok(output) => output,
             Err(reason) => {
                 if self.verify { eprintln!("compiler owner: {reason}"); }
@@ -221,13 +269,10 @@ impl Pending {
         let (values, shared) = output.values.install(rt, &self.inputs).map_err(Ex::error)?;
         let tasks = output.tasks.map(|i| values[i].clone().downcast().map(super::LeanSnapshotTasks))
             .transpose().map_err(Ex::error)?;
-        for &slot in &output.cells.0 {
-            super::handles::make_lasting(&mut rt.host, values[slot].borrow(), lean_rt::obj::Ref::scalar(0))
-                .map_err(|Trap(t)| Ex::error(t))?;
-        }
+        let cells = output.cells.merge(rt, self.cells.history, &values).map_err(Ex::error)?;
         let after = output.changes.apply(rt, &self.before, &values).map_err(|Trap(t)| Ex::error(t))?;
         let records = super::take_up_environment(rt, &self.before, after.ref_handle(), None).map_err(Ex::error)?;
-        output.cells.install(rt, &values).map_err(Ex::error)?;
+        cells.install(rt).map_err(Ex::error)?;
         drop(layer);
         drop(values);
         let _ = release.send(shared);
@@ -258,7 +303,8 @@ pub(super) fn run<C: Core>(
     let spec = frame::spec(rt, frame::FrameIn {
         lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<Syntax>::missing(), command: true,
     }).map_err(|Trap(t)| t)?;
-    let submit = Input::capture(rt, &spec, &action).and_then(|(input, version, inputs)| {
+    let cells = Cells::current(rt)?;
+    let submit = Input::capture(rt, &spec, &action, &cells).and_then(|(input, version, inputs)| {
         let result = lane.submit(version, move |e, values| input.run(e, values))?;
         Ok((inputs, result))
     });
@@ -281,6 +327,8 @@ pub(super) fn run<C: Core>(
     super::state::restore_base(rt);
     rt.host.sync.clear();
     let before = env::State::of(spec.borrow().env());
-    *pending = Some(Pending { before, inputs, result, spec, action: action.clone(), verify: lane.verify });
+    *pending = Some(Pending {
+        before, base: rt.host.exts.base.clone(), cells, inputs, result, spec, action, verify: lane.verify,
+    });
     Ok(Some(Vec::new()))
 }
