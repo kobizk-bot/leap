@@ -2553,7 +2553,7 @@ impl<C: Core> Elab<C> {
                 let pi = self.m.mk_forall(&[a], body);
                 self.m.set_lctx(saved_lctx);
                 let Some(inst) = self.m.synth_instance(pi?)? else { return Ok(None) };
-                let coe_m = self.n("Lean.Internal.coeM");
+                let coe_m = self.m.k().coe_m;
                 let f = self.m.st().cnst(coe_m, &[u, v]);
                 let r = self.m.st().apps(f, &[m, alpha, beta, inst, monad, e]);
                 Ok(Some(self.expand_coe(r)?))
