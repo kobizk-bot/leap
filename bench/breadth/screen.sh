@@ -53,7 +53,7 @@ while read -r name ws targets; do workspaces[$name]=$ws; printf '%s\n' $targets 
 python3 -B - "$a" "$out/targets-clean.txt" <<'CLEAN'
 import importlib.util, sys
 from pathlib import Path
-spec = importlib.util.spec_from_file_location('gate_select', Path(sys.argv[1]) / 'bench/gate/select.py')
+spec = importlib.util.spec_from_file_location('gate_select', Path(sys.argv[1]) / 'bench/gate/select-contents.py')
 sel = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sel)
 checkout = sel.S / 'projects/Clean'
