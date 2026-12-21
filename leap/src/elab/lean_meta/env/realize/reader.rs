@@ -22,6 +22,7 @@ enum Handle {
     Expr(Expr),
     Level(Level),
     ImportedConsts,
+    LookupCache,
     Constants { scope: usize, epoch: usize, bindings: Bindings, extra: Vec<(u32, bool)> },
     Modules(usize),
     Declaration(Arc<Declaration>, usize),
@@ -134,7 +135,7 @@ struct Declaration {
 /// RealizationContext. A name lookup needs only the map's spine. Project
 /// the saved environment and its private memo the first time Lean reads
 /// the context, keeping the projection alive as long as its handle.
-pub(in crate::elab::lean_meta) const K_SAVED_REALIZATION: usize = 22;
+pub(in crate::elab::lean_meta) const K_SAVED_REALIZATION: usize = 24;
 
 struct SavedRealization {
     version: Arc<Declaration>,
@@ -578,6 +579,7 @@ impl<C: Core> Writer<'_, C> {
                 let h = o.external::<ImportedConstsHandle>().unwrap().get();
                 return Ok(Access::Project(Handle::ImportedConsts, vec![h.module_data.ref_handle()]));
             }
+            K_LOOKUP_CACHE => Handle::LookupCache,
             K_CONSTS => {
                 let c = constants_ref(o);
                 let scope = scope_of(c.epoch_scope);
@@ -649,6 +651,7 @@ impl Reader<'_> {
                     let module_data = args.next().expect("imported module data");
                     imported_consts_handle(&self.rt.host.exts, module_data.borrow()).into_obj()
                 }
+                Handle::LookupCache => lookup_cache(),
                 Handle::Constants { scope, epoch, bindings, extra } => {
                     let imported = State::from(args.next().expect("imported constants"));
                     let exts = &self.rt.host.exts;
