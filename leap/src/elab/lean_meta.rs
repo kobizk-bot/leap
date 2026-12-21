@@ -3842,6 +3842,7 @@ pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
         meta.rt.host.names.layer_for_lane();
         meta.rt.host.native_names.layer_for_lane();
         meta.rt.host.exts.layer_for_lane();
+        meta.rt.host.hs.layer_for_lane();
     }
 }
 

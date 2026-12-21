@@ -2136,6 +2136,26 @@ impl Meta {
         let mut xs = Vec::new();
         let mut cur = t;
         while v.len() < n {
+            // Avoid pushing throwaway locals into `fvars`/`ctx_nodes` when `cur` already exposes
+            // enough syntactic `Pi` binders to finish without `whnf`.
+            let mut scan = cur;
+            let mut avail = v.len();
+            while avail < n
+                && let E::Pi(_, _, _, b) = self.st.get(scan)
+            {
+                avail += 1;
+                scan = b;
+            }
+            if avail >= n {
+                let mut body = cur;
+                while v.len() < n
+                    && let E::Pi(_, bi, _, b) = self.st.get(body)
+                {
+                    v.push(bi);
+                    body = b;
+                }
+                break;
+            }
             let start = xs.len();
             let mut body = cur;
             while v.len() < n
@@ -2145,9 +2165,6 @@ impl Meta {
                 let h = self.push_local_raw(Name::ANON, body, None, bi);
                 xs.push(h);
                 body = b;
-            }
-            if v.len() >= n {
-                break;
             }
             let rest = self.st.instantiate_rev(body, &xs[start..]);
             let w = match self.whnf(rest) {
@@ -2870,5 +2887,38 @@ mod tests {
             panic!("whnf should reject an application of an unknown constant");
         };
         assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));
+    }
+
+    #[test]
+    fn binder_infos_syntactic_pis_do_not_allocate_fvars() {
+        let (mut m, _) = nat_variable();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let x = m.n("x");
+        let y = m.n("y");
+        let z = m.n("z");
+        let t2 = m.st.pi(z, BI::Inst, nat, nat);
+        let t1 = m.st.pi(y, BI::Implicit, nat, t2);
+        let t0 = m.st.pi(x, BI::Default, nat, t1);
+        let fvars_before = m.fvars.len();
+        let nodes_before = m.ctx_nodes.len();
+        assert_eq!(m.binder_infos(t0, 3).unwrap(), vec![BI::Default, BI::Implicit, BI::Inst]);
+        assert_eq!(m.fvars.len(), fvars_before);
+        assert_eq!(m.ctx_nodes.len(), nodes_before);
+        // Unfolding a definition that hides binders still works and skips trailing local allocations.
+        let alias = m.n("MyFn");
+        let l1 = m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let sort1 = m.st.sort(l1);
+        m.env.push(crate::env::Const {
+            name: alias,
+            lparams: vec![],
+            ty: sort1,
+            kind: crate::env::Kind::Def { value: t1, hints: crate::env::Hints::Abbrev, all: crate::env::Block::Alone, partial: false },
+            unsafe_: false,
+        });
+        let alias_e = m.st.cnst(alias, &[]);
+        let wrapped = m.st.pi(x, BI::Default, nat, alias_e);
+        assert_eq!(m.binder_infos(wrapped, 3).unwrap(), vec![BI::Default, BI::Implicit, BI::Inst]);
+        // Only the binder before unfolding `alias` needs a local; the two syntactic binders after unfolding do not.
+        assert_eq!(m.fvars.len(), fvars_before + 1);
     }
 }
