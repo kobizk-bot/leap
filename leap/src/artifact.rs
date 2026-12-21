@@ -276,7 +276,15 @@ fn write_image(out: &mut impl Write, header: &[u8], entries: &[Entry], sections:
 
 /// The path of the artifact with hash `hash` in the store `dir`.
 pub fn path(dir: &Path, hash: &Hash) -> PathBuf {
-    dir.join(format!("{}.oleap", hex(hash)))
+    let hex = blake3::Hash::from_bytes(*hash).to_hex();
+    let mut name = [0u8; 70];
+    name[..64].copy_from_slice(hex.as_bytes());
+    name[64..].copy_from_slice(b".oleap");
+    let name = std::str::from_utf8(&name).expect("ASCII hex artifact filename");
+    let mut out = PathBuf::with_capacity(dir.as_os_str().len() + 1 + name.len());
+    out.push(dir);
+    out.push(name);
+    out
 }
 
 pub fn hex(hash: &Hash) -> String {
@@ -1309,5 +1317,15 @@ mod tests {
         let mut bad_non_ascii = lower;
         bad_non_ascii.replace_range(0..2, "é");
         assert!(of_hex(&bad_non_ascii).is_err());
+    }
+
+    #[test]
+    fn path_matches_join_format() {
+        let h = *blake3::hash(b"artifact-path-test").as_bytes();
+        let expected_name = format!("{}.oleap", hex(&h));
+        for dir in ["", "/", "/tmp/store", "/tmp/store/", "relative/dir"] {
+            let d = Path::new(dir);
+            assert_eq!(path(d, &h), d.join(&expected_name), "dir={dir:?}");
+        }
     }
 }

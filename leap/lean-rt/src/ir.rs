@@ -450,6 +450,14 @@ impl Head {
     }
 
     #[inline]
+    pub(crate) fn check_sig(&self, sig: &crate::typed::Sig) -> Result<(), String> {
+        match &self.repr {
+            HeadRepr::Packed { table, offset, .. } => sig.check_packed(packed_slice(*table, *offset)),
+            HeadRepr::Boxed(_) => sig.check(self),
+        }
+    }
+
+    #[inline]
     pub fn sorry_dep(&self) -> Option<String> {
         match &self.repr {
             HeadRepr::Packed { decl, .. } => sorry_dep_raw(*decl),
