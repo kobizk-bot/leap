@@ -240,7 +240,12 @@ mod tests {
             .args(["-c", "i=0; while [ \"$i\" -lt 10000 ]; do i=$((i + 1)); done"])
             .status().unwrap();
         assert!(status.success());
-        assert!(tree.count().unwrap() - start > raw() - parent + 100_000);
+        let end = tree.count().unwrap();
+        // A counter the kernel time-shared counted only while it was scheduled, and its reads are not scaled: such a
+        // count can fall short of the tree's instructions, so only a full count is checked.
+        let (_, multiplexed) = leap_sys::perf::read_event_fd(tree.0.as_ref().unwrap().as_raw_fd()).expect("the tree counter");
+        if multiplexed { return; }
+        assert!(end - start > raw() - parent + 100_000);
     }
 
     #[test]

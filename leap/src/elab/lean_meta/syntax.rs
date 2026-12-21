@@ -46,21 +46,34 @@ pub(super) fn lean_name_ref<C: Core>(h: &mut MetaHost<C>, n: Name) -> Ref<'stati
     if let Some(&o) = h.names.get(&n.0) {
         return o;
     }
-    let names = &h.elab_held().m.st_ref().names;
-    let (pre, part) = (names.prefix(n), names.part(n));
-    let part = match part {
-        Part::Str(s) => Ok(names.sym_str(s).to_string()),
-        Part::Num(k) => Err(k),
+    let mut chain: smallvec::SmallVec<[(Name, Part); 8]> = smallvec::SmallVec::new();
+    let mut cur = n;
+    let mut base = loop {
+        if cur.is_anon() {
+            break anonymous();
+        }
+        if let Some(&o) = h.names.get(&cur.0) {
+            break o;
+        }
+        let names = &h.elab_held().m.st_ref().names;
+        let pre = names.prefix(cur);
+        let part = names.part(cur);
+        chain.push((cur, part));
+        cur = pre;
     };
-    let p = lean_name_ref(h, pre);
-    let o = match part {
-        Ok(s) => cached_name_str(p, &s),
-        Err(k) => cached_name_num(p, k as usize),
-    };
-    if h.elab_held().m.st_ref().names.is_stable(n) {
-        h.names.insert(n.0, o);
+    let all_stable = !h.elab_held().m.st_ref().names.is_reader();
+    for &(cur_name, part) in chain.iter().rev() {
+        let names = &h.elab_held().m.st_ref().names;
+        let o = match part {
+            Part::Str(s) => cached_name_str(base, names.sym_str(s)),
+            Part::Num(k) => cached_name_num(base, k as usize),
+        };
+        if all_stable || names.is_stable(cur_name) {
+            h.names.insert(cur_name.0, o);
+        }
+        base = o;
     }
-    o
+    base
 }
 
 /// An owned reference to the Lean name of `n` held in the host's name cache.
