@@ -35,18 +35,18 @@ theorem numeral_insert {n : Payload}
   · exact ⟨rfl, hashmap_insert_entries_mem payload_eq ins, rfl⟩
   · exact ⟨rfl, fun _ _ h => .inr h, _, rfl, rfl, rfl, hashmap_insert_entries_mem payload_eq ins⟩
 
-theorem numeral_push {n : Payload} {i : U32} {ns' : alloc.vec.Vec Payload} {mid : nbe.Engine}
+theorem numeral_push {n : Payload} {i : U32} {nb : Usize} {ns' : alloc.vec.Vec Payload} {mid : nbe.Engine}
     (valid : Inv W H Δ en)
     (id : nbe.id (alloc.vec.Vec.len en.s.nats) = ok i)
     (append : alloc.vec.Vec.push en.s.nats (alloc.sync.Arc.clone n) = ok ns')
-    (push : nbe.Engine.push { en with s := { en.s with nats := ns' } } (.Nat i) = ok (w, mid))
+    (push : nbe.Engine.push { en with s := { en.s with nats := ns', nats_bytes := nb } } (.Nat i) = ok (w, mid))
     (insert : nbe.region.Engine.insert_nat_id mid n w = ok out) :
     out.first_trial_env = en.first_trial_env ∧
     ∃ J, EnginePost W H Δ en out J ∧ ReadsVal (EngineRd out) w (.nat n.val) ∧
       J.handles.val w = .independent := by
   obtain ⟨idx, slots, hit, eq, ext, clear⟩ := push_spec push
   obtain ⟨shape, entries, edit⟩ := numeral_insert insert
-  have grow : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with nats := ns' } }) :=
+  have grow : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with nats := ns', nats_bytes := nb } }) :=
     StoreExtends.of_nats_append (vec_push_eq append) rfl rfl rfl rfl rfl rfl rfl rfl rfl
   have hx : StoreExtends (EngineRd en) (EngineRd out) := by
     rw [shape]
@@ -106,6 +106,7 @@ theorem install_nat {i : U32} {j : Usize} {n : Payload}
     exact ⟨rfl, rfl, H, .refl valid, eq.trans origin.symm, _, read, .nat stored payload⟩
   | none =>
     obtain ⟨_, id, call⟩ := bind_eq_ok call
+    obtain ⟨_, _, call⟩ := bind_eq_ok call
     obtain ⟨_, append, call⟩ := bind_eq_ok call
     obtain ⟨⟨_, _⟩, push, call⟩ := bind_eq_ok call
     obtain ⟨_, insert, call⟩ := bind_eq_ok call

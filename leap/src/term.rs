@@ -318,28 +318,84 @@ impl Store {
         if a == b {
             return true;
         }
+        thread_local! {
+            static SEEN: std::cell::RefCell<Option<FxHashSet<(Expr, Expr)>>> = const { std::cell::RefCell::new(None) };
+        }
+        struct SeenGuard(Option<FxHashSet<(Expr, Expr)>>);
+        impl SeenGuard {
+            #[inline]
+            fn insert(&mut self, pair: (Expr, Expr)) -> bool {
+                let set = self.0.get_or_insert_with(|| {
+                    SEEN.with(|cell| cell.borrow_mut().take()).unwrap_or_default()
+                });
+                set.insert(pair)
+            }
+        }
+        impl Drop for SeenGuard {
+            fn drop(&mut self) {
+                if let Some(mut s) = self.0.take()
+                    && s.capacity() <= 1024
+                {
+                    s.clear();
+                    SEEN.with(|cell| {
+                        let mut slot = cell.borrow_mut();
+                        if slot.is_none() {
+                            *slot = Some(s);
+                        }
+                    });
+                }
+            }
+        }
         let mut todo = SmallVec::<[(Expr, Expr); 8]>::new();
-        let mut seen = FxHashSet::default();
+        let mut seen = SeenGuard(None);
+        let mut steps: usize = 0;
         todo.push((a, b));
         while let Some((a, b)) = todo.pop() {
             if a == b {
                 continue;
             }
             crate::units::unit(crate::units::Path::Eqv);
-            if !seen.insert((a, b)) {
-                continue;
-            }
             match (self.get(a), self.get(b)) {
-                (E::App(f, x), E::App(g, y)) => todo.extend([(x, y), (f, g)]),
+                (E::App(f, x), E::App(g, y)) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                    if f != g { todo.push((f, g)); }
+                }
                 (E::Lam(n, bi, t, x), E::Lam(m, bj, u, y))
                 | (E::Pi(n, bi, t, x), E::Pi(m, bj, u, y)) if !binders || n == m && bi == bj => {
-                    todo.extend([(x, y), (t, u)]);
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                    if t != u { todo.push((t, u)); }
                 }
                 (E::Let(n, t, v, x, nd), E::Let(m, u, w, y, ne)) if nd == ne && (!binders || n == m) => {
-                    todo.extend([(x, y), (v, w), (t, u)]);
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                    if v != w { todo.push((v, w)); }
+                    if t != u { todo.push((t, u)); }
                 }
-                (E::MData(k, x), E::MData(l, y)) if self.mdata_eqv(k, l) => todo.push((x, y)),
-                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && self.ex.proj_index_eq(i, j) => todo.push((x, y)),
+                (E::MData(k, x), E::MData(l, y)) if self.mdata_eqv(k, l) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                }
+                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && self.ex.proj_index_eq(i, j) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                }
                 (x, y) if self.same_leaf(x, y) => {}
                 _ => return false,
             }
@@ -1234,6 +1290,33 @@ mod tests {
         let renamed = st.lam(Name::ANON, BI::Implicit, ty, body);
         assert!(st.expr_eqv(renamed, persisted));
         assert!(!st.expr_equal(renamed, persisted, true));
+    }
+
+    /// Deep shared DAGs compare in linear time via the deduplication cache, and repeated calls reuse the scratch set
+    /// without leaking entries from prior comparisons.
+    #[test]
+    fn expr_equal_handles_deep_dags_and_reuses_scratch() {
+        let mut st = store();
+        let p = st.prop();
+        let n1 = st.names.of("a");
+        let n2 = st.names.of("b");
+        let b0 = st.bvar(0);
+        let b1 = st.bvar(1);
+        let mut dag1 = st.lam(n1, BI::Default, p, b0);
+        let mut dag2 = st.lam(n2, BI::Default, p, b0);
+        for _ in 0..40 {
+            dag1 = st.app(dag1, dag1);
+            dag2 = st.app(dag2, dag2);
+        }
+        assert!(st.expr_eqv(dag1, dag2));
+        assert!(!st.expr_equal(dag1, dag2, true));
+        // Second call reuses the cleared scratch set and still detects a leaf difference at the bottom.
+        let mut dag3 = st.lam(n1, BI::Default, p, b1);
+        for _ in 0..40 {
+            dag3 = st.app(dag3, dag3);
+        }
+        assert!(!st.expr_eqv(dag1, dag3));
+        assert!(st.expr_eqv(dag1, dag2));
     }
 
     /// Metadata compares as stock's `expr_eq_fn` compares it: the entries pairwise in order, values included.

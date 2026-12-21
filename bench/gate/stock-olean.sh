@@ -5940,21 +5940,16 @@ LEAN
 
   marker="$cdsr_dir/predep.marker"
   cdsr_build() {
-    local log=$1; shift
-    if ! (cd "$cdsr_dir/app" && "$@" "$BIN" build --no-olean) > "$log" 2>&1; then
-      tail -n 40 "$log"
-      return 1
-    fi
-  }
-  cdsr_build_target() {
     local log=$1 target=$2; shift 2
-    if ! (cd "$cdsr_dir/app" && "$@" "$BIN" build --no-olean "$target") > "$log" 2>&1; then
+    local args=(build --no-olean)
+    [ -z "$target" ] || args+=("$target")
+    if ! (cd "$cdsr_dir/app" && "$@" "$BIN" "${args[@]}") > "$log" 2>&1; then
       tail -n 40 "$log"
       return 1
     fi
   }
   # Full build: packs and warms the shared external dependency set (all Dep.* + PreDep).
-  cdsr_build "$cdsr_dir/leap-full.log" env LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-full.log" "" env LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   startup_before=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   [ -n "$startup_before" ] || { echo "expected warmed startup/ entry after full build"; exit 1; }
@@ -5963,7 +5958,7 @@ LEAN
   # and must NOT load PreDep's native library constructor.
   rm -f "$marker"
   printf '\n-- edit plain\n' >> "$cdsr_dir/app/App/Plain.lean"
-  cdsr_build_target "$cdsr_dir/leap-plain.log" App.Plain env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-plain.log" App.Plain env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   startup_after_plain=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   if [ "$startup_before" != "$startup_after_plain" ]; then
@@ -5979,7 +5974,7 @@ LEAN
   # 2. Edit App.Competing (imports CompA then CompB while CompZ imports CompA): CompB's macro must win
   # AND reuse the canonical startup/ cache without fallback.
   printf '\n-- edit competing\n' >> "$cdsr_dir/app/App/Competing.lean"
-  cdsr_build_target "$cdsr_dir/leap-competing.log" App.Competing env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-competing.log" App.Competing env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   startup_after_comp=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   if [ "$startup_before" != "$startup_after_comp" ]; then
@@ -5994,7 +5989,7 @@ LEAN
   # 3. Edit App.OnlyB (imports CollideB, not CollideA): must fall back from canonical roots on the
   # cross-module IR collision and execute CollideB's body (answer = 2).
   printf '\n-- edit onlyb\n' >> "$cdsr_dir/app/App/OnlyB.lean"
-  cdsr_build_target "$cdsr_dir/leap-onlyb.log" App.OnlyB env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-onlyb.log" App.OnlyB env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   if [ -e "$marker" ]; then
     echo "App.OnlyB unexpectedly loaded unrelated precompiled dependency PreDep"
@@ -6004,7 +5999,7 @@ LEAN
   # 3b. Edit App.OnlyInitA (imports CollideInitA where CollideInitB later attaches [init] to the same name):
   # must fall back and evaluate CollideInitA's normal nullary declaration (41) instead of treating it uninitialized.
   printf '\n-- edit onlyinita\n' >> "$cdsr_dir/app/App/OnlyInitA.lean"
-  cdsr_build_target "$cdsr_dir/leap-onlyinita.log" App.OnlyInitA env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-onlyinita.log" App.OnlyInitA env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   if [ -e "$marker" ]; then
     echo "App.OnlyInitA unexpectedly loaded unrelated precompiled dependency PreDep"
@@ -6015,7 +6010,7 @@ LEAN
   # must NOT inherit unimported Dep.CollideA's head (1) AND must still reuse the canonical startup/ cache.
   startup_before_ws=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   printf '\n-- edit wsshadow\n' >> "$cdsr_dir/app/App/WsShadowUse.lean"
-  cdsr_build_target "$cdsr_dir/leap-wsshadow.log" App.WsShadowUse env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-wsshadow.log" App.WsShadowUse env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   if [ -e "$marker" ]; then
     echo "App.WsShadowUse unexpectedly loaded unrelated precompiled dependency PreDep"
@@ -6075,7 +6070,7 @@ LEAN
 
   # 4b. Positive check: editing App.UsesPre (which DOES import PreDep) loads PreDep's native library.
   printf '\n-- edit usespre\n' >> "$cdsr_dir/app/App/UsesPre.lean"
-  cdsr_build_target "$cdsr_dir/leap-usespre.log" App.UsesPre env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+  cdsr_build "$cdsr_dir/leap-usespre.log" App.UsesPre env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
     bash -c 'exec -a leap "$0" "$@"'
   [ -s "$marker" ] || { echo "App.UsesPre failed to load PreDep native library"; exit 1; }
   echo "ok"
