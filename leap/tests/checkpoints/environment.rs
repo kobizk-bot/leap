@@ -1201,7 +1201,7 @@ initialize rootCheckedMutex : Std.Mutex (Option Bool) ← Std.Mutex.new none
 def rulesLinter : Linter where
   name := `Dep.Rules.rulesLinter
   run := fun stx => do
-    if Parser.isTerminalCommand stx then return
+    if Parser.isTerminalCommand stx || stx.isOfKind ``Lean.Parser.Command.«set_option» then return
     let fn ← getFileName
     let fp : System.FilePath := fn
     let some depDir := fp.parent.bind (·.parent) | return
@@ -1225,7 +1225,13 @@ initialize addLinter rulesLinter
 end Dep.Rules
 "#;
 
+    // The first command leaves a code-quality task in the frontend.
+    // The header linter observes the file name on the next command.
     let dep_linted_user = r#"import Dep.Rules.Linter
+
+set_option pp.universes true
+
+/-! A module with a header linter. -/
 
 def lintedVal : Nat := 11
 "#;
@@ -1392,6 +1398,18 @@ def escapeVal : Nat := 3
 
     let log = fs::read_to_string(ws1.join(".lake/leap/build.log")).unwrap();
     assert!(log.contains("linter worker: App.UseMemo:0"), "the silent write must reach the command worker:\n{log}");
+
+    let mut rules_read = false;
+    for entry in fs::read_dir(leap_home.join(".cache/leap/index")).unwrap() {
+        let row: serde_json::Value = serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap();
+        for read in row["reads"].as_array().into_iter().flatten() {
+            if read["path"].as_str().is_some_and(|p| p.ends_with("/config/rules.json")) {
+                assert_eq!(read["kind"], "parent_rel", "{read}");
+                rules_read = true;
+            }
+        }
+    }
+    assert!(rules_read, "the header linter must read config/rules.json");
 
     // 2. Fresh worktree wt2-longer verifies Dep.LintedUser's linter and reuses every Dep module, building none.
     let out2 = run_build(&ws2, &["App.Use"]);
