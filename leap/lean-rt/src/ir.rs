@@ -1012,7 +1012,7 @@ mod tests {
         assert_eq!(decode_head(dirty.borrow()).sorry_dep().as_deref(), Some("Test.hasSorry"));
         assert_eq!(sorry_dep_raw(clean.borrow().erase()), None);
         assert_eq!(sorry_dep_raw(dirty.borrow().erase()).as_deref(), Some("Test.hasSorry"));
-        let ext = Obj::<lean::IrDecl>::extern_impl(name, params, ret, Obj::list_of(std::iter::empty()));
+        let ext = Obj::<lean::IrDecl>::extern_(name, params, ret, Obj::list_of(std::iter::empty()));
         assert_eq!(sorry_dep_raw(ext.borrow().erase()), None);
     }
 }
