@@ -35,28 +35,28 @@ example : wrapSemi = 4 := by
 namespace WrapScope
   def marker : Nat := 7
   theorem preSimp : marker = 7 := rfl
-  theorem postSimp : marker + 0 = 7 := rfl
+  theorem postSimp : marker + 1 = 8 := rfl
   class WrapTag (n : Nat) where val : Nat
-  def instPre : WrapTag 1 := ⟨10⟩
-  def instPost : WrapTag 2 := ⟨20⟩
+  @[instance_reducible] def instPre : WrapTag 1 := ⟨10⟩
+  @[instance_reducible] def instPost : WrapTag 2 := ⟨20⟩
 end WrapScope
 
 open scoped Lean.Parser.Command.InternalSyntax in
 macro "wrap_nested_in" pre:command ";;" post:command : command =>
-  `(section A
-      $pre
-      section B
+  `(section
+      $pre:command
+      section
         end_local_scope 2
-        $post
-      end B
-    end A)
+        $post:command
+      end
+    end)
 
 wrap_nested_in
   attribute [local simp] WrapScope.preSimp
   ;;
   attribute [local simp] WrapScope.postSimp
 
-example : WrapScope.marker + 0 = 7 := by simp
+example : WrapScope.marker + 1 = 8 := by simp
 
 example : WrapScope.marker = 7 := by
   fail_if_success simp
@@ -68,3 +68,11 @@ wrap_nested_in
   attribute [local instance] WrapScope.instPost
 
 example : (inferInstance : WrapScope.WrapTag 2).val = 20 := rfl
+
+-- `instPre` must not have escaped the scope.
+/-- error: failed to synthesize instance of type class
+  WrapScope.WrapTag 1
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command. -/
+#guard_msgs in
+example : WrapScope.WrapTag 1 := inferInstance
