@@ -324,6 +324,9 @@ impl FlatExport {
         *h.finalize().as_bytes()
     }
 
+    /// The flat parser export at `path` with its names interned into `names`, or none when there is none or it is not
+    /// one this table reads whole (its sections, names and references checked before `names` changes), so that a
+    /// caller makes it again.
     pub(super) fn open(path: &Path, names: &mut Names) -> Option<Self> {
         let file = match File::open(path) {
             Ok(f) => f,
@@ -331,11 +334,90 @@ impl FlatExport {
             Err(e) => panic!("{}: {e}", path.display()),
         };
         let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
-        let inner = Self::validate(mmap).unwrap_or_else(|e| panic!("{}: invalid flat parser export: {e}", path.display()));
-        let delta: NameDelta = bincode::deserialize(&inner.mmap[inner.sections[SEC_NAMES][0]..inner.sections[SEC_NAMES][0] + inner.sections[SEC_NAMES][1]])
-            .expect("flat parser export names");
+        let flat = Self { inner: Arc::new(Self::validate(mmap).ok()?) };
+        let delta: NameDelta = bincode::deserialize(flat.bytes(SEC_NAMES)).ok()?;
+        let builtin = flat.bytes(SEC_BUILTIN);
+        if !delta.fits(names)
+            || !flat.bounds_valid(names.len() + delta.len())
+            || (!builtin.is_empty() && serde_json::from_slice::<serde_json::Value>(builtin).is_err())
+        {
+            return None;
+        }
         delta.restore(names);
-        Some(Self { inner: Arc::new(inner) })
+        Some(flat)
+    }
+
+    /// Whether every module name, import target, string and name reference of the export lies in bounds, its names
+    /// being the first `total_names` of the table it is read into.
+    fn bounds_valid(&self, total_names: usize) -> bool {
+        let strings = self.bytes(SEC_STRINGS);
+        let mods = self.mods();
+        if self.mod_table().iter().any(|&i| i != u32::MAX && (i as usize) >= mods.len()) {
+            return false;
+        }
+        let gcats_all = self.gcats_all();
+        if gcats_all.iter().any(|&c| (c as usize) >= total_names) {
+            return false;
+        }
+        let imports_all = self.imports_all();
+        let entries_all = self.entries_all();
+        let valid_str = |off: u32, len: u32| -> bool {
+            let Some(end) = (off as usize).checked_add(len as usize) else { return false };
+            strings.get(off as usize..end).is_some_and(|b| std::str::from_utf8(b).is_ok())
+        };
+        for m in mods {
+            if !valid_str(m.name_off, m.name_len) {
+                return false;
+            }
+            if (m.gcat_start as usize).checked_add(m.gcat_len as usize).is_none_or(|end| end > gcats_all.len()) {
+                return false;
+            }
+            let Some(imp_end) = (m.imp_start as usize).checked_add(m.imp_len as usize) else { return false };
+            if imp_end > imports_all.len() {
+                return false;
+            }
+            for imp in &imports_all[m.imp_start as usize..imp_end] {
+                if (imp.target as usize) >= mods.len() {
+                    return false;
+                }
+            }
+            let Some(ent_end) = (m.ent_start as usize).checked_add(m.ent_len as usize) else { return false };
+            if ent_end > entries_all.len() {
+                return false;
+            }
+            for &e in &entries_all[m.ent_start as usize..ent_end] {
+                if e.scoped != u32::MAX && (e.scoped as usize) >= total_names {
+                    return false;
+                }
+                match e.tag {
+                    ENT_TOKEN => {
+                        if !valid_str(e.a, e.b) {
+                            return false;
+                        }
+                    }
+                    ENT_KIND => {
+                        if (e.a as usize) >= total_names {
+                            return false;
+                        }
+                    }
+                    ENT_CATEGORY => {
+                        if (e.a as usize) >= total_names
+                            || (e.b as usize) >= total_names
+                            || behavior_from_u8(e.behavior).is_none()
+                        {
+                            return false;
+                        }
+                    }
+                    ENT_PARSER => {
+                        if (e.a as usize) >= total_names || (e.b as usize) >= total_names {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        true
     }
 
     /// Fallibly open a base snapshot's flat parser export and materialize its builtin JSON and defined modules
@@ -375,63 +457,10 @@ impl FlatExport {
         } else {
             serde_json::from_slice(builtin_raw).ok()?
         };
-        let strings = flat.bytes(SEC_STRINGS);
-        let mods = flat.mods();
-        let imports_all = flat.imports_all();
-        let entries_all = flat.entries_all();
-        let valid_str = |off: u32, len: u32| -> bool {
-            let Some(end) = (off as usize).checked_add(len as usize) else { return false };
-            strings.get(off as usize..end).is_some_and(|b| std::str::from_utf8(b).is_ok())
-        };
-        for m in mods {
-            if !valid_str(m.name_off, m.name_len) {
-                return None;
-            }
-            let imp_end = (m.imp_start as usize).checked_add(m.imp_len as usize)?;
-            if imp_end > imports_all.len() {
-                return None;
-            }
-            for imp in &imports_all[m.imp_start as usize..imp_end] {
-                if (imp.target as usize) >= mods.len() {
-                    return None;
-                }
-            }
-            let ent_end = (m.ent_start as usize).checked_add(m.ent_len as usize)?;
-            if ent_end > entries_all.len() {
-                return None;
-            }
-            for &e in &entries_all[m.ent_start as usize..ent_end] {
-                if e.scoped != u32::MAX && (e.scoped as usize) >= orig_total {
-                    return None;
-                }
-                match e.tag {
-                    ENT_TOKEN => {
-                        if !valid_str(e.a, e.b) {
-                            return None;
-                        }
-                    }
-                    ENT_KIND => {
-                        if (e.a as usize) >= orig_total {
-                            return None;
-                        }
-                    }
-                    ENT_CATEGORY => {
-                        if (e.a as usize) >= orig_total
-                            || (e.b as usize) >= orig_total
-                            || behavior_from_u8(e.behavior).is_none()
-                        {
-                            return None;
-                        }
-                    }
-                    ENT_PARSER => {
-                        if (e.a as usize) >= orig_total || (e.b as usize) >= orig_total {
-                            return None;
-                        }
-                    }
-                    _ => return None,
-                }
-            }
+        if !flat.bounds_valid(orig_total) {
+            return None;
         }
+        let mods = flat.mods();
         // All bounds validated; safe to intern and remap names.
         let mid_remap = mid_delta.remap_from(base_env_names, base_env_names, &[], names)?;
         let delta_remap = export_delta.remap_from(orig_first, base_env_names, &mid_remap, names)?;
