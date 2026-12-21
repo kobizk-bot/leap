@@ -2375,13 +2375,17 @@ mod tests {
         let mut names = crate::name::Names::new();
         let renames = decoded.renames(&mut names);
         assert_eq!(renames.len(), 1);
-        let a_0 = names.num(names.str(crate::name::Name::ANON, "A"), 0);
-        assert_eq!(renames[&1], vec![(names.str(a_0, "old"), names.str(a_0, "new"))]);
+        let n_a = names.str(crate::name::Name::ANON, "A");
+        let a_0 = names.num(n_a, 0);
+        let a_0_old = names.str(a_0, "old");
+        let a_0_new = names.str(a_0, "new");
+        assert_eq!(renames[&1], vec![(a_0_old, a_0_new)]);
 
         let base_rec = decoded.into_base_recursion().expect("non-empty recursion index");
-        let n_even = names.str(names.str(crate::name::Name::ANON, "A"), "even");
+        let n_even = names.str(n_a, "even");
         let n_odd = names.str(a_0, "odd");
-        let n_ack = names.str(names.str(crate::name::Name::ANON, "B"), "ack");
+        let n_b = names.str(crate::name::Name::ANON, "B");
+        let n_ack = names.str(n_b, "ack");
         let n_missing = names.str(crate::name::Name::ANON, "Missing");
 
         assert!(base_rec.contains(&names, n_even));
