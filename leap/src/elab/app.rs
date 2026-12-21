@@ -1777,6 +1777,7 @@ impl<C: Core> Elab<C> {
             Some(c) => !self.m.info().elab_without_expected_type.contains(&c),
             None => true,
         };
+        let has_coe_m = self.has_constant(self.m.k().coe_m);
         let mut s = AppState {
             f,
             ftype: ft,
@@ -1792,7 +1793,7 @@ impl<C: Core> Elab<C> {
             explicit,
             ellipsis,
             num_implicit,
-            out_param_support: result_out_param_support && !explicit,
+            out_param_support: has_coe_m && result_out_param_support && !explicit,
             found_named: Vec::new(),
         };
         let saved = self.m.lctx();
