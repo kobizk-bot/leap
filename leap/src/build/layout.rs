@@ -8,7 +8,7 @@ pub struct Layout {
     /// The modules in build order.
     pub names: Vec<String>,
     /// Each module's imports, as build-order indices with `imports.txt`'s flags (`p` public, `a` import all, `m` meta).
-    pub imports: Vec<Vec<(usize, String)>>,
+    pub imports: Vec<Vec<(usize, &'static str)>>,
     /// Each project module's index in the stock export (the dependencies and a plan's modules have none: `usize::MAX`).
     pub stock: Vec<usize>,
     /// Each module's source file: a project module's, and in a plan's layout a dependency's the plan lists (the others
@@ -52,12 +52,15 @@ impl Layout {
     fn place(deps: &super::deps::DependencySet, export: &Path, project: &Path, probe: bool) -> Layout {
         let read = |f: &str| std::fs::read_to_string(export.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let stock_names: Vec<String> = read("modules.txt").lines().map(String::from).collect();
-        let stock_imports: Vec<Vec<(usize, String)>> = (read("imports.txt").lines())
+        let stock_imports: Vec<Vec<(usize, &'static str)>> = (read("imports.txt").lines())
             .map(|l| {
                 (l.split_whitespace())
                     .map(|t| {
                         let k = t.trim_end_matches(['p', 'a', 'm']);
-                        (k.parse().expect("imports.txt"), t[k.len()..].to_string())
+                        let f = &t[k.len()..];
+                        let flags = super::deps::import_flags_str(f.contains('p'), f.contains('a'), f.contains('m'));
+                        assert_eq!(flags, f, "unexpected import flags in imports.txt: {f:?}");
+                        (k.parse().expect("imports.txt"), flags)
                     })
                     .collect()
             })
@@ -71,17 +74,17 @@ impl Layout {
         let mut stock = vec![usize::MAX; names.len()];
         let mut files = vec![PathBuf::new(); names.len()];
         let mut module = vec![false; names.len()];
-        let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
+        let mut index: rustc_hash::FxHashMap<&str, usize> = deps.names().enumerate().map(|(k, n)| (n, k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
         let mut sourceless = vec![false; names.len()];
         for (i, name) in stock_names.iter().enumerate() {
             let has_source = source(project, name).is_file();
-            if !(has_source || probe) || index.contains_key(name) { continue; }
+            if !(has_source || probe) || index.contains_key(name.as_str()) { continue; }
             let k = names.len();
-            let own: Result<Vec<_>, String> = stock_imports[i].iter().map(|(j, f)| {
-                let imported = &stock_names[*j];
-                match (index.get(imported), unbuildable.get(imported)) {
-                    (Some(&j), _) => Ok((j, f.clone())),
+            let own: Result<Vec<_>, String> = stock_imports[i].iter().map(|&(j, f)| {
+                let imported = &stock_names[j];
+                match (index.get(imported.as_str()), unbuildable.get(imported)) {
+                    (Some(&j), _) => Ok((j, f)),
                     (None, Some(why)) => Err(format!("{name} imports {imported}, which cannot be built: {why}")),
                     (None, None) => Err(format!("{name} imports {imported}, which is neither a project module before it nor in its dependency set")),
                 }
@@ -90,7 +93,7 @@ impl Layout {
                 Ok(own) => own,
                 Err(why) => { unbuildable.insert(name.clone(), why); continue; }
             };
-            index.insert(name.clone(), k);
+            index.insert(name.as_str(), k);
             names.push(name.clone());
             imports.push(own);
             stock.push(i);
@@ -116,17 +119,18 @@ impl Layout {
         let n = names.len();
         let (mut stock, mut files, mut module, mut sourceless) = (vec![usize::MAX; n], vec![PathBuf::new(); n], vec![false; n], vec![false; n]);
         let mut oleans = vec![None; n];
-        let mut index: rustc_hash::FxHashMap<String, usize> = names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
+        let mut index: rustc_hash::FxHashMap<&str, usize> = deps.names().enumerate().map(|(k, n)| (n, k)).collect();
         let mut unbuildable = rustc_hash::FxHashMap::default();
-        let in_set: rustc_hash::FxHashSet<&str> = deps.names().collect();
         // Trimmed workspace run plans omit modules already in `deps`, leaving their `files[k]` empty;
         // trimming is disabled whenever stock `.olean` conversions need set-module source paths.
-        for m in plan.modules.iter().filter(|m| in_set.contains(m.name.as_str())) {
-            files[index[&m.name]] = m.file.clone();
+        for m in &plan.modules {
+            if let Some(&k) = index.get(m.name.as_str()) {
+                files[k] = m.file.clone();
+            }
         }
         // Place non-root dependency modules first in canonical order (matching `Workspace::dependency_set`) when none
         // imports a root module, so the dependency build's kernel image has the exact module indices of the dependency set.
-        let remaining: Vec<&super::plan::Module> = plan.modules.iter().filter(|m| !in_set.contains(m.name.as_str())).collect();
+        let remaining: Vec<&super::plan::Module> = plan.modules.iter().filter(|m| !index.contains_key(m.name.as_str())).collect();
         let (canonical_deps, dep_mods_len, ordered): (bool, usize, Vec<&super::plan::Module>) =
             if remaining.iter().any(|m| m.package != plan.root) {
                 let dep_set_names: rustc_hash::FxHashSet<&str> = plan.dependencies().iter().map(|m| m.name.as_str()).collect();
@@ -156,14 +160,14 @@ impl Layout {
         let mut dep_end = deps.modules.len();
         let mut dep_all_buildable = canonical_deps;
         for (pos, m) in ordered.into_iter().enumerate() {
-            let own: Result<Vec<_>, String> = m.imports.iter().map(|i| match (index.get(&i.module), unbuildable.get(&i.module)) {
+            let own: Result<Vec<_>, String> = m.imports.iter().map(|i| match (index.get(i.module.as_str()), unbuildable.get(&i.module)) {
                 (Some(&j), _) => Ok((j, i.flags())),
                 (None, Some(why)) => Err(format!("{} imports {}, which cannot be built: {why}", m.name, i.module)),
                 (None, None) => Err(format!("{} imports {}, which is neither a module of the workspace nor of the toolchain", m.name, i.module)),
             }).collect();
             match own {
                 Ok(own) => {
-                    index.insert(m.name.clone(), names.len());
+                    index.insert(m.name.as_str(), names.len());
                     names.push(m.name.clone());
                     imports.push(own);
                     stock.push(usize::MAX);
@@ -321,12 +325,12 @@ impl Layout {
                 continue;
             }
             let mut remapped = Vec::with_capacity(self.imports[old_k].len());
-            for (j, flags) in &self.imports[old_k] {
-                let nj = old_to_new[*j]?;
+            for &(j, flags) in &self.imports[old_k] {
+                let nj = old_to_new[j]?;
                 if nj >= new_k {
                     return None;
                 }
-                remapped.push((nj, flags.clone()));
+                remapped.push((nj, flags));
             }
             imports[new_k] = remapped;
         }
@@ -479,10 +483,10 @@ mod tests {
 
     fn test_layout(deps: usize, ws: &[(&str, &[usize])]) -> Layout {
         let mut names: Vec<String> = (0..deps).map(|i| format!("Dep{i}")).collect();
-        let mut imports: Vec<Vec<(usize, String)>> = vec![Vec::new(); deps];
+        let mut imports: Vec<Vec<(usize, &'static str)>> = vec![Vec::new(); deps];
         for (name, imps) in ws {
             names.push((*name).to_string());
-            imports.push(imps.iter().map(|&j| (j, String::new())).collect());
+            imports.push(imps.iter().map(|&j| (j, "")).collect());
         }
         let n = names.len();
         Layout {
@@ -511,9 +515,9 @@ mod tests {
         assert_eq!(layout.names, vec!["Dep0", "Dep1", "Extra", "A", "B", "Target"]);
         assert_eq!(selected, vec![false, false, false, true, true, true]);
         assert_eq!(layout.imports[2], vec![]);
-        assert_eq!(layout.imports[3], vec![(0, String::new())]);
-        assert_eq!(layout.imports[4], vec![(3, String::new())]);
-        assert_eq!(layout.imports[5], vec![(4, String::new())]);
+        assert_eq!(layout.imports[3], vec![(0, "")]);
+        assert_eq!(layout.imports[4], vec![(3, "")]);
+        assert_eq!(layout.imports[5], vec![(4, "")]);
         assert_eq!(remap, vec![Some(0), Some(1), Some(3), Some(4), Some(5)]);
     }
 
@@ -527,8 +531,8 @@ mod tests {
         layout.align_to_ws_kernel(&ws_entries, &mut selected).expect("partial prefix alignment");
         assert_eq!(layout.names, vec!["Dep0", "Dep1", "A", "B", "Extra", "Delta", "Target"]);
         assert_eq!(selected, vec![false, false, true, true, true, true, true]);
-        assert_eq!(layout.imports[5], vec![(4, String::new()), (3, String::new())]);
-        assert_eq!(layout.imports[6], vec![(5, String::new())]);
+        assert_eq!(layout.imports[5], vec![(4, ""), (3, "")]);
+        assert_eq!(layout.imports[6], vec![(5, "")]);
     }
 
     #[test]
@@ -541,8 +545,8 @@ mod tests {
         let remap = layout.align_to_ws_kernel(&ws_entries, &mut selected).expect("sparse alignment");
         assert_eq!(layout.names, vec!["Dep0", "Dep1", "A", "__leap_ws_gap_3", "B", "Target"]);
         assert_eq!(selected, vec![false, false, true, false, true, true]);
-        assert_eq!(layout.imports[4], vec![(2, String::new())]);
-        assert_eq!(layout.imports[5], vec![(4, String::new())]);
+        assert_eq!(layout.imports[4], vec![(2, "")]);
+        assert_eq!(layout.imports[5], vec![(4, "")]);
         assert_eq!(remap, vec![Some(0), Some(1), Some(2), Some(4), Some(5)]);
     }
 
@@ -576,10 +580,10 @@ mod tests {
         layout.names[2] = "ExtA".into();
         layout.names[3] = "ExtB".into();
         layout.names[4] = "ExtC".into();
-        layout.imports[1] = vec![(0, String::new())];
-        layout.imports[2] = vec![(0, String::new())];
-        layout.imports[3] = vec![(2, String::new())];
-        layout.imports[4] = vec![(0, String::new())];
+        layout.imports[1] = vec![(0, "")];
+        layout.imports[2] = vec![(0, "")];
+        layout.imports[3] = vec![(2, "")];
+        layout.imports[4] = vec![(0, "")];
 
         // Single targets importing different external modules share identical canonical roots.
         assert_eq!(layout.canonical_roots(&[5], 2, 5), vec!["ExtB", "ExtC"]);
@@ -604,11 +608,11 @@ mod tests {
         layout.names[3] = "ExtC".into();
         layout.names[4] = "WsPure".into();
         layout.names[5] = "WsMath".into();
-        layout.imports[1] = vec![(0, String::new())];
-        layout.imports[2] = vec![(1, String::new())];
-        layout.imports[3] = vec![(0, String::new())];
-        layout.imports[4] = vec![(0, String::new())];
-        layout.imports[5] = vec![(1, String::new())];
+        layout.imports[1] = vec![(0, "")];
+        layout.imports[2] = vec![(1, "")];
+        layout.imports[3] = vec![(0, "")];
+        layout.imports[4] = vec![(0, "")];
+        layout.imports[5] = vec![(1, "")];
 
         // Target reaching external deps through a ws-set module puts canonical external leaves first.
         assert_eq!(layout.canonical_roots(&[7], 1, 4), vec!["ExtB", "ExtC", "WsMath"]);
@@ -618,5 +622,21 @@ mod tests {
         assert_eq!(layout.canonical_roots(&[7], 1, 1), vec!["WsMath"]);
         // Reachable closure of TargetPure excludes external deps and unrelated ws modules.
         assert_eq!(layout.reachable(&[6]), vec![true, false, false, false, true, false, true, false]);
+    }
+
+    #[test]
+    fn import_flags_str_matches_char_builder() {
+        for p in [false, true] {
+            for a in [false, true] {
+                for m in [false, true] {
+                    let expected: String = [(p, 'p'), (a, 'a'), (m, 'm')]
+                        .into_iter()
+                        .filter(|(on, _)| *on)
+                        .map(|(_, c)| c)
+                        .collect();
+                    assert_eq!(super::super::deps::import_flags_str(p, a, m), expected);
+                }
+            }
+        }
     }
 }

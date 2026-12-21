@@ -453,6 +453,20 @@ pub(crate) fn publish_complete_dir(staging: &Path, dir: &Path, is_complete: impl
 /// While present, the next uncontended update runs a full `artifacts/` directory sweep and removes this marker.
 const UNPRUNED_MARKER: &str = ".unpruned";
 
+/// Canonical `imports.txt` flag string for an import edge (`p` public, `a` import all, `m` meta).
+pub(crate) const fn import_flags_str(public: bool, all: bool, meta: bool) -> &'static str {
+    match (public, all, meta) {
+        (false, false, false) => "",
+        (true, false, false) => "p",
+        (false, true, false) => "a",
+        (true, true, false) => "pa",
+        (false, false, true) => "m",
+        (true, false, true) => "pm",
+        (false, true, true) => "am",
+        (true, true, true) => "pam",
+    }
+}
+
 impl DependencySet {
     /// Whether `dir` holds a complete dependency set for this binary's artifact format: its `format` file matches
     /// the current toolchain, and its manifest, header, builtin parser state, and artifact directory are all present.
@@ -668,13 +682,12 @@ impl DependencySet {
     }
 
     /// Each module's imports, as build-order indices with `imports.txt`'s flags: its header's direct imports.
-    pub fn imports(&self) -> Vec<Vec<(usize, String)>> {
+    pub fn imports(&self) -> Vec<Vec<(usize, &'static str)>> {
         let index: rustc_hash::FxHashMap<&str, usize> = self.names().enumerate().map(|(k, n)| (n, k)).collect();
         self.modules.iter().enumerate().map(|(k, a)| a.header.direct.iter().map(|d| {
             let j = *index.get(d.module.as_str()).unwrap_or_else(|| panic!("{} imports {}, which its dependency set lacks", a.header.module, d.module));
             assert!(j < k, "{} imports {}, which comes later in its dependency set", a.header.module, d.module);
-            let flags = [(d.public, 'p'), (d.all, 'a'), (d.meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect();
-            (j, flags)
+            (j, import_flags_str(d.public, d.all, d.meta))
         }).collect()).collect()
     }
 
