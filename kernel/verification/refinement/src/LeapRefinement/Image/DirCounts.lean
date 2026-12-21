@@ -32,7 +32,7 @@ def EncodeDirChecks : Prop :=
     SinkFollows wi si abs →
     _root_.flat.fingerprint = Result.ok fp → WriterInputOK input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
-    Kernel.snapshot.encode.encode' wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
+    Kernel.snapshot.encode.encode' wi si input (Slice.from [] (by simp)) (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
     Leap.EndStatement.arenaLen input.t.scope.packed ≤ Usize.max →
     Leap.EndStatement.arenaLen input.t.scope.extra ≤ U32.max →
     Leap.EndStatement.arenaLen input.t.scope.level_args < 2 ^ 31 →

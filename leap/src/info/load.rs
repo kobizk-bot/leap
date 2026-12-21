@@ -152,7 +152,6 @@ impl Info {
     /// (`SimpSetView::erase_origins`). Lean's `modifyState` changes the state of the current scope alone, which is
     /// not exported: the erasure is in force until the scope at `depth` ends.
     pub(crate) fn erase_simp(&mut self, set: Name, depth: usize, module: u32, origins: Vec<(Name, bool)>) {
-        self.forget_entered_simp();
         let simp_sets = self.simp_sets.clone();
         let flat = simp_sets.get(&set);
         self.update_simp_set(set, Some(depth), origins, |s, os| {
@@ -165,7 +164,6 @@ impl Info {
     /// entry reaches the states down to its delimiting scope. Save a set only when a local entry
     /// first changes it at that depth; imported flat sets remain mapped throughout.
     fn update_simp_set<T: Clone>(&mut self, name: Name, depth: Option<usize>, entry: T, mut apply: impl FnMut(&mut SimpSet, T)) {
-        self.forget_entered_simp();
         if let Some(d) = depth {
             let start = self.saved_simp.partition_point(|s| s.depth < d);
             let end = self.saved_simp.partition_point(|s| s.depth <= d);
@@ -190,12 +188,12 @@ impl Info {
 
     /// The simp sets an earlier entry of Lean code's environment made by applying the simp set records `records`
     /// (theorems, declarations to unfold, their equation lemmas) to the module's current ones, taken as the module's:
-    /// what applying them makes ([`Info::simp_entries`]). An entry is kept only where no local simp scope is open.
-    pub(crate) fn entered_simp(&mut self, records: &std::rc::Rc<[Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>) -> bool {
+    /// what applying them makes ([`SimpEntries`]). An entry is kept only where no local simp scope is open.
+    pub(crate) fn entered_simp(&mut self, cache: &SimpEntries, records: &std::rc::Rc<[Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>) -> bool {
         if !self.saved_simp.is_empty() {
             return false;
         }
-        let made = self.simp_entries.borrow().kept.iter()
+        let made = cache.kept.iter()
             .find(|e| e.from.0.is(&self.simp_data) && e.from.1.is(&self.big_lits) && e.from.2.is(&self.simp_sets)
                 && self.defeq.same_identity(&e.from.3) && self.backward_defeq.same_identity(&e.from.4)
                 && (std::rc::Rc::ptr_eq(&e.records, records) || e.records.as_ref() == records.as_ref())
@@ -219,11 +217,11 @@ impl Info {
     }
 
     /// The module's simp and defeq sets are what an entry applying `records` and `defeq_tags` made of `from`.
-    pub(crate) fn keep_entered_simp(&self, from: SimpIdentity, records: std::rc::Rc<[Record]>, defeq_tags: std::rc::Rc<[(bool, Name)]>) {
+    pub(crate) fn keep_entered_simp(&self, cache: &mut SimpEntries, from: SimpIdentity, records: std::rc::Rc<[Record]>, defeq_tags: std::rc::Rc<[(bool, Name)]>) {
         if !self.saved_simp.is_empty() {
             return;
         }
-        let kept = &mut self.simp_entries.borrow_mut().kept;
+        let kept = &mut cache.kept;
         if kept.len() == SIMP_ENTRIES { kept.remove(0); }
         kept.push(SimpEntry {
             from: from.0, records, defeq_tags,
@@ -259,19 +257,6 @@ impl Info {
 
     pub(crate) fn added_len(&self) -> usize {
         self.added.len()
-    }
-
-    /// While `entering`, the simp set changes are an entry's ([`Info::simp_entries`]).
-    pub(crate) fn enter_simp(&self, entering: bool) {
-        self.simp_entries.borrow_mut().entering = entering;
-    }
-
-    /// The module's own change to its simp sets ends the kept entries.
-    pub(super) fn forget_entered_simp(&self) {
-        let mut entries = self.simp_entries.borrow_mut();
-        if !entries.entering {
-            entries.kept.clear();
-        }
     }
 
     pub fn leave_local_simp_scope(&mut self, depth: usize) {
@@ -387,7 +372,7 @@ impl Info {
             Record::Instance { name, class, priority, synth_order, scope, keys: ks } => {
                 let e = InstEntry {
                     name: *name, class: class.unwrap_or(Name::ANON), prio: priority.clone(),
-                    synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
+                    synth_order: std::sync::Arc::new(synth_order.clone()), scope: *scope, module,
                 };
                 let idx = self.instances.len() as u32;
                 let keys = keys(names, &mut self.big_lits, ks);
@@ -849,28 +834,26 @@ mod tests {
         let records: std::rc::Rc<[Record]> = std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(8), scope: None }]);
         let saved = info.clone();
         let from = info.simp_identity();
-        info.enter_simp(true);
+        let mut cache = SimpEntries::default();
         let mut second = thm(keys.clone(), true, 20);
         second.proof = Name(6);
         let mut fresh = saved.clone();
         fresh.update_simp_set(set, None, second.clone(), add);
         info.update_simp_set(set, None, second, add);
         let no_defeq: std::rc::Rc<[(bool, Name)]> = std::rc::Rc::from([]);
-        info.keep_entered_simp(from, records.clone(), no_defeq.clone());
-        info.enter_simp(false);
+        info.keep_entered_simp(&mut cache, from, records.clone(), no_defeq.clone());
         let made = info.simp_data.clone();
         info.restore(saved.clone());
-        assert!(info.entered_simp(&records, &no_defeq));
+        assert!(info.entered_simp(&cache, &records, &no_defeq));
         assert!(crate::shared::Shared::ptr_eq(&info.simp_data, &made));
         assert_eq!(leaf(&info, set, &keys, &Sees(vec![0])), leaf(&fresh, set, &keys, &Sees(vec![0])));
         drop(fresh);
         // Other records, or sets the module changed since, are entered anew.
         info.restore(saved.clone());
-        assert!(!info.entered_simp(&std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(9), scope: None }]), &no_defeq));
+        assert!(!info.entered_simp(&cache, &std::rc::Rc::from([Record::SimpUnfold { set, unfold: Name(9), scope: None }]), &no_defeq));
         drop(saved);
         info.update_simp_set(set, None, thm(keys.clone(), true, 30), add);
-        assert!(info.simp_entries.borrow().kept.is_empty(), "the module's own addition drops the kept entries");
-        assert!(!info.entered_simp(&records, &no_defeq));
+        assert!(!info.entered_simp(&cache, &records, &no_defeq));
     }
 
     #[test]
@@ -1174,7 +1157,6 @@ impl Clone for Info {
             simp_sets: self.simp_sets.clone(),
             simp_data: self.simp_data.clone(),
             saved_simp: self.saved_simp.clone(),
-            simp_entries: self.simp_entries.clone(),
             simp_restage_delta: None,
             inst_restage_delta: None,
             simprocs: self.simprocs.clone(),

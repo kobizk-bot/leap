@@ -15,7 +15,7 @@
 #               that use their declarations, their boxed and reduced-arity (_redArg) forms, in calls and closures (from a
 #               module importing a module too), an auxiliary theorem, and auxiliary definitions that are stock's
 #               (mentioned, its own or a module's leap built over a conversion, or called: one of a hygienic name)
-#               convert, and run; ones that call a specialisation its compiler made, or mention an auxiliary definition
+#               and a matching compiler specialisation convert and run. Modules that mention an auxiliary definition
 #               stock's build has another of (LEAP_TEST_STOCK_AUX_OTHER), are refused
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
@@ -152,8 +152,11 @@ row mix-module $(( $? == 0 )) "Mix.ModB $(state Mix.ModB), calling ${uses//$'\n'
 uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Lens lenFns 2>&1)
 taken Mix.Lens && [[ $uses == *"lenFns: #[lenA._redArg._boxed]"* ]]
 row mix-closure $(( $? == 0 )) "Mix.Lens $(state Mix.Lens), calling ${uses//$'\n'/; }"
-refused_for Mix.Spec "leap's compiler made in Mix.A"
-row mix-specialised $(( $? == 0 )) "Mix.Spec $(state Mix.Spec)"
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Spec mapSome 2>&1)
+inner=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.A outerMap._at_.nestedWrap.spec_0 2>&1)
+inlined=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Run importedMap 2>&1)
+taken Mix.Spec && ! taken Mix.Run && [[ $uses == *"outerMap._at_.nestedWrap.spec_0"* && $inner == *"List.mapM.loop._at_.wrapAll.spec_0"* && $inlined == *"outerMap._at_.nestedWrap.spec_0"* ]] && grep -Fq 'some [3, 5]' "$out/mix.log"
+spec=$?; spec_detail="Mix.Spec $(state Mix.Spec), calling $uses; $inner; $inlined"
 taken Mix.Q && taken Mix.R
 row mix-chain $(( $? == 0 )) "Mix.Q $(state Mix.Q); Mix.R $(state Mix.R)"
 # Mix.Hyg calls the reduced-arity form of Mix.A's definition of a hygienic name, which is stock's, and holds a closure
@@ -169,11 +172,15 @@ row mix-hygienic-extern $(( $? == 0 )) "Mix.HygExt $(state Mix.HygExt)"
 # Stock's ackA.match_1 read as another definition (LEAP_TEST_STOCK_AUX_OTHER): Mix.Q, which mentions it, is refused;
 # Mix.R, which mentions Mix.Q's qf.match_1, is taken over the Mix.Q leap built.
 cp -r "$w/mix-base" "$w/mix-other"
-HOME_NAME=mix-other build mix-other-a "$w/mix-other" --no-olean Mix.A
+MIX_OTHER_BODY=1 HOME_NAME=mix-other build mix-other-a "$w/mix-other" --no-olean Mix.A
 LEAP_TEST_STOCK_AUX_OTHER=ackA.match_1 HOME_NAME=mix-other build mix-other "$w/mix-other"
 q=$(refused mix-other Mix.Q); r=$(grep -h '"module":"Mix.R"' "$w/mix-other"/.lake/leap/build/status.jsonl)
 [[ $q == *"it mentions ackA.match_1, an auxiliary definition of Mix.A, which leap built: stock's is another"* && $r == *'"olean":true'* ]]
 row mix-aux-other $(( $? == 0 )) "Mix.Q: ${q#*not used: }; Mix.R: ${r:0:80}"
+# The stock caller still names the same specialisation, but Mix.A compiled it with another body.
+why=$(refused mix-other Mix.Spec)
+[ "$spec" = 0 ] && [[ $why == *"List.mapM.loop._at_.wrapAll.spec_0, which leap's compiler made in Mix.A: different exported Lean.Compiler.LCNF.baseExt entries"* ]]
+row mix-specialised $(( $? == 0 )) "$spec_detail; mismatch: ${why#*not used: }"
 rm -rf "$w/mix-other" "$w/home-mix-other"
 
 # Calls the fixture cannot write (LEAP_TEST_IR_USE adds one to each converted module's compiled code): of a function no

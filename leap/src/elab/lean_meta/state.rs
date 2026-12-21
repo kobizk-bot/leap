@@ -909,7 +909,7 @@ fn nat_of<T: TryFrom<u64>>(n: Ref<'_, lean_rt::view::Nat>, message: &str) -> R<T
 
 /// Whether Lean code holds the context `obj` besides the version's reference.
 pub(super) fn held(obj: Ref<'_>) -> bool {
-    !obj.is_scalar() && obj.ref_count() != 1
+    !obj.is_scalar() && !obj.is_sole_reference()
 }
 
 fn kind_byte(k: MKind) -> u64 {

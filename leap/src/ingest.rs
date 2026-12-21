@@ -429,8 +429,8 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         _ => b.st.ex.snapshot_table(),
     };
     let mut env = Env::new(b.consts);
-    env.wf = b.wf.into();
-    env.structural = b.structural.into();
+    env.tables.wf = b.wf.into();
+    env.tables.structural = b.structural.into();
     (b.st, env, recs, table, b.dups, b.partial_definitions)
 }
 

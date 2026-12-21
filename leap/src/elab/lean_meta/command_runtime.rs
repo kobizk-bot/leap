@@ -1,75 +1,162 @@
-//! A proof worker's Lean runtime, linked to the command thread's initialized imports.
+//! A command worker's Lean runtime over the command thread's import images.
 #![forbid(unsafe_code)]
 use super::{IMPORTS, Meta, MetaHost, env, lend};
 use crate::elab::Elab;
 use crate::meta::Meta as NativeMeta;
 use lean_rt::images::Images;
-use lean_rt::interp::{InitializedConstants, SharedImports, Trap};
+use lean_rt::interp::Trap;
 use rustc_hash::FxHashMap;
 
-pub(in crate::elab) struct ProofRuntime {
+pub(in crate::elab) struct CommandRuntime {
     path: String,
     images: Images,
+    artifacts: env::BuildImports,
+    build_modules: crate::shared::Shared<rustc_hash::FxHashSet<String>>,
+    dependencies: crate::shared::Shared<FxHashMap<String, super::DependencyImage>>,
     expected_extensions: FxHashMap<usize, String>,
-    initialized: InitializedConstants,
-    imports_directory: SharedImports<MetaHost<NativeMeta>>,
+    initialized_images: std::sync::Arc<Vec<(usize, Vec<u32>)>>,
+    startup_roots: Option<Vec<String>>,
+    imports_directory: lean_rt::interp::SharedImports<MetaHost<NativeMeta>>,
+    replay_imports: super::ReplayImports,
+    shared_refs: std::sync::Arc<lean_rt::interp::SharedRefState>,
     active_image_scope: Option<std::sync::Arc<[bool]>>,
     imports: Option<Vec<String>>,
 }
 
-impl ProofRuntime {
-    /// Capture the immutable program and initialized import values while the command runtime is entered.
+impl CommandRuntime {
+    pub(in crate::elab) fn shared_refs(&self) -> std::sync::Arc<lean_rt::interp::SharedRefState> {
+        std::sync::Arc::clone(&self.shared_refs)
+    }
+
+    /// Capture the import images and completed import initializer sequence at a command boundary.
     pub(in crate::elab) fn capture(e: &mut Elab<NativeMeta>) -> Result<Self, String> {
         let path = super::runtime_search_path().ok_or("no Lean runtime search path")?;
         let mut meta = Meta::<NativeMeta>::enter(e).ok_or("no Lean meta layer")?;
         let rt = &mut meta.rt;
         let expected_extensions = env::extension_names(rt).map_err(|Trap(error)| error)?;
+        let startup_roots = super::STARTUP_ROOTS.with(|value| value.borrow().clone());
+        let pending = rt.host.pending_inits.clone();
+        let private: Vec<u32> = super::frontend_cells().filter_map(|name| rt.find_str(name)).collect();
+        let values = rt.initialized_constants(&private);
+        let cells = rt.initialized_ref_cells(&values)?;
+        let shared_refs = lean_rt::interp::SharedRefState::new(cells, rt.host.initialized_images.len());
+        let replay_imports = super::ReplayImports {
+            shared_refs: std::sync::Arc::clone(&shared_refs), private, values,
+            startup: rt.initialized_startup.clone(),
+            pending,
+            regular: rt.host.imported_regular_inits.clone(),
+            imported_fns_len: rt.host.imported_fns_len,
+            pending_at_start: rt.host.pending_at_start,
+        };
         Ok(Self {
             path,
             images: rt.host.im.clone(),
+            artifacts: rt.host.exts.artifacts.clone(),
+            build_modules: super::BUILD_MODULES.with(|b| b.borrow().clone()),
+            dependencies: super::DEPENDENCY_IMAGES.with(|d| d.borrow().clone()),
             expected_extensions,
-            initialized: rt.initialized_constants(),
+            initialized_images: rt.host.initialized_images.clone(),
+            startup_roots,
             imports_directory: rt.shared_imports(),
+            replay_imports, shared_refs,
             active_image_scope: rt.host.active_image_scope.clone(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
         })
     }
 
-    /// Install one runtime on the proof thread before constructing its elaborator.
+    /// Install one runtime on the reader thread before constructing its elaborator.
     pub(in crate::elab) fn install(self) -> Result<lend::WorkerRuntimeLifetime, String> {
+        super::BUILD_MODULES.set(self.build_modules);
+        super::DEPENDENCY_IMAGES.set(self.dependencies);
         IMPORTS.with(|value| value.replace(self.imports));
-        let mut meta = Meta::<NativeMeta>::from_initialized_images(
-            &self.path,
-            self.images,
-            self.initialized,
-            self.imports_directory,
-            self.active_image_scope,
+        super::STARTUP_ROOTS.with(|value| *value.borrow_mut() = self.startup_roots);
+        super::DIRECT_IMPORTS.with(|value| *value.borrow_mut() = None);
+        let mut meta = Meta::<NativeMeta>::from_replayed_images(
+            &self.path, self.images, self.imports_directory, self.replay_imports, self.active_image_scope,
         );
-        let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
-        if actual != self.expected_extensions {
-            return Err("proof runtime's extension indices differ".into());
+        if !meta.rt.host.initializer_failures.is_empty() {
+            return Err(format!("command reader initializer failed: {}", meta.rt.host.initializer_failures.join("; ")));
         }
+        meta.rt.host.exts.artifacts = self.artifacts;
+        meta.rt.host.initialized_images = self.initialized_images;
+        let actual = env::extension_names(&mut meta.rt).map_err(|Trap(error)| error)?;
+        // Import initializers can append registrations during startup.
+        // Every slot the owner published must retain the same meaning.
+        for (index, name) in self.expected_extensions {
+            if actual.get(&index) != Some(&name) {
+                return Err(format!("command reader expected extension {name} at index {index}, found {:?}", actual.get(&index)));
+            }
+        }
+        meta.rt.tasks.set_active(false);
         Ok(lend::install_worker_runtime(meta))
+    }
+}
+
+/// The same Lean strings appear both in info contexts and in the active
+/// frontend. File name observations are keyed by identity, not contents.
+pub(super) struct Source(lean_rt::containers::SendObjs);
+
+impl Source {
+    pub(super) fn capture(rt: &lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Result<Self, String> {
+        let file = rt.host.file_name_obj.as_ref().ok_or("command has no source file")?;
+        let values = vec![file.clone().erase(), rt.host.source.clone().erase()];
+        lean_rt::containers::SendObjs::try_new(values).map(Self).map_err(str::to_owned)
+    }
+
+    pub(super) fn install(self, rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Result<(), String> {
+        let values = self.0.as_slice();
+        super::install_source_file(rt, values[0].clone().downcast()?, values[1].clone().downcast()?)
+            .map_err(|Trap(t)| t)
+    }
+}
+
+/// Effects recorded outside the elaborator. Each worker returns the
+/// operations it observed, including from tasks forced by the reader.
+#[derive(Default)]
+pub(super) struct Observations {
+    io: Option<Box<lean_rt::prims::io::Observed>>,
+    file_name: bool,
+    file_log: super::FileNameObservations,
+    externs: Vec<u32>,
+}
+
+impl Observations {
+    pub(super) fn take(rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Self {
+        let io = rt.io.take_observed().filter(|o| !o.is_empty()).map(Box::new);
+        let file_name = rt.file_name_observed();
+        if file_name { rt.set_file_name_observed(false); }
+        let file_log = std::mem::take(&mut rt.host.file_name_log).reader_observations();
+        Self { io, file_name, file_log, externs: rt.externs_reached.drain().collect() }
+    }
+
+    pub(super) fn merge(self, rt: &mut lean_rt::interp::Rt<MetaHost<NativeMeta>>) {
+        if let Some(io) = self.io && let Some(module) = rt.io.observed.as_mut() {
+            module.extend_from(*io);
+        }
+        rt.host.file_name_log.observations.extend(self.file_log);
+        if self.file_name { rt.set_file_name_observed(true); }
+        // Shared imports give externs the same function numbers.
+        rt.externs_reached.extend(self.externs);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::ProofRuntime;
+    use super::CommandRuntime;
 
     #[test]
-    fn proof_runtime_packet_crosses_threads() {
+    fn command_runtime_packet_crosses_threads() {
         fn assert_send<T: Send>() {}
-        assert_send::<ProofRuntime>();
+        assert_send::<CommandRuntime>();
     }
 
     #[test]
     #[ignore = "requires a matching LeapMeta toolchain image"]
-    fn initialized_runtime_enters_on_a_proof_thread() {
+    fn command_runtimes_share_imports_and_own_their_frontend_cells() {
         std::thread::Builder::new()
             .stack_size(crate::stack::STACK_BYTES)
             .spawn(|| {
-                use crate::elab::{Elab, proof_worker::ProofWorker};
+                use crate::elab::{Elab, command_worker::CommandWorker};
                 use crate::env::{Env, Store};
                 use crate::info::Info;
                 use crate::meta::Meta as NativeMeta;
@@ -83,20 +170,33 @@ mod tests {
                     ))
                 };
                 let mut main = fresh();
-                let runtime = ProofRuntime::capture(&mut main).unwrap();
+                fn cells(e: &mut Elab<NativeMeta>) -> Vec<usize> {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                    let rt = &mut layer.rt;
+                    super::super::frontend_cells().map(|name| {
+                        let f = rt.find_str(name).expect(name);
+                        let value = rt.call_objs(f, Vec::new()).unwrap();
+                        value.borrow().as_any_ref().expect(name).addr()
+                    }).collect()
+                }
+                let owner_cells = cells(&mut main);
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
                 let imports = {
                     let layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
                     layer.rt.host.im.modules().as_ptr() as usize
                 };
-                let worker = ProofWorker::start_native(runtime, fresh).unwrap();
+                let worker = CommandWorker::start_native(runtime, fresh).unwrap();
                 let result = worker
                     .submit(move |e| {
+                        for ((name, owner), local) in super::super::frontend_cells().zip(owner_cells).zip(cells(e)) {
+                            assert_ne!(owner, local, "shared frontend reference {name}");
+                        }
                         let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
                         assert_eq!(layer.rt.host.im.modules().as_ptr() as usize, imports);
                         super::env::extension_names(&mut layer.rt).unwrap().len()
                     })
                     .unwrap();
-                assert_ne!(result.recv().unwrap(), 0);
+                assert_ne!(result.wait().unwrap(), 0);
             })
             .unwrap()
             .join()
@@ -112,11 +212,11 @@ mod tests {
     /// another term.
     #[test]
     #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
-    fn lazy_value_roots_read_natively_and_by_lean_and_cross_to_the_proof_worker() {
+    fn lazy_value_roots_read_natively_and_by_lean_and_cross_to_the_command_worker() {
         std::thread::Builder::new()
             .stack_size(crate::stack::STACK_BYTES)
             .spawn(|| {
-                use crate::elab::{Elab, proof_worker::ProofWorker};
+                use crate::elab::{Elab, command_worker::CommandWorker};
                 use crate::expr::E;
                 use crate::meta::Meta as NativeMeta;
                 use super::super::{handles, lazy_value, proof_graph::BranchLeanGraph};
@@ -161,22 +261,26 @@ mod tests {
                     let handle = handles::expr(&mut layer.rt.host, e);
                     assert_eq!(handles::expr_data(&mut layer.rt, root.borrow()).unwrap(),
                         handles::expr_data(&mut layer.rt, handle.borrow()).unwrap());
-                    // A frozen info tree's: a fresh root converted by `Conv::lean_expr`, Lean's own application of
-                    // `Nat.succ` to `Nat.zero`.
+                    // Freezing an imported term keeps its root without decoding
+                    // the value. Lean and native code observe the same application.
                     let fresh = lazy_value::make(&mut layer.rt.host, (m, node), lazy_value::DEFINITION);
                     let fresh = fresh.borrow().downcast::<lean_rt::views::Expr>().unwrap().to_owned();
-                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh).unwrap().erase();
-                    assert!(!frozen.borrow().is_external());
-                    assert_eq!(frozen.borrow().tag() as usize, handles::tags::APP);
-                    assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(0)).unwrap(), f);
-                    assert_eq!(handles::to_expr(&mut layer.rt.host, frozen.borrow().field(1)).unwrap(), a);
-                    // Under a persistent parent, as a value the proof worker receives.
+                    let before = layer.rt.host.exts.lazy_values.decoded;
+                    let frozen = super::super::info::frozen_term(&mut layer.rt, fresh.clone()).unwrap().erase();
+                    assert!(frozen.borrow().same(fresh.borrow().erase()));
+                    assert_eq!(layer.rt.host.exts.lazy_values.decoded, before);
+                    assert_eq!(handles::case_tag(&mut layer.rt, frozen.borrow()).unwrap(), handles::tags::APP);
+                    for (i, term) in [f, a].into_iter().enumerate() {
+                        let child = handles::proj(&mut layer.rt, frozen.borrow(), i).unwrap();
+                        assert_eq!(handles::to_expr(&mut layer.rt.host, child).unwrap(), term);
+                    }
+                    // Under a persistent parent, as a value the command worker receives.
                     let parent = lean_rt::obj::Obj::ctor(0, [root.clone(), untouched.clone()], 0);
                     parent.mark_persistent();
                     BranchLeanGraph::capture(&mut layer.rt, &[parent.borrow()], &rustc_hash::FxHashSet::default()).unwrap()
                 };
-                let runtime = ProofRuntime::capture(&mut main).unwrap();
-                let worker = ProofWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
+                let worker = CommandWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
                 let received = worker
                     .submit(move |e| {
                         // The decoy at the producer's index, whose node there is `Nat.pred Nat.zero`; the root's artifact
@@ -205,7 +309,7 @@ mod tests {
                         (tag, name(fun), app(t1), app(t0), name(fun0))
                     })
                     .unwrap()
-                    .recv()
+                    .wait()
                     .unwrap();
                 let succ_zero = ("Nat.succ".to_string(), "Nat.zero".to_string());
                 assert_eq!(received, (super::super::handles::tags::APP, "Nat.succ".to_string(), succ_zero.clone(), succ_zero,
@@ -286,7 +390,7 @@ mod tests {
             .spawn(|| {
                 use crate::branch_terms::{BranchTerms, TermRoots};
                 use crate::core::Core;
-                use crate::elab::{Elab, proof_worker::ProofWorker};
+                use crate::elab::{Elab, command_worker::CommandWorker};
                 use crate::expr::{BI, E};
                 use crate::meta::{MKind, Meta as NativeMeta, branch::BranchContext};
 
@@ -336,9 +440,9 @@ mod tests {
                     ).unwrap();
                     (packet, repeated, address, pure.borrow().addr(), lasting_packet, lasting_address)
                 };
-                let runtime = ProofRuntime::capture(&mut main).unwrap();
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
                 let worker =
-                    ProofWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot)))
+                    CommandWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot)))
                         .unwrap();
                 let result = worker
                     .submit(move |e| {
@@ -365,7 +469,7 @@ mod tests {
                         BranchTerms::capture(&e.m.st, &roots)
                     })
                     .unwrap()
-                    .recv()
+                    .wait()
                     .unwrap();
                 let roots = result.replay(&mut main.m.st);
                 assert_eq!(
@@ -385,7 +489,7 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(crate::stack::STACK_BYTES)
             .spawn(|| {
-                use crate::elab::{Elab, proof_worker::ProofWorker};
+                use crate::elab::{Elab, command_worker::CommandWorker};
                 use crate::meta::Meta as NativeMeta;
                 use crate::name::Name;
 
@@ -396,14 +500,14 @@ mod tests {
                     let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
                     super::env::BranchExtensionStates::capture(&mut layer.rt).unwrap()
                 };
-                let runtime = ProofRuntime::capture(&mut main).unwrap();
-                let worker = ProofWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
+                let runtime = CommandRuntime::capture(&mut main).unwrap();
+                let worker = CommandWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
                 worker.submit(move |e| {
                     let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
                     states.install(&mut layer.rt).unwrap();
                     let environment = super::env::environment(&mut layer.rt, Name::ANON).unwrap();
                     assert!(environment.ref_handle().field(2).task_result_owned().is_some());
-                }).unwrap().recv().unwrap();
+                }).unwrap().wait().unwrap();
             })
             .unwrap()
             .join()

@@ -8621,7 +8621,7 @@ lean_rt::prim! {
                 )? else {
                     return rt.fallback_fn((e, s_ctx, s_st, d_ctx, c_ctx, c_st, core_ctx, core_st, w));
                 };
-                let Some(decl_owned) = decl_opt else {
+                let super::env::InlineDeclLookup::Code(decl_owned) = decl_opt else {
                     return Ok(none_res());
                 };
                 let decl = decl_owned.borrow();

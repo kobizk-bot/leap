@@ -4,6 +4,7 @@
 //! modules it sees. `ParserDescr`s are compiled as `compileParserDescr` does, through the combinators'
 //! definitions.
 use super::engine::{Behavior, Category, Ctx, Graph, Kinds, LeanParser, P, PInfo, Pid, Scope, Scoped, St, Tables};
+use std::sync::Arc;
 use super::eval::{Eval, Head, Memo, NsScope, V};
 use super::flat_parsers::{FlatParsers, PView};
 use super::state::{Entry, Export, Import, name_in};
@@ -116,7 +117,7 @@ pub struct Parsers {
     pub builtin: Scope,
     pub(super) aliases: FxHashMap<Name, V>,
     /// Each alias's `ParserAliasInfo` and arity (`registerAlias`).
-    pub alias_info: Rc<FxHashMap<Name, AliasInfo>>,
+    pub alias_info: Arc<FxHashMap<Name, AliasInfo>>,
     /// Parser declarations compiled so far, with whether they are leading.
     decls: FxHashMap<Name, (bool, Pid)>,
     removed_decls: FxHashSet<Name>,
@@ -210,7 +211,7 @@ impl Host for Plain<'_> {
     }
     /// The namespace scope's `open`s only: no aliases, `protected` names or private names.
     fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
-        let opens = Rc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
+        let opens = std::sync::Arc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
         let current = self.ns.current();
         let mut g = crate::elab::resolve::EnvNames { names: self.names, env: self.env, info: None, private_modules: Vec::new(), opens };
         crate::elab::resolve::resolve_global_name(&mut g, current, id)
@@ -246,7 +247,7 @@ impl Host for PlainStore<'_> {
     fn env(&self) -> &Env { self.env }
     fn env_get(&self, n: Name) -> Option<&crate::env::Const> { self.env.get(self.st, n) }
     fn resolve_global(&mut self, id: Name, opened: &[Name]) -> Vec<(Name, Vec<Name>)> {
-        let opens = Rc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
+        let opens = std::sync::Arc::new(self.ns.opened().into_iter().chain(opened.iter().copied()).map(|ns| crate::elab::OpenDecl::Simple(ns, Vec::new())).collect());
         let current = self.ns.current();
         let mut g = crate::elab::resolve::EnvNames { names: &mut self.st.names, env: self.env, info: None, private_modules: Vec::new(), opens };
         crate::elab::resolve::resolve_global_name(&mut g, current, id)
@@ -347,12 +348,12 @@ enum Descr {
     Unary(Name, Box<Descr>),
     Binary(Name, Box<Descr>, Box<Descr>),
     Node(Name, u64, Box<Descr>),
-    NodeWithAntiquot(Rc<str>, Name, Box<Descr>),
-    SepBy { one: bool, p: Box<Descr>, sep: Rc<str>, psep: Box<Descr>, allow_trailing: bool },
+    NodeWithAntiquot(Arc<str>, Name, Box<Descr>),
+    SepBy { one: bool, p: Box<Descr>, sep: Arc<str>, psep: Box<Descr>, allow_trailing: bool },
     TrailingNode(Name, u64, u64, Box<Descr>),
-    Symbol(Rc<str>),
-    NonReservedSymbol(Rc<str>, bool),
-    UnicodeSymbol(Rc<str>, Rc<str>, bool),
+    Symbol(Arc<str>),
+    NonReservedSymbol(Arc<str>, bool),
+    UnicodeSymbol(Arc<str>, Arc<str>, bool),
     Parser(Name),
     Cat(Name, u64),
 }
@@ -391,7 +392,7 @@ impl Parsers {
             memo: Memo::default(),
             builtin: Scope { tokens: TokenTable::default(), cats: Default::default(), scoped: Default::default(), deferred_scoped: Default::default(), active: Default::default(), kinds: Default::default() },
             aliases: FxHashMap::default(),
-            alias_info: Rc::default(),
+            alias_info: Arc::default(),
             decls: FxHashMap::default(),
             removed_decls: FxHashSet::default(),
             modules: FxHashMap::default(),
@@ -421,7 +422,7 @@ impl Parsers {
         k: Kinds,
         c: Consts,
         builtin: Scope,
-        alias_info: Rc<FxHashMap<Name, AliasInfo>>,
+        alias_info: Arc<FxHashMap<Name, AliasInfo>>,
         antiquot_expr: Pid,
         header: Pid,
         header_tokens: TokenTable,
@@ -716,7 +717,7 @@ impl Parsers {
             if let V::App(Head::Ctor(ac), _) = &v {
                 info.arity = *self.c.alias_ctors.get(ac).ok_or("parser alias value")?;
             }
-            Rc::make_mut(&mut self.alias_info).insert(n, info);
+            Arc::make_mut(&mut self.alias_info).insert(n, info);
             // A parser alias (`AliasValue.const`) is also a parser `parserOfStack` may name.
             let parser = if let V::App(Head::Ctor(ac), args) = &v
                 && self.c.alias_ctors.get(ac) == Some(&0)
@@ -759,7 +760,7 @@ impl Parsers {
     /// Import the metadata used by syntax declarations that apply the runtime's aliases.
     pub fn import_aliases(&mut self, aliases: Vec<(Name, AliasInfo)>) {
         if aliases.iter().any(|(name, _)| !self.alias_info.contains_key(name)) {
-            let infos = Rc::make_mut(&mut self.alias_info);
+            let infos = Arc::make_mut(&mut self.alias_info);
             for (name, info) in aliases {
                 infos.entry(name).or_insert(info);
             }
@@ -1063,12 +1064,12 @@ impl Parsers {
     pub fn scope_once(&mut self, src: &mut Src, export: &Export, imports: &[Import], is_module: bool) -> Scope {
         let order = export.parser_sources(imports, is_module);
         let mut scope = self.builtin.clone();
-        let mut deferred: FxHashMap<Name, Vec<(Rc<str>, Entry)>> = FxHashMap::default();
+        let mut deferred: FxHashMap<Name, Vec<(Arc<str>, Entry)>> = FxHashMap::default();
         for m in &order {
             self.apply_module_once_deferred(src, export, &mut scope, &mut deferred, m);
         }
         for (ns, list) in deferred {
-            scope.deferred_scoped.insert(ns, Rc::new(list));
+            scope.deferred_scoped.insert(ns, Arc::new(list));
         }
         self.apply_upgraded_first(&mut scope);
         scope
@@ -1245,7 +1246,7 @@ impl Parsers {
         src: &mut Src,
         export: &Export,
         scope: &mut Scope,
-        deferred: &mut FxHashMap<Name, Vec<(Rc<str>, Entry)>>,
+        deferred: &mut FxHashMap<Name, Vec<(Arc<str>, Entry)>>,
         module: &str,
     ) {
         if export.module_entries_empty(module) {
@@ -1267,10 +1268,10 @@ impl Parsers {
             return;
         }
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
-        let mut mod_rc: Option<Rc<str>> = None;
+        let mut mod_rc: Option<Arc<str>> = None;
         for (ns, e) in export.module_entries(module) {
             if let Some(ns) = ns {
-                let mname = mod_rc.get_or_insert_with(|| Rc::from(module)).clone();
+                let mname = mod_rc.get_or_insert_with(|| Arc::from(module)).clone();
                 deferred.entry(ns).or_default().push((mname, e.to_owned()));
                 continue;
             }
@@ -1582,7 +1583,7 @@ impl Parsers {
     }
 
     /// The context a command is parsed in.
-    pub fn ctx(scope: Rc<Scope>) -> Ctx {
+    pub fn ctx(scope: Arc<Scope>) -> Ctx {
         Ctx { prec: 0, quot_depth: 0, suppress_inside_quot: false, saved_pos: None, forbidden: Rc::new(Vec::new()), scope, opened: Rc::new(Vec::new()), verso: false, verso_module: None }
     }
 }

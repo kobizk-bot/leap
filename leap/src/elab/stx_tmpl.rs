@@ -11,7 +11,7 @@ use std::rc::Rc;
 #[derive(Debug)]
 enum T {
     Node(String, Vec<T>),
-    Atom(Rc<str>),
+    Atom(std::sync::Arc<str>),
     Ident(String),
     Hole(String),
     Splice(String),

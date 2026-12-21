@@ -55,6 +55,17 @@ pub enum Bi {
     NatEq,
     NatLt,
     NatLe,
+    IntOfNat,
+    IntNegSucc,
+    IntNatAbs,
+    IntNeg,
+    IntDecNonneg,
+    IntEq,
+    IntLt,
+    IntLe,
+    IntAdd,
+    IntSub,
+    IntMul,
     NameEq,
     NameLt,
     NameCmp,
@@ -119,6 +130,10 @@ pub enum Bi {
     RefSwap,
     /// `String.decEq`.
     StrEq,
+    /// `String.append`.
+    StrAppend,
+    /// `String.push`.
+    StrPush,
     /// `String.Pos.Raw.atEnd` / `String.Internal.atEnd`.
     StrAtEnd,
     /// `String.Pos.Raw.get`, `String.Internal.get`, `String.Pos.Raw.get'`, `String.decodeChar` (ASCII fast path).
@@ -138,7 +153,7 @@ pub enum Bi {
 impl Bi {
     /// Whether the primitive consumes its owned arguments itself (`Own::Decl`), as the inline form does.
     pub fn consumes(self) -> bool {
-        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString | Bi::RefPut | Bi::RefSwap | Bi::ByteGet { string: true, .. })
+        matches!(self, Bi::Push | Bi::Set { .. } | Bi::Swap | Bi::ExprApp | Bi::ExprCleanup | Bi::ArrayInsert | Bi::NameStr | Bi::NameNum | Bi::JsonString | Bi::RefPut | Bi::RefSwap | Bi::ByteGet { string: true, .. } | Bi::IntOfNat | Bi::IntNegSucc | Bi::StrAppend | Bi::StrPush)
     }
     /// Whether it takes at most two arguments, kept directly in the operation instead of a side array.
     pub fn two_args(self) -> bool {
@@ -147,9 +162,9 @@ impl Bi {
 
     pub(crate) fn bool_args(self) -> Option<usize> {
         match self {
-            Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic => Some(1),
+            Bi::ExprHas { .. } | Bi::ExprIs(_) | Bi::ExprIsAtomic | Bi::IntDecNonneg => Some(1),
             Bi::ExprIsAppOf => Some(2),
-            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::NameEq | Bi::NameLt | Bi::NameLexLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) | Bi::StrEq | Bi::StrAtEnd | Bi::ExprEqv => Some(2),
+            Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::NameEq | Bi::NameLt | Bi::NameLexLt | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) | Bi::StrEq | Bi::StrAtEnd | Bi::ExprEqv => Some(2),
             _ => None,
         }
     }
@@ -179,6 +194,17 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "Nat.decEq" | "Nat.beq" => Bi::NatEq,
         "Nat.decLt" | "Nat.blt" => Bi::NatLt,
         "Nat.decLe" | "Nat.ble" => Bi::NatLe,
+        "Int.ofNat" => Bi::IntOfNat,
+        "Int.negSucc" => Bi::IntNegSucc,
+        "Int.natAbs" => Bi::IntNatAbs,
+        "Int.neg" => Bi::IntNeg,
+        "Int.decNonneg" => Bi::IntDecNonneg,
+        "Int.decEq" => Bi::IntEq,
+        "Int.decLt" => Bi::IntLt,
+        "Int.decLe" => Bi::IntLe,
+        "Int.add" => Bi::IntAdd,
+        "Int.sub" => Bi::IntSub,
+        "Int.mul" => Bi::IntMul,
         "Lean.Name.beq" => Bi::NameEq,
         "Lean.Name.quickLt" => Bi::NameLt,
         "_private.Lean.Data.Name.0.Lean.Name.quickCmpImpl" => Bi::NameCmp,
@@ -208,6 +234,8 @@ pub fn builtin(name: &str) -> Option<Bi> {
         "ST.Prim.Ref.put" => Bi::RefPut,
         "ST.Prim.Ref.swap" => Bi::RefSwap,
         "String.decEq" => Bi::StrEq,
+        "String.append" => Bi::StrAppend,
+        "String.push" => Bi::StrPush,
         "String.Pos.Raw.atEnd" | "String.Internal.atEnd" => Bi::StrAtEnd,
         "String.Pos.Raw.get" | "String.Internal.get" => Bi::StrGet { has_proof: false },
         "String.Pos.Raw.get'" | "String.decodeChar" => Bi::StrGet { has_proof: true },
@@ -241,7 +269,8 @@ pub fn builtin(name: &str) -> Option<Bi> {
                 "decLt" => Bi::Lt(bits),
                 "decLe" => Bi::Le(bits),
                 "toNat" => Bi::ToNat(bits),
-                "ofNat" => Bi::OfNat(bits),
+                "ofNat" | "ofNatLT" => Bi::OfNat(bits),
+                "ofNat32" if t == "USize" => Bi::OfNat(64),
                 "toUInt8" => Bi::Trunc(8),
                 "toUInt16" => Bi::Trunc(16),
                 "toUInt32" => Bi::Trunc(32),
@@ -288,8 +317,89 @@ pub fn eval_bi(bi: Bi, a: [u64; 2]) -> Option<u64> {
         Bi::NatEq => {
             if a[0] & 1 == 1 || a[1] & 1 == 1 { Some((a[0] == a[1]) as u64) } else { None }
         }
-        Bi::NatLt => nat2(a).map(|(x, y)| (x < y) as u64),
-        Bi::NatLe => nat2(a).map(|(x, y)| (x <= y) as u64),
+        Bi::NatLt => {
+            if (a[0] & a[1]) & 1 == 1 {
+                Some((a[0] < a[1]) as u64)
+            } else if (a[0] | a[1]) & 1 == 1 {
+                Some(a[0] & 1)
+            } else {
+                None
+            }
+        }
+        Bi::NatLe => {
+            if (a[0] & a[1]) & 1 == 1 {
+                Some((a[0] <= a[1]) as u64)
+            } else if (a[0] | a[1]) & 1 == 1 {
+                Some(a[0] & 1)
+            } else {
+                None
+            }
+        }
+        Bi::IntOfNat => {
+            if (a[0] & 1 == 0) || (a[0] >> 32) == 0 { Some(a[0]) } else { None }
+        }
+        Bi::IntNegSucc => {
+            if (a[0] & 0xFFFF_FFFF_0000_0001) == 1 {
+                Some(bx((!((a[0] >> 1) as i32)) as u32 as usize) as u64)
+            } else {
+                None
+            }
+        }
+        Bi::IntNatAbs => {
+            if a[0] & 1 == 1 {
+                Some(bx(((a[0] >> 1) as u32 as i32).unsigned_abs() as usize) as u64)
+            } else {
+                None
+            }
+        }
+        Bi::IntNeg => {
+            if a[0] & 1 == 1 {
+                ((a[0] >> 1) as u32 as i32).checked_neg().map(|r| bx(r as u32 as usize) as u64)
+            } else {
+                None
+            }
+        }
+        Bi::IntDecNonneg => {
+            if a[0] & 1 == 1 { Some(u64::from(((a[0] >> 1) as u32 as i32) >= 0)) } else { None }
+        }
+        Bi::IntEq => {
+            if (a[0] | a[1]) & 1 == 1 { Some(u64::from(a[0] == a[1])) } else { None }
+        }
+        Bi::IntLt => {
+            if (a[0] & a[1]) & 1 == 1 {
+                Some(u64::from(((a[0] >> 1) as u32 as i32) < ((a[1] >> 1) as u32 as i32)))
+            } else {
+                None
+            }
+        }
+        Bi::IntLe => {
+            if (a[0] & a[1]) & 1 == 1 {
+                Some(u64::from(((a[0] >> 1) as u32 as i32) <= ((a[1] >> 1) as u32 as i32)))
+            } else {
+                None
+            }
+        }
+        Bi::IntAdd => {
+            if (a[0] & a[1]) & 1 == 1 {
+                ((a[0] >> 1) as u32 as i32).checked_add((a[1] >> 1) as u32 as i32).map(|r| bx(r as u32 as usize) as u64)
+            } else {
+                None
+            }
+        }
+        Bi::IntSub => {
+            if (a[0] & a[1]) & 1 == 1 {
+                ((a[0] >> 1) as u32 as i32).checked_sub((a[1] >> 1) as u32 as i32).map(|r| bx(r as u32 as usize) as u64)
+            } else {
+                None
+            }
+        }
+        Bi::IntMul => {
+            if (a[0] & a[1]) & 1 == 1 {
+                ((a[0] >> 1) as u32 as i32).checked_mul((a[1] >> 1) as u32 as i32).map(|r| bx(r as u32 as usize) as u64)
+            } else {
+                None
+            }
+        }
         Bi::NameEq | Bi::NameLt | Bi::NameCmp | Bi::NameLexLt | Bi::NameLexCmp
         | Bi::StrEq | Bi::StrAtEnd | Bi::StrGet { has_proof: false } | Bi::StrNext { has_proof: false }
         | Bi::BytesSize { .. } => {
@@ -467,10 +577,12 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
                 match bi {
                     Bi::RefGet => Some(Ref::from_word(a[2]).read_ref_cell(false).into_raw() as u64),
                     Bi::RefTake => {
-                        if crate::interp::ref_undo_watching() {
+                        let reference = Ref::from_word(a[2]);
+                        if crate::interp::ref_undo_watching()
+                            || (reference.is_shared_cell() && crate::interp::ref_cross_runtime()) {
                             return None;
                         }
-                        Some(Ref::from_word(a[2]).read_ref_cell(true).into_raw() as u64)
+                        Some(reference.read_ref_cell(true).into_raw() as u64)
                     }
                     Bi::StrGet { .. } => {
                         if a[1] & 1 == 0 { return None; }
@@ -1161,6 +1273,73 @@ mod bi_tests {
 
         assert_eq!(eval_bi(Bi::OfNat(8), [bx(257) as u64, 0]), Some(1));
         assert_eq!(eval_bi(Bi::OfNat(32), [bx(0x1_0000_0005) as u64, 0]), Some(5));
+        assert_eq!(builtin("USize.ofNatLT"), Some(Bi::OfNat(64)));
+        assert_eq!(builtin("USize.ofNat32"), Some(Bi::OfNat(64)));
+        assert_eq!(builtin("UInt8.ofNatLT"), Some(Bi::OfNat(8)));
+        assert_eq!(builtin("String.append"), Some(Bi::StrAppend));
+        assert_eq!(builtin("String.push"), Some(Bi::StrPush));
+
+        // Mixed small/big Nat comparisons.
+        let big_nat = Obj::<crate::view::Nat>::of_big(num_bigint::BigInt::from(1u128 << 64));
+        let big_w = big_nat.borrow().addr() as u64;
+        assert_eq!(eval_bi(Bi::NatLt, [bx(42) as u64, big_w]), Some(1));
+        assert_eq!(eval_bi(Bi::NatLt, [big_w, bx(42) as u64]), Some(0));
+        assert_eq!(eval_bi(Bi::NatLt, [big_w, big_w]), None);
+        assert_eq!(eval_bi(Bi::NatLe, [bx(42) as u64, big_w]), Some(1));
+        assert_eq!(eval_bi(Bi::NatLe, [big_w, bx(42) as u64]), Some(0));
+        assert_eq!(eval_bi(Bi::NatLe, [big_w, big_w]), None);
+
+        // Int inline builtins across zero, negative, i32 boundaries, overflow, and big ints.
+        let si = |v: i32| bx(v as u32 as usize) as u64;
+        let big_int = Obj::<crate::containers::Int>::of_i64(i32::MAX as i64 + 1);
+        let big_iw = big_int.borrow().addr() as u64;
+
+        assert_eq!(eval_bi(Bi::IntOfNat, [bx(0) as u64, 0]), Some(si(0)));
+        assert_eq!(eval_bi(Bi::IntOfNat, [bx(i32::MAX as usize) as u64, 0]), Some(si(i32::MAX)));
+        assert_eq!(eval_bi(Bi::IntOfNat, [bx(i32::MAX as usize + 1) as u64, 0]), None);
+        assert_eq!(eval_bi(Bi::IntOfNat, [big_w, 0]), Some(big_w));
+
+        assert_eq!(eval_bi(Bi::IntNegSucc, [bx(0) as u64, 0]), Some(si(-1)));
+        assert_eq!(eval_bi(Bi::IntNegSucc, [bx(i32::MAX as usize) as u64, 0]), Some(si(i32::MIN)));
+        assert_eq!(eval_bi(Bi::IntNegSucc, [bx(i32::MAX as usize + 1) as u64, 0]), None);
+        assert_eq!(eval_bi(Bi::IntNegSucc, [big_w, 0]), None);
+
+        assert_eq!(eval_bi(Bi::IntNatAbs, [si(0), 0]), Some(bx(0) as u64));
+        assert_eq!(eval_bi(Bi::IntNatAbs, [si(-42), 0]), Some(bx(42) as u64));
+        assert_eq!(eval_bi(Bi::IntNatAbs, [si(i32::MIN), 0]), Some(bx(2147483648) as u64));
+        assert_eq!(eval_bi(Bi::IntNatAbs, [big_iw, 0]), None);
+
+        assert_eq!(eval_bi(Bi::IntNeg, [si(0), 0]), Some(si(0)));
+        assert_eq!(eval_bi(Bi::IntNeg, [si(-7), 0]), Some(si(7)));
+        assert_eq!(eval_bi(Bi::IntNeg, [si(i32::MAX), 0]), Some(si(-i32::MAX)));
+        assert_eq!(eval_bi(Bi::IntNeg, [si(i32::MIN), 0]), None);
+        assert_eq!(eval_bi(Bi::IntNeg, [big_iw, 0]), None);
+
+        assert_eq!(eval_bi(Bi::IntDecNonneg, [si(0), 0]), Some(1));
+        assert_eq!(eval_bi(Bi::IntDecNonneg, [si(i32::MAX), 0]), Some(1));
+        assert_eq!(eval_bi(Bi::IntDecNonneg, [si(-1), 0]), Some(0));
+        assert_eq!(eval_bi(Bi::IntDecNonneg, [si(i32::MIN), 0]), Some(0));
+        assert_eq!(eval_bi(Bi::IntDecNonneg, [big_iw, 0]), None);
+
+        assert_eq!(eval_bi(Bi::IntEq, [si(-5), si(-5)]), Some(1));
+        assert_eq!(eval_bi(Bi::IntEq, [si(-5), si(5)]), Some(0));
+        assert_eq!(eval_bi(Bi::IntEq, [si(5), big_iw]), Some(0));
+        assert_eq!(eval_bi(Bi::IntEq, [big_iw, si(5)]), Some(0));
+        assert_eq!(eval_bi(Bi::IntEq, [big_iw, big_iw]), None);
+
+        assert_eq!(eval_bi(Bi::IntLt, [si(-1), si(0)]), Some(1));
+        assert_eq!(eval_bi(Bi::IntLt, [si(i32::MIN), si(i32::MAX)]), Some(1));
+        assert_eq!(eval_bi(Bi::IntLt, [si(0), si(-1)]), Some(0));
+        assert_eq!(eval_bi(Bi::IntLt, [si(0), big_iw]), None);
+        assert_eq!(eval_bi(Bi::IntLe, [si(-1), si(-1)]), Some(1));
+        assert_eq!(eval_bi(Bi::IntLe, [si(0), si(-1)]), Some(0));
+
+        assert_eq!(eval_bi(Bi::IntAdd, [si(-3), si(10)]), Some(si(7)));
+        assert_eq!(eval_bi(Bi::IntAdd, [si(i32::MAX), si(1)]), None);
+        assert_eq!(eval_bi(Bi::IntSub, [si(3), si(10)]), Some(si(-7)));
+        assert_eq!(eval_bi(Bi::IntSub, [si(i32::MIN), si(1)]), None);
+        assert_eq!(eval_bi(Bi::IntMul, [si(-6), si(7)]), Some(si(-42)));
+        assert_eq!(eval_bi(Bi::IntMul, [si(100_000), si(100_000)]), None);
 
         let mut e1 = Obj::ctor(0, [Obj::scalar(0)], 8);
         e1.set_scalar_field(1, 0, 0x0000_0000_1111_2222u64);

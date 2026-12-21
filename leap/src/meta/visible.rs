@@ -682,6 +682,10 @@ impl Meta {
         }
         let red_before = self.info.red.version();
         let first = self.info.instances.len();
+        use crate::record::Record;
+        if matches!(r, Record::SimpThm { .. } | Record::SimpUnfold { .. } | Record::SimpUnfoldThms { .. }) {
+            self.simp_entries.clear();
+        }
         if self.info.add_record(&mut self.st.names, r, module) {
             if self.restore_view_only {
                 self.prepare_instance_indexes();
@@ -723,8 +727,7 @@ impl Meta {
     ) {
         if !simp.is_empty() || !defeq_tags.is_empty() {
             let from = self.info.simp_identity();
-            let entered = self.info.entered_simp(simp, defeq_tags);
-            self.info.enter_simp(true);
+            let entered = self.info.entered_simp(&self.simp_entries, simp, defeq_tags);
             if !entered {
                 if !simp.is_empty() {
                     let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
@@ -739,10 +742,9 @@ impl Meta {
                         self.info.defeq.insert(name);
                     }
                 }
-                self.info.keep_entered_simp(from, simp.clone(), defeq_tags.clone());
+                self.info.keep_entered_simp(&mut self.simp_entries, from, simp.clone(), defeq_tags.clone());
             }
             self.entries_changed();
-            self.info.enter_simp(false);
         }
         for r in other {
             self.apply_entry(r);
@@ -833,6 +835,7 @@ impl Meta {
     /// Elaborate the following declarations as declarations of `module`: see only its import closure and itself.
     /// Cross-declaration results that depend on what is visible (instance answers and candidates) are dropped.
     pub fn enter_module(&mut self, module: Name) {
+        self.simp_entries.clear();
         // No environment layer of an earlier module can be selected again: its journals' entries, taken in that
         // module's view, are settled before the view changes.
         self.settle_record_layers();
@@ -897,6 +900,7 @@ impl Meta {
     /// `info.views` / `inst_trie` / `synth` state. Call [`Self::ensure_stand_in_elaboration_view`] lazily only when
     /// a stand-in module actually runs `MetaM` (`no_index` simp keys) or realizes `sparse_cases_on`.
     pub fn enter_module_for_stand_in(&mut self, module: Name) {
+        self.simp_entries.clear();
         self.settle_record_layers();
         self.root_kernels.close();
         self.entries_changed();
@@ -959,11 +963,11 @@ impl Meta {
         self.synth.change_view(m);
     }
 
-    /// Lightweight `enter_module` used when the build zygote restores a finished artifact: updates
-    /// `modules.current`, `loaded`, `visible`, and warms `info.views.project_views` for forked lanes,
-    /// while skipping elaboration-only work (`import_rank`, repeated-constant resolution, `import_all_modules`,
-    /// `set_instance_view`, `initialize_instance_view`, and `synth`).
+    /// Set the zygote's current module. Artifact restore computes visibility on demand.
+    /// Before a parallel source fork, warm the import view so lanes can share its prefixes.
+    /// The lane still computes import ranks, resolves repeated constants and activates instances.
     pub fn enter_module_for_restore(&mut self, module: Name, warm_views: bool) {
+        self.simp_entries.clear();
         self.settle_record_layers();
         self.root_kernels.close();
         self.entries_changed();
