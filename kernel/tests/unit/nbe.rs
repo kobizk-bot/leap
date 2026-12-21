@@ -3801,13 +3801,16 @@ mod tests {
         assert!(!en.closed(id_ty_x_v));
         assert!(!en.closed(wrapped));
 
-        // Full check of `lam_e`, then leave the binder and infer `a0` at ROOT.
+        // Full check of `lam_e`, then leave the binder and check both `infer` and
+        // `checked_type` on the raw evaluated `a0_v` handle at ROOT (so any stray
+        // `s.checked` entry pointing at `id_ty_x_v` would be caught directly).
         let lam_ty = en.infer(true, ROOT, lam_e).ok().unwrap();
-        let expected_pi = en.eval(ROOT, id_ty_ty).ok().unwrap();
-        let _ = expected_pi;
         let a0_ty_after = en.infer(true, ROOT, a0).ok().unwrap();
         assert_eq!(a0_ty_after, a_ty_v);
         assert!(en.closed(a0_ty_after));
+        let a0_checked_after = en.checked_type(a0_v).ok().unwrap();
+        assert_eq!(a0_checked_after, a_ty_v);
+        assert!(en.closed(a0_checked_after));
         // Instantiating `lam_ty` at `a0` yields a well-typed result equal to `A`.
         let inst = en.instantiate(lam_ty, a0_v).ok().unwrap();
         assert_eq!(en.conv_types(inst, a_ty_v), Ok(true));
@@ -3904,8 +3907,11 @@ mod tests {
             false,
         );
         let a_ty_v = en2.eval(ROOT, a_ty).ok().unwrap();
+        let a0_v = en2.eval(ROOT, a0).ok().unwrap();
         let a0_ty = en2.infer(true, ROOT, a0).ok().unwrap();
         assert_eq!(a0_ty, a_ty_v);
+        let a0_checked = en2.checked_type(a0_v).ok().unwrap();
+        assert_eq!(a0_checked, a_ty_v);
     }
 
     #[test]
@@ -4050,6 +4056,10 @@ mod tests {
         let remapped = en.checkpoint_region(&[bare, app]);
         let bare2 = remapped[0];
         let app2 = remapped[1];
+        // Exercise the evacuated non-empty-spine `Head::Let` handle while still live in the region.
+        assert_eq!(en.quote(app2).ok().unwrap(), a0);
+        let a0_live = en.eval(ROOT, a0).ok().unwrap();
+        assert_eq!(en.conv_types(app2, a0_live), Ok(true));
         let bare_out = en.exit_whnf_region(Ok(bare2), &[]).ok().unwrap();
         en.assert_region_roots();
         assert_eq!(en.checked_type(bare_out).ok().unwrap(), en.eval(ROOT, fn_ty).ok().unwrap());
@@ -4057,7 +4067,6 @@ mod tests {
         let app_v = en.apply(bare_out, a0_eval).ok().unwrap();
         let a0_eval2 = en.eval(ROOT, a0).ok().unwrap();
         assert_eq!(en.whnf(app_v).ok().unwrap(), a0_eval2);
-        let _ = app2;
         let quoted = en.read_back(app_v).unwrap();
         assert_eq!(quoted, a0);
     }
