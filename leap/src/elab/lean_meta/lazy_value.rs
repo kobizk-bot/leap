@@ -137,15 +137,25 @@ fn mapped_constants<C: Core>(h: &mut H<C>, root: &LazyValue) -> Vec<crate::name:
     meta.env().lazy_constants(meta.st_ref(), m, root.source.1)
 }
 
-// Compiled callers of getUsedConstants can run its entire fold in native code.
-// Read the same distinct names in first-visit order directly from the mapped root.
+// Expr.getUsedConstants and Expr.getUsedConstantsAsSet visit the same distinct names
+// in first-occurrence order. Read a mapped expression without decoding the graph.
+fn used_names<C: Core>(h: &mut H<C>, e: Ref<'_, lean_rt::views::Expr>) -> Option<Obj<lean_rt::view::Array<lean_rt::views::Name>>> {
+    let root = e.erase().external::<LazyValue>()?;
+    let names = mapped_constants(h, root.get());
+    Some(Obj::array_of(names.into_iter().map(|n| super::syntax::lean_name_owned(h, n))))
+}
+
 lean_rt::prim! {
     pub(super) fn used_constants[C: Core](rt: H<C>) for lean_rt::overrides::ExprUsedConstants => (e) -> Obj<lean_rt::view::Array<lean_rt::views::Name>> {
-        let Some(root) = e.borrow().erase().external::<LazyValue>() else {
-            return rt.fallback_fn((e,));
-        };
-        let names = mapped_constants(&mut rt.host, root.get());
-        Ok(Obj::array_of(names.into_iter().map(|n| super::syntax::lean_name_owned(&mut rt.host, n))))
+        let Some(names) = used_names(&mut rt.host, e.borrow()) else { return rt.fallback_fn((e,)); };
+        Ok(names)
+    }
+}
+
+lean_rt::prim! {
+    pub(super) fn used_constants_as_set[C: Core](rt: H<C>) for lean_rt::overrides::ExprUsedConstantsAsSet => (e) -> Obj<lean_rt::views::TreeImpl<lean_rt::views::Name, lean_rt::obj::Any>> {
+        let Some(names) = used_names(&mut rt.host, e.borrow()) else { return rt.fallback_fn((e,)); };
+        lean_rt::calls::name_set_of_array(rt, names.borrow())
     }
 }
 

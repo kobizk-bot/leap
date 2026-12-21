@@ -161,7 +161,8 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
     // see them before their IR heads are installed, so consult the registered replacements
     // even for names missing from the runtime's function directory.
     let decls: Vec<_> = decls.iter().map(|d| d.downcast::<IrDecl>().expect("an IR declaration")).collect();
-    let mut indirect = FxHashSet::default();
+    // Module code can call the host fold projection just like the toolchain library.
+    let mut indirect = FxHashSet::from_iter([lean_rt::ir::FOLD_RESULT.to_owned()]);
     let mut key = blake3::Hasher::new_derive_key("leap precompiled module v1");
     key.update(toolchain.file_name().expect("the toolchain library's file").as_encoded_bytes());
     key.update(module.as_bytes());
