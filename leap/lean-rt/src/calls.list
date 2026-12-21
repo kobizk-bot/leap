@@ -560,6 +560,7 @@ Leap.registerPersistentExtension._redArg as register_persistent_extension
 Leap.extendLibraryTree as extend_library_tree
 Lean.Meta.LibrarySearch.libSearchFindDecls as library_search_find_decls
 Leap.logLibraryFailures as log_library_failures
+Lean.NameSet.ofArray as name_set_of_array
 Leap.scopeExposes as scope_exposes
 Leap.guardedCommand as guarded_command
 Leap.collectGuardedCommand as collect_guarded_command

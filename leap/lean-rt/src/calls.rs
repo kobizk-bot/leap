@@ -3381,22 +3381,28 @@ pub fn log_library_failures<H: Host>(rt: &mut Rt<H>, failures: Ref<'_, Array<Laz
     rt.call_stub(561, (failures, a, a2, a3, a4, field5, ))
 }
 
+/// `Lean.NameSet.ofArray : Array Lean.Name → Lean.NameSet`
+#[inline(always)]
+pub fn name_set_of_array<H: Host>(rt: &mut Rt<H>, l: Ref<'_, Array<Name>>) -> R<Obj<TreeImpl<Name, Any>>> {
+    rt.call_stub(562, (l, ))
+}
+
 /// `Leap.scopeExposes : Lean.Elab.Command.Scope → Bool`
 #[inline(always)]
 pub fn scope_exposes<H: Host>(rt: &mut Rt<H>, s: Obj<CommandScope>) -> R<bool> {
-    rt.call_stub(562, (s, ))
+    rt.call_stub(563, (s, ))
 }
 
 /// `Leap.guardedCommand : Lean.Syntax → Bool`
 #[inline(always)]
 pub fn guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<bool> {
-    rt.call_stub(563, (stx, ))
+    rt.call_stub(564, (stx, ))
 }
 
 /// `Leap.collectGuardedCommand : Lean.Syntax → Lean.Options → List Lean.Name → IO Bool`
 #[inline(always)]
 pub fn collect_guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, opts: Obj<Options>, traces: Obj<List<Name>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(564, (stx, opts, traces, field3, ))
+    rt.call_stub(565, (stx, opts, traces, field3, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -3963,6 +3969,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.extendLibraryTree", Sig { params: &[<Erased as Param>::PASS, <Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Nat, LazyPreDiscrTree<Any>>>> as Param>::PASS], result: <Obj<LazyDiscrTree<Prod<Nat, Any>>> as Param>::PASS }),
     ("Lean.Meta.LibrarySearch.libSearchFindDecls", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Param>::PASS }),
     ("Leap.logLibraryFailures", Sig { params: &[<Ref<'static, Array<LazyImportFailure>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Lean.NameSet.ofArray", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Param>::PASS }),
     ("Leap.scopeExposes", Sig { params: &[<Obj<CommandScope> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.guardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.collectGuardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),

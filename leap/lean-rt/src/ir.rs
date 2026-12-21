@@ -904,9 +904,22 @@ impl<R: Resolve> Dec<'_, R> {
     }
 }
 
+/// The host implementation of the accumulator projection of `Expr.foldConsts`.
+pub const FOLD_RESULT: &str = "Leap.foldConstsResult._redArg";
+
+/// Only the exact Lean name denotes the stateful fold. A dotted string component is a different name.
+pub fn is_constant_fold(mut name: Ref<'_, lean::Name>) -> bool {
+    for component in ["_redArg", "fold", "FoldConstsImpl", "Expr", "Lean"] {
+        let NameView::Str(s) = name.view() else { return false };
+        if s.str().bytes() != component.as_bytes() { return false; }
+        name = s.pre();
+    }
+    matches!(name.view(), NameView::Anonymous)
+}
+
 /// Fuse a fold with taking its first projection. The immediate release of the unique pair
 /// proves that no caller can observe the visited expressions or constant set.
-pub(crate) fn project_constant_folds(code: &mut Code, mut replacement: impl FnMut(u32) -> Option<u32>) {
+pub fn project_constant_folds(code: &mut Code, mut replacement: impl FnMut(u32) -> Option<u32>) {
     fn visit(b: &mut Block, replacement: &mut impl FnMut(u32) -> Option<u32>) {
         let mut i = 0;
         while i + 4 <= b.instrs.len() {
