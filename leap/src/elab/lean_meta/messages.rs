@@ -1353,6 +1353,7 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     // the live variable names before formatting switches to independent
     // bindings. Unobserved errors never copy the caller's assignment maps.
     use lean_rt::typed::Arg;
+    rt.resolve_current_head()?;
     let mut words = smallvec::SmallVec::<[u64; 4]>::from_slice(args);
     let mut owned = smallvec::SmallVec::<[Obj; 4]>::new();
     for (i, word) in words.iter_mut().enumerate() {
