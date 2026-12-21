@@ -6756,9 +6756,9 @@ private theorem compound_let_cancel (own : Option InputId) : CompoundArm own .Le
     cases Result.ok_injective ret
     exact .noReads (fun _ => ready) stop.symm
   continue_member_route
-  rename_i letTuple
-  rcases letTuple with ⟨_, _, _, letOpt⟩
   checked_child
+  rename_i letTuple _
+  rcases letTuple with ⟨_, _, _, letOpt⟩
   cases letOpt with
   | none =>
     obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
@@ -8783,8 +8783,14 @@ private theorem l014_cancel_static_proof_step (own : Option InputId)
       exact post
     case Let =>
       obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+      split at ret
+      · iterate 3 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+        split at ret <;> cases Result.ok_injective ret <;> exact .noReads (fun _ => ready) stop.symm
+      cases Result.ok_injective ret
+      exact .noReads (fun _ => ready) stop.symm
+    all_goals
+      obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
       split at ret <;> (cases Result.ok_injective ret; exact .noReads (fun _ => ready) stop.symm)
-    all_goals family_stop
   all_goals family_stop
 
 set_option hygiene false in

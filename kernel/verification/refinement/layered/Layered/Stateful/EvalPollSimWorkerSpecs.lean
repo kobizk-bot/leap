@@ -1975,7 +1975,7 @@ private theorem worker_let_tail (own : Option InputId) (t : term.Terms) (ev : en
       have fixed1 := (WF.nbe.Engine.neutral_apply_head.teuc_wf t ev c _ _ _ _ post.1.2 hwrap).2
       have added1 := front.thenKept (d := wrapped)
         ⟨fun t ht h => (nbe.Engine.neutral_apply_head.phys_kept t _ _ _ _ hwrap ht h).2,
-          fun ctx ht hk h => (nbe.Engine.neutral_apply_head.names_kept ctx _ _ _ _ hwrap ht hk h).2,
+          fun ctx ht hk h => (nbe.Engine.neutral_apply_head.names_kept ctx _ _ _ _ hwrap ht hk h trivial).2,
           (nbe.Engine.neutral_apply_head.key_kept _ _ _ _ _ hwrap rfl).2⟩
       obtain ⟨⟨_, extended⟩, extend, run⟩ := bind_lift_ok run
       have fixed := (WF.nbe.Engine.extend.teuc_wf t ev c _ _ _ _ fixed1 extend).2
@@ -5986,8 +5986,14 @@ private theorem Worker.Engine.static_proof (own : Option InputId) (t : term.Term
       exact kept
     case Let =>
       obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
+      split at ret
+      · iterate 3 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
+        split at ret <;> cases Result.ok_injective ret <;> exact kept
+      cases Result.ok_injective ret
+      exact kept
+    all_goals
+      obtain ⟨ret, _⟩ := MBody.evalWith_lift_ok run
       split at ret <;> (cases Result.ok_injective ret; exact kept)
-    all_goals worker_family_exit
   all_goals worker_family_exit
 
 private theorem WorkerKept.clearFailure {en first : nbe.Engine} (kept : WorkerKept en first) :
