@@ -1608,7 +1608,7 @@ start_proof quote_worker_step1 (own : Option InputId) (rows : U32 → Option env
         obtain ⟨_, pre'⟩ := body_prefix _ _ applyRun
         have hframe := engine_apply_spine_worker_phys_runP (own := own) (rows := rows)
           wf hp legal applyRun
-        have post₁ : WorkerVerdictPost rows en en₁ := WorkerVerdictPost.ofFixed hframe.1 hframe.2
+        have post₁ : WorkerVerdictPost rows en en₁ := workerVerdictPost_of_sameTerm hframe.1 hframe.2
         cases r with
         | Err _ =>
           cases Result.ok_injective (MBody.evalWith_lift_ok step).1
