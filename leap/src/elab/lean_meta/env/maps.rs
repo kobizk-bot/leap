@@ -773,16 +773,16 @@ mod tests {
             mk_mod("M0", false),
             mk_mod("M1", true),
             mk_mod("M2", false),
-        ]);
+        ].into_iter());
         let n_priv = Obj::<lean::Name>::of_str("Ns.PrivOnly");
         let n_up = Obj::<lean::Name>::of_str("Ns.Upgrade");
         let n_pub = Obj::<lean::Name>::of_str("Ns.PubFirst");
         let n_dup = Obj::<lean::Name>::of_str("Ns.Dup");
         let entries = Obj::array([
-            Obj::array([n_priv.clone().erase(), n_up.clone().erase(), n_dup.clone().erase()]),
-            Obj::array([n_up.clone().erase(), n_pub.clone().erase()]),
-            Obj::array([n_pub.clone().erase(), n_dup.clone().erase()]),
-        ]);
+            Obj::array([n_priv.clone().erase(), n_up.clone().erase(), n_dup.clone().erase()].into_iter()),
+            Obj::array([n_up.clone().erase(), n_pub.clone().erase()].into_iter()),
+            Obj::array([n_pub.clone().erase(), n_dup.clone().erase()].into_iter()),
+        ].into_iter());
         let st = build_namespaces_state(mods.borrow(), entries.borrow());
         let s = st.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
         assert!(!s.field0());
@@ -826,9 +826,9 @@ mod tests {
                     if i % 2 == 0 {
                         v.push(Obj::<lean::Name>::of_str(&format!("Ns.Shared{}", i % 11)).erase());
                     }
-                    per_mod.push(Obj::array(v));
+                    per_mod.push(Obj::array(v.into_iter()));
                 }
-                let ordered = Obj::array(per_mod);
+                let ordered = Obj::array(per_mod.into_iter());
                 let out = rt.apply_obj(add_imported, [ordered.clone(), ctx, Obj::scalar(0)]).unwrap();
                 let lean_st = super::super::est_value_obj(rt, out, "namespacesExt").unwrap();
                 let rust_st = build_namespaces_state(modules, ordered.borrow());
