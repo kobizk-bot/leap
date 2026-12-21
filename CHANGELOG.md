@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- A first build from `leap cache get` is about 2 s faster for Mathlib again: the dependency snapshot comes with the visibility cache of its modules, which the producer's build made, instead of each first build making it.
+- A first build from `leap cache get` is faster for Mathlib again (about 0.3 s): the dependency snapshot comes with the visibility cache of its modules, which the producer's build made, instead of each first build making it.
 - Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) now report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
 - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
 - Warm single-file and targeted incremental builds finish faster by reusing workspace-prefix sets from 16 cached modules, packing full dependency/workspace startup regions instead of stopping at a toolchain-only subpack, and exiting build workers without full thread-local teardown (#327).
