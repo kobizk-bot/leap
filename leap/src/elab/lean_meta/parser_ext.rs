@@ -1,19 +1,23 @@
 //! Fast Rust implementation of `Lean.Parser.ParserExtension.addEntryImpl`, `SyntaxNodeKindSet.insert`,
 //! and `TokenMap.insert`, matching Lean 4.35 bit-for-bit with in-place FBIP updates when exclusive.
 #![forbid(unsafe_code)]
-use super::MetaHost;
+use super::{Lend, MetaHost};
 use super::phm::{self, Keys};
 use super::terms::queries::{name_tree_prepend, name_tree_prepend_any};
 use crate::core::Core;
+use crate::env::Kind;
+use crate::expr::{E, Expr};
+use crate::name::{Name as NativeName, Names as NativeNames};
 use lean_rt::containers::ByteArray;
 use lean_rt::interp::{R, Rt, Trap};
+use lean_rt::name::{NameKey, NameMap, NameRef, NameSet};
 use lean_rt::obj::{Any, Obj, Ref};
-use lean_rt::typed::Erased;
+use lean_rt::typed::{Erased, Value};
 use lean_rt::view::{List, Nat, Opt, Prod, Str};
 use lean_rt::views::{
     self as lean, DataTrie, DataTrieMut, DataTrieView, FirstTokensView, Name,
     ParserCategory, ParserExtensionEntry, ParserExtensionEntryView, ParserExtensionState, PhmEntry,
-    PhmEntryMut, PhmNode, PhmNodeMut, PrattParsingTables, TreeImpl,
+    PhmEntryMut, PhmNode, PhmNodeMut, PrattParsingTables, TreeImpl, TreeImplView,
 };
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
@@ -256,97 +260,756 @@ pub(super) fn add_entry_core(
             });
             Ok(Ok(s.into_obj()))
         }
-        ParserExtensionEntryView::Parser(p_entry) => {
-            let cat_name = p_entry.cat_name();
-            let h = lean_rt::name::hash(cat_name);
-            let exists = phm::phm_find(state.borrow().categories(), h, |k| {
-                Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
-            })
-            .unwrap()
-            .is_some();
-            if !exists {
-                return Ok(Err(state));
-            }
-            let decl_name = p_entry.decl_name();
-            let decl_hash = lean_rt::name::hash(decl_name);
-            let leading = p_entry.leading();
-            let parser = p_entry.p();
-            let prio = p_entry.prio();
-            let first_tokens = parser.field(0).field(2).downcast::<lean::FirstTokens>().map_err(Trap)?;
-            let mut s = state.into_mut();
-            s = s.try_update_categories(|cats| {
-                phm_update_present(cats, h, cat_name, |cat| {
-                    let mut cat = cat.into_mut();
-                    cat.update_kinds(|kinds| {
-                        phm::phm_insert(
-                            &mut NamePhmKeys,
-                            kinds,
-                            decl_hash,
-                            1,
-                            decl_name.to_owned(),
-                            Obj::scalar(0),
-                        )
-                        .unwrap()
-                    });
-                    let pair = Obj::<Prod<Any, Nat>>::pair(parser.to_owned(), prio.to_owned());
-                    cat = cat.try_update_tables(|tables| {
-                        let mut tables = tables.into_mut();
-                        let token_list = match first_tokens.view() {
-                            FirstTokensView::Tokens(tks) => Some(tks.field0()),
-                            FirstTokensView::OptTokens(tks) => Some(tks.field0()),
-                            FirstTokensView::Epsilon | FirstTokensView::Unknown => None,
-                        };
-                        match token_list {
-                            Some(tks) => {
-                                let mut uniq: SmallVec<[Ref<'_, Str>; 4]> = SmallVec::new();
-                                for tk in tks.iter() {
-                                    let b = tk.bytes();
-                                    if !uniq.iter().any(|u| u.bytes() == b) {
-                                        uniq.push(tk);
-                                    }
-                                }
-                                let n = uniq.len();
-                                if n > 0 {
-                                    let mut pair = Some(pair);
-                                    let update_table = |mut tbl: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>| -> R<_> {
-                                        for (idx, tk) in uniq.into_iter().enumerate() {
-                                            let key = Obj::<Name>::str(
-                                                Obj::<Name>::anonymous_impl(),
-                                                tk.to_owned(),
-                                            );
-                                            let p = if idx + 1 == n {
-                                                pair.take().unwrap()
-                                            } else {
-                                                pair.as_ref().unwrap().clone()
-                                            };
-                                            tbl = name_tree_prepend(tbl, key, p)?;
-                                        }
-                                        Ok(tbl)
-                                    };
-                                    tables = if leading {
-                                        tables.try_update_leading_table(update_table)?
-                                    } else {
-                                        tables.try_update_trailing_table(update_table)?
-                                    };
-                                }
-                            }
-                            None => {
-                                if leading {
-                                    tables.update_leading_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
-                                } else {
-                                    tables.update_trailing_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
-                                }
+        ParserExtensionEntryView::Parser(p_entry) => add_parser_parts(
+            state,
+            p_entry.cat_name(),
+            p_entry.decl_name(),
+            p_entry.leading(),
+            p_entry.p(),
+            p_entry.prio(),
+        ),
+    }
+}
+
+fn add_parser_parts(
+    state: Obj<ParserExtensionState>,
+    cat_name: Ref<'_, Name>,
+    decl_name: Ref<'_, Name>,
+    leading: bool,
+    parser: Ref<'_, Any>,
+    prio: Ref<'_, Nat>,
+) -> R<Result<Obj<ParserExtensionState>, Obj<ParserExtensionState>>> {
+    let h = lean_rt::name::hash(cat_name);
+    let exists = phm::phm_find(state.borrow().categories(), h, |k| {
+        Ok::<_, Infallible>(lean_rt::name::eq(cat_name, k))
+    })
+    .unwrap()
+    .is_some();
+    if !exists {
+        return Ok(Err(state));
+    }
+    let decl_hash = lean_rt::name::hash(decl_name);
+    let first_tokens = parser.field(0).field(2).downcast::<lean::FirstTokens>().map_err(Trap)?;
+    let mut s = state.into_mut();
+    s = s.try_update_categories(|cats| {
+        phm_update_present(cats, h, cat_name, |cat| {
+            let mut cat = cat.into_mut();
+            cat.update_kinds(|kinds| {
+                phm::phm_insert(
+                    &mut NamePhmKeys,
+                    kinds,
+                    decl_hash,
+                    1,
+                    decl_name.to_owned(),
+                    Obj::scalar(0),
+                )
+                .unwrap()
+            });
+            let pair = Obj::<Prod<Any, Nat>>::pair(parser.to_owned(), prio.to_owned());
+            cat = cat.try_update_tables(|tables| {
+                let mut tables = tables.into_mut();
+                let token_list = match first_tokens.view() {
+                    FirstTokensView::Tokens(tks) => Some(tks.field0()),
+                    FirstTokensView::OptTokens(tks) => Some(tks.field0()),
+                    FirstTokensView::Epsilon | FirstTokensView::Unknown => None,
+                };
+                match token_list {
+                    Some(tks) => {
+                        let mut uniq: SmallVec<[Ref<'_, Str>; 4]> = SmallVec::new();
+                        for tk in tks.iter() {
+                            let b = tk.bytes();
+                            if !uniq.iter().any(|u| u.bytes() == b) {
+                                uniq.push(tk);
                             }
                         }
-                        Ok(tables.into_obj())
-                    })?;
-                    Ok(cat.into_obj())
-                })
+                        let n = uniq.len();
+                        if n > 0 {
+                            let mut pair = Some(pair);
+                            let update_table = |mut tbl: Obj<TreeImpl<Name, List<Prod<Any, Nat>>>>| -> R<_> {
+                                for (idx, tk) in uniq.into_iter().enumerate() {
+                                    let key = Obj::<Name>::str(
+                                        Obj::<Name>::anonymous_impl(),
+                                        tk.to_owned(),
+                                    );
+                                    let p = if idx + 1 == n {
+                                        pair.take().unwrap()
+                                    } else {
+                                        pair.as_ref().unwrap().clone()
+                                    };
+                                    tbl = name_tree_prepend(tbl, key, p)?;
+                                }
+                                Ok(tbl)
+                            };
+                            tables = if leading {
+                                tables.try_update_leading_table(update_table)?
+                            } else {
+                                tables.try_update_trailing_table(update_table)?
+                            };
+                        }
+                    }
+                    None => {
+                        if leading {
+                            tables.update_leading_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
+                        } else {
+                            tables.update_trailing_parsers(|ps| Obj::<List<_>>::cons(pair, ps));
+                        }
+                    }
+                }
+                Ok(tables.into_obj())
             })?;
-            Ok(Ok(s.into_obj()))
+            Ok(cat.into_obj())
+        })
+    })?;
+    Ok(Ok(s.into_obj()))
+}
+
+/// Add a decoded `ParserExtensionEntry.parser` directly into `state` without allocating the outer
+/// `Entry.parser` wrapper on the common path.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn add_decoded_parser_direct<C: Core>(
+    rt: &mut Rt<H<C>>,
+    add: &Obj,
+    state: Obj,
+    cat_name: Ref<'_, Name>,
+    decl_name: Ref<'_, Name>,
+    leading: bool,
+    parser: Obj,
+    prio: Ref<'_, Nat>,
+) -> R<Obj> {
+    let typed_state = state.downcast::<ParserExtensionState>().map_err(Trap)?;
+    match add_parser_parts(typed_state, cat_name, decl_name, leading, parser.borrow(), prio)? {
+        Ok(next) => Ok(next.erase()),
+        Err(state) => {
+            let entry = Obj::<ParserExtensionEntry>::parser(
+                cat_name.to_owned(),
+                decl_name.to_owned(),
+                leading,
+                parser,
+                prio.to_owned(),
+            );
+            rt.apply_obj(add.clone(), [state.erase(), entry.erase()])
         }
     }
 }
+
+/// Direct Rust decoder for imported `Lean.Parser.ParserExtension.OLeanEntry.parser` entries whose
+/// target constant is a safe literal `Lean.ParserDescr` / `Lean.TrailingParserDescr` definition in
+/// the current module's engine environment.
+///
+/// Mirrors `Lean.Parser.mkParserOfConstantUnsafe` and `Lean.Parser.compileParserDescr` in
+/// `Lean/Parser/Extension.lean`, falling back to Lean's `decode` on any non-literal definition,
+/// `@[implemented_by]`/`@[extern]`/`[init]` override, or error condition (such as unknown category
+/// or alias) so observable behaviour and error messages match stock Lean identically.
+pub(super) struct FastParserDecoder {
+    aliases_const: NameMap<Obj>,
+    aliases_unary: NameMap<Obj>,
+    aliases_binary: NameMap<Obj>,
+    aliases_pure: bool,
+    implemented_by: NameSet,
+    fns: CombinatorFns,
+    ids: DescrIds,
+}
+
+struct CombinatorFns {
+    leading_node: u32,
+    trailing_node: u32,
+    node_with_antiquot: u32,
+    with_cache: u32,
+    sep_by: u32,
+    sep_by1: u32,
+    symbol: u32,
+    non_reserved_symbol: u32,
+    unicode_symbol: u32,
+    category_parser: u32,
+}
+
+struct DescrIds {
+    parser_descr: Option<NativeName>,
+    trailing_parser_descr: Option<NativeName>,
+    parser_ty: Option<NativeName>,
+    trailing_parser_ty: Option<NativeName>,
+    d_const: Option<NativeName>,
+    d_unary: Option<NativeName>,
+    d_binary: Option<NativeName>,
+    d_node: Option<NativeName>,
+    d_trailing_node: Option<NativeName>,
+    d_symbol: Option<NativeName>,
+    d_non_reserved_symbol: Option<NativeName>,
+    d_cat: Option<NativeName>,
+    d_parser: Option<NativeName>,
+    d_node_with_antiquot: Option<NativeName>,
+    d_sep_by: Option<NativeName>,
+    d_sep_by1: Option<NativeName>,
+    d_unicode_symbol: Option<NativeName>,
+    name_anon: Option<NativeName>,
+    name_str: Option<NativeName>,
+    name_mk_str0: Option<NativeName>,
+    name_num: Option<NativeName>,
+    name_mk_num: Option<NativeName>,
+    name_mk_simple: Option<NativeName>,
+    name_mk_str: [Option<NativeName>; 8],
+    bool_false: Option<NativeName>,
+    bool_true: Option<NativeName>,
+    nat_ty: Option<NativeName>,
+    nat_zero: Option<NativeName>,
+    nat_succ: Option<NativeName>,
+    of_nat: Option<NativeName>,
+}
+
+enum DescrExpr {
+    Const(Obj<Name>),
+    Unary(Obj<Name>, Box<DescrExpr>),
+    Binary(Obj<Name>, Box<DescrExpr>, Box<DescrExpr>),
+    Node(Obj<Name>, Obj<Nat>, Box<DescrExpr>),
+    TrailingNode(Obj<Name>, Obj<Nat>, Obj<Nat>, Box<DescrExpr>),
+    Symbol(Obj<Str>),
+    NonReservedSymbol(Obj<Str>, bool),
+    Cat(Obj<Name>, Obj<Nat>),
+    Parser(Obj<Name>),
+    NodeWithAntiquot(Obj<Str>, Obj<Name>, Box<DescrExpr>),
+    SepBy { one: bool, p: Box<DescrExpr>, sep: Obj<Str>, psep: Box<DescrExpr>, trail: bool },
+    UnicodeSymbol(Obj<Str>, Obj<Str>, bool),
+}
+
+fn find_dotted(names: &NativeNames, s: &str) -> Option<NativeName> {
+    let mut n = NativeName::ANON;
+    for part in s.split('.') {
+        n = names.find_str(n, part)?;
+    }
+    Some(n)
+}
+
+impl DescrIds {
+    fn from_names(names: &NativeNames) -> Self {
+        let f = |s: &str| find_dotted(names, s);
+        Self {
+            parser_descr: f("Lean.ParserDescr"),
+            trailing_parser_descr: f("Lean.TrailingParserDescr"),
+            parser_ty: f("Lean.Parser.Parser"),
+            trailing_parser_ty: f("Lean.Parser.TrailingParser"),
+            d_const: f("Lean.ParserDescr.const"),
+            d_unary: f("Lean.ParserDescr.unary"),
+            d_binary: f("Lean.ParserDescr.binary"),
+            d_node: f("Lean.ParserDescr.node"),
+            d_trailing_node: f("Lean.ParserDescr.trailingNode"),
+            d_symbol: f("Lean.ParserDescr.symbol"),
+            d_non_reserved_symbol: f("Lean.ParserDescr.nonReservedSymbol"),
+            d_cat: f("Lean.ParserDescr.cat"),
+            d_parser: f("Lean.ParserDescr.parser"),
+            d_node_with_antiquot: f("Lean.ParserDescr.nodeWithAntiquot"),
+            d_sep_by: f("Lean.ParserDescr.sepBy"),
+            d_sep_by1: f("Lean.ParserDescr.sepBy1"),
+            d_unicode_symbol: f("Lean.ParserDescr.unicodeSymbol"),
+            name_anon: f("Lean.Name.anonymous"),
+            name_str: f("Lean.Name.str"),
+            name_mk_str0: f("Lean.Name.mkStr"),
+            name_num: f("Lean.Name.num"),
+            name_mk_num: f("Lean.Name.mkNum"),
+            name_mk_simple: f("Lean.Name.mkSimple"),
+            name_mk_str: [
+                f("Lean.Name.mkStr1"),
+                f("Lean.Name.mkStr2"),
+                f("Lean.Name.mkStr3"),
+                f("Lean.Name.mkStr4"),
+                f("Lean.Name.mkStr5"),
+                f("Lean.Name.mkStr6"),
+                f("Lean.Name.mkStr7"),
+                f("Lean.Name.mkStr8"),
+            ],
+            bool_false: f("Bool.false"),
+            bool_true: f("Bool.true"),
+            nat_ty: f("Nat"),
+            nat_zero: f("Nat.zero"),
+            nat_succ: f("Nat.succ"),
+            of_nat: f("OfNat.ofNat"),
+        }
+    }
+
+    fn strip_mdata(&self, st: &crate::env::Store, mut e: Expr) -> Expr {
+        while let E::MData(_, inner) = st.ex.get(e) {
+            e = inner;
+        }
+        e
+    }
+
+    fn app_spine(&self, st: &crate::env::Store, e: Expr) -> (Expr, SmallVec<[Expr; 8]>) {
+        let mut args = SmallVec::<[Expr; 8]>::new();
+        let mut cur = self.strip_mdata(st, e);
+        while let E::App(f, a) = st.ex.get(cur) {
+            args.push(a);
+            cur = self.strip_mdata(st, f);
+        }
+        args.reverse();
+        (cur, args)
+    }
+
+    fn extract_str(&self, st: &crate::env::Store, e: Expr) -> Option<Obj<Str>> {
+        let e = self.strip_mdata(st, e);
+        match st.ex.get(e) {
+            E::Str(i) => Some(Obj::string_of(&st.ex.strs[i as usize])),
+            _ => None,
+        }
+    }
+
+    fn extract_str_slice<'a>(&self, st: &'a crate::env::Store, e: Expr) -> Option<&'a str> {
+        let e = self.strip_mdata(st, e);
+        match st.ex.get(e) {
+            E::Str(i) => Some(&st.ex.strs[i as usize]),
+            _ => None,
+        }
+    }
+
+    fn extract_bool(&self, st: &crate::env::Store, e: Expr) -> Option<bool> {
+        let e = self.strip_mdata(st, e);
+        match st.ex.get(e) {
+            E::Const(c, lvls) if lvls.0 == 0 => {
+                if Some(c) == self.bool_false {
+                    Some(false)
+                } else if Some(c) == self.bool_true {
+                    Some(true)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn extract_nat(&self, st: &crate::env::Store, env: &crate::env::Env, e: Expr, depth: u8) -> Option<Obj<Nat>> {
+        if depth == 0 {
+            return None;
+        }
+        let e = self.strip_mdata(st, e);
+        match st.ex.get(e) {
+            E::Nat(n) => Some(Obj::<Nat>::of_u64(n)),
+            E::BigNat(i) => Some(Obj::<Nat>::of_big(num_bigint::BigInt::from(st.ex.bignats[i as usize].clone()))),
+            E::Const(c, lvls) if lvls.0 == 0 => {
+                if Some(c) == self.nat_zero {
+                    return Some(Obj::<Nat>::of_u64(0));
+                }
+                // Unfold simple Nat constants like `Lean.Parser.maxPrec` / `argPrec` / `leadPrec`.
+                let ci = env.get(st, c)?;
+                if !ci.lparams.is_empty() || ci.unsafe_ {
+                    return None;
+                }
+                let E::Const(ty_c, ty_lvls) = st.ex.get(self.strip_mdata(st, ci.ty)) else { return None };
+                if ty_lvls.0 != 0 || Some(ty_c) != self.nat_ty {
+                    return None;
+                }
+                let Kind::Def { value, partial: false, .. } = &ci.kind else { return None };
+                self.extract_nat(st, env, *value, depth - 1)
+            }
+            E::App(..) => {
+                let (head, args) = self.app_spine(st, e);
+                let E::Const(c, _) = st.ex.get(head) else { return None };
+                if Some(c) == self.of_nat && args.len() == 3 {
+                    let E::Const(ty_c, ty_lvls) = st.ex.get(self.strip_mdata(st, args[0])) else { return None };
+                    if ty_lvls.0 != 0 || Some(ty_c) != self.nat_ty {
+                        return None;
+                    }
+                    return self.extract_nat(st, env, args[1], depth - 1);
+                }
+                if Some(c) == self.nat_succ && args.len() == 1 {
+                    let prev = self.extract_nat(st, env, args[0], depth - 1)?;
+                    let v = prev.borrow().to_machine::<u64>()?;
+                    return v.checked_add(1).map(Obj::<Nat>::of_u64);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn extract_name(&self, st: &crate::env::Store, env: &crate::env::Env, e: Expr, depth: u8) -> Option<Obj<Name>> {
+        if depth == 0 {
+            return None;
+        }
+        let e = self.strip_mdata(st, e);
+        match st.ex.get(e) {
+            E::Const(c, lvls) if lvls.0 == 0 && Some(c) == self.name_anon => {
+                Some(lean_rt::name::anonymous().to_owned())
+            }
+            E::App(..) => {
+                let (head, args) = self.app_spine(st, e);
+                let E::Const(c, lvls) = st.ex.get(head) else { return None };
+                if lvls.0 != 0 {
+                    return None;
+                }
+                if (Some(c) == self.name_str || Some(c) == self.name_mk_str0) && args.len() == 2 {
+                    let pre = self.extract_name(st, env, args[0], depth - 1)?;
+                    let s = self.extract_str(st, args[1])?;
+                    return Some(lean_rt::name::str_node(pre, s));
+                }
+                if (Some(c) == self.name_num || Some(c) == self.name_mk_num) && args.len() == 2 {
+                    let pre = self.extract_name(st, env, args[0], depth - 1)?;
+                    let n = self.extract_nat(st, env, args[1], 4)?;
+                    return Some(lean_rt::name::num_node(pre, n));
+                }
+                if Some(c) == self.name_mk_simple && args.len() == 1 {
+                    let s = self.extract_str(st, args[0])?;
+                    return Some(lean_rt::name::str_node(lean_rt::name::anonymous().to_owned(), s));
+                }
+                for (i, &mk_id) in self.name_mk_str.iter().enumerate() {
+                    if Some(c) == mk_id && args.len() == i + 1 {
+                        let mut acc = lean_rt::name::anonymous().to_owned();
+                        for &arg in &args {
+                            let s = self.extract_str_slice(st, arg)?;
+                            acc = lean_rt::name::mk_str(acc, s);
+                        }
+                        return Some(acc);
+                    }
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn extract_descr(&self, st: &crate::env::Store, env: &crate::env::Env, e: Expr, depth: u16) -> Option<DescrExpr> {
+        if depth == 0 {
+            return None;
+        }
+        let (head, args) = self.app_spine(st, e);
+        let E::Const(c, lvls) = st.ex.get(head) else { return None };
+        if lvls.0 != 0 {
+            return None;
+        }
+        let next = depth - 1;
+        if Some(c) == self.d_const && args.len() == 1 {
+            return Some(DescrExpr::Const(self.extract_name(st, env, args[0], 32)?));
+        }
+        if Some(c) == self.d_unary && args.len() == 2 {
+            return Some(DescrExpr::Unary(
+                self.extract_name(st, env, args[0], 32)?,
+                Box::new(self.extract_descr(st, env, args[1], next)?),
+            ));
+        }
+        if Some(c) == self.d_binary && args.len() == 3 {
+            return Some(DescrExpr::Binary(
+                self.extract_name(st, env, args[0], 32)?,
+                Box::new(self.extract_descr(st, env, args[1], next)?),
+                Box::new(self.extract_descr(st, env, args[2], next)?),
+            ));
+        }
+        if Some(c) == self.d_node && args.len() == 3 {
+            return Some(DescrExpr::Node(
+                self.extract_name(st, env, args[0], 32)?,
+                self.extract_nat(st, env, args[1], 4)?,
+                Box::new(self.extract_descr(st, env, args[2], next)?),
+            ));
+        }
+        if Some(c) == self.d_trailing_node && args.len() == 4 {
+            return Some(DescrExpr::TrailingNode(
+                self.extract_name(st, env, args[0], 32)?,
+                self.extract_nat(st, env, args[1], 4)?,
+                self.extract_nat(st, env, args[2], 4)?,
+                Box::new(self.extract_descr(st, env, args[3], next)?),
+            ));
+        }
+        if Some(c) == self.d_symbol && args.len() == 1 {
+            return Some(DescrExpr::Symbol(self.extract_str(st, args[0])?));
+        }
+        if Some(c) == self.d_non_reserved_symbol && args.len() == 2 {
+            return Some(DescrExpr::NonReservedSymbol(
+                self.extract_str(st, args[0])?,
+                self.extract_bool(st, args[1])?,
+            ));
+        }
+        if Some(c) == self.d_cat && args.len() == 2 {
+            return Some(DescrExpr::Cat(
+                self.extract_name(st, env, args[0], 32)?,
+                self.extract_nat(st, env, args[1], 4)?,
+            ));
+        }
+        if Some(c) == self.d_parser && args.len() == 1 {
+            return Some(DescrExpr::Parser(self.extract_name(st, env, args[0], 32)?));
+        }
+        if Some(c) == self.d_node_with_antiquot && args.len() == 3 {
+            return Some(DescrExpr::NodeWithAntiquot(
+                self.extract_str(st, args[0])?,
+                self.extract_name(st, env, args[1], 32)?,
+                Box::new(self.extract_descr(st, env, args[2], next)?),
+            ));
+        }
+        if (Some(c) == self.d_sep_by || Some(c) == self.d_sep_by1) && args.len() == 4 {
+            return Some(DescrExpr::SepBy {
+                one: Some(c) == self.d_sep_by1,
+                p: Box::new(self.extract_descr(st, env, args[0], next)?),
+                sep: self.extract_str(st, args[1])?,
+                psep: Box::new(self.extract_descr(st, env, args[2], next)?),
+                trail: self.extract_bool(st, args[3])?,
+            });
+        }
+        if Some(c) == self.d_unicode_symbol && args.len() == 3 {
+            return Some(DescrExpr::UnicodeSymbol(
+                self.extract_str(st, args[0])?,
+                self.extract_str(st, args[1])?,
+                self.extract_bool(st, args[2])?,
+            ));
+        }
+        None
+    }
+}
+
+fn collect_alias_tree(
+    node: Ref<'_, TreeImpl<Name, Any>>,
+    consts: &mut NameMap<Obj>,
+    unaries: &mut NameMap<Obj>,
+    binaries: &mut NameMap<Obj>,
+) {
+    let mut stack = vec![node];
+    while let Some(cur) = stack.pop() {
+        if let TreeImplView::Inner(inner) = cur.view() {
+            let k = NameKey::of(inner.k());
+            let v = inner.v();
+            match v.obj_tag() {
+                0 => { consts.insert(k, v.field(0).to_owned()); }
+                1 => { unaries.insert(k, v.field(0).to_owned()); }
+                2 => { binaries.insert(k, v.field(0).to_owned()); }
+                _ => {}
+            }
+            stack.push(inner.l());
+            stack.push(inner.r());
+        }
+    }
+}
+
+pub(super) struct DecodedParser {
+    pub(super) leading: bool,
+    pub(super) parser: Obj,
+    pub(super) used_eval_const: bool,
+}
+
+impl FastParserDecoder {
+    pub(super) fn new<C: Core>(
+        rt: &mut Rt<H<C>>,
+        implemented_by: NameSet,
+    ) -> R<Option<Self>> {
+        let log = std::env::var_os("LEAP_LOG_STARTUP").is_some();
+        let miss = |what: &str| {
+            if log { eprintln!("  FastParserDecoder::new missed: {what}"); }
+            Ok(None)
+        };
+        if !rt.host.has_elab() {
+            return miss("no elab");
+        }
+        let Some(leading_node) = rt.find_str("Lean.Parser.leadingNode") else { return miss("leadingNode") };
+        let Some(trailing_node) = rt.find_str("Lean.Parser.trailingNode") else { return miss("trailingNode") };
+        let Some(node_with_antiquot) = rt.find_str("Lean.Parser.nodeWithAntiquot") else { return miss("nodeWithAntiquot") };
+        let Some(with_cache) = rt.find_str("Lean.Parser.withCache") else { return miss("withCache") };
+        let Some(sep_by) = rt.find_str("Lean.Parser.sepBy") else { return miss("sepBy") };
+        let Some(sep_by1) = rt.find_str("Lean.Parser.sepBy1") else { return miss("sepBy1") };
+        let Some(symbol) = rt.find_str("Lean.Parser.symbol") else { return miss("symbol") };
+        let Some(non_reserved_symbol) = rt.find_str("Lean.Parser.nonReservedSymbol") else { return miss("nonReservedSymbol") };
+        let Some(unicode_symbol) = rt.find_str("Lean.Parser.unicodeSymbol") else { return miss("unicodeSymbol") };
+        let Some(category_parser) = rt.find_str("Lean.Parser.categoryParser") else { return miss("categoryParser") };
+
+        let cell = lean_rt::calls::parser_aliases_ref(rt)?;
+        let map_obj = cell.borrow().get_owned();
+        let mut aliases_const = NameMap::default();
+        let mut aliases_unary = NameMap::default();
+        let mut aliases_binary = NameMap::default();
+        collect_alias_tree(map_obj.borrow(), &mut aliases_const, &mut aliases_unary, &mut aliases_binary);
+        let aliases_pure = super::env::is_immutable_for_parser(rt, map_obj.borrow().erase());
+        let ids = DescrIds::from_names(&rt.elab().m.st_ref().names);
+        if ids.parser_descr.is_none() || ids.trailing_parser_descr.is_none() {
+            return miss("ParserDescr ids");
+        }
+        Ok(Some(Self {
+            aliases_const,
+            aliases_unary,
+            aliases_binary,
+            aliases_pure,
+            implemented_by,
+            fns: CombinatorFns {
+                leading_node,
+                trailing_node,
+                node_with_antiquot,
+                with_cache,
+                sep_by,
+                sep_by1,
+                symbol,
+                non_reserved_symbol,
+                unicode_symbol,
+                category_parser,
+            },
+            ids,
+        }))
+    }
+
+    pub(super) fn aliases_pure(&self) -> bool {
+        self.aliases_pure
+    }
+
+    /// Try to decode an `OLeanEntry.parser` constant `decl_name` directly from the engine environment.
+    /// Returns `Ok(None)` when the constant is non-literal, overridden, or would error so the caller
+    /// falls back to Lean's `ParserExtension.OLeanEntry.toEntry`.
+    pub(super) fn try_decode_const<C: Core>(
+        &self,
+        rt: &mut Rt<H<C>>,
+        env_obj: Ref<'_>,
+        categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+        decl_name: Ref<'_, Name>,
+        rec_depth: u8,
+    ) -> R<Option<DecodedParser>> {
+        if rec_depth == 0 {
+            return Ok(None);
+        }
+        if self.implemented_by.contains(&NameRef(decl_name)) {
+            return Ok(None);
+        }
+        if let Some(f) = rt.find_name(decl_name) {
+            if rt.fns.is_extern(f)
+                || rt.inits.contains_key(&f)
+                || rt.uninitialized.contains_key(&f)
+                || rt.host.imported_regular_inits.contains(&f)
+            {
+                return Ok(None);
+            }
+        }
+        enum ConstKind {
+            Descr { leading: bool, descr: DescrExpr },
+            Parser { leading: bool },
+        }
+        let Some(kind) = super::env::with_visible_parser_const(rt, env_obj, decl_name, |st, env, ci| {
+            if !ci.lparams.is_empty() || ci.unsafe_ {
+                return None;
+            }
+            let E::Const(ty_c, ty_lvls) = st.ex.get(self.ids.strip_mdata(st, ci.ty)) else {
+                return None;
+            };
+            if ty_lvls.0 != 0 {
+                return None;
+            }
+            if Some(ty_c) == self.ids.parser_descr || Some(ty_c) == self.ids.trailing_parser_descr {
+                let leading = Some(ty_c) == self.ids.parser_descr;
+                let Kind::Def { value, partial: false, .. } = &ci.kind else { return None };
+                let descr = self.ids.extract_descr(st, env, *value, 256)?;
+                Some(ConstKind::Descr { leading, descr })
+            } else if Some(ty_c) == self.ids.parser_ty || Some(ty_c) == self.ids.trailing_parser_ty {
+                Some(ConstKind::Parser { leading: Some(ty_c) == self.ids.parser_ty })
+            } else {
+                None
+            }
+        })? else {
+            return Ok(None);
+        };
+        match kind {
+            ConstKind::Descr { leading, descr } => {
+                let mut used_eval_const = false;
+                let Some(parser) = self.compile_descr(rt, env_obj, categories, descr, rec_depth, &mut used_eval_const)? else {
+                    return Ok(None);
+                };
+                Ok(Some(DecodedParser { leading, parser, used_eval_const }))
+            }
+            ConstKind::Parser { leading } => {
+                // Only use the direct evalConst path when already inside a `ParserDescr.parser` recursion;
+                // top-level `Parser`/`TrailingParser` entries fall through to Lean's `decode`.
+                if rec_depth == MAX_PARSER_REC {
+                    return Ok(None);
+                }
+                let out = super::env::eval_const_at(rt, env_obj, decl_name)?;
+                if out.borrow().obj_tag() != 1 {
+                    return Ok(None);
+                }
+                Ok(Some(DecodedParser {
+                    leading,
+                    parser: out.borrow().field(0).to_owned(),
+                    used_eval_const: true,
+                }))
+            }
+        }
+    }
+
+    fn compile_descr<C: Core>(
+        &self,
+        rt: &mut Rt<H<C>>,
+        env_obj: Ref<'_>,
+        categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+        descr: DescrExpr,
+        rec_depth: u8,
+        used_eval_const: &mut bool,
+    ) -> R<Option<Obj>> {
+        let p = match descr {
+            DescrExpr::Const(n) => {
+                let Some(p) = self.aliases_const.get(&NameRef(n.borrow())) else { return Ok(None) };
+                p.clone()
+            }
+            DescrExpr::Unary(n, d) => {
+                let Some(f) = self.aliases_unary.get(&NameRef(n.borrow())).cloned() else { return Ok(None) };
+                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
+                rt.apply_obj(f, [p])?
+            }
+            DescrExpr::Binary(n, d1, d2) => {
+                let Some(f) = self.aliases_binary.get(&NameRef(n.borrow())).cloned() else { return Ok(None) };
+                let Some(p1) = self.compile_descr(rt, env_obj, categories, *d1, rec_depth, used_eval_const)? else { return Ok(None) };
+                let Some(p2) = self.compile_descr(rt, env_obj, categories, *d2, rec_depth, used_eval_const)? else { return Ok(None) };
+                rt.apply_obj(f, [p1, p2])?
+            }
+            DescrExpr::Node(k, prec, d) => {
+                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
+                rt.call_values_iter(self.fns.leading_node, [Value::Obj(k.erase()), Value::Obj(prec.erase()), Value::Obj(p)].into_iter())?
+            }
+            DescrExpr::NodeWithAntiquot(name, k, d) => {
+                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
+                let q = rt.call_values_iter(
+                    self.fns.node_with_antiquot,
+                    [Value::Obj(name.erase()), Value::Obj(k.clone().erase()), Value::Obj(p), Value::Scalar(1)].into_iter(),
+                )?;
+                rt.call_values_iter(self.fns.with_cache, [Value::Obj(k.erase()), Value::Obj(q)].into_iter())?
+            }
+            DescrExpr::SepBy { one, p, sep, psep, trail } => {
+                let Some(p) = self.compile_descr(rt, env_obj, categories, *p, rec_depth, used_eval_const)? else { return Ok(None) };
+                let Some(psep) = self.compile_descr(rt, env_obj, categories, *psep, rec_depth, used_eval_const)? else { return Ok(None) };
+                let f = if one { self.fns.sep_by1 } else { self.fns.sep_by };
+                rt.call_values_iter(f, [Value::Obj(p), Value::Obj(sep.erase()), Value::Obj(psep), Value::Scalar(u64::from(trail))].into_iter())?
+            }
+            DescrExpr::TrailingNode(k, prec, lhs_prec, d) => {
+                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
+                rt.call_values_iter(
+                    self.fns.trailing_node,
+                    [Value::Obj(k.erase()), Value::Obj(prec.erase()), Value::Obj(lhs_prec.erase()), Value::Obj(p)].into_iter(),
+                )?
+            }
+            DescrExpr::Symbol(tk) => {
+                rt.call_values_iter(self.fns.symbol, [Value::Obj(tk.erase())].into_iter())?
+            }
+            DescrExpr::NonReservedSymbol(tk, inc) => {
+                rt.call_values_iter(self.fns.non_reserved_symbol, [Value::Obj(tk.erase()), Value::Scalar(u64::from(inc))].into_iter())?
+            }
+            DescrExpr::UnicodeSymbol(tk, ascii, preserve) => {
+                rt.call_values_iter(
+                    self.fns.unicode_symbol,
+                    [Value::Obj(tk.erase()), Value::Obj(ascii.erase()), Value::Scalar(u64::from(preserve))].into_iter(),
+                )?
+            }
+            DescrExpr::Parser(sub_name) => {
+                let Some(sub) = self.try_decode_const(rt, env_obj, categories, sub_name.borrow(), rec_depth - 1)? else {
+                    return Ok(None);
+                };
+                if sub.used_eval_const {
+                    *used_eval_const = true;
+                }
+                sub.parser
+            }
+            DescrExpr::Cat(cat_name, prec) => {
+                let h = lean_rt::name::hash(cat_name.borrow());
+                let exists = phm::phm_find(categories, h, |k| {
+                    Ok::<_, Infallible>(lean_rt::name::eq(cat_name.borrow(), k))
+                })
+                .unwrap()
+                .is_some();
+                if !exists {
+                    return Ok(None);
+                }
+                rt.call_values_iter(self.fns.category_parser, [Value::Obj(cat_name.erase()), Value::Obj(prec.erase())].into_iter())?
+            }
+        };
+        Ok(Some(p))
+    }
+}
+
+pub(super) const MAX_PARSER_REC: u8 = 32;
 
 /// Direct `scoped_state` entry point for `Lean.Parser.parserExtension` on an untyped `Obj` accumulator and borrowed
 /// `Entry` (or `OLeanEntry` with tag < 3, which shares identical layout).

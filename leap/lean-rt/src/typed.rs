@@ -681,6 +681,12 @@ impl<H: Host> crate::interp::Rt<H> {
         self.values_call(f, values, false)
     }
 
+    /// [`Rt::call_values`] from a fixed-length iterator without a `Vec` allocation.
+    #[inline]
+    pub fn call_values_iter(&mut self, f: u32, values: impl ExactSizeIterator<Item = Value>) -> crate::interp::R<Obj> {
+        self.values_call_iter(f, values, false)
+    }
+
     /// [`Rt::call_values`] of `f`'s IR, not the host's replacement of it.
     pub fn call_ir_values(&mut self, f: u32, values: Vec<Value>) -> crate::interp::R<Obj> {
         self.values_call_iter(f, values.into_iter(), true)

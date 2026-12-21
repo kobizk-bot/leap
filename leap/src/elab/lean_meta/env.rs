@@ -8221,6 +8221,10 @@ fn ensure_scoped_imports<C: Core>(rt: &mut Rt<H<C>>, i: usize, p: Ref<'_>, descr
         && realize::is_immutable_graph(rt, active.ref_handle())
         && realize::is_immutable_graph(rt, descr.field(4))
         && realize::is_immutable_graph(rt, descr.field(5));
+    if pure_closures && !lean_rt::obj::global_has_impure() {
+        realize::certify_pure_root(rt, state.ref_handle());
+        realize::certify_pure_root(rt, scoped.ref_handle());
+    }
     let insert = rt.find_str("Lean.ScopedEnvExtension.ScopedEntries.insert").expect("scoped entry insertion");
     let mut states = FxHashMap::default();
     states.insert(0, (state, scoped));
@@ -8383,13 +8387,20 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         && pure_closures
         && realize::is_certified(rt, state.borrow())
         && realize::is_certified(rt, scoped.borrow());
-    let mut epoch = lean_rt::obj::impure_epoch();
     let fast_parser = is_parser
         && matches!(
             add.borrow().closure_info(),
             Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
         );
     let mut seen_tokens = if fast_parser { Some(super::parser_ext::SeenTokens::default()) } else { None };
+    let fast_decoder = if fast_parser && !pending.is_empty() {
+        let impl_by = collect_implemented_by_names(rt)?;
+        super::parser_ext::FastParserDecoder::new(rt, impl_by)?
+    } else {
+        None
+    };
+    let (mut fast_parser_hits, mut fast_parser_misses) = (0usize, 0usize);
+    let mut epoch = lean_rt::obj::impure_epoch();
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_source(next);
         if pure && !realize::is_certified(rt, entries) {
@@ -8420,8 +8431,51 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         }
                     }
                 }
+                if let Some(dec) = fast_decoder.as_ref()
+                    && let Ok(cat_name) = alpha.field(0).downcast::<lean::Name>()
+                    && let Ok(decl_name) = alpha.field(1).downcast::<lean::Name>()
+                    && let Ok(prio) = alpha.field(2).downcast::<lean_rt::view::Nat>()
+                    && let Ok(typed_state) = state.borrow().downcast::<lean::ParserExtensionState>()
+                    && let Some(decoded) = dec.try_decode_const(
+                        rt,
+                        ctx.field(0),
+                        typed_state.categories(),
+                        decl_name,
+                        super::parser_ext::MAX_PARSER_REC,
+                    )?
+                {
+                    fast_parser_hits += 1;
+                    if pure {
+                        if !dec.aliases_pure() || decoded.used_eval_const {
+                            if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
+                                pure = false;
+                            }
+                            epoch = lean_rt::obj::impure_epoch();
+                        } else if lean_rt::obj::impure_epoch() != epoch {
+                            pure = false;
+                        }
+                    }
+                    state = super::parser_ext::add_decoded_parser_direct(
+                        rt,
+                        &add,
+                        state,
+                        cat_name,
+                        decl_name,
+                        decoded.leading,
+                        decoded.parser,
+                        prio,
+                    )?;
+                    continue;
+                }
+                fast_parser_misses += 1;
                 let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
+                if pure {
+                    if !realize::is_immutable_graph(rt, beta.borrow()) {
+                        pure = false;
+                    }
+                    epoch = lean_rt::obj::impure_epoch();
+                }
                 state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
                 if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
                 continue;
@@ -8451,6 +8505,37 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 && let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr())
             {
                 cached.clone().into_obj()
+            } else if let Some(dec) = fast_decoder.as_ref()
+                && alpha.obj_tag() == 3
+                && let Ok(cat_name) = alpha.field(0).downcast::<lean::Name>()
+                && let Ok(decl_name) = alpha.field(1).downcast::<lean::Name>()
+                && let Ok(prio) = alpha.field(2).downcast::<lean_rt::view::Nat>()
+                && let Ok(typed_state) = state.borrow().downcast::<lean::ParserExtensionState>()
+                && let Some(decoded) = dec.try_decode_const(
+                    rt,
+                    ctx.field(0),
+                    typed_state.categories(),
+                    decl_name,
+                    super::parser_ext::MAX_PARSER_REC,
+                )?
+            {
+                if pure {
+                    if !dec.aliases_pure() || decoded.used_eval_const {
+                        if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
+                            pure = false;
+                        }
+                        epoch = lean_rt::obj::impure_epoch();
+                    } else if lean_rt::obj::impure_epoch() != epoch {
+                        pure = false;
+                    }
+                }
+                Obj::<lean::ParserExtensionEntry>::parser(
+                    cat_name.to_owned(),
+                    decl_name.to_owned(),
+                    decoded.leading,
+                    decoded.parser,
+                    prio.to_owned(),
+                ).erase()
             } else if is_keyed_decode
                 && let Some(cached) = rt.host.exts.cached_keyed_decodes.get(&(i, alpha.addr())).cloned()
             {
@@ -8551,6 +8636,16 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 imports.simp_inv1.insert(next, set.clone());
             }
         }
+    }
+    if is_parser && std::env::var_os("LEAP_LOG_STARTUP").is_some() {
+        eprintln!(
+            "  parserExtension fold: fast_decoder={} aliases_pure={} hits={} misses={} pure={}",
+            fast_decoder.is_some(),
+            fast_decoder.as_ref().is_some_and(|d| d.aliases_pure()),
+            fast_parser_hits,
+            fast_parser_misses,
+            pure,
+        );
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));
@@ -12479,6 +12574,78 @@ fn is_regular_init_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: u32, n: R
         return Ok(is_init);
     }
     regular_init_fn(rt, env, n)
+}
+
+/// Whether `value` is immutable in the current realization store (exposed for `parser_ext`).
+pub(super) fn is_immutable_for_parser<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> bool {
+    realize::is_immutable_graph(rt, value)
+}
+
+/// Inspect a visible imported constant in `env_obj` directly from the engine store for fast
+/// `Lean.ParserDescr` decoding, returning `Ok(None)` if visibility or evaluation requires fallback.
+pub(super) fn with_visible_parser_const<C: Core, T>(
+    rt: &mut Rt<H<C>>,
+    env_obj: Ref<'_>,
+    decl_name: Ref<'_, lean::Name>,
+    f: impl FnOnce(&crate::env::Store, &crate::env::Env, &crate::env::Const) -> Option<T>,
+) -> R<Option<T>> {
+    if !rt.host.has_elab() {
+        return Ok(None);
+    }
+    let checked_env = Env::of(env_obj)?;
+    if !checked_env.engine() || has_lean_async(checked_env) {
+        return Ok(None);
+    }
+    let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
+    let consts = checked_env.constants();
+    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+        || extra_constant(consts, n).is_some()
+        || hidden(rt, checked_env, n)
+        || commit_abandoned(&rt.host, n)
+    {
+        return Ok(None);
+    }
+    if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
+        return Ok(None);
+    }
+    let m = &rt.elab().m;
+    let st = m.st_ref();
+    let env = m.env();
+    let Some(ci) = env.get(st, n) else {
+        return Ok(None);
+    };
+    Ok(f(st, env, ci))
+}
+
+fn collect_implemented_by_names<C: Core>(rt: &mut Rt<H<C>>) -> R<lean_rt::name::NameSet> {
+    let mut out = lean_rt::name::NameSet::default();
+    let table = image_entry_table(rt, "Lean.Compiler.implementedByAttr")?;
+    for &m in table.present() {
+        if let Some(arr) = visible_image_entries(rt, m, &table) {
+            let arr = arr.get();
+            for k in 0..arr.array_size() {
+                let entry = arr.array_get(k);
+                if !entry.is_scalar() && entry.num_objs() >= 1
+                    && let Ok(name) = entry.field(0).downcast::<lean::Name>()
+                {
+                    out.insert(NameKey::of(name));
+                }
+            }
+        }
+    }
+    if super::file_build() {
+        for (_, arr) in collect_project_entries(rt, "Lean.Compiler.implementedByAttr") {
+            for k in 0..arr.array_size() {
+                let entry = arr.array_get(k);
+                if !entry.is_scalar() && entry.num_objs() >= 1
+                    && let Ok(name) = entry.field(0).downcast::<lean::Name>()
+                {
+                    out.insert(NameKey::of(name));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Whether `n` is an imported constant of `env`'s module (whose IR comes solely from immutable imports,
