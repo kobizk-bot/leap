@@ -949,8 +949,12 @@ impl<C: Core> Elab<C> {
             };
         }
         if kind == self.k.end_local_scope {
-            let num = syntax.arg(1).arg(0);
-            let depth = num.atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+            let num = syntax.arg(1);
+            let depth = if num.node_kind() == Some(self.k.num) {
+                num.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0)
+            } else {
+                0
+            };
             self.end_local_scope(depth);
             return Ok(());
         }
@@ -3741,13 +3745,20 @@ impl<C: Core> Elab<C> {
     fn end_local_scope(&mut self, depth: usize) {
         let layer = self.m.local_entry_layer();
         self.scope_effect(ParserEffect::EndLocalScope(depth, layer));
-        let d = depth.min(self.command.scopes.len());
+        let len = self.command.scopes.len();
+        let d = depth.min(len);
         if d > 0 {
-            let start = self.command.scopes.len() - d;
-            self.command.scope.simp_depth = self.command.scopes[start].saved.simp_depth;
-            let mark = self.command.scope.local_attrs_len();
-            for outer in &mut self.command.scopes[start..] {
-                outer.local_attrs_from.get_or_insert(mark);
+            let start = len - d;
+            let target_simp_depth = self.command.scopes[start].saved.simp_depth;
+            self.command.scope.simp_depth = target_simp_depth;
+            for i in start..len {
+                let mark = if i + 1 == len {
+                    self.command.scope.local_attrs_len()
+                } else {
+                    self.command.scopes[i + 1].saved.simp_depth = target_simp_depth;
+                    self.command.scopes[i + 1].saved.local_attrs_len()
+                };
+                self.command.scopes[i].local_attrs_from.get_or_insert(mark);
             }
         }
     }
@@ -3789,12 +3800,6 @@ impl<C: Core> Elab<C> {
             self.leave_local_simp_scope(self.command.scopes.len() + 1);
             self.command.scope = outer.saved;
             if let Some(added) = propagated {
-                let mark = self.command.scope.local_attrs_len();
-                if let Some(next_outer) = self.command.scopes.last_mut()
-                    && next_outer.local_attrs_from.is_some()
-                {
-                    next_outer.local_attrs_from = Some(mark);
-                }
                 self.command.scope.add_local_attrs(added);
             }
             let layer = self.m.local_entry_layer();
@@ -3846,9 +3851,12 @@ mod tests {
         let mut e = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let ns_a = e.m.n("A");
         let ns_b = e.m.n("B");
+        let ns_c = e.m.n("C");
         let pre_a = e.m.n("pre_a");
         let pre_b = e.m.n("pre_b");
         let post_b = e.m.n("post_b");
+        let pre_c = e.m.n("pre_c");
+        let post_c = e.m.n("post_c");
         let post_a = e.m.n("post_a");
         let push_local = |e: &mut Elab<Meta>, name: Name| {
             e.command.scope.simproc_erasures.push((name, true), 0);
@@ -3861,13 +3869,23 @@ mod tests {
         // `end_local_scope 0` and over-deep `end_local_scope 99` must not panic; depth 2 clears both A and B.
         e.end_local_scope(0);
         e.end_local_scope(2);
+        assert_eq!(e.command.scope.simp_depth, 0);
         push_local(&mut e, post_b);
         e.end_scopes(Some(ns_b)).unwrap();
+        // A's `simp_depth` was also lowered by `end_local_scope 2` and must remain 0 after `end B`.
+        assert_eq!(e.command.scope.simp_depth, 0);
+        // A second nested scope C with `end_local_scope 1` must preserve both `post_b` and `post_c` in A.
+        e.push_scope(ns_c, ns_c).unwrap();
+        push_local(&mut e, pre_c);
+        e.end_local_scope(1);
+        assert_eq!(e.command.scope.simp_depth, 0);
+        push_local(&mut e, post_c);
+        e.end_scopes(Some(ns_c)).unwrap();
         push_local(&mut e, post_a);
         e.end_scopes(Some(ns_a)).unwrap();
         e.end_local_scope(99);
 
         let kept: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
-        assert_eq!(kept, vec![post_b, post_a]);
+        assert_eq!(kept, vec![post_b, post_c, post_a]);
     }
 }
