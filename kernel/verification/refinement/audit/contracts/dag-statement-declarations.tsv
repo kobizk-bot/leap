@@ -1969,6 +1969,7 @@ Kernel.Funs	def	Kernel.nbe.Engine.apply_many_loop0_loop0	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_many_loop0_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_many_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.apply_spine	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_spine_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_stuck	public
 Kernel.Funs	def	Kernel.nbe.Engine.as_nat_open	public
@@ -4788,6 +4789,7 @@ Kernel.Types	constructor	Kernel.nbe.EnvNode.mk	public
 Kernel.Types	constructor	Kernel.nbe.Failure.Diagnostic	public
 Kernel.Types	constructor	Kernel.nbe.Failure.Error	public
 Kernel.Types	constructor	Kernel.nbe.Head.Const	public
+Kernel.Types	constructor	Kernel.nbe.Head.Let	public
 Kernel.Types	constructor	Kernel.nbe.Head.Local	public
 Kernel.Types	constructor	Kernel.nbe.Head.Proj	public
 Kernel.Types	constructor	Kernel.nbe.Head.Stuck	public
@@ -4845,6 +4847,7 @@ Kernel.Types	constructor	Kernel.nbe.reduction.ReductionCheckpoint.mk	public
 Kernel.Types	constructor	Kernel.nbe.region.EnvRef.Plan	public
 Kernel.Types	constructor	Kernel.nbe.region.EnvRef.Pre	public
 Kernel.Types	constructor	Kernel.nbe.region.EvacHead.Const	public
+Kernel.Types	constructor	Kernel.nbe.region.EvacHead.Let	public
 Kernel.Types	constructor	Kernel.nbe.region.EvacHead.Local	public
 Kernel.Types	constructor	Kernel.nbe.region.EvacHead.Proj	public
 Kernel.Types	constructor	Kernel.nbe.region.EvacHead.Stuck	public
@@ -8508,6 +8511,7 @@ LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nb
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_many.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_many_loop0.member	public
+LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_spine	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_spine.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.as_nat.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.body_type.member	public
