@@ -1006,8 +1006,8 @@ pub(super) fn grind_proof_in_session<C: Core>(
                 Ok(MarkClassification::Decidable(lean_expr(&mut rt.host, p)))
             }
             GrindEnteredOut::Err(ex) => {
-                session.exit(rt, &[])?;
-                Ok(MarkClassification::Err(session.mrefs.ex_result(rt, ex)?))
+                let old = session.entered.take().expect("native classification entered Meta");
+                Ok(MarkClassification::Err(old.leave_error(rt, ex)?))
             }
         };
     }
@@ -1052,8 +1052,8 @@ pub(super) fn grind_proof_in_session<C: Core>(
                     Ok(MarkClassification::Decidable(lean_expr(&mut rt.host, p)))
                 }
                 GrindEnteredOut::Err(ex) => {
-                    session.exit(rt, &[])?;
-                    Ok(MarkClassification::Err(session.mrefs.ex_result(rt, ex)?))
+                    let old = session.entered.take().expect("native classification entered Meta");
+                    Ok(MarkClassification::Err(old.leave_error(rt, ex)?))
                 }
             };
         }

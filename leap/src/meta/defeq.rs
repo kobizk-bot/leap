@@ -680,8 +680,8 @@ impl Meta {
                     if !self.defeq(xt, ds2[i])? {
                         return Ok(false);
                     }
-                    if self.is_class(xt)?.is_some() {
-                        self.fvars[id as usize].inst = true;
+                    if let Some(class) = self.is_class(xt)? {
+                        self.fvars[id as usize].inst_class = Some(class);
                         let mut c = base;
                         for &y in fvars.iter() {
                             c = self.push_node_pub(c, self.fvar_id(y));

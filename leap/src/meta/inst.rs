@@ -1519,7 +1519,7 @@ mod tests {
         let x_id = m.fvars.len() as u32;
         m.fvars.push(crate::meta::FVarDecl {
             name: x_n, ty: prop, val: None, bi: BI::Default, nondep: false,
-            home: crate::meta::Ctx(0), inst: false, kind: crate::meta::LocalKind::Default,
+            home: crate::meta::Ctx(0), inst_class: None, kind: crate::meta::LocalKind::Default,
         });
         let c = m.push_node_pub(m.lctx, x_id);
         m.fvars[x_id as usize].home = c;

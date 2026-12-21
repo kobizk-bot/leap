@@ -191,7 +191,7 @@ impl Meta {
             }
         };
         match node {
-            E::BVar(_) => err("unexpected bound variable"),
+            E::BVar(_) => Err(Ex::error(self.message_from_parts(vec!["unexpected bound variable ".into(), e.into()]))),
             // `inferFVarType`: the declaration of the Lean free variable in the current local context.
             E::FVar(x) => match self.local_fvar(self.lctx, x) {
                 Some(y) => {
@@ -1096,7 +1096,7 @@ impl Meta {
     /// A local declaration that is not registered as a local instance.
     pub fn push_local_raw(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI) -> Expr {
         let id = self.fvars.len() as u32;
-        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst: false, kind: super::LocalKind::Default });
+        self.fvars.push(super::FVarDecl { name, ty, val, bi, nondep: false, home: super::Ctx(0), inst_class: None, kind: super::LocalKind::Default });
         let c = self.push_node_pub(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
