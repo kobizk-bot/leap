@@ -1293,6 +1293,7 @@ mod tests {
         let x = Obj::ctor(0, [Obj::scalar(10)], 0);
         let y = Obj::ctor(0, [Obj::scalar(20)], 0);
         let z = Obj::ctor(0, [Obj::scalar(30)], 0);
+        let w = Obj::ctor(0, [Obj::scalar(40)], 0);
 
         // Push: grow from empty -> in-place -> shared copy.
         let mut arr = Obj::<Array<Any>>::empty_with_capacity(0).erase();
@@ -1306,19 +1307,22 @@ mod tests {
 
         // uset: exclusive in-place + shared direct ARRAY_SET helper.
         let excl_addr = arr_shared.borrow().addr();
-        let arr_excl = call(&mut rt, "T.uset", vec![er(), vo(arr_shared), vs(1), vo(z.clone()), er()]);
+        let arr_excl = call(&mut rt, "T.uset", vec![er(), vo(arr_shared), vs(1), vo(w.clone()), er()]);
         assert_eq!(arr_excl.borrow().addr(), excl_addr);
-        assert!(arr_excl.borrow().array_get(1).same(z.borrow()));
+        assert!(arr_excl.borrow().array_get(1).same(w.borrow()));
 
+        // arr_excl is [x, w, z]; shared set at index 1 replaces w with y.
         let hold = arr_excl.clone();
         let y_rc_before = y.borrow().ref_count();
+        let w_rc_before = w.borrow().ref_count();
         let z_rc_before = z.borrow().ref_count();
         let arr_sh_set = call(&mut rt, "T.uset", vec![er(), vo(arr_excl), vs(1), vo(y.clone()), er()]);
         assert_ne!(arr_sh_set.borrow().addr(), hold.borrow().addr());
         assert!(arr_sh_set.borrow().array_get(1).same(y.borrow()));
-        assert!(hold.borrow().array_get(1).same(z.borrow()));
+        assert!(hold.borrow().array_get(1).same(w.borrow()));
         assert_eq!(y.borrow().ref_count(), y_rc_before + 1);
-        assert_eq!(z.borrow().ref_count(), z_rc_before);
+        assert_eq!(w.borrow().ref_count(), w_rc_before);
+        assert_eq!(z.borrow().ref_count(), z_rc_before + 1);
 
         // set (Nat index): shared in-bounds + exclusive in-bounds.
         let hold2 = arr_sh_set.clone();
@@ -1337,6 +1341,7 @@ mod tests {
         assert_eq!(x.borrow().ref_count(), 1);
         assert_eq!(y.borrow().ref_count(), 1);
         assert_eq!(z.borrow().ref_count(), 1);
+        assert_eq!(w.borrow().ref_count(), 1);
         assert_eq!(rt.native_ran().len(), decls.len());
 
         let _ = std::fs::remove_dir_all(&dir);
