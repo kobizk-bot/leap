@@ -9416,8 +9416,8 @@ impl<C: Core> Elab<C> {
                 syntax::lean_name_owned(&mut rt.host, kind))
         }));
         let command = partial(rt, f, vec![entries.erase()]);
-        let reference = crate::syntax::Syntax::node(rt.elab().k.null, vec![]).with_ref_info(stx.synth_info());
-        let reference = syntax::to_lean_owned(&mut rt.host, &reference.to_stx());
+        let reference = crate::syntax::Syntax::node(rt.elab().k.null, vec![]).quoted_at(stx.synth_info());
+        let reference = syntax::to_lean_owned(&mut rt.host, &reference);
         let result = layer.run_lean_command(reference, |rt, spec| {
             lean_rt::calls::run_command(rt, spec, command.clone(), Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased)
         });

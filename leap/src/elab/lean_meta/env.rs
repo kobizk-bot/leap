@@ -11333,7 +11333,6 @@ fn get_state_unsafe_in<C: Core>(
 ) -> R<Obj> {
     let checked_env_ = Env::of(env.borrow())?;
 
-    let checked_env = checked_env_;
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let reported = !async_mode.is_scalar() && !async_consts::reports_no_states(checked_env_);
     let unrecorded = checked_env_.is_recording_deps() && env_ext_unrecorded_disallowed(ext, gen_recorded != 0);
