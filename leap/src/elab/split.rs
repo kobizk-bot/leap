@@ -393,12 +393,17 @@ impl<C: Core> Elab<C> {
 
     /// Lean's SplitIf.reduceIte' and reduceDIte'. If the truth value is unknown, recurse
     /// only into the condition. The branches of a dependent conditional are transported.
+    /// Like Lean's `SimprocEntry.try` + `Step.addExtraArgs`, over-applied `ite`/`dite`
+    /// (`args.len() > 5`) reduces the 5-argument prefix and reapplies the trailing arguments
+    /// via `congrFun`.
     pub(super) fn split_conditional_pre(&mut self, ctx: &mut SimpCtx, e: Expr, use_decide: bool) -> R<Step> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(n, us) = self.m.st_ref().get(f) else { return Ok(Step::Continue(None)) };
         let dependent = n == self.m.k().dite;
         if !dependent && n != self.m.k().ite { return Ok(Step::Continue(None)); }
-        let [alpha, cond, inst, yes, no] = args[..] else { return Ok(Step::Continue(None)) };
+        if args.len() < 5 { return Ok(Step::Continue(None)); }
+        let [alpha, cond, inst, yes, no] = args[..5] else { unreachable!() };
+        let extra = &args[5..];
         // Lean's `simprocCore` records the simproc it applied, whatever it returns: `recordSimpUses` makes its
         // module, `Lean.Meta.Tactic.SplitIf`, a dependency when the private declaration is in the environment.
         let simproc = self.split_if_simproc(if dependent { "reduceDIte'" } else { "reduceIte'" });
@@ -412,7 +417,7 @@ impl<C: Core> Elab<C> {
             if let Some(h) = self.discharge_split_cond(ctx, prop, use_decide)? {
                 let expr = if dependent { self.m.st().beta(branch, &[h]) } else { branch };
                 let proof = self.mk_const_app(lemma, &[u], &[cond, inst, h, alpha, yes, no]);
-                return Ok(Step::Done(SRes::new(expr, Some(proof))));
+                return self.finish_split_conditional(ctx, SRes::new(expr, Some(proof)), extra);
             }
         }
         let r = self.simp(ctx, cond)?;
@@ -439,7 +444,15 @@ impl<C: Core> Elab<C> {
         };
         let expr = self.m.st().apps(f, &[alpha, new_cond, new_inst, new_yes, new_no]);
         let proof = self.mk_const_app(lemma, &[u], &[alpha, cond, new_cond, inst, new_inst, yes, no, h]);
-        Ok(Step::Done(SRes::new(expr, Some(proof))))
+        self.finish_split_conditional(ctx, SRes::new(expr, Some(proof)), extra)
+    }
+
+    /// Reapply trailing arguments to a `split_conditional_pre` result (`Step.addExtraArgs`).
+    fn finish_split_conditional(&mut self, ctx: &SimpCtx, mut res: SRes, extra: &[Expr]) -> R<Step> {
+        for &arg in extra {
+            res = self.congr_fun_res_in(Some(ctx), res, arg)?;
+        }
+        Ok(Step::Done(res))
     }
 
     /// `SplitIf`'s private simproc `name`: `_private.Lean.Meta.Tactic.SplitIf.0.Lean.Meta.SplitIf.<name>`.

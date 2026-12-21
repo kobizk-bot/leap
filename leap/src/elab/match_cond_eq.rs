@@ -104,23 +104,31 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `proveCondEqThm` `simpIfTarget`/`splitIfTarget?` steps (native replacement for
     /// `Leap.simplifyOrSplitMatcherIf`): try `simpIfTarget (useDecide := true) (useNewSemantics := true)`,
-    /// and if unchanged (keeping any realized congruence theorems) or on catchable error, try
-    /// `splitIfTarget? (useNewSemantics := true)` followed by `trySubst` on the positive branch.
+    /// and if unchanged (keeping any realized congruence theorems while rolling back `mod_uses` as `<|>`
+    /// does) or on catchable error, try `splitIfTarget? (useNewSemantics := true)` followed by `trySubst`
+    /// on the positive branch.
     fn simplify_or_split_matcher_if(&mut self, g: u32) -> R<Option<Goals>> {
         let mut gs = vec![g];
+        let saved_mod_uses = self.command.mod_uses.clone();
         let simp_res = self.backtracking(&mut gs, |me, _| me.simp_if_goal(g, None, true, true))?;
-        if let Ok(new_g) = simp_res && new_g != g {
-            return Ok(Some(vec![new_g]));
+        if let Ok(new_g) = simp_res {
+            if new_g != g {
+                return Ok(Some(vec![new_g]));
+            }
+            self.command.mod_uses = saved_mod_uses;
         }
-        if let Some((pos_g, pos_fvar, neg_g)) = self.split_if_target_with_fvar(g, true)? {
+        let split_res = self.backtracking(&mut gs, |me, _| {
+            let Some((pos_g, pos_fvar, neg_g)) = me.split_if_target_with_fvar(g, true)? else {
+                return err("splitIf failed");
+            };
             let mut pos_gs = vec![pos_g];
-            let _ = self.backtracking(&mut pos_gs, |me, gs| {
+            let _ = me.backtracking(&mut pos_gs, |me, gs| {
                 gs[0] = me.subst(pos_g, pos_fvar)?;
                 Ok(())
             })?;
-            return Ok(Some(vec![pos_gs[0], neg_g]));
-        }
-        Ok(None)
+            Ok(vec![pos_gs[0], neg_g])
+        })?;
+        Ok(split_res.ok())
     }
 
     /// `casesOnStuckLHS.findFVar?` follows projections to the major premise of the head recursor.

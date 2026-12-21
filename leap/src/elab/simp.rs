@@ -769,7 +769,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn congr_fun_res(&mut self, rf: SRes, a: Expr) -> R<SRes> {
         self.congr_fun_res_in(None, rf, a)
     }
-    fn congr_fun_res_in(&mut self, ctx: Option<&SimpCtx>, rf: SRes, a: Expr) -> R<SRes> {
+    pub(super) fn congr_fun_res_in(&mut self, ctx: Option<&SimpCtx>, rf: SRes, a: Expr) -> R<SRes> {
         let e = self.m.st().app(rf.expr, a);
         let proof = match rf.proof {
             None => None,
