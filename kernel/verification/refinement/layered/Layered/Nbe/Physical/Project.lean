@@ -740,11 +740,11 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
     (hbel : vs.Below en.d.val)
     (hallow : (G.handles.val s).Allows Δ)
     (run :
-      let m : MBody pureSignature (Fin 150)
+      let m : MBody pureSignature (Fin 149)
           Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
           Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
           ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine) :=
-        let nonNeutral : MBody pureSignature (Fin 150)
+        let nonNeutral : MBody pureSignature (Fin 149)
             Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
             Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
             ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine) :=
@@ -783,7 +783,7 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
                       MBody.lift (let (r, self2) := x; match r with
                       | core.result.Result.Ok _ => ok (Sum.inr (core.result.Result.Ok none, self2))
                       | core.result.Result.Err e => ok (Sum.inr (core.result.Result.Err e, self2)))) :
-                    MBody pureSignature (Fin 150)
+                    MBody pureSignature (Fin 149)
                       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
                       Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
                       (_root_.Sum nbe.Class ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))).bind
@@ -791,12 +791,12 @@ private theorem try_project_stage2P {W : World} {cl : PureClosures} {own : Optio
                   MBody.lift (match s4 with
                   | Sum.inl c2 => ok (Sum.inl (nbe.Head.Const c l c2))
                   | Sum.inr p1 => ok (Sum.inr p1))) :
-                MBody pureSignature (Fin 150)
+                MBody pureSignature (Fin 149)
                   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
                   Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
                   (_root_.Sum nbe.Head ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine)))
             else MBody.lift (ok (Sum.inl head))) :
-              MBody pureSignature (Fin 150)
+              MBody pureSignature (Fin 149)
                 Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
                 Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
                 (_root_.Sum nbe.Head ((core.result.Result (Option nbe.V) nbe.Fail) × nbe.Engine))).bind fun s3 =>

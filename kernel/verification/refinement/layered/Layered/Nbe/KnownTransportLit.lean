@@ -544,7 +544,7 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨-, d4⟩ := ih4 hΔ o3
     obtain ⟨o5, d5⟩ := ih5 hΔ hin.2
     exact ⟨trivial, .convProof h1 h2 d3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o3, o5⟩).2) (fun hd => (ih7 hd hΔ ⟨o5, o3⟩).2)⟩
-  case convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih4 ih5 ih6 ih7 ih13 ih14 ih15 ih16 ih17 ih18 ih19 ih20 =>
+  case convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih4 ih5 ih6 ih7 ih13 ih14 ih15 ih16 =>
     intro hΔ hin
     obtain ⟨o1, d1⟩ := ih1 hΔ hin.2
     obtain ⟨o2, d2⟩ := ih2 hΔ o1
@@ -552,12 +552,9 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o5, d5⟩ := ih5 hΔ o2
     obtain ⟨o13, d13⟩ := ih13 hΔ ⟨hin.1, o4.rigidVar _⟩
     obtain ⟨o14, d14⟩ := ih14 hΔ ⟨hin.2, o4.rigidVar _⟩
-    obtain ⟨o15, d15⟩ := ih15 hΔ ⟨litEnvFor_push hin.1.2.2.2 (o4.rigidVar _), hin.1.2.1⟩
-    obtain ⟨o16, d16⟩ := ih16 hΔ o14
     exact ⟨trivial, .convEta d1 d2 h3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o4, o5⟩).2) (fun hd => (ih7 hd hΔ ⟨o5, o4⟩).2)
-      h8 h9 h10 h11 h12 d13 d14 d15 d16 (fun hd => (ih17 hd hΔ ⟨o15, o16⟩).2) (fun hd => (ih18 hd hΔ ⟨o16, o15⟩).2)
-      (fun hd => (ih19 hd hΔ ⟨o13, o14⟩).2) (fun hd => (ih20 hd hΔ ⟨o14, o13⟩).2)⟩
-  case convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih4 ih5 ih6 ih7 ih13 ih14 ih15 ih16 ih17 ih18 ih19 ih20 =>
+      h8 h9 h10 h11 h12 d13 d14 (fun hd => (ih15 hd hΔ ⟨o13, o14⟩).2) (fun hd => (ih16 hd hΔ ⟨o14, o13⟩).2)⟩
+  case convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih4 ih5 ih6 ih7 ih13 ih14 ih15 ih16 =>
     intro hΔ hin
     obtain ⟨o1, d1⟩ := ih1 hΔ hin.1
     obtain ⟨o2, d2⟩ := ih2 hΔ o1
@@ -565,11 +562,8 @@ theorem Derives.lit_transport {W : World} {g : LitGate} {F : Nat → Prop} {k' :
     obtain ⟨o5, d5⟩ := ih5 hΔ o2
     obtain ⟨o13, d13⟩ := ih13 hΔ ⟨hin.2, o4.rigidVar _⟩
     obtain ⟨o14, d14⟩ := ih14 hΔ ⟨hin.1, o4.rigidVar _⟩
-    obtain ⟨o15, d15⟩ := ih15 hΔ ⟨litEnvFor_push hin.2.2.2.2 (o4.rigidVar _), hin.2.2.1⟩
-    obtain ⟨o16, d16⟩ := ih16 hΔ o14
     exact ⟨trivial, .convEtaR d1 d2 h3 d4 d5 (fun hd => (ih6 hd hΔ ⟨o4, o5⟩).2) (fun hd => (ih7 hd hΔ ⟨o5, o4⟩).2)
-      h8 h9 h10 h11 h12 d13 d14 d15 d16 (fun hd => (ih17 hd hΔ ⟨o15, o16⟩).2) (fun hd => (ih18 hd hΔ ⟨o16, o15⟩).2)
-      (fun hd => (ih19 hd hΔ ⟨o13, o14⟩).2) (fun hd => (ih20 hd hΔ ⟨o14, o13⟩).2)⟩
+      h8 h9 h10 h11 h12 d13 d14 (fun hd => (ih15 hd hΔ ⟨o13, o14⟩).2) (fun hd => (ih16 hd hΔ ⟨o14, o13⟩).2)⟩
   case convNatL h1 _ ih =>
     intro hΔ hin
     exact ⟨trivial, .convNatL (NatCtor.known hZ hS h1) (ih hΔ ⟨NatCtor.lit hin.1 h1, hin.2⟩).2⟩

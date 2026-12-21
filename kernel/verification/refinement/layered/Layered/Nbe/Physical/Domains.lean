@@ -749,7 +749,7 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
     (h : (if _ : (slot.whnf_or_domain != nbe.NONE) = true then
         MBody.lift (ok (core.result.Result.Ok slot.whnf_or_domain, en))
       else
-        (MBody.call (I := Fin 150)
+        (MBody.call (I := Fin 149)
           (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
           (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, d)).bind fun p =>
@@ -762,7 +762,7 @@ private theorem lam_domain_closure_branchP {W G Δ} {cl : PureClosures} {own : O
       (if _ : (slot.whnf_or_domain != nbe.NONE) = true then
         MBody.lift (ok (core.result.Result.Ok slot.whnf_or_domain, en))
       else
-        (MBody.call (I := Fin 150)
+        (MBody.call (I := Fin 149)
           (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
           (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, d)).bind fun p =>
@@ -944,13 +944,13 @@ private theorem ty_pi_slow_pathP {W G Δ} {cl : PureClosures} {own : Option Inpu
     (hleg : AllReplies (LegalReply cl own) q)
     (hinv : Inv W G Δ en) (htyR : TyRep (EngineRd en) t tc)
     (hbel : tc.Below en.d.val) (hallow : tyAllows G.handles Δ t)
-    (hbody : ((MBody.call (I := Fin 150)
+    (hbody : ((MBody.call (I := Fin 149)
         (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
         (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.index (en, t)).bind fun p0 =>
       core.result.Result.rec
         (fun val =>
-          (MBody.call (I := Fin 150)
+          (MBody.call (I := Fin 149)
             (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
             (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index (p0.2, val)).bind fun p1 =>
@@ -967,13 +967,13 @@ private theorem ty_pi_slow_pathP {W G Δ} {cl : PureClosures} {own : Option Inpu
               | _ => ok (core.result.Result.Ok none, self2)
             | core.result.Result.Err e => ok (core.result.Result.Err e, self2)))
         (fun e => MBody.lift (ok (core.result.Result.Err e, p0.2))) p0.1).evalWith cc
-      ((MBody.call (I := Fin 150)
+      ((MBody.call (I := Fin 149)
         (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
         (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.ty_value.index (en, t)).bind fun p0 =>
       core.result.Result.rec
         (fun val =>
-          (MBody.call (I := Fin 150)
+          (MBody.call (I := Fin 149)
             (In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In)
             (Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out)
             Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index (p0.2, val)).bind fun p1 =>
