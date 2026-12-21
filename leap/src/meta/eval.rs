@@ -449,10 +449,10 @@ impl Meta {
                 }
                 if !variant {
                     let memo_key = s.e.0 as u64 | (self.transparency as u64) << 32;
-                    if let Some((r, state)) = self.whnf_memo.get(memo_key) && state == self.state_id() {
+                    if let Some(r) = self.read_memo(self.whnf_memo.get(memo_key)) {
                         self.whnf_let_mvar |= no_mvar;
                         self.infer_dep_mvar |= no_mvar;
-                        return Ok(self.project_core(Expr(r), i)?.map(Val::closed));
+                        return Ok(self.project_core(r, i)?.map(Val::closed));
                     }
                 }
             }
@@ -477,7 +477,7 @@ impl Meta {
                         self.caches.whnf.insert((key, self.transparency, bits), r);
                     } else if !variant {
                         let memo_key = key.0 as u64 | (self.transparency as u64) << 32;
-                        self.whnf_memo.put(memo_key, (r.0, self.state_id()));
+                        self.whnf_memo.put(memo_key, self.memo_result(r));
                     }
                     return Ok(self.project_core(r, i)?.map(Val::closed));
                 }
@@ -553,7 +553,7 @@ impl Meta {
                         val = Val::closed(v);
                     }
                     E::MVar(m) => {
-                        if let Some(v) = self.assignment(m) {
+                        if let Some(v) = self.assignment_here(m) {
                             orig = None;
                             head_reduced = true;
                             val = Val::closed(v);

@@ -811,7 +811,7 @@ impl Meta {
                 self.st.cnst(c, &v)
             }
             E::MVar(m) => {
-                if let Some(v) = self.assignment(m) {
+                if let Some(v) = self.assignment_here(m) {
                     return self.abst_go(v, emap, lmap, fvars, lparams, seen);
                 }
                 if self.mvars[m as usize].depth != self.depth {
@@ -820,7 +820,7 @@ impl Meta {
                 if let Some(&x) = emap.get(&m) {
                     return Ok(x);
                 }
-                let t = self.mvar_ty(m);
+                let t = self.mvar_ty_here(m);
                 let t = self.instantiate_mvars(t);
                 let t = self.abst_go(t, emap, lmap, fvars, lparams, seen)?;
                 let n = self.mvars[m as usize].user_name;

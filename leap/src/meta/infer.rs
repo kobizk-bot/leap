@@ -199,7 +199,7 @@ impl Meta {
             }
             E::MVar(m) => {
                 self.infer_dep_mvar = true;
-                Ok(self.mvar_ty(m))
+                Ok(self.mvar_ty_here(m))
             }
             E::Sort(l) => {
                 let l2 = self.st.lv.succ(l);
@@ -250,14 +250,12 @@ impl Meta {
                     {
                         return Ok(t);
                     }
-                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
+                    if let Some(t) = self.read_memo(self.infer_memo.get(e.0 as u64 | (all as u64) << 32)) {
                         self.infer_dep_mvar = true;
-                        return Ok(Expr(t));
+                        return Ok(t);
                     }
-                } else {
-                    if let Some((t, state)) = self.infer_memo.get(e.0 as u64 | (all as u64) << 32) && state == self.state_id() {
-                        return Ok(Expr(t));
-                    }
+                } else if let Some(t) = self.read_memo(self.infer_memo.get(e.0 as u64 | (all as u64) << 32)) {
+                    return Ok(t);
                 }
                 let outer_mvar = std::mem::replace(&mut self.infer_dep_mvar, false);
                 let outer_alias = std::mem::replace(&mut self.infer_dep_alias, false);
@@ -276,7 +274,7 @@ impl Meta {
                     let ver = self.st.fvar_alias_ver;
                     self.caches.infer_fvar.insert((e, self.lctx, all), (t, ver));
                 } else {
-                    self.infer_memo.put(e.0 as u64 | (all as u64) << 32, (t.0, self.state_id()));
+                    self.infer_memo.put(e.0 as u64 | (all as u64) << 32, self.memo_result(t));
                 }
                 Ok(t)
             }
@@ -839,8 +837,11 @@ impl Meta {
                 let us = SmallVec::from_slice(self.st.lv.list_get(us));
                 (ps.len() == us.len()).then_some((ty, LSub(ps, us)))
             }
-            E::FVar(x) if self.fvars[x as usize].home != super::UNDECLARED => Some((self.fvars[x as usize].ty, LSub::default())),
-            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvar_ty(m), LSub::default())),
+            E::FVar(x) => {
+                let x = self.local_fvar(self.lctx, x)?;
+                Some((self.fvars[x as usize].ty, LSub::default()))
+            }
+            E::MVar(m) if self.mvars[m as usize].declared() => Some((self.mvar_ty_here(m), LSub::default())),
             _ => None,
         }
     }

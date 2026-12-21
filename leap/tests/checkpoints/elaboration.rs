@@ -754,6 +754,11 @@ fn instantiated_local_contexts_keep_their_own_types_and_let_values() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiated_local_contexts.lean"))]);
 }
 
+#[test]
+fn metavariable_types_and_assignments_use_the_callers_local_declarations() {
+    check_project(&[("CompPoly", include_str!("../fixtures/indirect_local_contexts.lean"))]);
+}
+
 /// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
 /// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
 #[test]
