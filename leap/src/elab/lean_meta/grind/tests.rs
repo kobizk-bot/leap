@@ -221,6 +221,91 @@ fn parent_registration_preserves_lean_maps_lists_and_shared_goals() {
                     versions.push((a, b));
                 }
             }
+            // The same child receives a long list, a distinct expression with the
+            // same structure, a hash collision, and an insertion after rollback.
+            let fixed_child = &pool[0];
+            let add = |rt: &mut Rt<H<Native>>, parent: &Obj| {
+                let args = |goal: &Obj<StRef<Any>>| vec![
+                    Value::Obj(parent.clone()), Value::Obj(fixed_child.clone()),
+                    Value::Obj(goal.clone().erase()), Value::Obj(Obj::scalar(0)),
+                ];
+                let _ = rt.call_values(f, args(&expected)).unwrap();
+                let _ = call_prim_obj(rt, f, register_parent::<Native>().typed(), args(&actual));
+                let (a, b) = (expected.borrow().get_owned(), actual.borrow().get_owned());
+                assert!(same_obj(a.borrow(), b.borrow()));
+                (a, b)
+            };
+            let parents: Vec<Obj> = (0..100).map(|i| {
+                let name = Obj::<lean::Name>::of_str(&format!("Long.x{i}")).erase();
+                rt.call_values(rt.host.hs.expr_ctor[1], vec![Value::Obj(name)]).unwrap()
+            }).collect();
+            for p in &parents[..64] { add(rt, p); }
+            let (before, checkpoint) = add(rt, &parents[64]);
+            let root = fixed_child.borrow().addr();
+            assert!(rt.host.grind_parents.contains_key(&root));
+            let name = Obj::<lean::Name>::of_str("Long.x7").erase();
+            let duplicate = rt.call_values(rt.host.hs.expr_ctor[1], vec![Value::Obj(name)]).unwrap();
+            assert!(!duplicate.borrow().same(parents[7].borrow()));
+            add(rt, &duplicate);
+            assert!(rt.host.grind_parents.contains_key(&root));
+            let colliding = ["Left", "Right"].map(|s| {
+                let name = super::super::test_util::named_with_hash(s, Some(77));
+                rt.call_values(rt.host.hs.expr_ctor[1], vec![Value::Obj(name)]).unwrap()
+            });
+            let hash = |p: &Obj| parent_hash(p.borrow().downcast::<lean::Expr>().unwrap()).unwrap();
+            assert_eq!(hash(&colliding[0]), hash(&colliding[1]));
+            for p in &colliding { add(rt, p); }
+            assert!(rt.host.grind_parents.contains_key(&root));
+            for p in &parents[65..] { add(rt, p); }
+            assert!(same_obj(before.borrow(), checkpoint.borrow()));
+            expected.borrow().swap(rt, before).unwrap();
+            actual.borrow().swap(rt, checkpoint).unwrap();
+            add(rt, &parents[70]);
+            let (left, right) = add(rt, &parents[70]);
+            assert!(rt.host.grind_parents.contains_key(&root));
+            // The cache releases discarded branches without evicting the
+            // list still held by the saved goal.
+            let prefix = rt.host.grind_parents[&root].list.clone();
+            let extra = parents[97].borrow().downcast::<lean::Expr>().unwrap();
+            let roots: Vec<_> = (0..MAX_PARENT_LISTS).map(|i| {
+                let name = Obj::<lean::Name>::of_str(&format!("Child.x{i}")).erase();
+                rt.call_values(rt.host.hs.expr_ctor[1], vec![Value::Obj(name)]).unwrap()
+            }).collect();
+            for x in &roots {
+                drop(parent_insert(rt, x.borrow().addr(), prefix.borrow(), extra).unwrap());
+            }
+            assert!(rt.host.grind_parents.contains_key(&root));
+            assert!(!rt.host.grind_parents.contains_key(&roots[0].borrow().addr()));
+            assert!(rt.host.grind_parents.len() <= MAX_PARENT_LISTS);
+            // More live roots than the cache can hold. A replacement after
+            // rollback must still work without disturbing the other roots.
+            let live: Vec<_> = roots.iter().map(|x| {
+                parent_insert(rt, x.borrow().addr(), prefix.borrow(), extra).unwrap()
+            }).collect();
+            assert_eq!(rt.host.grind_parents.len(), MAX_PARENT_LISTS);
+            assert!(rt.host.grind_parents[&root].list.borrow().same(prefix.borrow()));
+            for _ in 0..2 {
+                let updated = parent_insert(rt, root, prefix.borrow(), extra).unwrap();
+                assert!(rt.host.grind_parents[&root].list.borrow().same(updated.borrow()));
+                assert_eq!(rt.host.grind_parents.len(), MAX_PARENT_LISTS);
+            }
+            drop(live);
+            // A native handle can be equal to a heap expression.
+            let prop = rt.elab().m.st.prop();
+            let handle = super::super::handles::expr(&mut rt.host, prop);
+            let heap = rt.call_values(rt.host.hs.expr_ctor[3], vec![Value::Obj(Obj::scalar(0))]).unwrap();
+            let (goal, _) = add(rt, &heap);
+            let (_, repeated) = add(rt, &handle);
+            assert!(same_obj(goal.borrow(), repeated.borrow()));
+            assert!(rt.host.grind_parents.contains_key(&root));
+            expected.borrow().swap(rt, left).unwrap();
+            actual.borrow().swap(rt, right).unwrap();
+            let (goal, _) = add(rt, &handle);
+            assert!(!rt.host.grind_parents.contains_key(&root));
+            let (_, repeated) = add(rt, &heap);
+            assert!(same_obj(goal.borrow(), repeated.borrow()));
+            add(rt, &parents[72]);
+            assert!(!rt.host.grind_parents.contains_key(&root));
             for (a, b) in versions {
                 assert!(same_obj(a.borrow(), b.borrow()));
             }
