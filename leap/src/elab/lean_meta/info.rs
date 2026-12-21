@@ -1325,10 +1325,10 @@ impl Conv {
                 Self::var(&self.lmvar_prefix, self.var_bases[2], i)
             };
             if let Some(&(_, depth, _)) = new
-                && ldecls.get(&i) != Some(&depth)
+                && ldecls.get(&i).copied().unwrap_or(u32::MAX) != depth
             {
                 let id = id_cache.get_or_insert_with(|| make_id(rt));
-                m = state::add_level_decl(m, id.borrow(), depth, i as usize);
+                m = state::project_level_decl(m, id.borrow(), depth, || i as usize);
                 ldecls.insert(i, depth);
             }
             let value = new.and_then(|d| d.2);
@@ -1368,7 +1368,7 @@ impl Conv {
             }
         }
         max_expr = max_expr.max(projection.exprs.last().map_or(0, |d| d.0 as usize + 1));
-        max_level = max_level.max(projection.levels.last().map_or(0, |d| d.0 as usize + 1));
+        max_level = max_level.max(projection.levels.iter().rev().find(|d| d.1 != u32::MAX).map_or(0, |d| d.0 as usize + 1));
         m = state::with_counters(m, max_expr, max_level);
         let out = m.clone();
         self.last_projection = Some(Projection {
@@ -2912,6 +2912,27 @@ mod tests {
                     assert!(!left[33].same(right[33]));
                 }
             });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frozen_levels_follow_declaration_erasure_and_reinsertion() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let prefix = Obj::<lean::Name>::of_str("_uniq");
+            let id = Conv::var(&prefix, 0, 3);
+            let mut conv = Conv::new(std::array::from_fn(|_| prefix.clone()), [0; 3], Obj::scalar(0), None, None, false, false);
+            for (depth, next) in [(u32::MAX, 0), (0, 4), (u32::MAX, 4), (1, 4)] {
+                let projection = Rc::new(Metavariables {
+                    depth: 0, level_assign_depth: 0, exprs: vec![], levels: vec![(3, depth, None)], fvar_assignments: im::OrdMap::new(),
+                });
+                let m = conv.projected_context(&mut meta.rt, projection).unwrap();
+                let decl = super::super::phm::id_value(m.borrow().l_decls(), id.borrow());
+                assert_eq!(decl.is_some(), depth != u32::MAX);
+                assert_eq!(conv.last_projection.as_ref().unwrap().next_level, next);
+            }
         }).unwrap().join().unwrap();
     }
 

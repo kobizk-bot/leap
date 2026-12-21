@@ -2450,6 +2450,11 @@ fn declarations_can_be_reinserted_with_direct_delayed_and_level_assignments() {
         assert!(!rt.elab().m.mdecl(a).declared());
         assert!(!rt.elab().m.mdecl(b).declared());
         assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
+        let reader = crate::meta::projection::DiagnosticReader::capture(&mut rt.elab().m);
+        let snapshot = reader.project(&mut rt.elab().m, &[sort]);
+        let projected = extend_captured_context(rt, base.clone(), &snapshot).unwrap();
+        assert!(phm::id_value(projected.borrow().l_decls(), ui.borrow()).is_none());
+        assert!(phm::id_value(projected.borrow().l_assignment(), ui.borrow()).is_some());
         let restored = add_expr_decl(erased.clone(), ax.borrow(), dx);
         let mut restored = add_expr_decl(restored, by.borrow(), dy).into_mut();
         restored.update_l_decls(|map| insert_map(map, IdKeys, ui.clone(), du));

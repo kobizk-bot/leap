@@ -1858,10 +1858,7 @@ pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<
     );
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::level_name(&mut rt.host, i);
-        if depth != u32::MAX {
-            let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
-            m = add_level_decl(m, id.borrow(), depth, index);
-        }
+        m = project_level_decl(m, id.borrow(), depth, || rt.host.sync.level_indices.declare(i, &mut lcounter));
         if let Some(v) = value {
             let value = super::handles::level(&mut rt.host, v);
             m = assign_level(m, id.borrow(), value);
@@ -2419,6 +2416,12 @@ pub(super) fn with_depth(m: Obj<lean::MetavarContext>, depth: u32, floor: u32) -
     m.set_depth(Obj::<lean_rt::view::Nat>::of_u64(depth as u64));
     m.set_level_assign_depth(Obj::<lean_rt::view::Nat>::of_u64(floor as u64));
     m.into_obj()
+}
+
+/// An assignment can survive the removal of its declaration. Only a declared
+/// universe has an index in the projected Lean context.
+pub(super) fn project_level_decl(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>, depth: u32, index: impl FnOnce() -> usize) -> Obj<lean::MetavarContext> {
+    if depth == u32::MAX { erase_field(m, mctx::LDECLS, id) } else { add_level_decl(m, id, depth, index()) }
 }
 
 /// Insert the level declaration of `id` (borrowed) into `m` (owned) at its original depth and index.
