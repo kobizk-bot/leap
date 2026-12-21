@@ -6851,7 +6851,7 @@ mod tests {
                     let sub7_lean = mk_app(rt, f7_lean.clone(), prop_lean.clone()).unwrap();
                     let app7_lean = mk_app(rt, sub7_lean.clone(), m7_lean.clone()).unwrap();
                     // Convert `app7_lean` to native so `hs.has_conv_expr(app7_lean.addr())` is true.
-                    let _ = super::handles::to_expr(&mut rt.host, app7_lean.borrow().erase()).unwrap();
+                    let _ = super::super::handles::to_expr(&mut rt.host, app7_lean.borrow().erase()).unwrap();
                     assert!(rt.host.hs.has_conv_expr(app7_lean.borrow().addr()));
                     for &lean_vals in &[false, true] {
                         rt.host.hs.lean_assigned_values = lean_vals;
