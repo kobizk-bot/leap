@@ -41678,6 +41678,188 @@ impl Obj<StringSlice> {
     pub fn into_mut(self) -> StringSliceMut { StringSliceMut(self.unshared_obj()) }
 }
 
+/// `Lean.Syntax.Traverser`
+pub enum SyntaxTraverser {}
+
+impl Shape for SyntaxTraverser {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Syntax>(o, 0); todo.push::<Array<Syntax>>(o, 1); todo.push::<Array<Nat>>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.Syntax.Traverser", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, SyntaxTraverser> {
+    /// `cur : Lean.Syntax`
+    #[inline(always)]
+    pub fn cur(self) -> Ref<'a, Syntax> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `parents : Array Lean.Syntax`
+    #[inline(always)]
+    pub fn parents(self) -> Ref<'a, Array<Syntax>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `idxs : Array Nat`
+    #[inline(always)]
+    pub fn idxs(self) -> Ref<'a, Array<Nat>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<SyntaxTraverser> {
+    /// `Lean.Syntax.Traverser.mk`
+    pub fn new(cur: Obj<Syntax>, parents: Obj<Array<Syntax>>, idxs: Obj<Array<Nat>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [cur.erase(), parents.erase(), idxs.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Syntax.Traverser.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct SyntaxTraverserMut(Obj<SyntaxTraverser>);
+
+impl SyntaxTraverserMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, SyntaxTraverser> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<SyntaxTraverser> { self.0 }
+    /// `cur : Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_cur(&mut self, v: Obj<Syntax>) -> Obj<Syntax> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `cur : Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_cur(&mut self, f: impl FnOnce(Obj<Syntax>) -> Obj<Syntax>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `cur : Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_cur<E>(mut self, f: impl FnOnce(Obj<Syntax>) -> Result<Obj<Syntax>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_cur(&mut self, v: Obj<Syntax>) { self.0.set_field(0, v.erase()) }
+    /// `parents : Array Lean.Syntax`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_parents(&mut self, v: Obj<Array<Syntax>>) -> Obj<Array<Syntax>> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `parents : Array Lean.Syntax`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_parents(&mut self, f: impl FnOnce(Obj<Array<Syntax>>) -> Obj<Array<Syntax>>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `parents : Array Lean.Syntax`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_parents<E>(mut self, f: impl FnOnce(Obj<Array<Syntax>>) -> Result<Obj<Array<Syntax>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_parents(&mut self, v: Obj<Array<Syntax>>) { self.0.set_field(1, v.erase()) }
+    /// `idxs : Array Nat`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_idxs(&mut self, v: Obj<Array<Nat>>) -> Obj<Array<Nat>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `idxs : Array Nat`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_idxs(&mut self, f: impl FnOnce(Obj<Array<Nat>>) -> Obj<Array<Nat>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `idxs : Array Nat`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_idxs<E>(mut self, f: impl FnOnce(Obj<Array<Nat>>) -> Result<Obj<Array<Nat>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_idxs(&mut self, v: Obj<Array<Nat>>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<SyntaxTraverser> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> SyntaxTraverserMut { SyntaxTraverserMut(self.unshared_obj()) }
+}
+
+/// `Lean.PrettyPrinter.Formatter.State`
+pub enum FormatterState {}
+
+impl Shape for FormatterState {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 35 => { todo.push::<SyntaxTraverser>(o, 0); todo.push::<Str>(o, 1); todo.push::<Array<Format>>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.PrettyPrinter.Formatter.State", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, FormatterState> {
+    /// `stx_trav : Lean.Syntax.Traverser`
+    #[inline(always)]
+    pub fn stx_trav(self) -> Ref<'a, SyntaxTraverser> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `lead_word : String`
+    #[inline(always)]
+    pub fn lead_word(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `lead_word_ident : Bool`
+    #[inline(always)]
+    pub fn lead_word_ident(self) -> bool { self.scalar_at(0, 3, 3, 0) }
+    /// `is_ungrouped : Bool`
+    #[inline(always)]
+    pub fn is_ungrouped(self) -> bool { self.scalar_at(0, 3, 3, 1) }
+    /// `must_be_grouped : Bool`
+    #[inline(always)]
+    pub fn must_be_grouped(self) -> bool { self.scalar_at(0, 3, 3, 2) }
+    /// `stack : Array Std.Format`
+    #[inline(always)]
+    pub fn stack(self) -> Ref<'a, Array<Format>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<FormatterState> {
+    /// `Lean.PrettyPrinter.Formatter.State.mk`
+    pub fn new(stx_trav: Obj<SyntaxTraverser>, lead_word: Obj<Str>, lead_word_ident: bool, is_ungrouped: bool, must_be_grouped: bool, stack: Obj<Array<Format>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [stx_trav.erase(), lead_word.erase(), stack.erase()], 3);
+        o.set_scalar_field(3, 0, lead_word_ident);
+        o.set_scalar_field(3, 1, is_ungrouped);
+        o.set_scalar_field(3, 2, must_be_grouped);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.PrettyPrinter.Formatter.State.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct FormatterStateMut(Obj<FormatterState>);
+
+impl FormatterStateMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, FormatterState> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<FormatterState> { self.0 }
+    /// `stx_trav : Lean.Syntax.Traverser`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_stx_trav(&mut self, v: Obj<SyntaxTraverser>) -> Obj<SyntaxTraverser> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `stx_trav : Lean.Syntax.Traverser`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_stx_trav(&mut self, f: impl FnOnce(Obj<SyntaxTraverser>) -> Obj<SyntaxTraverser>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `stx_trav : Lean.Syntax.Traverser`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_stx_trav<E>(mut self, f: impl FnOnce(Obj<SyntaxTraverser>) -> Result<Obj<SyntaxTraverser>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_stx_trav(&mut self, v: Obj<SyntaxTraverser>) { self.0.set_field(0, v.erase()) }
+    /// `lead_word : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_lead_word(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `lead_word : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_lead_word(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `lead_word : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_lead_word<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_lead_word(&mut self, v: Obj<Str>) { self.0.set_field(1, v.erase()) }
+    #[inline(always)]
+    pub fn set_lead_word_ident(&mut self, v: bool) { self.0.set_scalar_at(3, 0, v) }
+    #[inline(always)]
+    pub fn set_is_ungrouped(&mut self, v: bool) { self.0.set_scalar_at(3, 1, v) }
+    #[inline(always)]
+    pub fn set_must_be_grouped(&mut self, v: bool) { self.0.set_scalar_at(3, 2, v) }
+    /// `stack : Array Std.Format`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_stack(&mut self, v: Obj<Array<Format>>) -> Obj<Array<Format>> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `stack : Array Std.Format`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_stack(&mut self, f: impl FnOnce(Obj<Array<Format>>) -> Obj<Array<Format>>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `stack : Array Std.Format`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_stack<E>(mut self, f: impl FnOnce(Obj<Array<Format>>) -> Result<Obj<Array<Format>>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_stack(&mut self, v: Obj<Array<Format>>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<FormatterState> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> FormatterStateMut { FormatterStateMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -42269,4 +42451,6 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Std.Format.group", cidx: 6, size: 1, usize: 0, ssize: 1 },
     Layout { name: "Std.Format.tag", cidx: 7, size: 2, usize: 0, ssize: 0 },
     Layout { name: "String.Slice.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Syntax.Traverser.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.PrettyPrinter.Formatter.State.mk", cidx: 0, size: 3, usize: 0, ssize: 3 },
 ];
