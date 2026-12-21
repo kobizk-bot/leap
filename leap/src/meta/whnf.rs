@@ -225,7 +225,7 @@ impl Meta {
                 Some(v) => self.whnf_core(v),
                 None => Ok(e),
             },
-            E::MVar(m) => match self.assignment(m) {
+            E::MVar(m) => match self.assignment_here(m) {
                 Some(v) => self.whnf_core(v),
                 None => Ok(e),
             },
@@ -1869,7 +1869,7 @@ impl Meta {
                     Some(v) => v,
                     None => break Ok(e),
                 },
-                E::MVar(m) => match self.assignment(m) {
+                E::MVar(m) => match self.assignment_here(m) {
                     Some(v) => v,
                     None => break Ok(e),
                 },
@@ -1899,9 +1899,9 @@ impl Meta {
         Ok(true)
     }
     fn whnf_main(&mut self, e: Expr) -> R<Expr> {
-        // Free variables are never reused within a declaration and their declarations never change; results for
-        // terms with metavariables, or reached through a let value with metavariables, hold while no assignment
-        // changes.
+        // A free variable names an immutable declaration. A metavariable can introduce
+        // other free variables, so its memo also checks which declarations the caller
+        // uses for them. A let value containing metavariables has the same dependency.
         // Diagnostic whnf bypasses caching under `at_matcher` since diagnostic keys omit it.
         if self.at_matcher && self.opts.diagnostics {
             if !self.check_whnf_budget()? {
@@ -1951,12 +1951,12 @@ impl Meta {
                 return Ok(r);
             }
         }
-        if !variant && let Some((r, state)) = self.whnf_memo.get(memo_key) && state == self.state_id() {
+        if !variant && let Some(r) = self.read_memo(self.whnf_memo.get(memo_key)) {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
             self.infer_dep_mvar |= use_cache;
-            return Ok(Expr(r));
+            return Ok(r);
         }
         if !self.check_whnf_budget()? {
             return Ok(e);
@@ -1978,7 +1978,7 @@ impl Meta {
                 self.caches.whnf.insert((e, self.transparency, bits), r);
             }
         } else if !variant {
-            self.whnf_memo.put(memo_key, (r.0, self.state_id()));
+            self.whnf_memo.put(memo_key, self.memo_result(r));
         }
         Ok(r)
     }
@@ -2039,7 +2039,7 @@ impl Meta {
                 let s = self.whnf(s)?;
                 self.get_stuck_mvar(s)
             }
-            E::MVar(m) => match self.assignment(m) {
+            E::MVar(m) => match self.assignment_here(m) {
                 Some(v) => self.get_stuck_mvar(v),
                 None => Ok(Some(m)),
             },
