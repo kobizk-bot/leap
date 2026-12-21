@@ -3193,7 +3193,7 @@ fn native_covers_mctx_bounded<C: Core>(
                     None => Some(None),
                     Some(lv) => {
                         let fvars_clean = rt.host.hs.fvar_alts().is_empty();
-                        let allow_non_ptr = (!require_pointer_identity || is_wb) && fvars_clean;
+                        let allow_non_ptr = !require_pointer_identity && fvars_clean;
                         if lv.borrow().is_external() {
                             match super::handles::handle_id(lv.borrow().erase()).ok() {
                                 Some((super::handles::K_EXPR, id)) if id == v.0 => Some(None),
@@ -3313,7 +3313,8 @@ fn pass1_direct<C: Core>(
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    let maybe_known = !ctx.lean_only && (er.is_external() || rt.host.hs.has_conv_expr(er.addr()));
+    let maybe_known = !ctx.lean_only
+        && (er.is_external() || (!ctx.require_pointer_identity && rt.host.hs.has_conv_expr(er.addr())));
     if maybe_known && let Some(x) = known_expr(&mut rt.host, m)? {
         let head_is_mvar = in_app_head && store_head_is_mvar(rt, x);
         if !head_is_mvar {
@@ -4773,7 +4774,7 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     e: E,
 ) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first, None)
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true, None)
 }
 
 pub(super) fn instantiate_live_mvars_compress<C: Core>(
@@ -4783,7 +4784,7 @@ pub(super) fn instantiate_live_mvars_compress<C: Core>(
     out: &mut Compressed,
 ) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first, Some(out))
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true, Some(out))
 }
 
 fn instantiate_live_mvars_mode<C: Core>(
@@ -4838,9 +4839,9 @@ fn instantiate_live_mvars_with<C: Core>(
     let er = e.erase();
     let allow_native_root = !record_compress || (cache.e_assign_empty && cache.l_assign_empty);
     let try_native_root = allow_native_root
-        && ((!require_pointer_identity && rt.host.hs.fvar_alts().is_empty())
-            || er.is_external()
-            || rt.host.hs.has_conv_expr(er.addr()));
+        && (er.is_external()
+            || (!require_pointer_identity
+                && (rt.host.hs.fvar_alts().is_empty() || rt.host.hs.has_conv_expr(er.addr()))));
     if try_native_root
         && let Some(x) = known_expr(&mut rt.host, e)?
         && native_covers_mctx(
