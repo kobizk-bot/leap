@@ -1,97 +1,169 @@
 //! Names as the pretty printer writes them: Lean's `Name.toStringWithToken` and `Name.simpMacroScopes`.
+#![forbid(unsafe_code)]
 use crate::name::{Name, Names, Part};
+use crate::parse::chars::{is_id_first, is_id_rest};
+use smallvec::SmallVec;
+use std::fmt::{Display, Write as _};
 
-/// `Name.toStringWithToken` with escaping: components that are no identifiers escaped with `«»`, and a last
-/// component also when the name would otherwise be a token; names with macro scopes, inaccessible names and the
-/// delaborator's pseudo-syntax unescaped.
-pub fn to_string_with_token(names: &Names, n: Name, is_token: &dyn Fn(&str) -> bool) -> String {
-    let parts = names.parts(n);
+/// A borrowed name, from the last component back to the root. Lean numbers can exceed a machine word.
+pub(crate) type Components<'a, N> = SmallVec<[Component<'a, N>; 8]>;
+
+pub(crate) enum Component<'a, N> {
+    Str(&'a str),
+    Num(N),
+}
+
+fn components(names: &Names, mut n: Name) -> Components<'_, u64> {
+    let mut parts = Components::new();
+    while !n.is_anon() {
+        parts.push(match names.part(n) {
+            Part::Str(s) => Component::Str(names.sym_str(s)),
+            Part::Num(k) => Component::Num(k),
+        });
+        n = names.prefix(n);
+    }
+    parts
+}
+
+/// `Name.toStringWithToken` leaves inaccessible names, macro scopes and pseudo-syntax unescaped.
+pub(crate) fn render<N: Display>(parts: &[Component<'_, N>], escape: bool, is_token: impl Fn(&str) -> bool) -> String {
+    use Component::*;
+    let verbatim = || {
+        let last = parts.iter().find_map(|part| match part {
+            Str(s) => Some(*s),
+            Num(_) => None,
+        });
+        last.is_some_and(|s| matches!(s, "_hyg" | "_inaccessible") || s.contains('✝'))
+            || matches!(parts, [Str("_")])
+            || matches!(parts.last(), Some(Str(s)) if s.starts_with(['#', '?']))
+    };
+    render_parts(parts, escape && !verbatim(), is_token)
+}
+
+/// `Name.toStringWithSep "."`. A number turns off token checks for its entire prefix.
+fn render_parts<N: Display>(parts: &[Component<'_, N>], escape: bool, is_token: impl Fn(&str) -> bool) -> String {
+    use Component::*;
     if parts.is_empty() {
         return "[anonymous]".into();
     }
-    let s = |p: &Part| match p {
-        Part::Str(x) => names.sym_str(*x).to_string(),
-        Part::Num(k) => k.to_string(),
-    };
-    let last_str = parts.iter().rev().find_map(|p| match p {
-        Part::Str(x) => Some(names.sym_str(*x)),
-        Part::Num(_) => None,
-    });
-    let inaccessible = last_str.is_some_and(|x| x.contains('✝') || x == "_inaccessible");
-    let root = s(&parts[0]);
-    let pseudo = (parts.len() == 1 && root == "_") || (matches!(parts[0], Part::Str(_)) && (root.starts_with('#') || root.starts_with('?')));
-    let escape = !inaccessible && !names.has_macro_scopes(n) && !pseudo;
-    let maybe_escape = |x: &str, force: bool| if escape { escape_part(x, force).unwrap_or_else(|| x.to_string()) } else { x.to_string() };
-    go(&parts, &s, is_token, escape, &maybe_escape)
-}
-
-fn go(parts: &[Part], s: &dyn Fn(&Part) -> String, is_token: &dyn Fn(&str) -> bool, escape: bool, maybe_escape: &dyn Fn(&str, bool) -> String) -> String {
-    let (last, pre) = parts.split_last().unwrap();
-    match (pre.is_empty(), last) {
-        (true, Part::Str(_)) => {
-            let x = s(last);
-            maybe_escape(&x, is_token(&x))
+    let tokens = parts.iter().position(|p| matches!(p, Num(_))).unwrap_or(parts.len());
+    let bytes = parts.iter().map(|p| match p { Str(s) => s.len(), Num(_) => 1 }).sum::<usize>();
+    let mut out = String::with_capacity(bytes + parts.len() - 1);
+    for (i, part) in parts.iter().enumerate().rev() {
+        let root = i + 1 == parts.len();
+        if !root {
+            out.push('.');
         }
-        (true, Part::Num(_)) => s(last),
-        (false, Part::Str(_)) => {
-            let r = go(pre, s, is_token, escape, maybe_escape);
-            let x = s(last);
-            let r2 = format!("{r}.{}", maybe_escape(&x, false));
-            if escape && is_token(&r2) { format!("{r}.{}", maybe_escape(&x, true)) } else { r2 }
-        }
-        (false, Part::Num(_)) => format!("{}.{}", go(pre, s, &|_| false, escape, maybe_escape), s(last)),
-    }
-}
-
-/// `escapePart`: `s`, or `«s»` when it is no identifier (or `force`); none when it contains `»`.
-fn escape_part(s: &str, force: bool) -> Option<String> {
-    use crate::parse::chars::{is_id_first, is_id_rest};
-    if !s.is_empty() {
-        let mut cs = s.chars();
-        if !force && cs.next().is_some_and(is_id_first) && cs.all(is_id_rest) {
-            return Some(s.to_string());
-        }
-        if s.contains('»') {
-            return None;
+        match part {
+            Num(n) => write!(out, "{n}").unwrap(),
+            Str(s) => {
+                let mut chars = s.chars();
+                let quote = escape && !(chars.next().is_some_and(is_id_first) && chars.all(is_id_rest)) && !s.contains('»');
+                let start = out.len();
+                if quote {
+                    out.push('«');
+                    out.push_str(s);
+                    out.push('»');
+                } else {
+                    out.push_str(s);
+                }
+                // Lean checks the raw root, then the whole escaped name at each subsequent component.
+                if escape && i < tokens && is_token(if root { s } else { &out }) && !quote && !s.contains('»') {
+                    out.truncate(start);
+                    out.push('«');
+                    out.push_str(s);
+                    out.push('»');
+                }
+            }
         }
     }
-    Some(format!("«{s}»"))
+    out
+}
+
+pub fn to_string_with_token(names: &Names, n: Name, is_token: &dyn Fn(&str) -> bool) -> String {
+    render(&components(names, n), true, is_token)
 }
 
 /// `Name.toString`: escaped, with no token check.
 pub fn to_string(names: &Names, n: Name) -> String {
-    to_string_with_token(names, n, &|_| false)
+    render(&components(names, n), true, |_| false)
 }
 
-/// Lean's `Name.toStringWithSep "." true`: each component escaped when it needs to be, a name with macro scopes too, so
-/// that the text reads back as the name.
+/// `Name.toStringWithSep "." true`: escape each component even in names with macro scopes.
 pub fn to_string_escaped(names: &Names, n: Name) -> String {
-    let parts = names.parts(n);
-    if parts.is_empty() {
-        return "[anonymous]".into();
-    }
-    let s = |p: &Part| match p {
-        Part::Str(x) => names.sym_str(*x).to_string(),
-        Part::Num(k) => k.to_string(),
-    };
-    let maybe_escape = |x: &str, force: bool| escape_part(x, force).unwrap_or_else(|| x.to_string());
-    go(&parts, &s, &|_| false, true, &maybe_escape)
+    render_parts(&components(names, n), true, |_| false)
 }
 
-/// `Name.simpMacroScopes`: a name with macro scopes without them, its trailing numeric components kept.
+/// `Name.simpMacroScopes` removes the scope suffix but keeps the trailing numbers.
 pub fn simp_macro_scopes(names: &mut Names, n: Name) -> Name {
-    if !names.has_macro_scopes(n) {
-        return n;
-    }
-    let mut nums = Vec::new();
+    let mut nums = SmallVec::<[u64; 4]>::new();
     let mut m = n;
     while let Some(Part::Num(k)) = (!m.is_anon()).then(|| names.part(m)) {
         nums.push(k);
         m = names.prefix(m);
     }
-    let mut r = names.erase_macro_scopes(m);
-    for k in nums.into_iter().rev() {
-        r = names.num(r, k);
+    if names.last_str(m) != Some("_hyg") {
+        return n;
     }
-    r
+    while !m.is_anon() {
+        let marker = names.last_str(m) == Some("_@");
+        m = names.prefix(m);
+        if marker {
+            break;
+        }
+    }
+    for k in nums.into_iter().rev() {
+        m = names.num(m, k);
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn name_tokens_are_checked_after_the_last_numeral() {
+        let mut names = Names::new();
+        let n = names.of("let.in");
+        let token = |s: &str| matches!(s, "let" | "«let».in" | "let.in.5.do" | "let.in.5.«do».x");
+        assert_eq!(to_string_with_token(&names, n, &token), "«let».«in»");
+        let n = names.num(n, 5);
+        let n = names.str(n, "do");
+        let n = names.str(n, "x");
+        assert_eq!(to_string_with_token(&names, n, &token), "let.in.5.«do».«x»");
+        let bad = names.str(Name::ANON, "a.b");
+        let bad = names.str(bad, "»");
+        let bad = names.str(bad, "");
+        assert_eq!(to_string_with_token(&names, bad, &|_| true), "«a.b».».«»");
+    }
+
+    #[test]
+    fn names_distinguish_macro_scopes_from_ordinary_components() {
+        let mut names = Names::new();
+        let n = names.of("x._@.user");
+        assert_eq!(to_string(&names, n), "x.«_@».user");
+        assert_eq!(simp_macro_scopes(&mut names, n), n);
+        let m = names.of("x._@.user._@.ctx._hyg");
+        let m = names.num(m, 1);
+        let m = names.num(m, 2);
+        assert_eq!(to_string(&names, m), "x._@.user._@.ctx._hyg.1.2");
+        assert_eq!(to_string_escaped(&names, m), "x.«_@».user.«_@».ctx._hyg.1.2");
+        let n = names.num(n, 1);
+        let n = names.num(n, 2);
+        assert_eq!(simp_macro_scopes(&mut names, m), n);
+        let alone = names.of("a b._hyg");
+        assert_eq!(to_string(&names, alone), "a b._hyg");
+        assert_eq!(simp_macro_scopes(&mut names, alone), Name::ANON);
+        let m = names.str(m, "a b");
+        assert_eq!(simp_macro_scopes(&mut names, m), m);
+        assert_eq!(to_string(&names, m), "x.«_@».user.«_@».ctx._hyg.1.2.«a b»");
+    }
+
+    #[test]
+    fn long_name_renders_iteratively() {
+        let mut names = Names::new();
+        let n = (0..16384).fold(Name::ANON, |p, _| names.str(p, "α₁"));
+        assert_eq!(to_string(&names, n), "α₁.".repeat(16383) + "α₁");
+    }
 }

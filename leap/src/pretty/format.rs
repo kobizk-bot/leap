@@ -98,10 +98,7 @@ impl Format {
 
     /// `pretty`: the layout at `width`, wrapped lines indented by `indent`, the first line starting at `column`.
     pub fn pretty(&self, width: usize, indent: usize, column: usize) -> String {
-        let mut st = State { out: String::new(), column };
-        let item = Item { f: Rc::new(self.clone()), indent: indent as i64 };
-        be(width, vec![Group { fla: Fla::Disallow, flb: Flatten::AllOrNone, items: vec![item] }], &mut st);
-        st.out
+        pretty(self, width, indent, column).expect("native format offsets fit the renderer")
     }
 }
 
@@ -117,201 +114,253 @@ impl From<&str> for Format {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct Space {
-    found_line: bool,
-    found_flattened_hard_line: bool,
-    space: usize,
+/// A borrowed node of a native document or a Lean `Std.Format`. The string renderer
+/// ignores tag payloads. Its work list can also hold the tail of a multiline string.
+#[derive(Clone, Copy)]
+pub(crate) enum Piece<'a, D> {
+    Nil,
+    Line,
+    Align(bool),
+    Text(&'a str),
+    Nest(i64, D),
+    Append(D, D),
+    Group(D, Flatten),
+    Tag(D),
 }
 
-/// `merge`: `r1`, or when it neither overflows `w` nor ends at a line, `r2` measured on what is left.
-fn merge(w: usize, r1: Space, r2: impl FnOnce(usize) -> Space) -> Space {
-    if r1.space > w || r1.found_line {
-        r1
-    } else {
-        let r = r2(w - r1.space);
-        Space { space: r1.space + r.space, ..r }
+pub(crate) trait Document<'a>: Copy {
+    /// A nest outside the machine representation needs Lean's arbitrary-precision layout.
+    fn piece(self) -> Option<Piece<'a, Self>>;
+}
+
+impl<'a> Document<'a> for &'a Format {
+    fn piece(self) -> Option<Piece<'a, Self>> {
+        Some(match self {
+            Format::Nil => Piece::Nil,
+            Format::Line => Piece::Line,
+            Format::Align(force) => Piece::Align(*force),
+            Format::Text(s) => Piece::Text(s),
+            Format::Nest(n, f) => Piece::Nest(*n, f),
+            Format::Append(a, b) => Piece::Append(a, b),
+            Format::Group(f, flb) => Piece::Group(f, *flb),
+            Format::Tag(_, f) => Piece::Tag(f),
+        })
     }
 }
 
-/// `spaceUptoLine`: the characters `f` takes up to its first line break (flattened lines count one), at most a
-/// little past `w`; `m` is the room to the indentation an `align` pads to.
-fn space_upto_line(f: &Format, flatten: bool, m: i64, w: usize) -> Space {
-    match f {
-        Format::Nil => Space::default(),
-        Format::Line => {
-            if flatten {
-                Space { space: 1, ..Default::default() }
-            } else {
-                Space { found_line: true, ..Default::default() }
-            }
-        }
-        Format::Align(force) => {
-            if flatten && !force {
-                Space::default()
-            } else if (w as i64) < m {
-                Space { space: (m - w as i64) as usize, ..Default::default() }
-            } else {
-                Space { found_line: true, ..Default::default() }
-            }
-        }
-        Format::Text(s) => match s.find('\n') {
-            Some(p) => Space { found_line: true, found_flattened_hard_line: flatten, space: s[..p].chars().count() },
-            None => Space { space: s.chars().count(), ..Default::default() },
-        },
-        Format::Append(a, b) => merge(w, space_upto_line(a, flatten, m, w), |w2| space_upto_line(b, flatten, m, w2)),
-        Format::Nest(n, f) => space_upto_line(f, flatten, m - n, w),
-        Format::Group(f, _) => space_upto_line(f, true, m, w),
-        Format::Tag(_, f) => space_upto_line(f, flatten, m, w),
-    }
+struct Item<'a, D> {
+    f: Piece<'a, D>,
+    indent: i128,
 }
 
-#[derive(Clone)]
-struct Item {
-    f: Rc<Format>,
-    indent: i64,
-}
-
-/// `FlattenAllowability`.
+/// `FlattenAllowability`. A hard line break can change a group's decision, but
+/// the outer document stays unflattened.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Fla {
     Allow(bool),
     Disallow,
 }
 
-impl Fla {
-    fn should_flatten(self) -> bool {
-        self == Fla::Allow(true)
-    }
-}
-
-/// A work group; its items are in reverse, the next one last.
-#[derive(Clone)]
+/// Work groups share one stack of items, next item last. Each group starts at
+/// `base` and ends at the next group's base, or at the end of the stack.
+#[derive(Clone, Copy)]
 struct Group {
+    base: usize,
     fla: Fla,
     flb: Flatten,
-    items: Vec<Item>,
 }
 
-/// `spaceUptoLine'` over the groups (innermost last) and their items, from the next item on: each measured with
-/// the width left after the ones before it.
-fn space_upto_line_groups(gs: &[Group], col: usize, w: usize) -> Space {
-    let mut acc = Space::default();
-    let mut left = w;
-    for g in gs.iter().rev() {
-        for i in g.items.iter().rev() {
-            let r = space_upto_line(&i.f, g.fla.should_flatten(), left as i64 + col as i64 - i.indent, left);
-            if r.space > left || r.found_line {
-                return Space { space: acc.space + r.space, ..r };
-            }
-            left -= r.space;
-            acc = Space { space: acc.space + r.space, ..r };
-        }
-    }
-    acc
-}
-
-struct State {
+struct Layout<'a, D> {
+    items: Vec<Item<'a, D>>,
+    groups: Vec<Group>,
+    /// Pending right children in `spaceUptoLine`, with their flatten and align arguments.
+    pending: Vec<(D, bool, i128)>,
     out: String,
-    column: usize,
+    column: i128,
 }
 
-impl State {
-    fn push(&mut self, s: &str) {
-        self.out.push_str(s);
-        self.column += s.chars().count();
-    }
-    fn newline(&mut self, indent: i64) {
-        let indent = indent.max(0) as usize;
-        self.out.push('\n');
-        self.out.extend(std::iter::repeat_n(' ', indent));
-        self.column = indent;
-    }
-}
-
-/// `pushGroup`: a group of `items` on top of `gs`, flattened if it and what follows it up to the next line fit.
-fn push_group(flb: Flatten, items: Vec<Item>, mut gs: Vec<Group>, w: usize, st: &State) -> Vec<Group> {
-    let k = st.column;
-    let g = Group { fla: Fla::Allow(flb == Flatten::AllOrNone), flb, items };
-    let left = w.saturating_sub(k);
-    let r = space_upto_line_groups(std::slice::from_ref(&g), k, left);
-    let r2 = merge(left, r, |w2| space_upto_line_groups(&gs, k, w2));
-    let fits = !r.found_flattened_hard_line && r2.space <= left;
-    gs.push(Group { fla: Fla::Allow(fits), ..g });
-    gs
-}
-
-/// `be`: render the work groups.
-fn be(w: usize, mut gs: Vec<Group>, st: &mut State) {
-    loop {
-        let Some(g) = gs.last_mut() else { return };
-        let Some(i) = g.items.pop() else {
-            gs.pop();
-            continue;
-        };
-        let (fla, flb) = (g.fla, g.flb);
-        match &*i.f {
-            Format::Nil => {}
-            Format::Tag(_, f) => g.items.push(Item { f: f.clone(), ..i }),
-            Format::Append(a, b) => {
-                g.items.push(Item { f: b.clone(), indent: i.indent });
-                g.items.push(Item { f: a.clone(), indent: i.indent });
-            }
-            Format::Nest(n, f) => g.items.push(Item { f: f.clone(), indent: i.indent + n }),
-            Format::Text(s) => match s.find('\n') {
-                None => st.push(s),
-                Some(p) => {
-                    st.push(&s[..p]);
-                    st.newline(i.indent);
-                    g.items.push(Item { f: Rc::new(Format::Text(s[p + 1..].into())), indent: i.indent });
-                    // After a hard line break, whether to flatten the rest of the group is decided again; never
-                    // outside a group.
-                    if fla != Fla::Disallow {
-                        let g = gs.pop().unwrap();
-                        gs = push_group(flb, g.items, gs, w, st);
-                    }
-                }
-            },
-            Format::Line => match flb {
-                Flatten::AllOrNone => {
-                    if fla.should_flatten() {
-                        st.push(" ");
-                    } else {
-                        st.newline(i.indent);
-                    }
-                }
-                Flatten::Fill => {
-                    let rest = gs.pop().unwrap();
-                    // If the preceding fill item fit on its line, try to fit the next one too.
-                    if fla.should_flatten() {
-                        let tried = push_group(Flatten::Fill, rest.items.clone(), gs.clone(), w.saturating_sub(1), st);
-                        if tried.last().unwrap().fla.should_flatten() {
-                            st.push(" ");
-                            gs = tried;
+impl<'a, D: Document<'a>> Layout<'a, D> {
+    /// `pushGroup` measures the innermost group and then its continuation up to
+    /// the first break. A hard break in flattened text prevents flattening only
+    /// when it is in the group being measured. A fill group measures one item.
+    fn fits(&mut self, width: i128) -> Option<bool> {
+        let mut left = (width - self.column).max(0);
+        let mut end = self.items.len();
+        self.pending.clear();
+        for (index, g) in self.groups.iter().rev().enumerate() {
+            let flatten = if index == 0 { g.flb == Flatten::AllOrNone } else { g.fla == Fla::Allow(true) };
+            for item in self.items[g.base..end].iter().rev() {
+                let mut f = item.f;
+                let mut flat = flatten;
+                let mut m = left + self.column - item.indent;
+                loop {
+                    match f {
+                        Piece::Nil => {}
+                        Piece::Line if flat => left -= 1,
+                        Piece::Line => return Some(true),
+                        Piece::Align(force) => {
+                            if !flat || force {
+                                if left >= m { return Some(true); }
+                                left -= m - left;
+                            }
+                        }
+                        Piece::Text(s) => match s.split_once('\n') {
+                            Some((before, _)) => return Some((index != 0 || !flat) && before.chars().count() as i128 <= left),
+                            None => left -= s.chars().count() as i128,
+                        },
+                        Piece::Append(a, b) => {
+                            self.pending.push((b, flat, m));
+                            f = a.piece()?;
+                            continue;
+                        }
+                        Piece::Nest(n, inner) => {
+                            m -= i128::from(n);
+                            f = inner.piece()?;
+                            continue;
+                        }
+                        Piece::Group(inner, _) | Piece::Tag(inner) => {
+                            flat |= matches!(f, Piece::Group(..));
+                            f = inner.piece()?;
                             continue;
                         }
                     }
-                    st.newline(i.indent);
-                    gs = push_group(Flatten::Fill, rest.items, gs, w, st);
-                }
-            },
-            Format::Align(force) => {
-                if fla.should_flatten() && !force {
-                } else if (st.column as i64) < i.indent {
-                    let n = (i.indent - st.column as i64) as usize;
-                    st.push(&" ".repeat(n));
-                } else {
-                    st.newline(i.indent);
+                    if left < 0 { return Some(false); }
+                    let Some((right, flatten, align)) = self.pending.pop() else { break };
+                    f = right.piece()?;
+                    flat = flatten;
+                    m = align;
                 }
             }
-            Format::Group(f, gflb) => {
-                if fla.should_flatten() {
-                    g.items.push(Item { f: f.clone(), ..i });
-                } else {
-                    let inner = vec![Item { f: f.clone(), ..i }];
-                    gs = push_group(*gflb, inner, gs, w, st);
+            end = g.base;
+        }
+        Some(true)
+    }
+
+    fn set_flatten(&mut self, width: i128) -> Option<()> {
+        let fits = self.fits(width)?;
+        self.groups.last_mut().unwrap().fla = Fla::Allow(fits);
+        Some(())
+    }
+
+    fn push(&mut self, s: &str) {
+        self.out.push_str(s);
+        self.column += s.chars().count() as i128;
+    }
+
+    fn newline(&mut self, indent: i128) -> Option<()> {
+        self.out.push('\n');
+        self.column = 0;
+        self.pad(indent.max(0))
+    }
+
+    fn pad(&mut self, indent: i128) -> Option<()> {
+        let n = usize::try_from(indent - self.column).ok()?;
+        self.out.extend(std::iter::repeat_n(' ', n));
+        self.column = indent;
+        Some(())
+    }
+
+    /// `be` with the string renderer's `MonadPrettyFormat` instance.
+    fn render(mut self, width: i128) -> Option<String> {
+        while let Some(&g) = self.groups.last() {
+            if self.items.len() == g.base {
+                self.groups.pop();
+                continue;
+            }
+            let Item { f, indent } = self.items.pop().unwrap();
+            let flat = g.fla == Fla::Allow(true);
+            match f {
+                Piece::Nil => {}
+                Piece::Tag(inner) => self.items.push(Item { f: inner.piece()?, indent }),
+                Piece::Append(a, b) => {
+                    self.items.push(Item { f: b.piece()?, indent });
+                    self.items.push(Item { f: a.piece()?, indent });
+                }
+                Piece::Nest(n, inner) => self.items.push(Item { f: inner.piece()?, indent: indent + i128::from(n) }),
+                Piece::Text(s) => match s.split_once('\n') {
+                    None => self.push(s),
+                    Some((before, rest)) => {
+                        self.push(before);
+                        self.newline(indent)?;
+                        self.items.push(Item { f: Piece::Text(rest), indent });
+                        if g.fla != Fla::Disallow { self.set_flatten(width)?; }
+                    }
+                },
+                Piece::Line => match g.flb {
+                    Flatten::AllOrNone if flat => self.push(" "),
+                    Flatten::AllOrNone => self.newline(indent)?,
+                    Flatten::Fill => {
+                        if flat && self.fits((width - 1).max(0))? {
+                            self.push(" ");
+                        } else {
+                            self.newline(indent)?;
+                            self.set_flatten(width)?;
+                        }
+                    }
+                },
+                Piece::Align(force) => {
+                    if !flat || force {
+                        if self.column < indent { self.pad(indent)?; } else { self.newline(indent)?; }
+                    }
+                }
+                Piece::Group(inner, flb) => {
+                    let base = self.items.len();
+                    self.items.push(Item { f: inner.piece()?, indent });
+                    if !flat {
+                        self.groups.push(Group { base, fla: Fla::Allow(false), flb });
+                        self.set_flatten(width)?;
+                    }
                 }
             }
         }
+        Some(self.out)
+    }
+}
+
+/// Widths and columns are natural numbers, but nested indentation and differences
+/// are signed. Keep the sum of machine-sized offsets in a wider signed type.
+pub(crate) fn pretty<'a, D: Document<'a>>(f: D, width: usize, indent: usize, column: usize) -> Option<String> {
+    Layout {
+        items: vec![Item { f: f.piece()?, indent: indent as i128 }],
+        groups: vec![Group { base: 0, fla: Fla::Disallow, flb: Flatten::AllOrNone }],
+        pending: Vec::new(),
+        out: String::new(),
+        column: column as i128,
+    }.render(width as i128)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layout_measures_and_renders_a_deep_append_spine() {
+        let n = 32_768;
+        let x = Rc::new(Format::text("λ"));
+        let mut spine = vec![Rc::new(Format::Line)];
+        for _ in 0..n {
+            spine.push(Rc::new(Format::Append(spine.last().unwrap().clone(), x.clone())));
+        }
+        let doc = Format::Group(spine.last().unwrap().clone(), Flatten::AllOrNone);
+        let flat = doc.pretty(n + 1, 0, 0);
+        let broken = doc.pretty(n, 0, 0);
+        // Keep the drop of the test input off the call stack too.
+        drop(doc);
+        while spine.pop().is_some() {}
+        let suffix = "λ".repeat(n);
+        assert_eq!(flat, format!(" {suffix}"));
+        assert_eq!(broken, format!("\n{suffix}"));
+    }
+
+    #[test]
+    fn layout_measures_the_continuation_up_to_its_first_break() {
+        let pair = Format::text("α").append(Format::Line).append(Format::text("β"));
+        let doc = Format::group(pair.clone()).append(Format::text("γ\nδ"));
+        assert_eq!(doc.pretty(4, 0, 0), "α βγ\nδ");
+        assert_eq!(doc.pretty(3, 0, 0), "α\nβγ\nδ");
+        let body = Format::text("x\n").append(pair);
+        assert_eq!(Format::group(body).pretty(3, 0, 0), "x\nα β");
+        let fill = Format::fill(Format::join_sep(vec![Format::text("α"); 5], Format::Line));
+        assert_eq!(fill.pretty(3, 0, 0), "α α\nα α\nα");
     }
 }

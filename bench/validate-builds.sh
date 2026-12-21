@@ -50,7 +50,7 @@ file_build() {
   python3 -B "$(dirname "$0")/startup-lists.py" snapshot "$lists" > "$d.lists-before"
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     BENCH_CPUS=$cpus LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
-    python3 -B "$(dirname "$0")/window.py" --cpus "$cpus" "$d.window.json" taskset -c "$cpus" /usr/bin/systemd-run --user --slice-inherit --scope -q --collect -p MemoryAccounting=yes bash -c \
+    python3 -B "$(dirname "$0")/window.py" --cpus "$cpus" "$d.window.json" taskset -c "$cpus" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \

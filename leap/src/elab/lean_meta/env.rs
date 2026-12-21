@@ -8807,7 +8807,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     if let Some(dec) = fast_decoder.as_ref() {
         dec.save_disk_cache(in_lane);
-        dec.report_verify();
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));
@@ -12621,12 +12620,10 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Nam
     }
 }
 
-/// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
-/// value `evalConst` returns, which runs after: one the runtime lacks loaded, each's callees in turn. The declarations
-/// `env` compiled that the module's environment lacks (a lakefile's, which Lake loads into an environment of its own,
-/// or `#eval`'s `_eval` and its closed terms) are installed under names of a scope of this evaluation's
-/// (`Leap.scopeIRDecls`): the runtime's functions are named, and another environment's declarations of the same names
-/// stay its own. The name (persistent) `n` runs under.
+/// Give the declarations local to this evaluation their own runtime names
+/// (`Leap.scopeIRDecls`). They include a lakefile's definitions in Lake's
+/// temporary environment and `#eval`'s `_eval` and its closed terms. Returns
+/// the persistent name under which to run `n`.
 fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<Ref<'static, lean::Name>> {
     let module = rt.elab().module;
     let module_env = environment(rt, module)?;
@@ -12644,25 +12641,25 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Nam
         if !seen.insert(f) {
             continue;
         }
-        let loaded = match find(rt, env, m)? {
-            Some(d)
-                if (!env.same(module_env.ref_handle())
-                    && build_ir_decl(rt, m.erase()).is_none()
-                    && find(rt, module_env.ref_handle(), m)?.is_none())
-                    || rt
-                        .host
-                        .exts
-                        .resolved_ir
-                        .get(&f)
-                        .is_some_and(|&prev| prev != d.borrow().addr()) =>
-            {
-                own.push(d);
-                true
-            }
-            Some(_) => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
-            None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
-        };
-        if loaded && let Some(d) = find(rt, env, m)? {
+        let decl = find(rt, env, m)?;
+        let changed = decl.as_ref().is_some_and(|d| {
+            rt.host.exts.resolved_ir.get(&f).is_some_and(|&prev| prev != d.borrow().addr())
+        });
+        // An import cannot refer to this evaluation's local declarations. Stop at
+        // that edge unless the runtime holds another environment's definition.
+        // Look up each direct callee once, whether its code has run yet or not.
+        if !changed && !m.same(n) && super::file_build() && is_imported_for_eval(rt, env, m)? {
+            continue;
+        }
+        let scoped = changed || (decl.is_some()
+            && !env.same(module_env.ref_handle())
+            && build_ir_decl(rt, m.erase()).is_none()
+            && find(rt, module_env.ref_handle(), m)?.is_none());
+        if !scoped && (rt.fns[f as usize].head.is_some() || !<H<C> as lean_rt::interp::Host>::resolve(rt, f)?) {
+            continue;
+        }
+        if let Some(d) = decl {
+            if scoped { own.push(d.clone()); }
             // The names it uses stay: the runtime's function table keeps them.
             let uses = lean_rt::calls::ir_uses(rt, env, d)?.persist();
             todo.extend(uses.iter());
@@ -12856,13 +12853,28 @@ fn visible_parser_const_name<C: Core>(
     if !checked_env.engine() || has_lean_async(checked_env) {
         return Ok(None);
     }
+    let id = checked_env.scope();
+    if id != 0 && rt.host.exts.realizations.active() != id {
+        return Ok(None);
+    }
     let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
     let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
-        || extra_constant(consts, n).is_some()
-        || hidden(rt, checked_env, n)
-        || commit_abandoned(&rt.host, n)
-    {
+    // Run the entire visibility guard inside `in_environments_view`, mirroring `lookup_entry` /
+    // `environment_entry` (`env.rs:4275-4343`), so both binding checks and `resolve`/`contains_public`
+    // observe the environment's view rather than any active native `branch_view`.
+    let visible = in_environments_view(rt, |rt| {
+        if kernel_only_binding(rt, consts, n)
+            || retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+            || extra_constant(consts, n).is_some()
+            || hidden(rt, checked_env, n)
+            || commit_abandoned(&rt.host, n)
+        {
+            return false;
+        }
+        matches!(rt.elab().m.resolve(n), Some(Resolved::Indexed { .. }))
+            && (!checked_env.exporting() || rt.elab().m.contains_public(n))
+    });
+    if !visible {
         return Ok(None);
     }
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
