@@ -12753,18 +12753,18 @@ pub(super) fn est_value_obj_pub<C: Core>(rt: &mut Rt<H<C>>, out: Obj, what: &str
 }
 
 /// Check that `decl_name` is a visible, unambiguous constant of the dependency snapshot in
-/// `env_obj` without decoding its `Const` payload from disk.
+/// `env_obj` without decoding its `Const` payload from disk, returning its snapshot constant index.
 pub(super) fn check_visible_parser_dep_const<C: Core>(
     rt: &mut Rt<H<C>>,
     env_obj: Ref<'_>,
     decl_name: Ref<'_, lean::Name>,
-) -> R<bool> {
+) -> R<Option<u32>> {
     if !rt.host.has_elab() {
-        return Ok(false);
+        return Ok(None);
     }
     let checked_env = Env::of(env_obj)?;
     if !checked_env.engine() || has_lean_async(checked_env) {
-        return Ok(false);
+        return Ok(None);
     }
     let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
     let consts = checked_env.constants();
@@ -12773,25 +12773,69 @@ pub(super) fn check_visible_parser_dep_const<C: Core>(
         || hidden(rt, checked_env, n)
         || commit_abandoned(&rt.host, n)
     {
-        return Ok(false);
+        return Ok(None);
     }
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
-        return Ok(false);
+        return Ok(None);
     }
     let env = rt.elab().m.env();
-    Ok(env.index_of(n).is_some_and(|i| i < env.imported_len()) && !env.is_repeated(n))
+    let idx = env.index_of(n).filter(|&i| i < env.imported_len() && !env.is_repeated(n));
+    Ok(idx.map(|i| i as u32))
+}
+
+/// Check that snapshot constant `idx` is still visible and unshadowed in `env_obj`, returning its
+/// Lean `Name` if so (for checking `implemented_by` and runtime extern/sorry/init flags).
+pub(super) fn check_visible_parser_dep_const_idx<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env_obj: Ref<'_>,
+    idx: u32,
+) -> R<Option<Obj<lean::Name>>> {
+    if !rt.host.has_elab() {
+        return Ok(None);
+    }
+    let checked_env = Env::of(env_obj)?;
+    if !checked_env.engine() || has_lean_async(checked_env) {
+        return Ok(None);
+    }
+    let (n, ok_idx) = {
+        let env = rt.elab().m.env();
+        let i = idx as usize;
+        if i >= env.imported_len() {
+            return Ok(None);
+        }
+        let n = env.name_at(i);
+        (n, env.index_of(n) == Some(i) && !env.is_repeated(n))
+    };
+    if !ok_idx {
+        return Ok(None);
+    }
+    let consts = checked_env.constants();
+    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+        || extra_constant(consts, n).is_some()
+        || hidden(rt, checked_env, n)
+        || commit_abandoned(&rt.host, n)
+    {
+        return Ok(None);
+    }
+    let lean_name = super::syntax::lean_name_owned(&mut rt.host, n);
+    if !(is_imported_for_eval(rt, env_obj, lean_name.borrow())?
+        || ir_decl_map_allows_direct(rt, env_obj, lean_name.borrow())?)
+    {
+        return Ok(None);
+    }
+    Ok(Some(lean_name))
 }
 
 /// Inspect a visible imported constant in `env_obj` directly from the engine store for fast
 /// `Lean.ParserDescr` decoding, returning `Ok(None)` if visibility or evaluation requires fallback,
-/// and `Ok(Some((val, in_dep_set)))` where `in_dep_set` is true iff the constant is an unambiguous
-/// member of the loaded dependency snapshot.
+/// and `Ok(Some((val, dep_idx)))` where `dep_idx` is `Some(i)` iff the constant is an unambiguous
+/// member of the loaded dependency snapshot at index `i`.
 pub(super) fn with_visible_parser_const<C: Core, T>(
     rt: &mut Rt<H<C>>,
     env_obj: Ref<'_>,
     decl_name: Ref<'_, lean::Name>,
     f: impl FnOnce(&crate::env::Store, &crate::env::Env, &crate::env::Const) -> Option<T>,
-) -> R<Option<(T, bool)>> {
+) -> R<Option<(T, Option<u32>)>> {
     if !rt.host.has_elab() {
         return Ok(None);
     }
@@ -12814,11 +12858,14 @@ pub(super) fn with_visible_parser_const<C: Core, T>(
     let m = &rt.elab().m;
     let st = m.st_ref();
     let env = m.env();
-    let in_dep_set = env.index_of(n).is_some_and(|i| i < env.imported_len()) && !env.is_repeated(n);
+    let dep_idx = env
+        .index_of(n)
+        .filter(|&i| i < env.imported_len() && !env.is_repeated(n))
+        .map(|i| i as u32);
     let Some(ci) = env.get(st, n) else {
         return Ok(None);
     };
-    Ok(f(st, env, ci).map(|v| (v, in_dep_set)))
+    Ok(f(st, env, ci).map(|v| (v, dep_idx)))
 }
 
 fn collect_implemented_by_names<C: Core>(rt: &mut Rt<H<C>>) -> R<lean_rt::name::NameSet> {
