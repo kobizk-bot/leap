@@ -24,17 +24,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # A Python of its own for the type checker, kept off the job's PATH.
-      - id: python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-          update-environment: false
       - name: Type-check and test the CI's Python
         run: |
-          "${{ steps.python.outputs.python-path }}" -m pip install --require-hashes -r bench/ci/requirements-mypy.txt
-          "${{ steps.python.outputs.python-path }}" -m mypy --strict bench/ci/actions_job.py bench/ci/test_actions_job.py
-          "${{ steps.python.outputs.python-path }}" -B -m unittest discover -s bench/ci -p 'test_actions_job.py'
+          python -m pip install --require-hashes -r bench/ci/requirements-mypy.txt
+          python -m mypy --strict bench/ci/actions_job.py bench/ci/test_actions_job.py
+          python -B -m unittest discover -s bench/ci -p 'test_actions_job.py'
       - name: Lean's toolchain manager
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
@@ -43,7 +40,5 @@ jobs:
           # leap's and lean-rt's build scripts run the pinned toolchain's lean by its path, not through elan's shims.
           "$HOME/.elan/bin/elan" toolchain install "$(cat leap/lean-meta/lean-toolchain)"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      # The job runs on the runner's own Python (Ubuntu 24.04's 3.12), as on the CI's VMs: its select module is built
-      # in, so bench/gate/select.py, beside the guards it runs, cannot shadow it.
       - name: checks
-        run: /usr/bin/python3 bench/ci/actions_job.py checks "$RUNNER_TEMP/out"
+        run: python bench/ci/actions_job.py checks "$RUNNER_TEMP/out"
