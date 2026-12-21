@@ -361,9 +361,9 @@ impl Published {
                 // Preserve any active ancestor path while completing this deep subtree iteratively.
                 return Some(self.immutable_fresh_iter(o, is_root, images, persistent));
             }
-            if !is_root && rc == 1 {
-                // Sole owner (`rc == 1`, not root): cannot close a cycle without passing through an
-                // `rc != 1` node, so tail-loop on the last field without stack growth.
+            if !is_root && rc.unsigned_abs() == 1 {
+                // Sole owner (`rc == 1` or atomic `-1`, not root): cannot close a cycle without passing through an
+                // `rc.unsigned_abs() != 1` node, so tail-loop on the last field without stack growth.
                 let Some((&last, init)) = fields.split_last() else {
                     return Some(tail_ok);
                 };
