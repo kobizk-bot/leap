@@ -10,7 +10,7 @@ def classifyStr (s : String) : Nat :=
 
 theorem classifyStr_other (s : String) (h1 : s ≠ "alpha") (h2 : s ≠ "beta") (h3 : s ≠ "gamma") :
     classifyStr s = 0 := by
-  simp [classifyStr, h1, h2, h3]
+  rw [classifyStr.eq_4 s h1 h2 h3]
 
 def pairLit (a : String) (b : Nat) : Nat :=
   match a, b with
@@ -20,21 +20,19 @@ def pairLit (a : String) (b : Nat) : Nat :=
   | _, _ => 40
 
 theorem pairLit_fallback (a : String) (b : Nat)
-    (h1 : a = "x" → b ≠ 0) (h2 : a = "x" → b ≠ 1) (h3 : a = "y" → b ≠ 0) :
+    (h1 : a = "x" → b = 0 → False)
+    (h2 : a = "x" → b = 1 → False)
+    (h3 : a = "y" → b = 0 → False) :
     pairLit a b = 40 := by
-  unfold pairLit
-  split
-  · exfalso; exact h1 rfl rfl
-  · exfalso; exact h2 rfl rfl
-  · exfalso; exact h3 rfl rfl
-  · rfl
+  rw [pairLit.eq_4 a b h1 h2 h3]
 
 -- Dependent `dite` inside a match alternative whose conditional equation theorem must split/simplify `dite`.
 def withDite (s : String) : Nat :=
   match s with
   | "a" => 1
-  | t => if h : t = "b" then h.symm ▸ 2 else 3
+  | t => if h : t = "b" then let _ : t = "b" := h; t.length + 2 else 3
 
 theorem withDite_other (s : String) (h1 : s ≠ "a") (h2 : s ≠ "b") :
     withDite s = 3 := by
-  simp [withDite, h1, h2]
+  rw [withDite.eq_2 s h1]
+  simp [h2]
