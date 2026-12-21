@@ -144,6 +144,10 @@ impl Values {
 }
 
 impl<H> Heap<H> {
+    /// Retain the immutable portion after binding the graph. Returning
+    /// these roots to their producer lets it recycle the backing cells.
+    pub fn into_shared(self) -> SendObjs { self.shared }
+
     /// Postorder traversal of all roots in one pass. Each parent records
     /// the number of bound edges before its children, so an unchanged
     /// subtree never needs a second scan or a copy of the object.
