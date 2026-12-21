@@ -22,6 +22,9 @@ use crate::interp::{Host, Kind, Rt, Trap};
 use crate::obj::*;
 use std::hash::BuildHasher;
 
+/// Output path of the startup working-set capture for a release helper build.
+pub const BUNDLE_STARTUP_CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
+
 mod abi;
 pub use abi::*;
 
@@ -483,7 +486,9 @@ impl<H: Host> Rt<H> {
             first: modules.first().copied(),
             nslots,
             resolved_slots: None,
-            resolved_loaded: false,
+            // Capture the IR needed to resolve slots even when a previous run saved them
+            // beside the library. Saving still merges the slots learned by this build.
+            resolved_loaded: std::env::var_os(BUNDLE_STARTUP_CAPTURE).is_some(),
         });
         let mut new_ranges: Vec<(usize, usize)> = Vec::new();
         let mut decl_installed = 0usize;
