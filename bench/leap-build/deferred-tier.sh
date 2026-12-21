@@ -263,6 +263,9 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
         snapshot = os.path.dirname(info.name)
         if how == 'drop-nodes' and name == 'nodes.bin':
             continue
+        # The producer's visibility cache, which the junk one below replaces.
+        if how in ('extra-file', 'sealed-extra-file') and name == 'module-visibility.bin':
+            continue
         if how == 'drop-nodes' and name == 'snapshot.json':
             seal = json.loads(data)
             del seal['files']['nodes.bin']
