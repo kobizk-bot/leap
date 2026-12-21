@@ -582,6 +582,7 @@ impl<C: Core> TaskContext<C> {
         if task && rt.host.sync.versions.is_empty() {
             drop(state::record_base(rt).expect("a task's base context"));
         }
+        rt.elab().m.resume_task_heartbeats();
         (!finished).then(|| {
             next.world = mine;
             next.generation = generation;
@@ -10204,6 +10205,70 @@ mod region_header_cache_tests {
         let mut rejected_ver = FxHashMap::default();
         RegionHeaderCache::decode_into(&wrong_ver, &mut rejected_ver);
         assert!(rejected_ver.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn task_switch_replay_preserves_fractional_heartbeats() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::meta::{MKind, Meta as Native};
+                use crate::units::{Path, unit};
+
+                let parts = |m: &mut Native| (m.heartbeats(), m.heartbeat_remainder());
+                set_imports(&["Lean".into()]);
+                let mut el = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
+                let mut meta = Meta::enter(&mut el).expect("meta layer");
+                let rt = &mut meta.rt;
+                let m = &mut rt.elab().m;
+                let one = m.st.lv.one();
+                let ty = m.st.sort(one);
+                let prop = m.st.prop();
+                let mv = m.new_mvar(ty, MKind::Natural);
+                let crate::expr::E::MVar(id) = m.st.get(mv) else { unreachable!() };
+                let child = Box::new(TaskContext::created(rt));
+
+                // The parent and child differ by an assignment, so each switch
+                // has to undo or replay work on the native trail.
+                let m = &mut rt.elab().m;
+                m.assign(id, prop);
+                m.set_heartbeats(101);
+                unit(Path::Store);
+                let a = parts(m);
+                assert_ne!(a.1, 0);
+                let parent = TaskContext::switch(rt, Some(child), false, true);
+                let m = &mut rt.elab().m;
+                assert_eq!(m.assignment(id), None);
+                m.set_heartbeats(203);
+                for _ in 0..5 { unit(Path::Store); }
+                let b = parts(m);
+                assert_ne!(a.1, b.1);
+
+                // Restore only the whole counter as the runtime does. The
+                // host's resumed fraction must exclude the switch itself.
+                let before = crate::units::by_path()[Path::State as usize];
+                let child = TaskContext::switch(rt, parent, false, false);
+                lean_rt::obj::set_heartbeats(a.0);
+                assert!(crate::units::by_path()[Path::State as usize] > before);
+                assert_eq!(rt.elab().m.assignment(id), Some(prop));
+                assert_eq!(parts(&mut rt.elab().m), a);
+                let before = crate::units::by_path()[Path::State as usize];
+                let parent = TaskContext::switch(rt, child, false, true);
+                lean_rt::obj::set_heartbeats(b.0);
+                assert!(crate::units::by_path()[Path::State as usize] > before);
+                assert_eq!(rt.elab().m.assignment(id), None);
+                assert_eq!(parts(&mut rt.elab().m), b);
+                let _ = TaskContext::switch(rt, parent, true, false);
+                lean_rt::obj::set_heartbeats(a.0);
+                let m = &mut rt.elab().m;
+                assert_eq!(parts(m), a);
+                m.set_heartbeats(a.0);
+                assert_eq!(parts(m), (a.0, 0));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

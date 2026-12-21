@@ -4018,8 +4018,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     });
                     // Match stock's sample immediately after elabCommandAtFrontend. The status needs
                     // the rendered errors, but rendering the final log is the frontend's work.
-                    let sample = |meta: &mut crate::meta::Meta| (profiling && hb.is_none()).then(|| profile_command(meta));
-                    let mut end;
+                    let sample = |meta: &mut crate::meta::Meta| profiling.then(|| {
+                        let mut end = profile_command(meta);
+                        if let Some(hb) = &hb { end.heartbeats = hb.beats; }
+                        end
+                    });
+                    let end;
                     if linted.is_ok() {
                         (errors, end) = e.report_command(sample);
                     } else {
@@ -4027,7 +4031,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     }
                     if let Some(hb) = hb {
                         e.m.leave_realization_heartbeats(hb);
-                        end = profiling.then(|| profile_command(&mut e.m));
                     }
                     stages.elaborated(i0, meta0, workers0);
                     if let Some(end) = end { end.emit(m, cmd_line, k, Boundary::Last(&errors)); }
