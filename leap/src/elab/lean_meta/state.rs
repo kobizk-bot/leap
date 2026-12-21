@@ -1858,8 +1858,10 @@ pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<
     );
     for &(i, depth, value) in &ctx.levels {
         let id = super::handles::level_name(&mut rt.host, i);
-        let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
-        m = add_level_decl(m, id.borrow(), depth, index);
+        if depth != u32::MAX {
+            let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
+            m = add_level_decl(m, id.borrow(), depth, index);
+        }
         if let Some(v) = value {
             let value = super::handles::level(&mut rt.host, v);
             m = assign_level(m, id.borrow(), value);
@@ -2724,20 +2726,18 @@ fn names_engine_mctx(hs: &super::handles::Handles, m: Ref<'_, lean::MetavarConte
         || !phm_visit(m.l_assignment(), &mut |k, _| !lmvars.contains_key(&NameRef(k)))
 }
 
-/// Whether `m` contains a declaration whose index is strictly below `floor`'s counter, distinguishing
-/// a fresh `MetaM.run'` (counter started at 0) from a context that inherited `floor`'s counter and
-/// erased all of `floor`'s declarations.
-fn starts_below_floor_counter(m: Ref<'_, lean::MetavarContext>, floor: Ref<'_, lean::MetavarContext>) -> bool {
+/// A fresh `MetaM.run'` starts both counters at zero. Erasing declarations preserves them.
+/// A reset can be visible in a counter alone when the run allocated variables of just one kind.
+fn starts_before(m: Ref<'_, lean::MetavarContext>, base: Ref<'_, lean::MetavarContext>) -> bool {
     use super::phm::phm_visit;
-    let floor_e = floor.mvar_counter().to_machine::<usize>().unwrap_or(usize::MAX);
-    if floor_e > 0 && !phm_visit(m.decls(), &mut |_, d| d.index_().to_machine::<usize>().is_none_or(|idx| idx >= floor_e)) {
-        return true;
-    }
-    let floor_l = floor.lmvar_counter().to_machine::<usize>().unwrap_or(usize::MAX);
-    if floor_l > 0 && !phm_visit(m.l_decls(), &mut |_, d| nat_field(d, 1).ok().and_then(|n| n.to_machine::<usize>()).is_none_or(|idx| idx >= floor_l)) {
-        return true;
-    }
-    false
+    let exprs = base.mvar_counter().to_machine::<usize>().unwrap_or(usize::MAX);
+    let levels = base.lmvar_counter().to_machine::<usize>().unwrap_or(usize::MAX);
+    m.mvar_counter().to_machine::<usize>().is_some_and(|n| n < exprs)
+        || m.lmvar_counter().to_machine::<usize>().is_some_and(|n| n < levels)
+        || (exprs > 0 && !phm_visit(m.decls(), &mut |_, d| d.index_().to_machine::<usize>().is_none_or(|i| i >= exprs)))
+        || (levels > 0 && !phm_visit(m.l_decls(), &mut |_, d| {
+            nat_field(d, 1).ok().and_then(|n| n.to_machine::<usize>()).is_none_or(|i| i >= levels)
+        }))
 }
 
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
@@ -2943,9 +2943,12 @@ fn base_of<'m, C: Core>(
         let detached = if maps_empty(m) {
             is_empty(m)
         } else if floor_maps_empty {
-            top > floor
+            // With no names at entry, the latest version distinguishes a fresh run from a
+            // caller that erased every declaration and then allocated at its next index.
+            let previous = rt.host.sync.versions[top].context();
+            is_empty(previous) || starts_before(m, previous)
         } else {
-            starts_below_floor_counter(m, rt.host.sync.versions[floor].context())
+            starts_before(m, rt.host.sync.versions[floor].context())
         };
         if detached {
             return Ok(Base::Independent(forward_diff(None, m)));
@@ -3084,10 +3087,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     let mut existing = Vec::new();
     for (key, index, lean_depth) in level_decls {
         if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(key)) {
-            let engine = &mut rt.elab().m;
-            if engine.lmvar_depth(j) == lean_depth || engine.lassignment(j).is_none() {
+            let engine = &rt.host.elab_ref().m;
+            // A depth change or a reinserted declaration need not change the assignment map.
+            // Keep the binding when the assignment belongs to the synchronized context.
+            if engine.lmvar_depth(j) == lean_depth || engine.lassignment(j).is_none()
+                || (!independent && super::phm::id_value(rt.host.sync.versions[i].context().l_assignment(), key).is_some())
+            {
                 if engine.lmvar_depth(j) != lean_depth {
-                    engine.redeclare_lmvar(j, lean_depth);
+                    rt.elab().m.redeclare_lmvar(j, lean_depth);
                 }
                 // The native caller may have assigned this universe since Lean captured the declaration.
                 existing.push((j, key));
@@ -3145,9 +3152,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
     }
     for (k, v, _) in lassigns {
-        let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(k)) else {
-            return trap(format!("assignment of unknown universe metavariable {}", k.to_string()));
-        };
+        let j = rt.host.hs.known_mvar(k, true)
+            .unwrap_or_else(|| super::handles::undeclared_lmvar(&mut rt.host, k).0);
         let v = super::handles::to_level(&mut rt.host, v.erase())?;
         if rt.elab().m.lassignment(j) != Some(v) {
             rt.elab().m.lassign_set(j, v);
@@ -3186,11 +3192,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         // assignments, from a context the engine wrote back to before), and the declaration the engine
         // metavariable was made for entering a context again (its `index`; a context Lean restored, as
         // gcongr's `setMCtx`, then extended). A new declaration must enter the write-back set, and any
-        // assignment of its name's previous binding stays with that binding.
-        if let Some(j) = before
-            && (old.is_some() || (rt.elab().m.assignment(j).is_none() && rt.elab().m.delayed(j).is_none()))
-            && (undeclared || rt.host.hs.generated_mvar_name(j, key) || rt.host.sync.expr_indices.get(j) == Some(lean_index))
-        {
+        // assignment of its name's previous binding stays with that binding. An assignment visible in
+        // the base context belongs to this name even if Lean removed its declaration and put it back.
+        if let Some(j) = before.filter(|&j| {
+            let engine = &rt.host.elab_ref().m;
+            let reusable = old.is_some() || (engine.assignment(j).is_none() && engine.delayed(j).is_none());
+            let same = undeclared || rt.host.hs.generated_mvar_name(j, key) || rt.host.sync.expr_indices.get(j) == Some(lean_index);
+            (reusable && same) || (!independent && assigned_in(rt.host.sync.versions[i].context(), key))
+        }) {
             let (c, ty, user_name, kind) = declared_as(rt, d, &moved)?;
             rt.elab().m.redeclare_mvar(j, ty, c, kind, mdepth, user_name);
             rt.elab().m.set_num_scope_args(j, num_scope_args(d)?);
@@ -3255,12 +3264,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     }
     if removed.assigns.is_empty() && removed.delayed.is_empty() {
         for (key, v, _) in assigns {
-            let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(key)) else {
-                if super::info::is_fvar_only_mvar(key) {
-                    continue;
-                }
-                return trap(format!("assignment of unknown metavariable {}", key.to_string()));
-            };
+            let Some(j) = assignment_id(rt, key) else { continue };
             let ctx = rt.elab().m.mdecl(j).lctx;
             rt.host.hs.lean_assigned_values |= !v.is_external();
             let v = to_expr_moved(rt, ctx, v.erase(), &moved)?;
@@ -3274,9 +3278,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         // Lean's `MVarId.assign` inserts into `eAssignment` without erasing `dAssignment`, and `eAssignment` shadows
         // `dAssignment` in instantiation and reduction.
         for (k, v, old) in delayed {
-            let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(k)) else {
-                return trap(format!("delayed assignment of unknown metavariable {}", k.to_string()));
-            };
+            let Some(j) = assignment_id(rt, k) else { continue };
             if rt.elab().m.assignment(j).is_some() || (old.is_none() && rt.elab().m.delayed(j).is_some()) {
                 continue;
             }
@@ -3287,47 +3289,18 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         // Reconcile final direct + delayed state together for every affected key so erasing a direct
         // assignment unshadows an unchanged delayed entry (and replacements made while shadowed take effect).
         let mut seen: NameSet = NameSet::default();
-        let mut affected: Vec<(Obj<lean::Name>, bool, bool)> = Vec::new();
-        for (k, _, _) in &assigns {
-            let key = NameKey::of(*k);
-            if seen.insert(key) {
-                affected.push(((*k).to_owned(), true, false));
-            }
-        }
-        for (k, _, _) in &delayed {
-            let key = NameKey::of(*k);
-            if seen.insert(key) {
-                affected.push(((*k).to_owned(), false, true));
-            }
-        }
-        for k in &removed.assigns {
-            let key = NameKey::of(k.borrow());
-            if seen.insert(key) {
-                affected.push((k.clone(), false, false));
-            }
-        }
-        for k in &removed.delayed {
-            let key = NameKey::of(k.borrow());
-            if seen.insert(key) {
-                affected.push((k.clone(), false, false));
-            }
-        }
-        for (key, from_added_assign, from_added_delayed) in affected {
-            let kref = key.borrow();
-            let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(kref)) else {
-                if from_added_assign {
-                    if super::info::is_fvar_only_mvar(kref) {
-                        continue;
-                    }
-                    return trap(format!("assignment of unknown metavariable {}", kref.to_string()));
-                }
-                if from_added_delayed {
-                    return trap(format!("delayed assignment of unknown metavariable {}", kref.to_string()));
-                }
-                continue;
+        let affected = assigns.iter().map(|c| c.0).chain(delayed.iter().map(|c| c.0))
+            .chain(removed.assigns.iter().map(Obj::borrow)).chain(removed.delayed.iter().map(Obj::borrow));
+        for key in affected {
+            if !seen.insert(NameKey::of(key)) { continue; }
+            let final_e = super::phm::id_value(mc.e_assignment(), key);
+            let final_d = super::phm::id_value(mc.d_assignment(), key);
+            let id = if final_e.is_some() || final_d.is_some() {
+                assignment_id(rt, key)
+            } else {
+                rt.host.hs.known_mvar(key, false)
             };
-            let final_e = super::phm::id_value(mc.e_assignment(), kref);
-            let final_d = super::phm::id_value(mc.d_assignment(), kref);
+            let Some(j) = id else { continue };
             if let Some(v) = final_e {
                 let ctx = rt.elab().m.mdecl(j).lctx;
                 rt.host.hs.lean_assigned_values |= !v.is_external();
@@ -3360,11 +3333,22 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     Ok(())
 }
 
+fn assigned_in(mc: Ref<'_, lean::MetavarContext>, key: Ref<'_, lean::Name>) -> bool {
+    super::phm::id_value(mc.e_assignment(), key).is_some() || super::phm::id_value(mc.d_assignment(), key).is_some()
+}
+
+/// Lean's assignment maps are independent of its declaration map. A name with just a value has
+/// the same undeclared binding as one encountered in a term before its declaration.
+fn assignment_id<C: Core>(rt: &mut Rt<MetaHost<C>>, key: Ref<'_, lean::Name>) -> Option<u32> {
+    if let Some(id) = rt.host.hs.known_mvar(key, false) { return Some(id); }
+    if super::info::is_fvar_only_mvar(key) { return None; }
+    Some(super::handles::undeclared_mvar(&mut rt.host, key).0)
+}
+
 fn install_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, v: Ref<'_, lean::DelayedMetavarAssignment>) -> R<()> {
     let pending = v.mvar_id_pending();
-    let Some(&p) = rt.host.hs.mvar_bindings().get(&NameRef(pending)) else {
-        return trap(format!("delayed assignment to unknown metavariable {}", pending.to_string()));
-    };
+    let p = rt.host.hs.known_mvar(pending, false)
+        .unwrap_or_else(|| super::handles::undeclared_mvar(&mut rt.host, pending).0);
     let mut fvars = Vec::new();
     for x in v.fvars().iter() {
         let x = to_expr(&mut rt.host, x.erase())?;

@@ -2414,3 +2414,76 @@ fn unassigned_leaves_do_not_switch_to_the_saved_context() {
         assert_eq!(rt.elab().m.lassignment(i), Some(one));
     });
 }
+
+/// A retained value is still an assignment when its declaration is absent. Reinstalling the
+/// declaration must keep both the value and the native ID used by terms already in the store.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn declarations_can_be_reinserted_with_direct_delayed_and_level_assignments() {
+    level_input_fixture(|rt| {
+        use super::super::{handles, phm};
+        let m = &mut rt.elab().m;
+        let prop = m.st.prop();
+        let one = m.st.lv.succ(crate::level::Level(0));
+        let ty = m.st.sort(one);
+        let x = m.new_mvar(ty, MKind::Natural);
+        let y = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(a) = m.st.get(x) else { unreachable!() };
+        let E::MVar(b) = m.st.get(y) else { unreachable!() };
+        let u = m.new_lmvar();
+        let crate::level::LNode::MVar(i) = m.st.lv.get(u) else { unreachable!() };
+        let sort = m.st.sort(u);
+        m.assign(a, prop);
+        m.assign_delayed(b, vec![], a);
+        m.lassign_set(i, one);
+        let base = initial(rt, &[x, y, sort]).unwrap();
+        let ax = mvar_name(&mut rt.host, a);
+        let by = mvar_name(&mut rt.host, b);
+        let ui = handles::level_name(&mut rt.host, i);
+        let dx = phm::id_value(base.borrow().decls(), ax.borrow()).unwrap().to_owned();
+        let dy = phm::id_value(base.borrow().decls(), by.borrow()).unwrap().to_owned();
+        let du = phm::id_value(base.borrow().l_decls(), ui.borrow()).unwrap().to_owned();
+        let erased = erase_field(base.clone(), mctx::DECLS, ax.borrow());
+        let erased = erase_field(erased, mctx::DECLS, by.borrow());
+        let erased = erase_field(erased, mctx::LDECLS, ui.borrow());
+        sync(rt, erased.borrow()).unwrap();
+        assert!(!rt.elab().m.mdecl(a).declared());
+        assert!(!rt.elab().m.mdecl(b).declared());
+        assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
+        let restored = add_expr_decl(erased.clone(), ax.borrow(), dx);
+        let mut restored = add_expr_decl(restored, by.borrow(), dy).into_mut();
+        restored.update_l_decls(|map| insert_map(map, IdKeys, ui.clone(), du));
+        let restored = restored.into_obj();
+        sync(rt, restored.borrow()).unwrap();
+        assert_eq!(rt.host.hs.known_mvar(ax.borrow(), false), Some(a));
+        assert_eq!(rt.host.hs.known_mvar(by.borrow(), false), Some(b));
+        assert_eq!(rt.host.hs.known_mvar(ui.borrow(), true), Some(i));
+        assert_eq!(rt.elab().m.assignment(a), Some(prop));
+        assert_eq!(rt.elab().m.delayed(b).unwrap().pending, a);
+        assert_eq!(rt.elab().m.lassignment(i), Some(one));
+        assert!(rt.elab().m.mdecl(a).declared());
+        assert!(rt.elab().m.mdecl(b).declared());
+        assert_eq!(rt.elab().m.lmvar_depth(i), 0);
+        sync(rt, erased.borrow()).unwrap();
+        assert!(!rt.elab().m.mdecl(a).declared());
+        assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
+        sync(rt, base.borrow()).unwrap();
+        assert!(rt.elab().m.mdecl(a).declared());
+        assert_eq!(rt.elab().m.lassignment(i), Some(one));
+    });
+}
+
+/// A detached run can allocate only expressions when its caller has only levels, or vice versa.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn disjoint_contexts_reset_both_counters() {
+    level_input_fixture(|rt| {
+        let base = rt.host.sync.f.empty_mctx();
+        let exprs = with_counters(base.clone(), 1, 0);
+        let levels = with_counters(base.clone(), 0, 1);
+        assert!(starts_before(exprs.borrow(), levels.borrow()));
+        assert!(starts_before(levels.borrow(), exprs.borrow()));
+        assert!(!starts_before(exprs.borrow(), base.borrow()));
+        assert!(!starts_before(levels.borrow(), base.borrow()));
+    });
+}
