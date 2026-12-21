@@ -2000,18 +2000,35 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let Ok(had) = std::fs::metadata(to) {
-        // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+    let mut link_err = match std::fs::hard_link(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    if link_err.kind() == std::io::ErrorKind::NotFound {
         // The build may already hold the artifact when a concurrent prune removes the cache's copy.
-        if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
-    } else {
+        if std::fs::metadata(to).is_ok() {
+            return Ok(());
+        }
         std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
         match std::fs::hard_link(from, to) {
             Ok(()) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {}
-            Err(e) => return Err(e),
+            Err(e) => link_err = e,
         }
+    }
+    match link_err.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+            let Ok(had) = std::fs::metadata(to) else { return Ok(()); };
+            if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
+        }
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => {
+            if let Ok(had) = std::fs::metadata(to)
+                && !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len())
+            {
+                return Ok(());
+            }
+        }
+        _ => return Err(link_err),
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3451,11 +3468,33 @@ mod tests {
     #[test]
     fn fetch_keeps_an_existing_artifact_when_the_cache_copy_is_gone() {
         let root = std::env::temp_dir().join(format!("leap-pruned-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let target = root.join("artifact");
         std::fs::write(&target, b"present").unwrap();
         super::link(&root.join("pruned"), &target).unwrap();
-        assert_eq!(std::fs::read(target).unwrap(), b"present");
+        assert_eq!(std::fs::read(&target).unwrap(), b"present");
+
+        // Fresh link into a missing parent directory creates the parent and links.
+        let src = root.join("src.oleap");
+        std::fs::write(&src, b"small").unwrap();
+        let nested = root.join("nested/dir/dst.oleap");
+        super::link(&src, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"small");
+
+        // A whole (larger) artifact atomically replaces a partial (smaller) one at `nested`.
+        let whole = root.join("whole.oleap");
+        std::fs::write(&whole, b"larger-whole-artifact").unwrap();
+        super::link(&whole, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"larger-whole-artifact");
+
+        // A smaller/equal source does not overwrite an existing whole artifact.
+        super::link(&src, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"larger-whole-artifact");
+
+        // Missing source with missing target still errors.
+        assert!(super::link(&root.join("missing"), &root.join("also-missing")).is_err());
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }
