@@ -11240,7 +11240,7 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
 
 /// Select the build modules imported by this view. The last module in `compact_order` is the current one.
 /// Sort in import order (ties by module name), independently of the parallel build's completion order.
-fn project_imports(mut project: Vec<(ModuleId, bool)>, compact_order: &[(ModuleId, bool)], names: &[std::rc::Rc<str>]) -> Vec<(ModuleId, bool)> {
+fn project_imports(mut project: Vec<(ModuleId, bool)>, compact_order: &[(ModuleId, bool)], names: &[std::sync::Arc<str>]) -> Vec<(ModuleId, bool)> {
     if let Some(&(current, _)) = compact_order.last() {
         project.retain(|&(m, _)| m != current);
     }

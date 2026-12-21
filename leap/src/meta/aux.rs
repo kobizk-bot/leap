@@ -208,8 +208,8 @@ mod tests {
         let c = get(&aux, name).unwrap();
         aux.push(Const { ty: value, kind: Kind::Axiom, ..c.clone() }, Exported::AsIs);
         let second = aux.snapshot(&mut store);
-        assert!(Rc::ptr_eq(&first.declarations[0], &second.declarations[0]));
-        assert!(Rc::ptr_eq(&first.declarations[192], &second.declarations[192]));
+        assert!(Arc::ptr_eq(&first.declarations[0], &second.declarations[0]));
+        assert!(Arc::ptr_eq(&first.declarations[192], &second.declarations[192]));
         assert_eq!(first.by_name.get(&name), Some(&0));
         assert_eq!(second.by_name.get(&name), Some(&193));
         let mut branch = AuxDecls::from_snapshot(first.clone());

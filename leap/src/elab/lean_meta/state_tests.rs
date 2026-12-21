@@ -2978,8 +2978,8 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             }
 
             drop((
-                mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, pair, out_mctx, out_expr,
-                out_mctx, out_expr, lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
+                mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, out_mctx, out_expr,
+                lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
                 prior_mc, c1_handle, out_p, _out_p_expr, lpair_p, out_p2,
                 d1_name, d2_name, stage1_mc, stage2_mc, d1_handle, out_d, _out_d_expr, prop_to_prop_lean,
                 ul1_name, ul2_name, ul3_name, ul1_l, lstage1_mc, lstage2_mc, lpair_d, out_d2,
