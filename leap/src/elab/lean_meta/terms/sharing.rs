@@ -552,8 +552,8 @@ fn visit<C: Core, S: ShareState>(
     }
     // A `K_EXPR` handle's children are handles, never the set's keys, so Lean's traversal rebuilds it on every visit.
     // When checks are off (`!local.can_throw`, so no check can fail and `shareCommonAlpha` discards `map`) and the
-    // handle contains no `LetE` (whose `type_` child is visited even though `alphaEq` ignores it), if the form it
-    // rebuilt to before is already a key of this set, every subterm finds its existing key and inserts nothing.
+    // handle contains no `LetE` (conservatively excluded), if the form it rebuilt to before is already a key of this
+    // set, every subterm finds its existing key and inserts nothing.
     let cacheable_handle = composite && kexpr_no_let;
     if cacheable_handle && !local.can_throw && let Some(form) = rt.host.hs.alpha_shared(term).map(Ref::to_owned) && is_key(rt, S::set(state.borrow()), form.borrow())? {
         if shared {
@@ -1188,7 +1188,7 @@ mod tests {
                     let _ = same_states(rt, retry_exp, retry_act);
                 }
 
-                // Warm `K_EXPR` `LetE` handle with a different `type_` than an already-admitted `alphaEq` `LetE`:
+                // Warm `K_EXPR` `LetE` handle with a different `type_` than an already-admitted `LetE`:
                 // visiting the handle must still visit its `type_` (inserting `type_`'s subterms and running checks).
                 {
                     let ctx_unchecked = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
@@ -1239,8 +1239,8 @@ mod tests {
                     same_pointer_maps(e_st.borrow().map(), a_st.borrow().map());
                 }
 
-                // `LetE` whose `type_` is itself an `alphaEq` `LetE` (same `value`, `body`, `nondep`):
-                // visiting `type_` inserts it into `set`, so the outer `LetE` must return the inner `LetE`.
+                // `LetE` whose `type_` is itself a `LetE` with the same `value`, `body`, and `nondep`:
+                // in Lean 4.37 `alphaEq` includes `type_`, so the outer and inner `LetE` stay distinct.
                 {
                     let ctx = Obj::<lean::AlphaShareContext>::new(Obj::scalar(0), false, false);
                     let inner_let = mk_let(rt, name.clone(), sort.clone(), sort.clone(), sort.clone(), false).unwrap();
@@ -1387,14 +1387,20 @@ mod tests {
                         "K_EXPR LetE handle with Type 0 must hit the second canonical LetE");
                     let [s3_exp, s3_act] = same_states(rt, r3_exp, r3_act);
                     // Type-only rewrite: `value` and `body` already canonical pointers from `second_canon`,
-                    // only `type_` is a freshly allocated `Sort 1` (and also tests exclusive-type fast path).
+                    // only `type_` is a freshly allocated `Sort 1`. Build separate copies for reference and
+                    // candidate so the candidate enters the `!shared` exclusive-node fast path (`rc == 1`).
                     let ExprView::LetE(sec_view) = second_canon.borrow().view(rt).unwrap() else { unreachable!() };
                     let canon_val = sec_view.value(rt).unwrap().to_owned();
                     let canon_body = sec_view.body(rt).unwrap().to_owned();
-                    let fresh_sort1 = constructors::mk_sort(rt, level1.clone()).unwrap();
-                    let let_type_only = mk_let(rt, name.clone(), fresh_sort1, canon_val.clone(), canon_body.clone(), false).unwrap();
-                    let r4_exp = super::super::testing::lean(rt, share, &[], (let_type_only.clone(), ctx.borrow(), s3_exp)).unwrap();
-                    let r4_act = rt.call_fn(share, (let_type_only, ctx.borrow(), s3_act)).unwrap();
+                    let make_type_only = |rt: &mut Rt<H<Native>>| -> Obj<lean::Expr> {
+                        let fresh_sort1 = constructors::mk_sort(rt, level1.clone()).unwrap();
+                        mk_let(rt, name.clone(), fresh_sort1, canon_val.clone(), canon_body.clone(), false).unwrap()
+                    };
+                    let let_type_only_exp = make_type_only(rt);
+                    let let_type_only_act = make_type_only(rt);
+                    assert!(!let_type_only_act.borrow().is_shared());
+                    let r4_exp = super::super::testing::lean(rt, share, &[], (let_type_only_exp, ctx.borrow(), s3_exp)).unwrap();
+                    let r4_act = rt.call_fn(share, (let_type_only_act, ctx.borrow(), s3_act)).unwrap();
                     let StateResultView::Ok(v4_act) = r4_act.borrow().view() else { unreachable!() };
                     assert!(v4_act.field0().same(second_canon.borrow()),
                         "type-only rewrite LetE must hit the existing canonical LetE");
@@ -1402,19 +1408,26 @@ mod tests {
                     // Exclusive fresh LetE with exclusive composite type child (not yet in set),
                     // followed by a composite type-only rewrite whose `type_` is a fresh unshared `App`
                     // while `value` and `body` are already canonical pointers.
-                    let fresh_ty_app = mk_app(rt, sort.clone(), constructors::mk_sort(rt, level1.clone()).unwrap()).unwrap();
-                    let let_excl_ty = mk_let(rt, name.clone(), fresh_ty_app, canon_val.clone(), canon_body.clone(), false).unwrap();
-                    let r5_exp = super::super::testing::lean(rt, share, &[], (let_excl_ty.clone(), ctx.borrow(), s4_exp)).unwrap();
-                    let r5_act = rt.call_fn(share, (let_excl_ty, ctx.borrow(), s4_act)).unwrap();
+                    let make_excl_ty = |rt: &mut Rt<H<Native>>, decl: Obj<lean::Name>| -> Obj<lean::Expr> {
+                        let fresh_sort1 = constructors::mk_sort(rt, level1.clone()).unwrap();
+                        let fresh_ty_app = mk_app(rt, sort.clone(), fresh_sort1).unwrap();
+                        mk_let(rt, decl, fresh_ty_app, canon_val.clone(), canon_body.clone(), false).unwrap()
+                    };
+                    let let_excl_ty_exp = make_excl_ty(rt, name.clone());
+                    let let_excl_ty_act = make_excl_ty(rt, name.clone());
+                    assert!(!let_excl_ty_act.borrow().is_shared());
+                    let r5_exp = super::super::testing::lean(rt, share, &[], (let_excl_ty_exp, ctx.borrow(), s4_exp)).unwrap();
+                    let r5_act = rt.call_fn(share, (let_excl_ty_act, ctx.borrow(), s4_act)).unwrap();
                     let StateResultView::Ok(v5_act) = r5_act.borrow().view() else { unreachable!() };
                     let fifth_canon = v5_act.field0().to_owned();
                     let [s5_exp, s5_act] = same_states(rt, r5_exp, r5_act);
                     assert!(is_key(rt, s5_act.borrow().set(), fifth_canon.borrow()).unwrap(),
                         "exclusive-type LetE must be inserted under its 4.37 alphaHash");
-                    let fresh_ty_app2 = mk_app(rt, sort.clone(), constructors::mk_sort(rt, level1).unwrap()).unwrap();
-                    let let_comp_ty_rewrite = mk_let(rt, name_y.clone(), fresh_ty_app2, canon_val, canon_body, false).unwrap();
-                    let r6_exp = super::super::testing::lean(rt, share, &[], (let_comp_ty_rewrite.clone(), ctx.borrow(), s5_exp)).unwrap();
-                    let r6_act = rt.call_fn(share, (let_comp_ty_rewrite, ctx.borrow(), s5_act)).unwrap();
+                    let let_comp_ty_rewrite_exp = make_excl_ty(rt, name_y.clone());
+                    let let_comp_ty_rewrite_act = make_excl_ty(rt, name_y.clone());
+                    assert!(!let_comp_ty_rewrite_act.borrow().is_shared());
+                    let r6_exp = super::super::testing::lean(rt, share, &[], (let_comp_ty_rewrite_exp, ctx.borrow(), s5_exp)).unwrap();
+                    let r6_act = rt.call_fn(share, (let_comp_ty_rewrite_act, ctx.borrow(), s5_act)).unwrap();
                     let StateResultView::Ok(v6_act) = r6_act.borrow().view() else { unreachable!() };
                     assert!(v6_act.field0().same(fifth_canon.borrow()),
                         "composite type-only rewrite LetE must hit the existing canonical LetE");
