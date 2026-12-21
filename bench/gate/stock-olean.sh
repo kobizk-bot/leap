@@ -2518,12 +2518,18 @@ printf 'import' > "$w/la-scratch/sub/BadImport.lean"
 HOME_NAME=la-scratch la_run_lean la-bad-import "$w/la-scratch" ./sub/BadImport.lean; lake_error=$?
 (cd "$w/la-scratch" && HOME="$w/home-la-scratch" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
   bash -c 'exec -a leap "$0" env lean ./sub/BadImport.lean' "$BIN") > "$out/la-raw-import.log" 2>&1; raw_error=$?
-if [ "$lake_error" = 1 ] && [ "$raw_error" = 1 ] &&
+# The scanner can finish before an invalid import. The full header parser
+# reports the tab and stops before the first command.
+printf 'import\tInit\n#check List\n' > "$w/la-scratch/sub/BadTab.lean"
+HOME_NAME=la-scratch la_run_lean la-bad-tab "$w/la-scratch" ./sub/BadTab.lean; tab_error=$?
+if [ "$lake_error" = 1 ] && [ "$raw_error" = 1 ] && [ "$tab_error" = 1 ] &&
    grep -Fxq 'error: ./sub/BadImport.lean:1:6: unexpected end of input' "$out/la-bad-import.log" &&
-   grep -Fxq './sub/BadImport.lean:1:6: error: unexpected end of input; expected identifier' "$out/la-raw-import.log"; then
+   grep -Fxq './sub/BadImport.lean:1:6: error: unexpected end of input; expected identifier' "$out/la-raw-import.log" &&
+   grep -Fq 'BadTab.lean:1:6: tabs are not allowed; please configure your editor to expand them' "$out/la-bad-tab.log" &&
+   ! grep -Fq 'List.{' "$out/la-bad-tab.log"; then
   row scratch-import 1 "Lake and raw Lean diagnostics"
 else
-  row scratch-import 0 "Lake exit $lake_error, raw exit $raw_error, see la-bad-import.log and la-raw-import.log"
+  row scratch-import 0 "Lake exit $lake_error, raw exit $raw_error, tab exit $tab_error, see la-bad-import.log, la-raw-import.log and la-bad-tab.log"
 fi
 # True standalone outside any Lake workspace must keep default 200k / no workspace options.
 HOME_NAME=la-standalone la_run_lean la-standalone-1 "$w/la-standalone" PureStandalone.lean; c_la_std=$?
