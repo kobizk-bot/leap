@@ -1092,11 +1092,19 @@ mod tests {
         el.m.push_local(n, ty, None, BI::Default, false)
     }
 
+    fn new_goal(el: &mut Elab<Meta>, ty: Expr) -> u32 {
+        let mv = el.m.new_mvar(ty, MKind::SyntheticOpaque);
+        el.mvar_id(mv)
+    }
+
     fn err_text(ex: Ex) -> String {
-        match ex.into_caught() {
-            Ok(crate::meta::Caught::Error(msg)) => msg.formatted().unwrap_or_default().to_string(),
-            Ok(_) => String::new(),
+        let caught = match ex.into_caught() {
+            Ok(c) => c,
             Err(r) => r.report(),
+        };
+        match caught {
+            crate::meta::Caught::Error(msg) => msg.formatted().unwrap_or_default().to_string(),
+            _ => String::new(),
         }
     }
 
@@ -1130,7 +1138,7 @@ mod tests {
         let _ha2_1 = push_named(&mut el, "ha2_1", p1_a2);
         let _ha2_2 = push_named(&mut el, "ha2_2", p2_a2);
 
-        let g = el.mvar_id(el.m.new_mvar(b_ty, MKind::SyntheticOpaque));
+        let g = new_goal(&mut el, b_ty);
         let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
 
         // Without backtracking (`apply_rules` mode), `ha1` commits `a1` and leaves `P2 a1` unsolved.
@@ -1156,7 +1164,7 @@ mod tests {
         let p = push_named(&mut el, "P", prop);
         let h_n = el.m.n("h");
         let p_to_p = el.m.st.pi(h_n, BI::Default, p, p);
-        let g = el.mvar_id(el.m.new_mvar(p_to_p, MKind::SyntheticOpaque));
+        let g = new_goal(&mut el, p_to_p);
         let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
 
         // With `intro := false`, `P → P` cannot be proved.
@@ -1179,8 +1187,11 @@ mod tests {
         let false_n = st.names.of("False");
         let false_e = st.cnst(false_n, &[]);
         let u = st.names.of("u");
-        let sort_u = st.sort(st.lv.param(u));
-        let elim_ty = st.pi(Name::ANON, BI::Implicit, sort_u, st.pi(Name::ANON, BI::Default, false_e, st.bvar(1)));
+        let lu = st.lv.param(u);
+        let sort_u = st.sort(lu);
+        let bv1 = st.bvar(1);
+        let inner = st.pi(Name::ANON, BI::Default, false_e, bv1);
+        let elim_ty = st.pi(Name::ANON, BI::Implicit, sort_u, inner);
         let false_elim_n = st.names.of("False.elim");
         let consts = vec![
             Const { name: false_n, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, ctors: vec![], all: vec![false_n], nnested: 0, is_rec: false, reflexive: false }, unsafe_: false },
@@ -1193,7 +1204,7 @@ mod tests {
         let false_e = el.m.st.cnst(false_n, &[]);
         let p_to_false = el.m.st.pi(Name::ANON, BI::Default, p, false_e);
         let _h = push_named(&mut el, "h", p_to_false);
-        let g = el.mvar_id(el.m.new_mvar(q, MKind::SyntheticOpaque));
+        let g = new_goal(&mut el, q);
         let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
 
         // `apply_assumption` with `exfalso := false` fails on `Q`.
@@ -1217,8 +1228,8 @@ mod tests {
     fn assumption_set_validation_errors_match_lean() {
         let mut el = mk_empty_elab();
         let prop = el.m.st.prop();
-        let g1 = el.mvar_id(el.m.new_mvar(prop, MKind::SyntheticOpaque));
-        let g2 = el.mvar_id(el.m.new_mvar(prop, MKind::SyntheticOpaque));
+        let g1 = new_goal(&mut el, prop);
+        let g2 = new_goal(&mut el, prop);
         let h = Syntax::ident(el.m.n("h"));
         let cfg = SolveByElimConfig::solve_by_elim_default();
 
