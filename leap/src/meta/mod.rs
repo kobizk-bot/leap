@@ -2577,13 +2577,13 @@ impl Meta {
     pub(super) fn pending_nested(&self, n: Name, public: bool) -> Option<&crate::env::Const> {
         if !self.env.has_pending_theorems() { return None; }
         let public = public && self.is_export_module();
-        let (parent, i, realized) = if let Some((parent, i)) = self.env.proof_parent(&self.st, n) {
+        let (parent, i, realized) = if let Some((parent, i)) = self.env.proof_parent(&self.st, n, |p| self.branch_installation(p)) {
             (parent, i, None)
         } else {
-            let (parent, i, c) = self.env.proof_realization(n, public)?;
+            let (parent, i, c) = self.env.proof_realization(n, public, |p| self.branch_installation(p))?;
             (parent, i, Some(c))
         };
-        if self.branch_installation(parent) != Some(i as u32) || self.is_hidden(parent)
+        if self.is_hidden(parent)
             || self.seen_form::<false>(parent)?.0 != i
             || public && realized.is_none() && !self.contains_public(parent)
         {

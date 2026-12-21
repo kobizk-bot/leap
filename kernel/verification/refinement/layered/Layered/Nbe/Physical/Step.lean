@@ -204,7 +204,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
     rw [hsv] at hv; cases hv
     obtain ⟨hheadBel, hargsBel⟩ := CVal.Below.neutral_inv hbel
     obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
-    have ⟨hGvEq, hargUs⟩ := hinv.neuOrigin v hd sp bvs hsv hbvs
+    have ⟨hGvEq, hargUs, hheadCh⟩ := hinv.neuOrigin v hd sp bvs hsv hbvs
     have hheadUs : UsableBy (G.handles.val v) (headOrigin G (EngineRd en) hd) :=
       hinv.neuOrigin.head_usable hsv hbvs
     have hheadAllow : (headOrigin G (EngineRd en) hd).Allows Δ := hheadUs Δ hallow
@@ -294,6 +294,42 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
                 have hder1 := hev2 Δ' hcur (hvalRefDep Δ' hc')
                 have hder2 := hasEv Δ' hcur (hjoinRef Δ' hΔ')
                 exact .stepLocal hder1 hder2 hlocΔ'
+    | Let val tv =>
+      cases hh with
+      | letVal hvalR _ =>
+        cases hheadBel with
+        | letVal hvalBel _ =>
+          have hvalUs : UsableBy (G.handles.val v) (G.handles.val val) :=
+            hheadCh.1.trans hheadUs
+          obtain ⟨⟨r1, en2⟩, has, h⟩ := bind_eq_ok h
+          obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨G2, hp2, hasOut⟩ := hc.apply_spine hinv hvalR hspR hbvs
+            hvalBel hargsBel (hvalUs Δ hallow) hargsAllow has
+          cases r1 with
+          | Err e0 =>
+            unfold core.result.Result.map at hr2
+            cases Result.ok_injective hr2
+            exact ⟨G2, hp2, (by receipt)⟩
+          | Ok out =>
+            unfold core.result.Result.map core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
+              core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr2
+            simp only [bind_ok] at hr2
+            cases Result.ok_injective hr2
+            obtain ⟨vr, hvr, hscAS, huAS, hasEv⟩ := hasOut
+            have hjoinRef : ((G.handles.val val).join (LocalOrigin.joinList (bvs.map G.handles.val))).Refines
+                (G.handles.val v) :=
+              origin_join_refines_of_parts hvalUs
+                (origin_joinList_refines_of_parts (fun x hx => by
+                  obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx
+                  exact hargUs u hu))
+            refine ⟨G2, hp2, vr, hvr, fun k hk => ?_, huAS.trans hjoinRef, ?_⟩
+            · cases hk with
+              | neutral hhB hargsB =>
+                cases hhB with
+                | letVal hvalB _ => exact hscAS k ⟨hvalB, hargsB⟩
+            · intro Δ' hcur hΔ'
+              exact .stepLet (hasEv Δ' hcur (hjoinRef Δ' hΔ'))
     | Proj owner field recv =>
       cases hh with
       | proj hrecvR =>
@@ -638,7 +674,7 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
     rw [hsv] at hv; cases hv
     obtain ⟨hheadBel, hargsBel⟩ := CVal.Below.neutral_inv hbel
     obtain ⟨bvs, hbvs, hforB⟩ := SpineHandles.of_reads hspR
-    have ⟨hGvEq, hargUs⟩ := hinv.neuOrigin v hd sp bvs hsv hbvs
+    have ⟨hGvEq, hargUs, hheadCh⟩ := hinv.neuOrigin v hd sp bvs hsv hbvs
     have hheadUs : UsableBy (G.handles.val v) (headOrigin G (EngineRd en) hd) :=
       hinv.neuOrigin.head_usable hsv hbvs
     have hheadAllow : (headOrigin G (EngineRd en) hd).Allows Δ := hheadUs Δ hallow
@@ -734,6 +770,43 @@ theorem step_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId
                 have hder1 := hev2 Δ' hcur (hvalRefDep Δ' hc')
                 have hder2 := hasEv Δ' hcur (hjoinRef Δ' hΔ')
                 exact .stepLocal hder1 hder2 hlocΔ'
+    | Let val tv =>
+      cases hh with
+      | letVal hvalR _ =>
+        cases hheadBel with
+        | letVal hvalBel _ =>
+          have hvalUs : UsableBy (G.handles.val v) (G.handles.val val) :=
+            hheadCh.1.trans hheadUs
+          obtain ⟨⟨r1, en2⟩, q1, has, h⟩ := bind_call_ok h
+          obtain ⟨h, _⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          obtain ⟨G2, hp2, hasOut⟩ := hApplySpine q hleg hinv hvalR hspR hbvs
+            hvalBel hargsBel (hvalUs Δ hallow) hargsAllow (atCursor_of has)
+          cases r1 with
+          | Err e0 =>
+            unfold core.result.Result.map at hr2
+            cases Result.ok_injective hr2
+            exact ⟨G2, hp2, hasOut⟩
+          | Ok out =>
+            unfold core.result.Result.map core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption
+              core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once at hr2
+            simp only [bind_ok] at hr2
+            cases Result.ok_injective hr2
+            obtain ⟨vr, hvr, hscAS, huAS, hasEv⟩ := hasOut
+            have hjoinRef : ((G.handles.val val).join (LocalOrigin.joinList (bvs.map G.handles.val))).Refines
+                (G.handles.val v) :=
+              origin_join_refines_of_parts hvalUs
+                (origin_joinList_refines_of_parts (fun x hx => by
+                  obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hx
+                  exact hargUs u hu))
+            refine ⟨G2, hp2, vr, hvr, fun k hk => ?_, huAS.trans hjoinRef, ?_⟩
+            · cases hk with
+              | neutral hhB hargsB =>
+                cases hhB with
+                | letVal hvalB _ => exact hscAS k ⟨hvalB, hargsB⟩
+            · intro Δ' hcur hΔ'
+              exact .stepLet (hasEv Δ' hcur (hjoinRef Δ' hΔ'))
     | Proj owner field recv =>
       cases hh with
       | proj hrecvR =>

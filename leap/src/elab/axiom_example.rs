@@ -173,7 +173,7 @@ impl<C: Core> Elab<C> {
     /// branch.
     pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         // The example's separate kernel queue can refer to declarations the enclosing command has published.
-        self.m.submit_pending_kernel_declarations()?;
+        self.checked_prefix()?.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         self.with_discarded_environment(|me| {
             me.with_core_messages(|me| {

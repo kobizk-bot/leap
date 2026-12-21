@@ -242,7 +242,7 @@ impl<C: Core> Elab<C> {
 
     pub(in crate::elab) fn projected_realization(&self, n: Name) -> bool {
         self.m.env().has_pending_theorems() && !self.m.sees_name_in_view(n)
-            && self.m.env().proof_realization(n, false).is_some()
+            && self.m.proof_realization(n, false).is_some()
     }
 
     /// `n` realized on the current branch.

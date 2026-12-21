@@ -1858,10 +1858,12 @@ impl Env {
         });
     }
 
-    pub(crate) fn proof_realization(&self, name: Name, public: bool) -> Option<(Name, usize, &Const)> {
+    pub(crate) fn proof_realization(
+        &self, name: Name, public: bool, installation: impl Fn(Name) -> Option<u32>,
+    ) -> Option<(Name, usize, &Const)> {
         self.consts.pending.iter().filter_map(|(&local, p)| {
             let realized = self.consts.views[&local].realizations.get()?;
-            if self.index_of(p.signature.name) != Some(local + self.imported_len()) { return None; }
+            if installation(p.signature.name) != Some((local + self.imported_len()) as u32) { return None; }
             let c = realized.iter().find(|c| c.constant.name == name)?.get(public)?;
             Some((p.signature.name, local + self.imported_len(), c))
         }).min_by_key(|&(_, i, _)| i)
@@ -1875,28 +1877,39 @@ impl Env {
     /// Lean's AsyncConsts.findRec? follows only branches whose user
     /// prefix can contain the requested name, including private helpers
     /// of public theorems. A lookup never forces an unrelated proof.
-    pub(crate) fn proof_parent(&self, st: &Store, name: Name) -> Option<(Name, usize)> {
+    pub(crate) fn proof_parent(
+        &self, st: &Store, name: Name, installation: impl Fn(Name) -> Option<u32>,
+    ) -> Option<(Name, usize)> {
         if self.consts.pending.is_empty() || name == Name::ANON { return None; }
         let names = &st.names;
-        let name = names.erase_macro_scopes(name);
-        let private = names.is_private(name);
-        self.consts.pending.iter().filter_map(|(&local, p)| {
-            let parent = names.erase_macro_scopes(p.signature.name);
-            if self.index_of(p.signature.name) != Some(local + self.imported_len()) { return None; }
-            if parent == name { return None; }
-            if !names.is_prefix_of(parent, name) {
-                if !private && !names.is_private(parent) { return None; }
-                let user = |n| {
-                    let mut parts = names.parts(n);
-                    if names.is_private(n) && let Some(i) = parts.iter().position(|p| matches!(p, crate::name::Part::Num(0))) {
-                        parts.drain(..=i);
-                    }
-                    parts
-                };
-                if !user(name).starts_with(&user(parent)) { return None; }
+        // privateToUserName drops only the private module prefix.
+        // Macro scopes remain part of the name in the normalized trie.
+        let user = |n| {
+            let mut parts = names.parts(n);
+            if names.is_private(n)
+                && let Some(i) = parts.iter().position(|p| matches!(p, crate::name::Part::Num(_)))
+                && parts[i] == crate::name::Part::Num(0)
+            {
+                parts.drain(..=i);
             }
-            Some((p.signature.name, local + self.imported_len()))
-        }).max_by_key(|&(parent, _)| names.parts(parent).len())
+            parts
+        };
+        let private = names.is_private(name);
+        let mut query = None;
+        let (parent, i, _, exact) = self.consts.pending.iter().filter_map(|(&local, p)| {
+            let parent = p.signature.name;
+            let i = local + self.imported_len();
+            if installation(parent) != Some(i as u32) { return None; }
+            if !private && !names.is_private(parent) {
+                return names.is_prefix_of(parent, name).then(|| (parent, i, names.num_parts(parent), parent == name));
+            }
+            let prefix = user(parent);
+            let query = query.get_or_insert_with(|| user(name));
+            query.starts_with(&prefix).then_some((parent, i, prefix.len(), prefix.len() == query.len()))
+        }).max_by_key(|&(_, _, len, _)| len)?;
+        // A privacy-only difference blocks recursion, including into a
+        // shorter prefix that would otherwise also be a candidate.
+        (!exact).then_some((parent, i))
     }
 
     pub(crate) fn nested_constant(&self, st: &Store, index: usize, n: Name, public: bool) -> Option<&Const> {
@@ -3308,6 +3321,38 @@ mod structural_source_tests {
         assert_ne!(next.lv.list(&[u]), levels);
         assert_eq!(next.get(term), expr::E::Sort(u));
         assert_ne!(next.cnst_l(name, levels), term);
+    }
+
+    #[test]
+    fn proof_prefixes_respect_the_selected_installation_privacy_and_macro_scopes() {
+        let mut st = Store::empty();
+        let mut env = Env::new(Vec::new());
+        let outer = st.names.of("A");
+        let inner = st.names.str(outer, "B");
+        let private = st.names.of("_private.M");
+        let private = st.names.num(private, 0);
+        let private = st.names.append(private, inner);
+        let child = st.names.str(private, "match_1");
+        let scoped = st.names.str(inner, "_@");
+        let scoped = st.names.str(scoped, "M");
+        let scoped = st.names.str(scoped, "_hyg");
+        let scoped = st.names.num(scoped, 3);
+        assert_eq!(st.names.erase_macro_scopes(scoped), inner);
+        let ty = st.prop();
+        let mut writers = Vec::new();
+        let [a, b] = [outer, inner].map(|name| {
+            let (proof, writer) = Proof::channel();
+            writers.push(writer);
+            env.push_with_proof(Const {
+                name, lparams: Vec::new(), ty, unsafe_: false,
+                kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+            }, Some(proof))
+        });
+        let active = |n| env.index_of(n).map(|i| i as u32);
+        assert_eq!(env.proof_parent(&st, scoped, active), Some((inner, b)));
+        assert_eq!(env.proof_parent(&st, private, active), None);
+        assert_eq!(env.proof_parent(&st, child, active), Some((inner, b)));
+        assert_eq!(env.proof_parent(&st, child, |n| (n == outer).then_some(a as u32)), Some((outer, a)));
     }
 
     #[test]

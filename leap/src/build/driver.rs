@@ -3732,7 +3732,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     stages.parse += crate::instr::raw() - i0;
     cx.e.new_file(name, header.to_syntax().has_atom("module"));
     cx.e.file_text = fe.file.src.clone();
-    cx.e.file_lines.clone_from(&fe.file.lines);
+    (*cx.e.file_lines).clone_from(&fe.file.lines);
     let drain_pending_begin = |cx: &mut Cx| {
         if let Some(kernel) = &mut cx.e.m.kernel
             && let Err(RequestError::Irreversible(why)) = kernel.begin_module_finish()
@@ -4669,7 +4669,7 @@ impl Proofs {
 
 impl Drop for Proofs {
     fn drop(&mut self) {
-        if self.lane.is_some() || self.completed != 0 {
+        if self.forced && (self.lane.is_some() || self.completed != 0) {
             eprintln!("proof reader: completed={} resumed={} max_pending={} result_refused={}",
                 self.completed.saturating_sub(self.resumed), self.resumed, self.max_pending, self.refused_results);
         }

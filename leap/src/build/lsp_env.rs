@@ -1275,7 +1275,7 @@ impl LspSession {
         let header_end = fe.file.pos as usize;
         cx.e.new_file(mod_name, header.to_syntax().has_atom("module"));
         cx.e.file_text = fe.file.src.clone();
-        cx.e.file_lines.clone_from(&fe.file.lines);
+        (*cx.e.file_lines).clone_from(&fe.file.lines);
         let server_settings = with_in_server_setting(config.settings.as_deref());
         lean_meta::begin_module(&mut cx.e, &file_path_str, text, Some(&server_settings))
             .map_err(|e| (0, e))?;
@@ -1376,7 +1376,7 @@ impl LspSession {
         self.fe.file.unsupported.clear();
 
         self.cx.e.file_text = self.fe.file.src.clone();
-        self.cx.e.file_lines.clone_from(&self.fe.file.lines);
+        (*self.cx.e.file_lines).clone_from(&self.fe.file.lines);
         lean_meta::diagnostic_file(&mut self.cx.e, &self.file_path_str, new_text)?;
 
         let mut resubmitted = 0;

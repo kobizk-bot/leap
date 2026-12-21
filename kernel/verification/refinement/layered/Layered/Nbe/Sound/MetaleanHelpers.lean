@@ -386,7 +386,7 @@ theorem CHead_and_CVal_Below_mono {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
       (fun v _ => v.Below d₂)
       (fun h _ => h.Below d₂)
       (fun σ _ => σ.Below d₂)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
     · intro h args _ _ ihh iha; exact .neutral ihh (fun a ha => iha a ha)
     · intro dom σ body _ ih; exact .lam ih
     · intro dom σ body _ ih; exact .pi ih
@@ -400,6 +400,7 @@ theorem CHead_and_CVal_Below_mono {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
     · intro n us cls; exact .const
     · intro o f r _ ih; exact .proj ih
     · intro f _ ih; exact .stuck ih
+    · intro v ty _ _ ihv iht; exact .letVal ihv iht
     · intro s cs _ ih; exact .mk (fun a ha => ih a ha)
   have hh : ∀ {h : CHead}, h.Below d₁ → h.Below d₂ := by
     intro h hb
@@ -409,6 +410,7 @@ theorem CHead_and_CVal_Below_mono {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
     | const => exact .const
     | proj hr => exact .proj (hv hr)
     | stuck hf => exact .stuck (hv hf)
+    | letVal hvv hty => exact .letVal (hv hvv) (hv hty)
   have hσ : ∀ {σ : CEnv}, σ.Below d₁ → σ.Below d₂ := by
     intro σ hb
     cases hb with
@@ -1818,7 +1820,7 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
   refine (@RepC.rec W L n Γ₁ ρ₁
     (fun h e _ => h.Below 0 → CHeadRep W L Γ₂ ρ₂ h (e.subst sub))
     (fun v e _ => v.Below 0 → RepC W L Γ₂ ρ₂ v (e.subst sub))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr) hb
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr) hb
   · intro lvl ty x _ _ _ hbh
     cases hbh with | rigid hlt _ => omega
   · intro lid idx ty val e₀ T₀ hγ _ heT ih hbh
@@ -1841,6 +1843,9 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
       exact .proj h1 h2 h3 h4 hlt h5 (ih hbr) h6' h7 h8 h9
   · intro fn e _ ih hbh
     cases hbh with | stuck hbf => exact .stuck (ih hbf)
+  · intro v ty e T _ _ heT ihv iht hbh
+    cases hbh with
+    | letVal hbv hbt => exact .letVal (ihv hbv) (iht hbt) (heT.substitution hsub)
   · intro u lv h1 _; exact .sort h1
   · intro k t h1 _; rw [Expr.wkClosed_subst]; exact RepC.nat h1
   · intro e s t h1 h2 _; rw [Expr.wkClosed_subst]; exact RepC.str h1 h2

@@ -74,6 +74,11 @@ theorem Frame.value (F : Frame P T N) {v item w}
       obtain ⟨_, _, decode⟩ := bind_eq_ok decode
       cases Result.ok_injective decode
       exact ⟨rfl, F.neutral alloc kept valid⟩
+    | letVal _ _ =>
+      obtain ⟨_, _, decode⟩ := bind_eq_ok decode
+      obtain ⟨_, _, decode⟩ := bind_eq_ok decode
+      cases Result.ok_injective decode
+      exact ⟨rfl, F.neutral alloc kept valid⟩
   | lam _ | pi _ =>
     unfold installValue at call
     obtain ⟨_, _, call⟩ := bind_eq_ok call

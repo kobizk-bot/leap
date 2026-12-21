@@ -161,21 +161,43 @@ impl Observations {
     }
 }
 
-struct File {
+/// File state belongs to the command's input. A saved environment can
+/// demand the same job from an elaborator with no active source file.
+pub(super) struct File {
     module: crate::name::Name,
     module_file: bool,
-    source: Option<Source>,
-    text: std::sync::Arc<str>,
-    lines: Vec<u32>,
-    project_options: Vec<(String, String)>,
-    setup: Option<String>,
+    in_file: bool,
+    text: Arc<str>,
+    lines: crate::shared::Shared<Vec<u32>>,
+    project_options: crate::shared::Shared<Vec<(String, String)>>,
     kinds: crate::elab::Kinds,
+}
+
+impl File {
+    fn capture(e: &Elab<NativeMeta>) -> Self {
+        Self {
+            module: e.module, module_file: e.module_file, in_file: e.in_file,
+            text: e.file_text.clone(), lines: e.file_lines.clone(),
+            project_options: e.project_options.clone(), kinds: e.k.clone(),
+        }
+    }
+
+    pub(super) fn install(&self, e: &mut Elab<NativeMeta>) {
+        e.module = self.module;
+        e.module_file = self.module_file;
+        e.in_file = self.in_file;
+        e.file_text = self.text.clone();
+        e.file_lines = self.lines.clone();
+        e.project_options = self.project_options.clone();
+    }
 }
 
 struct Reader {
     verify: bool,
     released: Receiver<SendObjs>,
-    file: File,
+    file: Arc<File>,
+    source: Option<Source>,
+    setup: Option<String>,
     engine: EnvironmentReader,
 }
 
@@ -195,6 +217,7 @@ impl Drop for JobCount {
 pub(crate) struct Lane {
     pub(in crate::elab) verify: bool,
     workers: Vec<Worker>,
+    pub(super) file: Arc<File>,
     shared_refs: Arc<lean_rt::interp::SharedRefState>,
     owner: std::marker::PhantomData<std::rc::Rc<()>>,
 }
@@ -310,11 +333,7 @@ impl Lane {
         assert!(width > 0);
         let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
         let shared_refs = runtime.shared_refs();
-        let file = File {
-            module: e.module, module_file: e.module_file,
-            source: None, text: e.file_text.clone(), lines: e.file_lines.clone(),
-            project_options: e.project_options.clone(), setup: None, kinds: e.k.clone(),
-        };
+        let file = Arc::new(File::capture(e));
         let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
         let mut starts = Vec::with_capacity(width);
@@ -325,17 +344,12 @@ impl Lane {
         let active = rt.tasks.is_active();
         rt.tasks.set_active(false);
         let started = starts.into_iter().map(|runtime| -> Result<_, Decline> {
-            let file = File {
-                module: file.module, module_file: file.module_file,
-                source: Some(Source::capture(rt).map_err(Decline::Capture)?),
-                text: file.text.clone(), lines: file.lines.clone(),
-                project_options: file.project_options.clone(),
-                setup: rt.host.file_setup.as_ref().map(|(s, _)| s.clone()),
-                kinds: file.kinds.clone(),
-            };
+            let file = Arc::clone(&file);
+            let source = Some(Source::capture(rt).map_err(Decline::Capture)?);
+            let setup = rt.host.file_setup.as_ref().map(|(s, _)| s.clone());
             let (release, released) = channel();
             let start = CommandWorker::launch_native(runtime, move || Reader {
-                file, engine: Default::default(), released, verify,
+                file, source, setup, engine: Default::default(), released, verify,
             })?;
             Ok((start, release))
         }).collect::<Result<Vec<_>, _>>().and_then(|starts| {
@@ -346,7 +360,7 @@ impl Lane {
         rt.tasks.set_active(active);
         let workers = started?;
         rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
-        Ok(Self { verify, workers, shared_refs, owner: std::marker::PhantomData })
+        Ok(Self { verify, workers, file, shared_refs, owner: std::marker::PhantomData })
     }
 
     pub(super) fn submit<T: Send + 'static>(
@@ -409,19 +423,13 @@ impl Reader {
         // proof's shared roots in the runtime that allocated them.
         self.released.try_iter().for_each(drop);
         let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
-        let f = &mut self.file;
-        e.module = f.module;
-        e.module_file = f.module_file;
-        e.in_file = true;
-        e.file_text = f.text.clone();
-        std::mem::swap(&mut e.file_lines, &mut f.lines);
-        std::mem::swap(&mut e.project_options, &mut f.project_options);
+        self.file.install(&mut e);
         let run = || -> Result<Vec<Obj>, String> {
             let values = {
                 let mut layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
-                if let Some(source) = f.source.take() {
+                if let Some(source) = self.source.take() {
                     source.install(&mut layer.rt)?;
-                    if let Some(s) = &f.setup {
+                    if let Some(s) = &self.setup {
                         options::prepare_import(&mut layer.rt, s).map_err(|Trap(t)| t)?;
                     }
                 }
@@ -452,8 +460,6 @@ impl Reader {
             env::reader::finish(&mut layer.rt);
             Observations::take(&mut layer.rt)
         };
-        std::mem::swap(&mut e.file_lines, &mut f.lines);
-        std::mem::swap(&mut e.project_options, &mut f.project_options);
         super::forget_terms::<NativeMeta>();
         {
             let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
@@ -544,6 +550,54 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn a_proof_resumed_from_an_empty_scope_restores_the_lean_command_on_error() {
+        use super::{File, Meta, NativeMeta, env};
+        use super::super::{COMMAND_POS_REF, lend::Lend, proof_worker};
+        use crate::elab::Elab;
+        use crate::env::{Env, Store};
+        use lean_rt::{interp::Trap, obj::Obj, typed::Erased, view::Nat};
+
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut main = Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let module = main.m.st.names.of("ProofContext");
+            main.module = module;
+            main.in_file = true;
+            main.file_text = "import Lean\n".into();
+            main.file_lines.push(12);
+            main.project_options.push(("pp.universes".into(), "true".into()));
+            let file = File::capture(&main);
+            main.m.st.set_checkpoint();
+            let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+            let rt = &mut layer.rt;
+            super::super::set_source_file(rt, "ProofContext.lean",
+                super::super::persistent_source("import Lean\n")).unwrap();
+            let frozen = env::freeze_current(rt, module).unwrap();
+            env::with_command_context(rt, frozen.borrow(), |_, _| {}, |rt| {
+                assert!(!rt.elab().in_file);
+                assert_eq!(rt.elab().command_pos, 0);
+                drop(lean_rt::calls::set_command_pos(rt, Obj::<Nat>::small(71), Erased)?);
+                let result = proof_worker::with_owner_context(rt, &file, frozen.borrow(), &Default::default(), |rt| {
+                    let e = rt.elab();
+                    assert!(e.in_file);
+                    assert_eq!(&*e.file_text, "import Lean\n");
+                    assert_eq!(&**e.file_lines, &[0, 12]);
+                    assert_eq!(e.project_options.last().unwrap().0, "pp.universes");
+                    drop(lean_rt::calls::set_command_pos(rt, Obj::<Nat>::small(12), Erased)?);
+                    Err::<(), _>(Trap("proof stopped".into()))
+                });
+                assert_eq!(result.unwrap_err(), "proof stopped");
+                let f = rt.find_str(COMMAND_POS_REF).unwrap();
+                let cell = rt.call_objs(f, Vec::new())?;
+                assert_eq!(cell.borrow().as_any_ref().unwrap().get_owned().borrow().unbox(), 71);
+                assert!(!rt.elab().in_file);
+                Ok(())
+            }, |_, _| {}).unwrap();
+        }).unwrap().join().unwrap();
     }
 
     #[test]

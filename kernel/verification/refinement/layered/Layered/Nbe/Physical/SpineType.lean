@@ -105,6 +105,7 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
     (hi : i.val = start1.val + pos)
     (hoA : o.Allows Δ)
     (hheadUs : UsableBy o (headOrigin G (EngineRd en) h))
+    (hheadCh : HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h))
     (hargUs : ∀ u ∈ vs, UsableBy o (G.handles.val u))
     (hbel : (CVal.neutral ch args).Below en.d.val)
     (hcall : (do
@@ -172,7 +173,7 @@ private theorem spine_prefix_neutral_err {W G Δ} {en en' : nbe.Engine}
     simp only [List.nil_append, List.map_nil, LocalOrigin.joinList, LocalOrigin.join_independent_right] at hu ⊢
     exact (joinList_usable_of_mem hallS8 u hu).trans
       (LocalOrigin.join_allows_refines (hheadUs Δ hoA) hjlA).2.2
-  obtain ⟨G', hp', hread', horig'⟩ := Inv.of_neutral_apply_slice hinv hh hsp0 hbvs0 hextra hcls hcompat hnas
+  obtain ⟨G', hp', hread', horig'⟩ := Inv.of_neutral_apply_slice hinv hh hsp0 hbvs0 hextra hcls hheadCh hcompat hnas
   refine ⟨G', hp', _, hread', ?_, ?_⟩
   · rw [hp'.sameD]
     cases hbel with
@@ -234,13 +235,16 @@ private theorem spine_head_arg_us_post {W : World} {G G' : Ghost} {Δ : Ctx} {en
     (hinv : Inv W G Δ en) (hp : EnginePost W G Δ en en' G')
     (hh : Reads (EngineRd en) .head h ch) (hforAll : List.Forall₂ (ReadsVal (EngineRd en)) vs args)
     (hheadUs : UsableBy o (headOrigin G (EngineRd en) h))
+    (hheadCh : HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h))
     (hargUs : ∀ u ∈ vs, UsableBy o (G.handles.val u)) :
-    UsableBy o (headOrigin G' (EngineRd en') h) ∧ ∀ u ∈ vs, UsableBy o (G'.handles.val u) := by
-  refine ⟨?_, ?_⟩
-  · rw [headOrigin_mono hp.ext hp.ghost (fun lid info hi0 => by
+    UsableBy o (headOrigin G' (EngineRd en') h) ∧
+    HeadChildrenUsable G' (EngineRd en') h (headOrigin G' (EngineRd en') h) ∧
+    ∀ u ∈ vs, UsableBy o (G'.handles.val u) := by
+  have hhoEq : headOrigin G' (EngineRd en') h = headOrigin G (EngineRd en) h :=
+    headOrigin_mono hp.ext hp.ghost (fun lid info hi0 => by
       obtain ⟨_, _, _, _, _, hsv0, _, _⟩ := hinv.localHead lid info hi0
-      exact Option.isSome_iff_exists.mpr ⟨_, hsv0⟩) hh]
-    exact hheadUs
+      exact Option.isSome_iff_exists.mpr ⟨_, hsv0⟩) hh
+  refine ⟨by rw [hhoEq]; exact hheadUs, by rw [hhoEq]; exact headChildrenUsable_mono hp.ghost hh hheadCh, ?_⟩
   · intro u hu
     obtain ⟨k, hk, rfl⟩ := List.getElem_of_mem hu
     have hkA : k < args.length := hforAll.length_eq ▸ hk
@@ -469,6 +473,7 @@ private theorem spine_prefix_bind_ok {W : World} {G G1 : Ghost} {Δ : Ctx}
     (hi : lift (Std.Usize.wrapping_add start1 position) = ok i)
     (hiVal : i.val = start1.val + position.val)
     (hoA : o.Allows Δ) (hheadUs : UsableBy o (headOrigin G (EngineRd en) h))
+    (hheadCh : HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h))
     (hargUs : ∀ u ∈ vs, UsableBy o (G.handles.val u))
     (hbel : (CVal.neutral ch args).Below en.d.val)
     (hcall : (do
@@ -491,10 +496,10 @@ private theorem spine_prefix_bind_ok {W : World} {G G1 : Ghost} {Δ : Ctx}
   obtain ⟨pa, hpa, hcall⟩ := bind_eq_ok hcall
   obtain ⟨s4, hs4, hcall⟩ := bind_eq_ok hcall
   obtain ⟨⟨pref, self3⟩, hnas, hk⟩ := bind_eq_ok hcall
-  obtain ⟨hheadUs1, hargUs1⟩ := spine_head_arg_us_post hinv hp1 hh hforAll hheadUs hargUs
+  obtain ⟨hheadUs1, hheadCh1, hargUs1⟩ := spine_head_arg_us_post hinv hp1 hh hforAll hheadUs hheadCh hargUs
   obtain ⟨G3, hp3, hpv⟩ := spine_prefix_neutral_err (pref := pref) (en' := self3) hp1.inv
     (hh.mono hp1.ext) hcls (hsp.mono hp1.ext) (spineHandles_mono hp1.ext hbvs)
-    (hp1.ext.spines _ _ hnd) hstart hposNd hiVal hoA hheadUs1 hargUs1 (hp1.sameD.symm ▸ hbel)
+    (hp1.ext.spines _ _ hnd) hstart hposNd hiVal hoA hheadUs1 hheadCh1 hargUs1 (hp1.sameD.symm ▸ hbel)
     (by simp only [hi2, hs3, hpa, hs4, hnas, bind_ok])
   exact ⟨pref, self3, G3, hp3, hpv, hk⟩
 
@@ -528,6 +533,7 @@ private theorem spine_type_loop_finish_rec {W : World} {G G1 G2 G3 : Ghost} {Δ 
     (haBel : ∀ k, (CVal.neutral ch args).Below k → (args[iter.start.val]'hposArgs).Below k)
     (hscP : ScopedBy tc.Below P) (hIsPi : IsPi P)
     (hoA : o.Allows Δ) (hheadUs : UsableBy o (headOrigin G (EngineRd en) h))
+    (hheadCh : HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h))
     (hargUs : ∀ u ∈ vs, UsableBy o (G.handles.val u)) (haUs2 : UsableBy o (G2.handles.val a))
     (htyEv0_o : TyEvalEv W G1.locals o tc T0) (hwh0_o : Evidence W G1.locals o (.whnf T0 P))
     (hchkEv : check1 = true →
@@ -562,14 +568,14 @@ private theorem spine_type_loop_finish_rec {W : World} {G G1 G2 G3 : Ghost} {Δ 
   obtain ⟨tcNext, htcNextR, htcNextBel, htyNextUs, htyNextA, hinstBridge⟩ := hpiaOut
   have hjoinRef : (o.join (G2.handles.val a)).Refines o := fun Δ' hΔ' =>
     (LocalOrigin.join_allows_refines hΔ' (haUs2 Δ' hΔ')).1
-  obtain ⟨hheadUs3, hargUs3⟩ := spine_head_arg_us_post hinv hp13 hh hforAll hheadUs hargUs
+  obtain ⟨hheadUs3, hheadCh3, hargUs3⟩ := spine_head_arg_us_post hinv hp13 hh hforAll hheadUs hheadCh hargUs
   have htcNextBelFull : ∀ k, (CVal.neutral ch args).Below k → tcNext.Below k := fun k hk =>
     htcNextBel k (hscP k (htcBel k hk)) (haBel k hk)
   have hrec := hLoop hp3.inv (hh.mono hp13.ext) hcls
     (hsp.mono hp13.ext) (spineHandles_mono hp13.ext hbvs)
     ⟨nd, hp13.ext.spines _ _ hnd, hstart, hiter1End.symm ▸ hend⟩
     (hiter1End ▸ hiter1Start ▸ hlt) htcNextR (hp13.sameD ▸ hbel) htcNextBelFull hoA
-    hheadUs3 hargUs3 (htyNextUs.trans hjoinRef) htyNextA hcall
+    hheadUs3 hheadCh3 hargUs3 (htyNextUs.trans hjoinRef) htyNextA hcall
   cases out with
   | inl p =>
     rcases p with ⟨rOut, enOut⟩
@@ -588,7 +594,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
     SpineTypeLoopSpec W (Proof.Core.spine_type_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.spine_type_loop.eq_body]
   intro G Δ iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1
-    ch args vs tc o out hinv hh hcls hsp hbvs hspNd hle htyR hbel htcBel hoA hheadUs hargUs htyUs htyA hcall
+    ch args vs tc o out hinv hh hcls hsp hbvs hspNd hle htyR hbel htcBel hoA hheadUs hheadCh hargUs htyUs htyA hcall
   core_opaque dsimp only [Proof.Core.spine_type_loop.body] at hcall
   obtain ⟨⟨opt, iter1⟩, hnext, hcall⟩ := bind_eq_ok hcall
   obtain ⟨hnextSome, hnextNone⟩ := range_next_usize_spec hnext
@@ -615,7 +621,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
     cases opi with
     | none =>
       obtain ⟨pref, self3, G3, hp3, hpv, hs2⟩ := spine_prefix_bind_ok hinv hp1 hh hcls hsp hbvs hforAll
-        hnd hstart (by omega) hi hiVal hoA hheadUs hargUs hbel hs2
+        hnd hstart (by omega) hi hiVal hoA hheadUs hheadCh hargUs hbel hs2
       obtain ⟨e2, -, hs2⟩ := bind_eq_ok hs2
       obtain ⟨⟨f, self4⟩, hdiag, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
@@ -691,7 +697,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                   simp only [Bool.false_eq_true, ↓reduceIte] at hs6
                   have hp14 := hp1.trans hp24
                   obtain ⟨pref, self5, G5, hp5, hpv, hs6⟩ := spine_prefix_bind_ok hinv hp14 hh hcls hsp hbvs hforAll
-                    hnd hstart (by omega) hi hiVal hoA hheadUs hargUs hbel hs6
+                    hnd hstart (by omega) hi hiVal hoA hheadUs hheadCh hargUs hbel hs6
                   obtain ⟨⟨f0, self6⟩, hdiag, hs6⟩ := bind_eq_ok hs6
                   cases Result.ok_injective hs6
                   cases Result.ok_injective hs3
@@ -728,7 +734,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
             (e := e) (c := c) (e1 := e1) (c1 := c1)
             hc.spine_type_loop hinv hp1 hp2 hp3 hh hcls hsp hbvs hforAll
             hnd hstart hend hlt hiter1Start hiter1End hposArgs hbel htcBel haBel hscP hpiR_o.isPi
-            hoA hheadUs hargUs haUs2 htyEv0_o hwh0_o hchkEv hpiaOut hcall
+            hoA hheadUs hheadCh hargUs haUs2 htyEv0_o hwh0_o hchkEv hpiaOut hcall
       · obtain ⟨s5, hs5, hs2⟩ := bind_eq_ok hs2
         cases Result.ok_injective hs5
         cases Result.ok_injective hs2
@@ -750,7 +756,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     SpineTypeSpec W (Proof.Core.spine_type (Proof.Core.body fs)) := by
   rw [Proof.Core.spine_type.eq_body]
-  intro G Δ en en' h sp check1 ch args vs o r hinv hh hcls hsp hbvs hbel hoA hheadUs hargUs hcall
+  intro G Δ en en' h sp check1 ch args vs o r hinv hh hcls hsp hbvs hbel hoA hheadUs hheadCh hargUs hcall
   core_opaque dsimp only [Proof.Core.spine_type.body] at hcall
   obtain ⟨s0, hs0, hcall⟩ := bind_eq_ok hcall
   have hheadBel : (CVal.neutral ch []).Below en.d.val := by
@@ -769,7 +775,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
     | true =>
       simp only [↓reduceIte] at hs0
       obtain ⟨⟨r1, self1⟩, hcht, hs0⟩ := bind_eq_ok hs0
-      obtain ⟨G1, hp1, hchtOut⟩ := hc.checked_head_type hinv hh hheadBel (hheadUs Δ hoA) hcht
+      obtain ⟨G1, hp1, hchtOut⟩ := hc.checked_head_type hinv hh hheadBel (hheadUs Δ hoA) hheadCh hcht
       cases r1 with
       | Err e1 =>
         cases Result.ok_injective hs0
@@ -785,7 +791,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at hs0
       obtain ⟨⟨r1, self1⟩, hht, hs0⟩ := bind_eq_ok hs0
-      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hheadBel (hheadUs Δ hoA) hht
+      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hheadBel (hheadUs Δ hoA) hheadCh hht
       cases r1 with
       | Err e1 =>
         cases Result.ok_injective hs0
@@ -805,7 +811,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
       have hg := vec_index_usize_eq hnd
       rw [cast_u32_usize_val] at hg; exact hg
     have hforAll : List.Forall₂ (ReadsVal (EngineRd en)) vs args := spine_forall2 hsp hbvs
-    obtain ⟨hheadUs1, hargUs1⟩ := spine_head_arg_us_post hinv hp1 hh hforAll hheadUs hargUs
+    obtain ⟨hheadUs1, hheadCh1, hargUs1⟩ := spine_head_arg_us_post hinv hp1 hh hforAll hheadUs hheadCh hargUs
     have htcBel : ∀ k, (CVal.neutral ch args).Below k → (TyCode.val T_hd).Below k := by
       intro k hk
       cases hk with | neutral h1 _ => exact hscT k (.neutral h1 (fun _ hm => nomatch hm))
@@ -813,7 +819,7 @@ theorem spine_type_step {W : World} {fs : Proof.Core.Functions}
       (hsp.mono hp1.ext) (spineHandles_mono hp1.ext hbvs)
       ⟨nd, hndGet, cast_u32_usize_val nd.start, cast_u32_usize_val nd.len⟩
       (Nat.zero_le _) (.val ht1R) (hp1.sameD ▸ hbel) htcBel hoA
-      hheadUs1 hargUs1 huT (huT Δ hoA) hloop
+      hheadUs1 hheadCh1 hargUs1 huT (huT Δ hoA) hloop
     have hrec' : ∃ G2, EnginePost W G1 Δ self1 en' G2 ∧
         match (generalizing := false) r with
         | .Err f => FailureIn W G2 Δ en' f
@@ -1044,7 +1050,7 @@ theorem spine_type_loop_stepP {W : World} {cl : PureClosures} {own : Option Inpu
         atCursor (fun arg => (spineTypeLoopMember arg).evalWith cc (spineTypeLoopMember arg).entry) q
           (iter, en, h, sp, check1, t, start, len, start1, len1, ty, s, s1, dm1, e, c, e1, c1)) := by
   intro q hleg G Δ iter en h sp check1 t start len start1 len1 ty s s1 dm1 e c e1 c1
-    ch args vs tc o out hinv hh hcls hsp hbvs hspNd hle htyR hbel htcBel hoA hheadUs hargUs htyUs htyA hcall0
+    ch args vs tc o out hinv hh hcls hsp hbvs hspNd hle htyR hbel htcBel hoA hheadUs hheadCh hargUs htyUs htyA hcall0
   obtain ⟨rest, hcall⟩ := of_atCursor hcall0
   dsimp only [spineTypeLoopMember] at hcall
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type_loop.member.eq_body] at hcall
@@ -1078,7 +1084,7 @@ theorem spine_type_loop_stepP {W : World} {cl : PureClosures} {own : Option Inpu
     | none =>
       obtain ⟨hs2', _⟩ := MBody.evalWith_lift_ok hs2
       obtain ⟨pref, self3, G3, hp3, hpv, hs2'⟩ := spine_prefix_bind_ok hinv hp1 hh hcls hsp hbvs hforAll
-        hnd hstart (by omega) hi hiVal hoA hheadUs hargUs hbel hs2'
+        hnd hstart (by omega) hi hiVal hoA hheadUs hheadCh hargUs hbel hs2'
       obtain ⟨e2, -, hs2'⟩ := bind_eq_ok hs2'
       obtain ⟨⟨f, self4⟩, hdiag, hs2'⟩ := bind_eq_ok hs2'
       cases Result.ok_injective hs2'
@@ -1132,7 +1138,7 @@ theorem spine_type_loop_stepP {W : World} {cl : PureClosures} {own : Option Inpu
                   simp only [Bool.false_eq_true, ↓reduceIte] at hs6
                   have hp14 := hp1.trans hp24
                   obtain ⟨pref, self5, G5, hp5, hpv, hs6⟩ := spine_prefix_bind_ok hinv hp14 hh hcls hsp hbvs hforAll
-                    hnd hstart (by omega) hi hiVal hoA hheadUs hargUs hbel hs6
+                    hnd hstart (by omega) hi hiVal hoA hheadUs hheadCh hargUs hbel hs6
                   obtain ⟨⟨f0, self6⟩, hdiag, hs6⟩ := bind_eq_ok hs6
                   cases Result.ok_injective hs6
                   cases Result.ok_injective hs3'
@@ -1182,7 +1188,7 @@ theorem spine_type_loop_stepP {W : World} {cl : PureClosures} {own : Option Inpu
             (e := e) (c := c) (e1 := e1) (c1 := c1)
             (hLoop q2 hq4) hinv hp1 hp2 hp3 hh hcls hsp hbvs hforAll
             hnd hstart hend hlt hiter1Start hiter1End hposArgs hbel htcBel haBel hscP hpiR_o.isPi
-            hoA hheadUs hargUs haUs2 htyEv0_o hwh0_o hchkEv hpiaOut (atCursor_of hloopCall)
+            hoA hheadUs hheadCh hargUs haUs2 htyEv0_o hwh0_o hchkEv hpiaOut (atCursor_of hloopCall)
       · obtain ⟨s5, q5, hs5, hs2⟩ := MBody.evalWith_bind_ok hs2
         obtain ⟨hs5', _⟩ := MBody.evalWith_lift_ok hs5
         cases Result.ok_injective hs5'
@@ -1225,7 +1231,7 @@ theorem spine_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       SpineTypeSpec W (fun en h sp check1 =>
         atCursor (fun arg => (spineTypeMember arg).evalWith cc (spineTypeMember arg).entry)
           q (en, h, sp, check1)) := by
-  intro q hleg G Δ en en' h sp check1 ch args vs o r hinv hh hcls hsp hbvs hbel hoA hheadUs hargUs hcall0
+  intro q hleg G Δ en en' h sp check1 ch args vs o r hinv hh hcls hsp hbvs hbel hoA hheadUs hheadCh hargUs hcall0
   obtain ⟨rest, hcall⟩ := of_atCursor hcall0
   dsimp only [spineTypeMember] at hcall
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.spine_type.member.eq_body] at hcall
@@ -1249,7 +1255,7 @@ theorem spine_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       obtain ⟨⟨r1, self1⟩, q1, hcht, hs0⟩ := bind_call_ok hs0
       have hq1 : AllReplies (LegalReply cl own) q1 := by
         obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hcht; exact allReplies_suffix hleg
-      obtain ⟨G1, hp1, hchtOut⟩ := hCheckedHeadType q hleg hinv hh hheadBel (hheadUs Δ hoA) (atCursor_of hcht)
+      obtain ⟨G1, hp1, hchtOut⟩ := hCheckedHeadType q hleg hinv hh hheadBel (hheadUs Δ hoA) hheadCh (atCursor_of hcht)
       obtain ⟨hs0', hq0Eq⟩ := MBody.evalWith_lift_ok hs0
       subst hq0Eq
       cases r1 with
@@ -1269,7 +1275,7 @@ theorem spine_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       obtain ⟨⟨r1, self1⟩, q1, hht, hs0⟩ := bind_call_ok hs0
       have hq1 : AllReplies (LegalReply cl own) q1 := by
         obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hht; exact allReplies_suffix hleg
-      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv hh hheadBel (hheadUs Δ hoA) (atCursor_of hht)
+      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv hh hheadBel (hheadUs Δ hoA) hheadCh (atCursor_of hht)
       obtain ⟨hs0', hq0Eq⟩ := MBody.evalWith_lift_ok hs0
       subst hq0Eq
       cases r1 with
@@ -1298,7 +1304,7 @@ theorem spine_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       have hg := vec_index_usize_eq hnd
       rw [← Result.ok_injective hisp, cast_u32_usize_val] at hg; exact hg
     have hforAll : List.Forall₂ (ReadsVal (EngineRd en)) vs args := spine_forall2 hsp hbvs
-    obtain ⟨hheadUs1, hargUs1⟩ := spine_head_arg_us_post hinv hp1 hh hforAll hheadUs hargUs
+    obtain ⟨hheadUs1, hheadCh1, hargUs1⟩ := spine_head_arg_us_post hinv hp1 hh hforAll hheadUs hheadCh hargUs
     have htcBel : ∀ k, (CVal.neutral ch args).Below k → (TyCode.val T_hd).Below k := by
       intro k hk
       cases hk with | neutral h1 _ => exact hscT k (.neutral h1 (fun _ hm => nomatch hm))
@@ -1306,7 +1312,7 @@ theorem spine_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
       (hsp.mono hp1.ext) (spineHandles_mono hp1.ext hbvs)
       ⟨nd, hndGet, hnsVal, hnlVal⟩
       (Nat.zero_le _) (.val ht1R) (hp1.sameD ▸ hbel) htcBel hoA
-      hheadUs1 hargUs1 huT (huT Δ hoA) (atCursor_of hloop)
+      hheadUs1 hheadCh1 hargUs1 huT (huT Δ hoA) (atCursor_of hloop)
     have hrec' : ∃ G2, EnginePost W G1 Δ self1 en' G2 ∧
         match (generalizing := false) r with
         | .Err f => FailureIn W G2 Δ en' f

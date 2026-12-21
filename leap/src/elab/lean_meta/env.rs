@@ -2201,13 +2201,13 @@ fn diagnostic_auxiliary_environment<C: Core>(
     let mut bindings = constants.bindings.clone();
     for aux in auxiliary {
         let c = &aux.constant;
-        let raw = State::from(encode_constant_info(&mut rt.host, c));
+        let raw = State::from(encode_constant_info(&mut rt.host, c).ok_or_else(missing_proof)?);
         let private = State::from(retain_value(rt, raw.ref_handle())?);
         let public = match aux.export {
             Exported::Absent => None,
             Exported::AsIs => Some(private.clone()),
             Exported::Axiom => {
-                let raw = State::from(encode_constant_info(&mut rt.host, &c.exported_axiom()));
+                let raw = State::from(encode_constant_info(&mut rt.host, &c.exported_axiom()).ok_or_else(missing_proof)?);
                 Some(State::from(retain_value(rt, raw.ref_handle())?))
             }
         };
@@ -2747,7 +2747,7 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
             if let Some((c, _)) = h.exts.preliminary_consts.get(&i) {
                 return Some(c.clone());
             }
-            return Some(indexed_info(h, i, axiom));
+            return indexed_info(h, i, axiom);
         }
         Resolved::Aux(c) => {
             let version = ConstVersion::of(c);
@@ -2758,7 +2758,7 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
         }
     };
     let (version, c) = aux;
-    let o = State::from(encode_constant_info(h, &c));
+    let o = State::from(encode_constant_info(h, &c)?);
     // Auxiliary constants may contain handles of the current declaration; their cache is released before those
     // handles are invalidated.
     h.exts.consts.insert(n.0, (version, o.clone()));
@@ -2767,9 +2767,9 @@ fn indexed_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> 
 
 /// The `ConstantInfo` of the `i`-th constant, or of its axiom form, from the cache that every reader of that version and
 /// form shares (`find?`, `moduleData.constants`): an index and form identify an immutable version.
-fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
+fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> Option<State> {
     if let Some(o) = h.exts.imported_consts.get(&(i, axiom)) {
-        return o.clone();
+        return Some(o.clone());
     }
     let mark = h.elab_held().m.import_work_begin();
     let o = match h.elab_ref().m.env().unmaterialized_source(i) {
@@ -2794,12 +2794,12 @@ fn indexed_info<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> State {
             encode_constant_info(h, &c)
         }
     };
-    let o = State::from(o);
     h.elab_held().m.import_work_end(mark);
+    let o = State::from(o?);
     if h.elab_ref().m.env().stable_slot(i) {
         h.exts.imported_consts.insert((i, axiom), o.clone());
     }
-    o
+    Some(o)
 }
 
 /// The version of a constant a cached `ConstantInfo` encodes: its kind, type and value.
@@ -2816,7 +2816,9 @@ impl ConstVersion {
     }
 }
 
-fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> Obj {
+fn missing_proof() -> Trap { Trap("proof requires its command owner".into()) }
+
+fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> Option<Obj> {
     let ty = expr(h, c.ty).erase();
     let value = match &c.kind {
         Kind::Thm { value: v @ crate::env::LazyExpr::Pending(_), .. } => h.elab_ref().m.thm_value(v),
@@ -2830,7 +2832,7 @@ pub(super) fn preliminary_constant<C: Core>(rt: &mut Rt<H<C>>, c: &Const) -> R<S
     super::proof_worker::Owners::demand(rt, c.name, false)?;
     let val = { let m = &rt.elab().m; m.env().value(m.st_ref(), c) };
     let (ty, value) = super::info::preliminary_terms(rt, c.ty, val)?;
-    Ok(State::from(encode_constant_terms(&mut rt.host, c, ty.into_obj(), value.map(State::into_obj))))
+    Ok(State::from(encode_constant_terms(&mut rt.host, c, ty.into_obj(), value.map(State::into_obj)).ok_or_else(missing_proof)?))
 }
 
 pub(super) fn retain_preliminary<C: Core>(rt: &mut Rt<H<C>>, n: Name, info: State, exported: Exported) {
@@ -2838,7 +2840,9 @@ pub(super) fn retain_preliminary<C: Core>(rt: &mut Rt<H<C>>, n: Name, info: Stat
     rt.host.exts.preliminary_consts.insert(i, (info, exported));
 }
 
-fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Option<Obj>) -> Obj {
+/// An interrupted theorem supplies a signature but no ConstantInfo
+/// until its owner resumes it. Only a mapped theorem has a lazy root.
+fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Option<Obj>) -> Option<Obj> {
     let name = super::syntax::lean_name_owned(h, c.name).erase();
     let lps = names(h, &c.lparams);
     let cv = Obj::ctor(0, [name, lps, ty], 0);
@@ -2857,7 +2861,7 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Optio
             Some(v) => (2, Obj::ctor(0, [cv, v, all1(h)], 0)),
             // A lazy proof: a lazy value root in the real `TheoremVal`.
             None => {
-                let source = thm_val.source().expect("lazy theorem proof source");
+                let source = thm_val.source()?;
                 let root = super::lazy_value::make(h, source, super::lazy_value::THEOREM);
                 (2, Obj::ctor(0, [cv, root, all1(h)], 0))
             }
@@ -2898,7 +2902,7 @@ fn encode_constant_terms<C: Core>(h: &mut H<C>, c: &Const, ty: Obj, value: Optio
             (7, v)
         }
     };
-    Obj::ctor(tag, [val], 0)
+    Some(Obj::ctor(tag, [val], 0))
 }
 
 /// An environment (borrowed), checked once ([`Env::of`]) to be an `Environment` (13 fields, a base of two kernel
@@ -3232,8 +3236,8 @@ pub(super) fn hidden<C: Core>(rt: &Rt<H<C>>, env: Env<'_>, n: Name) -> bool {
     if !rt.host.has_elab() { return false; }
     let e = rt.host.elab_ref();
     let m = &e.m;
-    (m.env().has_pending_theorems() && m.env().index_of(n).is_none()
-        && m.env().proof_parent(m.st_ref(), n).is_some_and(|(p, _)| rt.host.exts.hidden_at(env.constants(), p)))
+    (m.env().has_pending_theorems() && m.branch_installation(n).is_none()
+        && m.proof_parent(n).is_some_and(|(p, _)| rt.host.exts.hidden_at(env.constants(), p)))
         || (env.scope() == 0 && e.hidden_by_realization(n))
 }
 
@@ -3611,7 +3615,7 @@ fn retire_binding<C: Core>(
     if std::sync::Arc::strong_count(&binding.identity) > 1 && rt.host.exts.retired_bindings.get(&binding.identity).is_none() {
         super::proof_worker::Owners::demand(rt, n, false)?;
         let [private, public] = match binding.installation {
-            Some(i) => retain_installed_constant(rt, i as usize),
+            Some(i) => retain_installed_constant(rt, i as usize)?,
             None => [constant_info(&mut rt.host, n), public_constant(&mut rt.host, n)],
         };
         let [private, public] = retain_forms(rt, [private, public])?;
@@ -3623,7 +3627,7 @@ fn retire_binding<C: Core>(
 }
 
 /// Capture the forms of the binding's installation, independent of provisional auxiliaries of the same name.
-fn retain_installed_constant<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> [Option<State>; 2] {
+fn retain_installed_constant<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<[Option<State>; 2]> {
     let (constant, export) = {
         let m = rt.elab().m.engine();
         let c = m.env.at(&m.st, i).clone();
@@ -3633,17 +3637,19 @@ fn retain_installed_constant<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> [Option<St
         (c, export)
     };
     let preliminary = rt.host.exts.preliminary_consts.get(&i);
-    let private = preliminary.map(|(info, _)| info.clone())
-        .unwrap_or_else(|| State::from(encode_constant_info(&mut rt.host, &constant)));
+    let private = match preliminary {
+        Some((info, _)) => info.clone(),
+        None => State::from(encode_constant_info(&mut rt.host, &constant).ok_or_else(missing_proof)?),
+    };
     let public = match export {
         Exported::Absent => None,
         Exported::AsIs => Some(private.clone()),
         Exported::Axiom => {
             let axiom = constant.exported_axiom();
-            Some(State::from(encode_constant_info(&mut rt.host, &axiom)))
+            Some(State::from(encode_constant_info(&mut rt.host, &axiom).ok_or_else(missing_proof)?))
         }
     };
-    [Some(private), public]
+    Ok([Some(private), public])
 }
 
 /// The constants Lean code added after constants epoch `epoch0` that environment `env` (borrowed), the one a command
@@ -4715,7 +4721,7 @@ fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<State> {
         if matches!(export, Exported::AsIs) { return Some(c.clone()); }
         if let Some(o) = h.exts.public_axioms.get(&n.0) { return Some(o.clone()); }
         let c = m.find(n)?.exported_axiom();
-        let o = State::from(encode_constant_info(h, &c));
+        let o = State::from(encode_constant_info(h, &c)?);
         h.exts.public_axioms.insert(n.0, o.clone());
         return Some(o);
     }
@@ -4726,7 +4732,7 @@ fn indexed_public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<State> {
         return Some(o.clone());
     }
     let c = h.elab_held().m.find(n)?.exported_axiom();
-    let o = State::from(encode_constant_info(h, &c));
+    let o = State::from(encode_constant_info(h, &c)?);
     h.exts.public_axioms.insert(n.0, o.clone());
     Some(o)
 }
@@ -5431,12 +5437,15 @@ lean_rt::prim! {
                 if rt.elab().m.find_kernel(n).is_none() { return Ok(None); }
                 let replacement = rt.elab().m.checked_kernel_replacement(n).map_err(|e| lean_rt::interp::Trap(format!("{e:?}")))?;
                 if let Some(c) = replacement {
-                    return Ok(Some(c.map_or_else(|| Obj::scalar(0), |c| some_obj(encode_constant_info(&mut rt.host, &c)))));
+                    return Ok(Some(match c {
+                        Some(c) => some_obj(encode_constant_info(&mut rt.host, &c).ok_or_else(missing_proof)?),
+                        None => Obj::scalar(0),
+                    }));
                 }
                 let Some(crate::meta::Resolved::Indexed { i, .. }) = rt.elab().m.resolve_kernel(n) else { return Ok(None) };
                 if !rt.host.exts.preliminary_consts.contains_key(&i) { return Ok(None); }
                 let c = rt.elab().m.find_kernel(n).unwrap().clone();
-                Ok(Some(some_obj(encode_constant_info(&mut rt.host, &c))))
+                Ok(Some(some_obj(encode_constant_info(&mut rt.host, &c).ok_or_else(missing_proof)?)))
             })?
         };
         if let Some(checked) = checked { return Ok(checked); }
@@ -5524,7 +5533,7 @@ fn fallback_theorem_info<C: Core>(h: &mut H<C>, n: Name) -> State {
         let value = st.apps(f, &[ty, tt]);
         Const { name: n, lparams: Vec::new(), ty, kind: Kind::Thm { value: value.into(), all: crate::env::Block::Alone }, unsafe_: false }
     };
-    State::from(encode_constant_info(h, &c))
+    State::from(encode_constant_info(h, &c).expect("an eager theorem"))
 }
 
 /// Lean's `ConstantKind` of a `ConstantInfo` constructor.
@@ -6420,7 +6429,7 @@ fn part_constant_infos<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool, names
     let objects: Vec<Obj> = (0..names.array_size()).map(|k| {
         let n = super::syntax::native_name_ref(&mut rt.host, names.array_get(k));
         let (i, axiom) = forms[&n];
-        indexed_info(&mut rt.host, i, axiom).into_obj()
+        indexed_info(&mut rt.host, i, axiom).expect("imported module constant").into_obj()
     }).collect();
     Obj::array(objects.into_iter())
 }
@@ -6438,7 +6447,7 @@ pub(super) fn module_data_info<C: Core>(rt: &mut Rt<H<C>>, mdata: Ref<'_, lean_r
 
 /// Owned `ConstantInfo` for imported constant index `i` (with lazy type/value roots if undecoded).
 pub(super) fn indexed_constant_obj<C: Core>(h: &mut H<C>, i: usize, axiom: bool) -> Obj<lean_rt::views::ConstantInfo> {
-    Constant::from(indexed_info(h, i, axiom)).into_info()
+    Constant::from(indexed_info(h, i, axiom).expect("imported module constant")).into_info()
 }
 
 /// `ModuleData.isModule` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]): its part's.
@@ -11331,21 +11340,22 @@ fn proof_extension_state<C: Core>(
     let n = native_name_ref(&mut rt.host, decl);
     if hidden(rt, env, n) { return Ok(None); }
     let m = &rt.host.elab_ref().m;
-    let branch = if let Some(i) = m.env().index_of(n) {
+    let branch = if let Some(i) = m.branch_installation(n) {
+        let i = i as usize;
         (mode.scalar_field::<u8>(0, 0) != 0 && m.env().pending_theorem(i).is_some()).then_some((n, i))
     } else {
-        m.env().proof_parent(m.st_ref(), n)
-            .or_else(|| m.env().proof_realization(n, false).map(|(parent, i, _)| (parent, i)))
+        m.proof_parent(n)
+            .or_else(|| m.proof_realization(n, false).map(|(parent, i, _)| (parent, i)))
     };
     let Some((parent, i)) = branch else { return Ok(None) };
-    if hidden(rt, env, parent) || m.env().index_of(parent) != Some(i)
+    if hidden(rt, env, parent) || m.branch_installation(parent) != Some(i as u32)
         || !matches!(m.resolve(parent), Some(Resolved::Indexed { i: j, .. }) if i == j)
     { return Ok(None); }
     super::proof_worker::Owners::demand(rt, parent, false)?;
     let m = &rt.host.elab_ref().m;
     let Some(proof) = m.env().proof_declarations(i) else { return Ok(None) };
     if proof.records.is_empty() || parent != n && m.env().nested_constant(m.st_ref(), i, n, false).is_none()
-        && m.env().proof_realization(n, false).is_none() { return Ok(None); }
+        && m.proof_realization(n, false).is_none() { return Ok(None); }
     let Some((p, name)) = record_taker(rt, ext_idx(ext))? else { return Ok(None) };
     let mut state = None;
     for raw in &proof.records {
@@ -11370,7 +11380,6 @@ fn get_state_unsafe_in<C: Core>(
 ) -> R<Obj> {
     let checked_env_ = Env::of(env.borrow())?;
 
-    let checked_env = checked_env_;
     let _meter = super::meters::enter(super::meters::Kind::Environment);
     let reported = !async_mode.is_scalar() && !async_consts::reports_no_states(checked_env_);
     let unrecorded = checked_env_.is_recording_deps() && env_ext_unrecorded_disallowed(ext, gen_recorded != 0);
