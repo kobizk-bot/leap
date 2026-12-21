@@ -77,7 +77,7 @@ def measure_round(out, p, i):
         log = out / (f'{p}.log' if i == 0 else f'{p}.{i + 1}.log')
         with open(log, 'w') as f:
             status = subprocess.run(
-                ['taskset', '-c', '0-7', '/usr/bin/systemd-run', '--user', '--scope', '-q', '--collect', '-p', 'MemoryAccounting=yes', 'bash', '-c',
+                ['taskset', '-c', '0-7', '/usr/bin/systemd-run', '--user', '--slice-inherit', '--scope', '-q', '--collect', '-p', 'MemoryAccounting=yes', 'bash', '-c',
                  'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!\n'
                  '"$@"; status=$?; kill $sampler; wait $sampler; exit $status',
                  '_', LEAP / 'target/release/leap-elab', 'measure-memory', tree, lake, '--old', '--no-cache', 'build', *mods], cwd=build, env=env, stdout=f, stderr=subprocess.STDOUT).returncode
