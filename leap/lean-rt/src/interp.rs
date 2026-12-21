@@ -1106,6 +1106,12 @@ impl<H: Host> Functions<H> {
         }
     }
 
+    /// Whether function `id` is extern (or missing/disallowed in the current active scope).
+    #[inline(always)]
+    pub fn is_extern(&self, id: u32) -> bool {
+        self.quick_slot_meta(id as usize).1
+    }
+
     /// Candidate primitive IDs when the imported table is `Mapped`, avoiding scanning untouched chunks.
     fn mapped_primitive_candidates(&self) -> Option<Vec<u32>> {
         let ImportedStorage::Mapped { registered, .. } = &self.imported.storage else { return None };
