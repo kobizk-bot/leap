@@ -863,3 +863,9 @@ fn native_simprocs_match_mdata_like_stock() {
 fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
     check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
 }
+
+/// Projection targets and smart unfolding steps share completed reductions at the caller's transparency.
+#[test]
+fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
+    check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
+}
