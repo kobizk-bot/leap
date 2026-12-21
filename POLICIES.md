@@ -18,7 +18,7 @@ Improvements and speed/memory optimizations target `main`, and `next` keeps merg
 
 The only changes that specifically target old-version branches are when they need critical correctness fixes. That means, even as an old-version branch merges `main`, we don't validate that the speed improvements that helped main also help that old-version branch.
 
-The verified kernel on `main` supports the Lean versions of `main` and the listed old-version branches, with a switch for each kernel rule that differs between them, set by each release. `next` carries its Lean version's kernel changes on top of `main`'s kernel until it becomes `main`. When an old-version branch leaves the list, it keeps its own kernel from then on, and `main`'s kernel drops the switches only that version needed.
+Each branch's kernel implements the kernel rules of that branch's Lean version, and only those: every leap release ships its own kernel build for its Lean version. `next` carries its Lean version's kernel rule changes on top of `main`'s kernel until it becomes `main`, and when `main` moves to a new Lean version, the previous version's branch keeps the kernel rules of its version.
 
 ## Compatibility
 
