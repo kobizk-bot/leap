@@ -378,3 +378,8 @@ _private.Lean.Compiler.LCNF.ExplicitBoxing.0.Lean.Compiler.LCNF.run as LcnfExpli
 Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
 Lean.Elab.InfoTree.substitute as InfoTreeSubstitute
+Lean.Name.toString as NameToString
+Lean.NameSet.append as NameSetAppend
+String.toName as StringToName
+Std.Format.pretty as FormatPretty
+Lean.Expr.getUsedConstantsAsSet as ExprUsedConstantsAsSet

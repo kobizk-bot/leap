@@ -3351,6 +3351,12 @@ pub fn method_specs_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name
     rt.call_stub(556, (n, cls, private_specs, field3, ))
 }
 
+/// `Lean.NameSet.ofArray : Array Lean.Name → Lean.NameSet`
+#[inline(always)]
+pub fn name_set_of_array<H: Host>(rt: &mut Rt<H>, l: Ref<'_, Array<Name>>) -> R<Obj<TreeImpl<Name, Any>>> {
+    rt.call_stub(557, (l, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3910,4 +3916,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Leap.methodSpecsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Lean.NameSet.ofArray", Sig { params: &[<Ref<'static, Array<Name>> as Param>::PASS], result: <Obj<TreeImpl<Name, Any>> as Param>::PASS }),
 ];

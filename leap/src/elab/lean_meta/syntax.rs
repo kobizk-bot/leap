@@ -17,6 +17,38 @@ use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
 
 const NO_INFO: usize = 2;
 
+impl<'a> crate::pretty::format::Document<'a> for Ref<'a, lean::Format> {
+    fn piece(self) -> Option<crate::pretty::format::Piece<'a, Self>> {
+        use crate::pretty::format::{Flatten, Piece};
+        use lean::FormatView;
+        Some(match self.view() {
+            FormatView::Nil => Piece::Nil,
+            FormatView::Line => Piece::Line,
+            FormatView::Align(a) => Piece::Align(a.force()),
+            FormatView::Text(t) => Piece::Text(t.field0().as_str()),
+            FormatView::Nest(n) => {
+                let indent = n.indent().downcast::<lean_rt::containers::Int>().expect("Std.Format.nest indent");
+                Piece::Nest(indent.small()?, n.f())
+            }
+            FormatView::Append(a) => Piece::Append(a.field0(), a.field1()),
+            FormatView::Group(g) => Piece::Group(g.field0(), if g.behavior() == 0 { Flatten::AllOrNone } else { Flatten::Fill }),
+            FormatView::Tag(t) => Piece::Tag(t.field1()),
+        })
+    }
+}
+
+lean_rt::prim! {
+    /// `Std.Format.pretty` borrows the document until layout is complete.
+    fn format_pretty[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatPretty => (f, width, indent, column) -> Obj<Str> {
+        if let (Some(w), Some(i), Some(c)) = (width.to_machine(), indent.borrow().to_machine(), column.borrow().to_machine())
+            && let Some(s) = crate::pretty::format::pretty(f.borrow(), w, i, c)
+        {
+            return Ok(Obj::string_of(&s));
+        }
+        rt.fallback_fn((f, width, indent, column))
+    }
+}
+
 lean_rt::prim! {
     /// `FileMap.ofString (s)`.
     fn file_map[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FileMapOfString => (s) -> Obj<lean::FileMap> {
@@ -26,6 +58,7 @@ lean_rt::prim! {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(file_map::<C>());
+    rt.over_sig(format_pretty::<C>());
 }
 
 /// The `FileMap` of `source`. Lean strings contain UTF-8: every newline byte is a complete character, and its
@@ -360,6 +393,54 @@ fn of<C: Core>(h: &mut MetaHost<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn format_layout_matches_lean() {
+        use lean_rt::containers::Int;
+        type F = Obj<lean::Format>;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let ir = rt.ir_fn::<lean_rt::overrides::FormatPretty>().unwrap();
+            let id = super::super::fun(rt, "Std.Format.pretty");
+            let text = |s: &str| F::text(Obj::string_of(s));
+            let nest = |n, f| F::nest(Obj::<Int>::of_i64(n).erase(), f);
+            let join = |fs: Vec<F>| fs.into_iter().fold(F::nil(), F::append);
+            let token = F::tag_(Obj::small(11), text("αβ🙂"));
+            let inner = join(vec![F::align(false), token.clone(), F::line(), text("ab"), F::align(true)]);
+            let mut docs = vec![
+                F::nil(), F::line(), F::align(false), F::align(true), F::tag_(Obj::small(0), F::nil()),
+                text("x\n\nβ\n"), text("α\0β"), nest(-7, inner.clone()), inner.clone(),
+                nest(i64::MIN, inner.clone()), nest(1 << 40, nest(-(1 << 40), inner.clone())),
+            ];
+            for behavior in [0, 1] {
+                let body = F::group(nest(2, inner.clone()), behavior);
+                docs.push(body.clone());
+                docs.push(F::append(body.clone(), text(" tail\n")));
+                docs.push(F::group(join(vec![
+                    text("λ"), F::line(), body.clone(), F::line(), nest(-1, body),
+                    text("\nδ\n "), F::line(), token.clone(), F::line(), text("x"),
+                ]), 1 - behavior));
+                let parts = (0..12).flat_map(|_| [F::line(), token.clone()]);
+                docs.push(F::group(parts.fold(text("("), F::append), behavior));
+            }
+            for w in [0, 1, 3, 5, 6, 8, 11, 120].map(Obj::<Nat>::small).into_iter()
+                .chain([Obj::of_big(num_bigint::BigInt::from(1u8) << 80usize)])
+            {
+                let pretty: lean_rt::typed::Fun<(F, Ref<Nat>, Obj<Nat>, Obj<Nat>), Obj<Str>> = rt.typed_fn(id);
+                for (i, c) in [(0, 0), (2, 0), (3, 3), (2, 7)] {
+                    for (n, f) in docs.iter().enumerate() {
+                        let args = || (f.clone(), w.borrow(), Obj::small(i), Obj::small(c));
+                        let expected = rt.call_ir_sig(ir, args()).unwrap();
+                        let actual = rt.call_fn(pretty, args()).unwrap();
+                        assert_eq!(actual.borrow().as_str(), expected.borrow().as_str(), "doc {n}, width {}, indent {i}, column {c}", w.borrow().big());
+                    }
+                }
+            }
+        }).unwrap().join().unwrap();
+    }
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
