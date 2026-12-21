@@ -18,6 +18,9 @@ fn main() {
         .to_owned();
     assert!(!sysroot.is_empty(), "empty rustc sysroot");
     let tools_dir = PathBuf::from(&sysroot).join(RUSTLIB_BIN);
+    for tool in ["opt", "llc", "rust-lld"] {
+        println!("cargo:rerun-if-changed={}", tools_dir.join(tool).display());
+    }
 
     let rustc_v = Command::new(&rustc)
         .arg("-vV")
