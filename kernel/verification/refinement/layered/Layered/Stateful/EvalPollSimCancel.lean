@@ -6774,7 +6774,7 @@ private theorem compound_let_cancel (own : Option InputId) : CompoundArm own .Le
     obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
     have mode2 := Rec.nbe.Engine.extend.rec_mode en1.native en1.wanted en1.aborted en1.probe
       en1 env₁ _ (inner, extended) ⟨rfl, rfl, rfl, rfl⟩ extend
-    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode2.2.2.1.trans (mode1.2.2.2.1.trans hnext))
+    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode2.2.2.2.1.trans (mode1.2.2.2.1.trans hnext))
 
 private theorem source_binder_cancel {en next : nbe.Engine} {e : U32} {f : nbe.Fail}
     {q rest : Cursor pureSignature}
