@@ -1087,15 +1087,28 @@ mod tests {
         mk_elab_with_env(Vec::new())
     }
 
+    fn push_named(el: &mut Elab<Meta>, name: &str, ty: Expr) -> Expr {
+        let n = el.m.n(name);
+        el.m.push_local(n, ty, None, BI::Default, false)
+    }
+
+    fn err_text(ex: Ex) -> String {
+        match ex.into_caught() {
+            Ok(crate::meta::Caught::Error(msg)) => msg.formatted().unwrap_or_default().to_string(),
+            Ok(_) => String::new(),
+            Err(r) => r.report(),
+        }
+    }
+
     #[test]
     fn solve_by_elim_backtracks_across_candidates() {
         let mut el = mk_empty_elab();
         let prop = el.m.st.prop();
-        let a_ty = el.m.push_local(el.m.n("A"), prop, None, BI::Default, false);
-        let b_ty = el.m.push_local(el.m.n("B"), prop, None, BI::Default, false);
+        let a_ty = push_named(&mut el, "A", prop);
+        let b_ty = push_named(&mut el, "B", prop);
         let p1_ty = el.m.st.pi(Name::ANON, BI::Default, a_ty, prop);
-        let p1 = el.m.push_local(el.m.n("P1"), p1_ty, None, BI::Default, false);
-        let p2 = el.m.push_local(el.m.n("P2"), p1_ty, None, BI::Default, false);
+        let p1 = push_named(&mut el, "P1", p1_ty);
+        let p2 = push_named(&mut el, "P2", p1_ty);
         // f : (x : A) → P1 x → P2 x → B
         let x0 = el.m.st.bvar(0);
         let p1_x = el.m.st.app(p1, x0);
@@ -1103,18 +1116,19 @@ mod tests {
         let p2_x = el.m.st.app(p2, x1);
         let t2 = el.m.st.pi(Name::ANON, BI::Default, p2_x, b_ty);
         let t1 = el.m.st.pi(Name::ANON, BI::Default, p1_x, t2);
-        let f_ty = el.m.st.pi(el.m.n("x"), BI::Default, a_ty, t1);
-        let _f = el.m.push_local(el.m.n("f"), f_ty, None, BI::Default, false);
+        let x_n = el.m.n("x");
+        let f_ty = el.m.st.pi(x_n, BI::Default, a_ty, t1);
+        let _f = push_named(&mut el, "f", f_ty);
         // Dead-end candidate `a1 : A`, `ha1 : P1 a1` (no `P2 a1`).
-        let a1 = el.m.push_local(el.m.n("a1"), a_ty, None, BI::Default, false);
+        let a1 = push_named(&mut el, "a1", a_ty);
         let p1_a1 = el.m.st.app(p1, a1);
-        let _ha1 = el.m.push_local(el.m.n("ha1"), p1_a1, None, BI::Default, false);
+        let _ha1 = push_named(&mut el, "ha1", p1_a1);
         // Working candidate `a2 : A`, `ha2_1 : P1 a2`, `ha2_2 : P2 a2`.
-        let a2 = el.m.push_local(el.m.n("a2"), a_ty, None, BI::Default, false);
+        let a2 = push_named(&mut el, "a2", a_ty);
         let p1_a2 = el.m.st.app(p1, a2);
         let p2_a2 = el.m.st.app(p2, a2);
-        let _ha2_1 = el.m.push_local(el.m.n("ha2_1"), p1_a2, None, BI::Default, false);
-        let _ha2_2 = el.m.push_local(el.m.n("ha2_2"), p2_a2, None, BI::Default, false);
+        let _ha2_1 = push_named(&mut el, "ha2_1", p1_a2);
+        let _ha2_2 = push_named(&mut el, "ha2_2", p2_a2);
 
         let g = el.mvar_id(el.m.new_mvar(b_ty, MKind::SyntheticOpaque));
         let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
@@ -1139,8 +1153,9 @@ mod tests {
     fn solve_by_elim_intro_and_constructor_discharge() {
         let mut el = mk_empty_elab();
         let prop = el.m.st.prop();
-        let p = el.m.push_local(el.m.n("P"), prop, None, BI::Default, false);
-        let p_to_p = el.m.st.pi(el.m.n("h"), BI::Default, p, p);
+        let p = push_named(&mut el, "P", prop);
+        let h_n = el.m.n("h");
+        let p_to_p = el.m.st.pi(h_n, BI::Default, p, p);
         let g = el.mvar_id(el.m.new_mvar(p_to_p, MKind::SyntheticOpaque));
         let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
 
@@ -1168,16 +1183,16 @@ mod tests {
         let elim_ty = st.pi(Name::ANON, BI::Implicit, sort_u, st.pi(Name::ANON, BI::Default, false_e, st.bvar(1)));
         let false_elim_n = st.names.of("False.elim");
         let consts = vec![
-            Const { name: false_n, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, ctors: vec![], is_rec: false, reflexive: false }, unsafe_: false },
+            Const { name: false_n, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, ctors: vec![], all: vec![false_n], nnested: 0, is_rec: false, reflexive: false }, unsafe_: false },
             Const { name: false_elim_n, lparams: vec![u], ty: elim_ty, kind: Kind::Axiom, unsafe_: false },
         ];
         let mut el = Elab::new(Meta::new(st, Env::new(consts), Default::default()));
         let prop = el.m.st.prop();
-        let p = el.m.push_local(el.m.n("P"), prop, None, BI::Default, false);
-        let q = el.m.push_local(el.m.n("Q"), prop, None, BI::Default, false);
+        let p = push_named(&mut el, "P", prop);
+        let q = push_named(&mut el, "Q", prop);
         let false_e = el.m.st.cnst(false_n, &[]);
         let p_to_false = el.m.st.pi(Name::ANON, BI::Default, p, false_e);
-        let _h = el.m.push_local(el.m.n("h"), p_to_false, None, BI::Default, false);
+        let _h = push_named(&mut el, "h", p_to_false);
         let g = el.mvar_id(el.m.new_mvar(q, MKind::SyntheticOpaque));
         let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
 
@@ -1207,16 +1222,13 @@ mod tests {
         let h = Syntax::ident(el.m.n("h"));
         let cfg = SolveByElimConfig::solve_by_elim_default();
 
-        let err1 = el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: true, add: &[], remove: &[] }, &[g1])
-            .unwrap_err().into_caught().unwrap_err().report();
+        let err1 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: true, add: &[], remove: &[] }, &[g1]).unwrap_err());
         assert!(err1.contains("It doesn't make sense to use `*` without `only`."), "got: {err1}");
 
-        let err2 = el.solve_by_elim_process(&cfg, &AssumptionSpec { only: true, star: false, add: &[], remove: &[h.clone()] }, &[g1])
-            .unwrap_err().into_caught().unwrap_err().report();
+        let err2 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: true, star: false, add: &[], remove: &[h.clone()] }, &[g1]).unwrap_err());
         assert!(err2.contains("It doesn't make sense to remove local hypotheses when using `only` without `*`."), "got: {err2}");
 
-        let err3 = el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: false, add: &[], remove: &[h] }, &[g1, g2])
-            .unwrap_err().into_caught().unwrap_err().report();
+        let err3 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: false, add: &[], remove: &[h] }, &[g1, g2]).unwrap_err());
         assert!(err3.contains("Removing local hypotheses is not supported when operating on multiple goals."), "got: {err3}");
     }
 
@@ -1224,14 +1236,15 @@ mod tests {
     fn mvar_dependencies_tracks_indirect_and_delayed_mvars() {
         let mut el = mk_empty_elab();
         let sort0 = el.m.st.sort(Level(0));
-        let sort1 = el.m.st.sort(el.m.st.lv.succ(Level(0)));
+        let one = el.m.st.lv.succ(Level(0));
+        let sort1 = el.m.st.sort(one);
         let m1 = el.m.new_mvar(sort1, MKind::Natural);
         let m1_id = el.mvar_id(m1);
         let m2 = el.m.new_mvar(m1, MKind::Natural);
         let m2_id = el.mvar_id(m2);
         let m3 = el.m.new_mvar(sort0, MKind::Natural);
         let m3_id = el.mvar_id(m3);
-        let _x = el.m.push_local(el.m.n("x"), m1, None, BI::Default, false);
+        let _x = push_named(&mut el, "x", m1);
         let m4 = el.m.new_mvar(sort0, MKind::SyntheticOpaque);
         let m4_id = el.mvar_id(m4);
 
