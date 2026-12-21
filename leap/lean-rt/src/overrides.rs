@@ -6340,3 +6340,31 @@ impl Signature for GuardWhitespace {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Lean.Syntax.hasMissing : Lean.Syntax → Bool`
+pub enum SyntaxHasMissing {}
+
+impl ParamAt<0> for SyntaxHasMissing { type T = Syntax; }
+impl Signature for SyntaxHasMissing {
+    const NAME: &'static str = "Lean.Syntax.hasMissing";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Syntax> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Syntax>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0`, of `_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn : Lean.Elab.Command.Linter`
+pub enum GlobalAttributeIn {}
+
+impl ParamAt<0> for GlobalAttributeIn { type T = Syntax; }
+impl ParamAt<1> for GlobalAttributeIn { type T = CommandContext; }
+impl ParamAt<2> for GlobalAttributeIn { type T = Any; }
+impl Signature for GlobalAttributeIn {
+    const NAME: &'static str = "_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Syntax>, Ref<'a, CommandContext>, Ref<'a, Any>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
