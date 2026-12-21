@@ -6,7 +6,6 @@ use super::{COMPILER_CELLS, Elab, Meta, MetaHost, command_runtime, env, frame, l
 use crate::core::Core;
 use crate::elab::{command_state::PublishedCommand, hygiene};
 use crate::meta::Meta as Native;
-use crate::name::Name;
 use lean_rt::interp::{Rt, Trap};
 use lean_rt::obj::{Any, Obj};
 use lean_rt::typed::Erased;
@@ -92,7 +91,7 @@ pub(crate) struct Pending {
     spec: Obj<FrameSpec>,
     action: Obj,
     quotation: hygiene::HandlerQuotation,
-    pub(in crate::elab) class_checks: Vec<(Name, crate::syntax::Syntax)>,
+    pub(in crate::elab) continuation: Option<Box<crate::elab::SavedCommandWork>>,
 }
 
 impl Input {
@@ -178,23 +177,19 @@ fn compile(
 }
 
 impl Pending {
-    pub(crate) fn finish(self, e: &mut Elab<Native>) -> Result<()> {
-        let checks = self.class_checks;
-        let quotation = self.quotation;
-        let run_checks = |e: &mut Elab<Native>| -> Result<()> {
-            for (decl, reference) in checks {
-                e.with_ref(&reference, |me| me.check_class_definition(decl))
-                    .map_err(|x| e.failure_text(x))?;
-            }
-            Ok(())
-        };
+    pub(crate) fn finish(mut self, e: &mut Elab<Native>) -> Result<()> {
+        let work = self.continuation.take().expect("a queued compiler has its declaration's continuation");
+        e.with_handler_quotation(self.quotation.clone(), |e| e.resume_compilation(*work, |e| self.install(e)))
+    }
+
+    fn install(self, e: &mut Elab<Native>) -> Result<()> {
         let output = match self.result.finish(e) {
             Ok(output) => output,
             Err(reason) => {
                 if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
                     eprintln!("compiler owner: {reason}");
                 }
-                let fallback = e.with_handler_quotation(quotation, |e| e.with_exporting(false, |e| e.with_scopes_restored(|e| e.in_completed_command_task_log(|e| {
+                let fallback = e.with_exporting(false, |e| e.with_scopes_restored(|e| e.in_completed_command_task_log(|e| {
                     let mut meta = Meta::<Native>::enter(e).ok_or("no command runtime")
                         .map_err(crate::meta::Ex::error)?;
                     let records = meta.run_lean_command_impl(
@@ -205,9 +200,8 @@ impl Pending {
                         .map_err(crate::meta::Ex::error)?;
                     drop(meta);
                     e.take_records(records)
-                })))).map_err(|x| e.failure_text(x));
+                }))).map_err(|x| e.failure_text(x));
                 fallback?;
-                run_checks(e)?;
                 if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker")
                     && let command_runtime::Decline::Unexpected(reason) = reason
                 {
@@ -229,8 +223,7 @@ impl Pending {
         output.cells.install(rt, &values)?;
         drop(layer);
         e.take_records(records).map_err(|x| e.failure_text(x))?;
-        e.append_native_snapshot_task(messages, None).map_err(|x| e.failure_text(x))?;
-        run_checks(e)
+        e.append_native_snapshot_task(messages, None).map_err(|x| e.failure_text(x))
     }
 }
 
@@ -279,7 +272,7 @@ pub(super) fn run<C: Core>(
             rt.host.sync.clear();
             let e = rt.elab();
             assert!(e.compilation.is_none());
-            e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone(), quotation, class_checks: Vec::new() });
+            e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone(), quotation, continuation: None });
             Ok(Some(Vec::new()))
         }
         Err(reason) => {

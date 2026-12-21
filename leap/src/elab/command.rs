@@ -581,6 +581,29 @@ impl<C: Core> Elab<C> {
     fn after_compilation_here(&mut self, at: super::lean_meta::CompileAt) -> R<()> {
         let ranges = std::mem::take(&mut self.after_compile_ranges);
         self.compile_groups(self.compile_queue.len(), at)?;
+        if at == super::lean_meta::CompileAt::CommandEnd && self.compilation.is_some() {
+            // The compiler can register records of its own. Both kinds
+            // of declaration ranges and the class checks follow them.
+            let mut work = self.take_command_work();
+            work.after_compile_ranges = ranges;
+            self.compilation.as_mut().unwrap().continuation = Some(Box::new(work));
+            return Ok(());
+        }
+        self.after_compiler_records(ranges)
+    }
+
+    pub(super) fn resume_compilation(
+        &mut self, work: super::SavedCommandWork, install: impl FnOnce(&mut Self) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let outer = self.take_command_work();
+        self.restore_command_work(work);
+        let ranges = std::mem::take(&mut self.after_compile_ranges);
+        let result = install(self).and_then(|()| self.after_compiler_records(ranges).map_err(|x| self.failure_text(x)));
+        self.restore_command_work(outer);
+        result
+    }
+
+    fn after_compiler_records(&mut self, ranges: smallvec::SmallVec<[(Name, Syntax); 1]>) -> R<()> {
         self.publish_pending_entries();
         // Each in the context it was applied in, a declaration's continuing its name generator.
         let mut last: Option<(Name, Vec<usize>, usize)> = None;
@@ -625,13 +648,8 @@ impl<C: Core> Elab<C> {
             }
             self.publish_pending_entries();
         }
-        let checks = std::mem::take(&mut self.class_def_checks);
-        if at == super::lean_meta::CompileAt::CommandEnd && let Some(pending) = self.compilation.as_mut() {
-            pending.class_checks.extend(checks);
-        } else {
-            for (decl, reference) in checks {
-                self.with_ref(&reference, |me| me.check_class_definition(decl))?;
-            }
+        for (decl, reference) in std::mem::take(&mut self.class_def_checks) {
+            self.with_ref(&reference, |me| me.check_class_definition(decl))?;
         }
         for (decl, source) in ranges {
             self.add_builtin_declaration_ranges(decl, &source);

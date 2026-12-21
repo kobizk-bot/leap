@@ -722,6 +722,33 @@ def lastStep (n : Nat) := withDefault (immediate n)
     assert_eq!(run("worker"), expected);
 }
 
+/// The compiler records noncomputability before the declaration's
+/// source ranges. A later command must see the entries in that order.
+#[test]
+fn command_reader_publishes_compiler_records_before_ranges() {
+    let source = r#"import Lean
+noncomputable section
+abbrev chosen : Nat := Classical.choice ⟨7⟩
+def anotherChoice (x : Nat) := chosen + x
+end
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"]);
+        if mode == "worker" {
+            assert!(stderr.contains("compiler worker: AeneasMeta:"), "{stderr}");
+        }
+        let entries = std::fs::read_to_string(out.join("AeneasMeta.jsonl")).unwrap();
+        let tag = entries.find(r#""noncomputable":["chosen"]"#).expect("compiler tag");
+        let range = entries.find(r#""declRanges":["chosen"]"#).expect("declaration range");
+        assert!(tag < range, "{entries}");
+        (entries, rows(&out).pop().unwrap()["artifact"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
+
 /// A failed compiler task retains its source reference and sets the
 /// noncomputable tag before the next definition is compiled.
 #[test]
