@@ -300,7 +300,7 @@ fn ty_code(t: Ty) -> u8 {
     TYS.iter().position(|&u| u == t).expect("an IR type") as u8
 }
 
-fn ty_of_code(c: u8) -> Ty {
+pub(crate) fn ty_of_code(c: u8) -> Ty {
     TYS[c as usize]
 }
 

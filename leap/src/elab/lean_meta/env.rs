@@ -8786,10 +8786,16 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         // uses the same module sequence as its importedEntries and the environment header.
         let key = (module.0, i);
         if !rt.host.exts.imported_states.contains_key(&key) {
-            let add = p.ref_handle().field(2).to_owned();
             let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, image_table.present(), |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
-            let out = rt.apply_obj(add, [ordered, ctx.clone(), Obj::scalar(0)])?;
-            let st = est_value_obj(rt, out, &format!("the state of {name}"))?;
+            let st = if name == "_private.Lean.Namespace.0.Lean.namespacesExt" {
+                let hdr = header(rt, module)?;
+                let modules = hdr.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
+                maps::build_namespaces_state(modules, ordered.borrow())
+            } else {
+                let add = p.ref_handle().field(2).to_owned();
+                let out = rt.apply_obj(add, [ordered, ctx.clone(), Obj::scalar(0)])?;
+                est_value_obj(rt, out, &format!("the state of {name}"))?
+            };
             rt.host.exts.imported_states.insert(key, State::from(st));
         }
         (rt.host.exts.imported_states[&key].clone().into_obj(), false)
@@ -12568,11 +12574,17 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     let names = Obj::<lean_rt::view::Array<lean::Name>>::array_of(std::iter::once(name.to_owned()));
     let out = lean_rt::calls::mark_mod_inits_run(rt, names.borrow(), Erased)?;
     est_value_obj(rt, out.erase(), "the imported modules' initializers")?;
-    let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns[f as usize].name().to_owned()));
-    let runs = lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?;
+    // `Leap.initsToRun` sets `initRuntime := Elab.inServer.get opts || mod.irPhases != .runtime`, so any
+    // non-`.runtime` import (tag != 0) runs every regular initializer unconditionally.
+    let runs = if import.ir_phases() != 0 {
+        None
+    } else {
+        let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns.imported_name(f as usize).to_owned()));
+        Some(lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?)
+    };
     let mut completed = Vec::new();
     for (k, f) in inits.into_iter().enumerate() {
-        if runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
+        if let Some(ref runs) = runs && runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
             return Ok(Err(e.into_raw()));
         }

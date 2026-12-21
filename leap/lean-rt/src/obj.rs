@@ -2650,17 +2650,28 @@ static IMMUTABLE_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static IMMUTABLE_MAX: AtomicUsize = AtomicUsize::new(0);
 static IMMUTABLE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-#[derive(Clone, Copy)]
+const SPAN_CACHE_LEN: usize = 16;
+
 struct ImmutableSpanCache {
-    epoch: u64,
-    next: u8,
-    entries: [(usize, usize, bool); 4],
+    epoch: std::cell::Cell<u64>,
+    next: std::cell::Cell<u8>,
+    last: std::cell::Cell<u8>,
+    entries: [std::cell::Cell<(usize, usize, bool)>; SPAN_CACHE_LEN],
+}
+
+impl ImmutableSpanCache {
+    const fn new() -> Self {
+        Self {
+            epoch: std::cell::Cell::new(0),
+            next: std::cell::Cell::new(0),
+            last: std::cell::Cell::new(0),
+            entries: [const { std::cell::Cell::new((0, 0, false)) }; SPAN_CACHE_LEN],
+        }
+    }
 }
 
 thread_local! {
-    static IMMUTABLE_SPAN_CACHE: std::cell::Cell<ImmutableSpanCache> = const {
-        std::cell::Cell::new(ImmutableSpanCache { epoch: 0, next: 0, entries: [(0, 0, false); 4] })
-    };
+    static IMMUTABLE_SPAN_CACHE: ImmutableSpanCache = const { ImmutableSpanCache::new() };
 }
 
 /// Register a mapped compacted region `[begin, begin + size)` as persistent/immutable.
@@ -2690,7 +2701,7 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
-/// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
+/// Per-traversal immutable-range membership checker backed by a 16-entry TLS span cache, avoiding
 /// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
 pub(crate) struct SpanLookup<'a> {
     min: usize,
@@ -2708,7 +2719,18 @@ impl SpanLookup<'_> {
         let max = IMMUTABLE_MAX.load(Ordering::Acquire);
         let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
         let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
-        Self { min, max, epoch, lo: 0, hi: 0, imm: false, guard: None }
+        let (lo, hi, imm) = if epoch != 0 {
+            IMMUTABLE_SPAN_CACHE.with(|cache| {
+                if cache.epoch.get() == epoch {
+                    cache.entries[cache.last.get() as usize].get()
+                } else {
+                    (0, 0, false)
+                }
+            })
+        } else {
+            (0, 0, false)
+        };
+        Self { min, max, epoch, lo, hi, imm, guard: None }
     }
 
     #[inline(always)]
@@ -2724,25 +2746,39 @@ impl SpanLookup<'_> {
 
     #[cold]
     fn lookup_miss(&mut self, addr: usize) -> bool {
-        let mut cache = IMMUTABLE_SPAN_CACHE.get();
-        if cache.epoch == self.epoch {
-            for &(lo, hi, imm) in &cache.entries {
-                if addr >= lo && addr < hi {
-                    self.lo = lo;
-                    self.hi = hi;
-                    self.imm = imm;
-                    return imm;
+        let hit = IMMUTABLE_SPAN_CACHE.with(|cache| {
+            if cache.epoch.get() == self.epoch {
+                for (i, slot) in cache.entries.iter().enumerate() {
+                    let (lo, hi, imm) = slot.get();
+                    if addr >= lo && addr < hi {
+                        cache.last.set(i as u8);
+                        return Some((lo, hi, imm));
+                    }
+                }
+            } else {
+                cache.epoch.set(self.epoch);
+                cache.next.set(0);
+                cache.last.set(0);
+                for slot in &cache.entries {
+                    slot.set((0, 0, false));
                 }
             }
-        } else {
-            cache = ImmutableSpanCache { epoch: self.epoch, next: 0, entries: [(0, 0, false); 4] };
+            None
+        });
+        if let Some((lo, hi, imm)) = hit {
+            self.lo = lo;
+            self.hi = hi;
+            self.imm = imm;
+            return imm;
         }
         let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         let (lo, hi, imm) = range_span(guard, self.min, self.max, addr);
-        let slot = (cache.next as usize) & 3;
-        cache.entries[slot] = (lo, hi, imm);
-        cache.next = ((slot + 1) & 3) as u8;
-        IMMUTABLE_SPAN_CACHE.set(cache);
+        IMMUTABLE_SPAN_CACHE.with(|cache| {
+            let slot = (cache.next.get() as usize) & (SPAN_CACHE_LEN - 1);
+            cache.entries[slot].set((lo, hi, imm));
+            cache.next.set(((slot + 1) & (SPAN_CACHE_LEN - 1)) as u8);
+            cache.last.set(slot as u8);
+        });
         self.lo = lo;
         self.hi = hi;
         self.imm = imm;
