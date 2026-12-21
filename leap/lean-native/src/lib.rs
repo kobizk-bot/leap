@@ -1172,37 +1172,37 @@ mod tests {
         SLOW_SENTINEL.with(|c| *c.borrow_mut() = Some(slow_expr));
 
         lean_rt::prim! {
-            fn stub_owned1(_rt: TestHost, _e: Obj) -> Obj {
+            fn stub_owned1(_rt, _e: Obj) -> Obj {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
             }
         }
         lean_rt::prim! {
-            fn stub_owned_erased(_rt: TestHost, _e: Obj, _h: Obj) -> Obj {
+            fn stub_owned_erased(_rt, _e: Obj, _h: Obj) -> Obj {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
             }
         }
         lean_rt::prim! {
-            fn stub_borrow1(_rt: TestHost, _e: Ref<'_>) -> Obj {
+            fn stub_borrow1(_rt, _e: Ref<'_>) -> Obj {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
             }
         }
         lean_rt::prim! {
-            fn stub_num_args(_rt: TestHost, _e: Ref<'_>) -> Obj<Nat> {
+            fn stub_num_args(_rt, _e: Ref<'_>) -> Obj<Nat> {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(Obj::<Nat>::small(777))
             }
         }
         lean_rt::prim! {
-            fn stub_bool_bb(_rt: TestHost, _e: Ref<'_>, _n: Ref<'_>) -> bool {
+            fn stub_bool_bb(_rt, _e: Ref<'_>, _n: Ref<'_>) -> bool {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(true)
             }
         }
         lean_rt::prim! {
-            fn stub_bool_bbo(_rt: TestHost, _e: Ref<'_>, _n: Ref<'_>, _a: Obj) -> bool {
+            fn stub_bool_bbo(_rt, _e: Ref<'_>, _n: Ref<'_>, _a: Obj) -> bool {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(true)
             }
