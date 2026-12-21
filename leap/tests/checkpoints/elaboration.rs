@@ -861,6 +861,13 @@ fn lazy_imported_parsers_match_stock_when_forced() {
     check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
 }
 
+/// A bare delayed metavariable survives `instantiateMVars` unchanged while Pass 1 still compresses its
+/// pending assignment back into `MetavarContext.eAssignment`.
+#[test]
+fn bare_delayed_pending_compression_normalizes_in_pass1() {
+    check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
+}
+
 /// The type, constructor and recursor are published before compilation. A synchronous
 /// compiler exception stops the remaining constructions. An async task reports its
 /// exception independently of the elaborator building the projections.
