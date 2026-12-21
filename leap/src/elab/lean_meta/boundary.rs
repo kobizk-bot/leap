@@ -1983,13 +1983,13 @@ pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, le
             let mut needs_sync = false;
             let mut comp = terms::Compressed::default();
             let h = terms::levels::instantiate_unsynced_level_compress(rt, mctx, l, Some(&mut comp.levels), &mut needs_sync)?;
-            if needs_sync || (!comp.is_empty() && rt.host.sync.tracks_addr(mctx.addr())) {
+            if needs_sync {
                 None
             } else {
                 let out_mctx = if comp.is_empty() {
                     mctx.to_owned()
                 } else {
-                    state::compress_unsynced(mctx.to_owned(), comp)
+                    state::compress_unsynced(rt, mctx, comp)
                 };
                 Some((out_mctx, h))
             }

@@ -310,6 +310,17 @@ pub(super) struct CallbackCheckpoint {
     caller_levels: LevelInputs,
 }
 
+/// A compressed `MetavarContext` built by `compress_unsynced` from a tracked context without
+/// rolling back the engine. Retained only while Lean still holds `out`; if `sync_go` later sees
+/// `out`, it restores `base`'s version and replays the compressed reassignments onto the engine.
+#[derive(Clone)]
+struct CompressedAlias {
+    out: Obj<lean::MetavarContext>,
+    base: Obj<lean::MetavarContext>,
+    exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
+    levels: Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+}
+
 /// The synchronized contexts of a suspended Lean caller.
 pub(super) struct FrameVersions<P> {
     inputs: LevelInputs,
@@ -318,6 +329,7 @@ pub(super) struct FrameVersions<P> {
     version_by_addr: FxHashMap<usize, smallvec::SmallVec<[usize; 1]>>,
     live_versions: Vec<usize>,
     held: FxHashMap<usize, Version<P>>,
+    compressed: FxHashMap<usize, CompressedAlias>,
     level_extensions: FxHashMap<u64, LevelExtension>,
     depth: usize,
     base_floor: usize,
@@ -384,6 +396,8 @@ pub struct Sync<C: Core> {
     live_versions: Vec<usize>,
     /// The synchronized contexts off that path that Lean code still holds, by address.
     held: FxHashMap<usize, Version<C::Point>>,
+    /// Unsynced path-compressed copies of tracked contexts, keyed by the compressed context's address.
+    compressed: FxHashMap<usize, CompressedAlias>,
     /// The native simp runs whose Lean callbacks run, innermost last.
     runs: Vec<RunContext<C::Point>>,
     /// The next version's `seq`.
@@ -706,12 +720,11 @@ impl<C: Core> Sync<C> {
         super::phm::phm_extension(base.decls(), m.decls(), &|x, y| x.eq(y), &|_| false, IMPORT_LIMIT, &mut 0)
     }
 
-    /// Whether `addr` is tracked in `versions` or `held` (so mutating its assignments via
-    /// compression should go through `state::sync` + `record_compression` to keep tracked
-    /// versions and their unexported native state aligned).
-    pub(super) fn tracks_addr(&self, addr: usize) -> bool {
-        self.held.contains_key(&addr)
-            || self.versions.iter().any(|v| v.obj.as_ref().is_some_and(|o| o.borrow().addr() == addr))
+    /// Whether `addr` is tracked in `versions`, `held`, or `compressed`.
+    pub(super) fn tracks_or_aliased(&self, addr: usize) -> bool {
+        self.compressed.contains_key(&addr)
+            || self.held.contains_key(&addr)
+            || self.find_version_by_addr(addr).is_some()
     }
 
     /// A one-off reduction can cost more to synchronize than to run in Lean. Keep the
@@ -745,6 +758,7 @@ impl<C: Core> Sync<C> {
             version_by_addr: FxHashMap::default(),
             live_versions: Vec::new(),
             held: FxHashMap::default(),
+            compressed: FxHashMap::default(),
             runs: Vec::new(),
             seq: 0,
             until_collection: 0,
@@ -801,6 +815,14 @@ impl<C: Core> Sync<C> {
         s.versions = self.versions.iter().map(fork).collect();
         s.rebuild_version_index();
         s.held = self.held.iter().map(|(&k, v)| (k, fork(v))).collect();
+        let clamped_addrs: FxHashSet<usize> = self.versions.iter()
+            .filter(|v| v.clamped)
+            .filter_map(|v| v.obj.as_ref().map(|o| o.borrow().addr()))
+            .collect();
+        s.compressed = self.compressed.iter()
+            .filter(|(_, a)| !clamped_addrs.contains(&a.base.borrow().addr()))
+            .map(|(&k, v)| (k, v.clone()))
+            .collect();
         s.seq = self.seq;
         s.until_collection = self.until_collection;
         s.depth = self.depth;
@@ -831,6 +853,7 @@ impl<C: Core> Sync<C> {
             version_by_addr: std::mem::take(&mut self.version_by_addr),
             live_versions: std::mem::take(&mut self.live_versions),
             held: std::mem::take(&mut self.held),
+            compressed: std::mem::take(&mut self.compressed),
             level_extensions: std::mem::take(&mut self.level_extensions),
             depth: std::mem::take(&mut self.depth),
             base_floor: std::mem::take(&mut self.base_floor),
@@ -847,6 +870,7 @@ impl<C: Core> Sync<C> {
         self.version_by_addr = caller.version_by_addr;
         self.live_versions = caller.live_versions;
         self.held = caller.held;
+        self.compressed = caller.compressed;
         self.level_extensions = caller.level_extensions;
         self.depth = caller.depth;
         self.base_floor = caller.base_floor;
@@ -895,6 +919,7 @@ impl<C: Core> Sync<C> {
         self.version_by_addr.clear();
         self.live_versions.clear();
         self.held.clear();
+        self.compressed.clear();
         self.level_extensions.clear();
         self.base_floor = 0;
         self.base_watermark = 0;
@@ -1036,6 +1061,7 @@ impl<C: Core> Sync<C> {
 
     /// Keep the base, current context, active call floors, and contexts Lean can still restore.
     fn collect_versions(&mut self) {
+        self.compressed.retain(|_, a| held(a.out.borrow().erase()));
         let last = self.versions.len().saturating_sub(1);
         let base_floor = self.base_floor;
         let floors = &self.floors;
@@ -1120,6 +1146,7 @@ impl<C: Core> Sync<C> {
         self.clear();
         crate::shared::clear_vec(&mut self.versions);
         crate::shared::clear_map(&mut self.held);
+        crate::shared::clear_map(&mut self.compressed);
         crate::shared::clear_vec(&mut self.inputs.ids);
         crate::shared::clear_set(&mut self.inputs.seen);
         crate::shared::clear_map(&mut self.locals.matched);
@@ -3115,6 +3142,73 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
+    if let Some(alias) = rt.host.sync.compressed.get(&addr).cloned() {
+        let base_addr = alias.base.borrow().addr();
+        let restored = if rt.host.sync.versions[top].addr() == base_addr {
+            true
+        } else if let Some(i) = rt.host.sync.find_version_by_addr(base_addr).filter(|&i| i >= floor) {
+            with_postponed(rt, |rt| restore_version(rt, i));
+            true
+        } else if rt.host.sync.held.get(&base_addr).is_some_and(|v| v.seq >= watermark) {
+            let v = rt.host.sync.held.remove(&base_addr).expect("a held version");
+            with_postponed(rt, |rt| restore_held(rt, v));
+            true
+        } else {
+            false
+        };
+        if restored {
+            rt.host.sync.compressed.remove(&addr);
+            for (name, new_val) in &alias.exprs {
+                if !new_val.borrow().is_external() {
+                    rt.host.hs.lean_assigned_values = true;
+                }
+                if let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(name.borrow()))
+                    && rt.elab().m.assignment(j).is_some()
+                {
+                    let ctx = rt.elab().m.mdecl(j).lctx;
+                    let x = to_expr_in(rt, ctx, new_val.borrow().erase())?;
+                    if rt.elab().m.assignment(j) != Some(x) {
+                        rt.elab().m.reassign_pub(j, x);
+                    }
+                }
+            }
+            for (id, new_lvl) in &alias.levels {
+                if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(id.borrow()))
+                    && rt.elab().m.lassignment(j).is_some()
+                {
+                    let lv = super::handles::to_level(&mut rt.host, new_lvl.borrow().erase())?;
+                    if rt.elab().m.lassignment(j) != Some(lv) {
+                        rt.elab().m.lreassign_pub(j, lv);
+                    }
+                }
+            }
+            if let Some(last) = rt.host.sync.versions.last() {
+                let open = last.open.clone();
+                let lmvars = last.lmvars.clone();
+                let lopen = last.lopen.clone();
+                let depth = last.depth;
+                let declared = last.declared.clone();
+                let point = rt.elab().m.point();
+                let mvars = rt.elab().m.num_mvars();
+                let renamed = rt.host.hs.renames();
+                rt.host.sync.record(Version {
+                    obj: Some(mc.to_owned()),
+                    point: Some(point),
+                    seq: 0,
+                    mvars,
+                    open,
+                    lmvars,
+                    lopen,
+                    depth,
+                    declared,
+                    renamed,
+                    clamped: false,
+                });
+                rt.host.sync.scanned_revision = None;
+            }
+            return Ok(());
+        }
+    }
     let clamped =
         rt.host.sync.versions[..floor].iter().any(|v| v.obj.as_ref().is_some_and(|o| o.borrow().addr() == addr))
         || rt.host.sync.held.contains_key(&addr);
@@ -3731,27 +3825,70 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
 
 /// Apply compressed expression and level assignments directly to an unsynced `MetavarContext`
 /// without mutating engine state, keeping the newest normalized value for each metavariable.
-pub(super) fn compress_unsynced(
-    mut m: Obj<lean::MetavarContext>,
+/// If `orig` is tracked in `versions`, `held`, or `compressed`, records a `CompressedAlias` so a
+/// later `state::sync` on the returned context restores the tracked version (and any unexported
+/// native state) in O(1) and replays the compressed reassignments onto the engine.
+pub(super) fn compress_unsynced<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    orig: Ref<'_, lean::MetavarContext>,
     comp: super::terms::Compressed,
 ) -> Obj<lean::MetavarContext> {
+    let mut m = orig.to_owned();
+    let mut applied_e: Vec<(Obj<lean::Name>, Obj<lean::Expr>)> = Vec::new();
     let mut seen_e: NameSet = NameSet::default();
     for (name, new_val) in comp.exprs.into_iter().rev() {
         if !seen_e.insert(NameKey::of(name.borrow())) {
             continue;
         }
         if super::phm::id_value(m.borrow().e_assignment(), name.borrow()).is_some() {
-            m = assign_expr(m, name.borrow(), new_val);
+            m = assign_expr(m, name.borrow(), new_val.clone());
+            applied_e.push((name, new_val));
         }
     }
+    let mut applied_l: Vec<(Obj<lean::Name>, Obj<lean::Level>)> = Vec::new();
     let mut seen_l: NameSet = NameSet::default();
     for (id, new_lvl) in comp.levels.into_iter().rev() {
         if !seen_l.insert(NameKey::of(id.borrow())) {
             continue;
         }
         if super::phm::id_value(m.borrow().l_assignment(), id.borrow()).is_some() {
-            m = assign_level(m, id.borrow(), new_lvl);
+            m = assign_level(m, id.borrow(), new_lvl.clone());
+            applied_l.push((id, new_lvl));
         }
+    }
+    if applied_e.is_empty() && applied_l.is_empty() {
+        return m;
+    }
+    let orig_addr = orig.addr();
+    let out_addr = m.borrow().addr();
+    if let Some(prev) = rt.host.sync.compressed.get(&orig_addr).cloned() {
+        let mut exprs = applied_e;
+        for (name, val) in prev.exprs {
+            if seen_e.insert(NameKey::of(name.borrow())) {
+                exprs.push((name, val));
+            }
+        }
+        let mut levels = applied_l;
+        for (id, lvl) in prev.levels {
+            if seen_l.insert(NameKey::of(id.borrow())) {
+                levels.push((id, lvl));
+            }
+        }
+        rt.host.sync.compressed.insert(out_addr, CompressedAlias {
+            out: m.clone(),
+            base: prev.base,
+            exprs,
+            levels,
+        });
+    } else if rt.host.sync.held.contains_key(&orig_addr)
+        || rt.host.sync.find_version_by_addr(orig_addr).is_some()
+    {
+        rt.host.sync.compressed.insert(out_addr, CompressedAlias {
+            out: m.clone(),
+            base: orig.to_owned(),
+            exprs: applied_e,
+            levels: applied_l,
+        });
     }
     m
 }

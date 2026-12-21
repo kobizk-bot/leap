@@ -2502,7 +2502,11 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         // Build two large (>64 decls) disjoint MetavarContexts `ctx_a` and `ctx_b` from `base`.
         let base = initial(rt, &[]).unwrap();
 
-        // Branch B: 70 expr mvars (one direct-assigned, one delayed-assigned) + 1 level mvar assigned.
+        // Branch B: 70 expr mvars (one direct-assigned, one delayed-assigned, one chained) + 1 level mvar
+        // + 1 branch-B-only unexported native mvar (rolled back on Branch A).
+        let b_hidden = rt.elab().m.new_mvar(ty, MKind::Natural);
+        let E::MVar(b_hidden_id) = rt.elab().m.st.get(b_hidden) else { unreachable!() };
+        rt.elab().m.assign(b_hidden_id, prop);
         let mut b_mvars = Vec::new();
         for _ in 0..70 {
             b_mvars.push(rt.elab().m.new_mvar(ty, MKind::Natural));
@@ -2510,10 +2514,12 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let E::MVar(b_assn_id) = rt.elab().m.st.get(b_mvars[0]) else { unreachable!() };
         let E::MVar(b_del_id) = rt.elab().m.st.get(b_mvars[1]) else { unreachable!() };
         let E::MVar(b_pend_id) = rt.elab().m.st.get(b_mvars[2]) else { unreachable!() };
+        let E::MVar(b_chain_id) = rt.elab().m.st.get(b_mvars[3]) else { unreachable!() };
         let fv = rt.elab().m.st.fvar(42);
         let fv_name = handles::fvar_name(&mut rt.host, 42);
         let fv_lean = lean_rt::calls::expr_fvar(rt, fv_name).unwrap();
         rt.elab().m.assign(b_assn_id, prop);
+        rt.elab().m.assign(b_chain_id, b_mvars[0]);
         rt.elab().m.assign_delayed(b_del_id, vec![42], b_pend_id);
         rt.elab().m.assign(b_pend_id, fv);
         let b_lu = rt.elab().m.new_lmvar();
@@ -2573,19 +2579,33 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
         assert!(matches!(out_l.borrow().snd().view(rt).unwrap(), lean::LevelView::Succ(_)));
 
-        // 3b. Chained assignment on an untracked copy of `ctx_b` compresses `e_assignment` without syncing.
-        let E::MVar(b_chain_id) = rt.elab().m.st.get(b_mvars[3]) else { unreachable!() };
+        // 3b. Chained assignment on tracked held `ctx_b` compresses `e_assignment` without syncing,
+        // leaves original `ctx_b` untouched, and restores `ctx_b`'s version (with unexported native
+        // state) plus the compressed assignment when later synced.
         let b_chain_name = handles::mvar_name(&mut rt.host, b_chain_id);
-        let b_assn_name2 = handles::mvar_name(&mut rt.host, b_assn_id);
-        let b_assn_ref = lean_rt::calls::expr_mvar(rt, b_assn_name2).unwrap();
-        let ctx_b_untracked = assign_expr(ctx_b.borrow().copy_ctor(), b_chain_name.borrow(), b_assn_ref);
-        assert!(!rt.host.sync.tracks_addr(ctx_b_untracked.borrow().addr()));
+        assert!(rt.host.sync.tracks_or_aliased(ctx_b.borrow().addr()));
         let b_chain_e = lean_rt::calls::expr_mvar(rt, b_chain_name.clone()).unwrap();
-        let (out_comp_mctx, _) = boundary::instantiate_mvars_of(rt, ctx_b_untracked.borrow(), b_chain_e.borrow()).unwrap();
-        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before, "untracked compression must not sync");
+        let (out_comp_mctx, out_comp_expr) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), b_chain_e.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before, "tracked compression must not sync");
+        assert!(!out_comp_mctx.borrow().same(ctx_b.borrow()), "compression returns a fresh mctx");
+        let lean::ExprView::Sort(sce) = out_comp_expr.borrow().view(rt).unwrap() else { panic!("expected Prop") };
+        assert!(matches!(sce.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
         let comp_val = phm::id_value(out_comp_mctx.borrow().e_assignment(), b_chain_name.borrow()).unwrap();
         let lean::ExprView::Sort(sc) = comp_val.view(rt).unwrap() else { panic!("expected compressed Prop in e_assignment") };
         assert!(matches!(sc.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
+        let orig_val = phm::id_value(ctx_b.borrow().e_assignment(), b_chain_name.borrow()).unwrap();
+        assert!(matches!(orig_val.view(rt).unwrap(), lean::ExprView::MVar(_)), "original tracked ctx_b must not be mutated");
+
+        // Syncing `out_comp_mctx` restores `ctx_b`'s tracked version via `CompressedAlias` and replays compression.
+        sync(rt, out_comp_mctx.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), out_comp_mctx.borrow().addr());
+        assert_eq!(rt.elab().m.assignment(b_chain_id), Some(prop), "replayed compression must update engine assignment");
+        assert_eq!(rt.elab().m.assignment(b_hidden_id), Some(prop), "replayed alias must restore branch-B unexported native state");
+        assert_eq!(rt.elab().m.assignment(outer_id), Some(prop), "replayed alias must preserve outer unexported native state");
+        // Move back to `ctx_a` on top before testing `needs_sync` fallback on `ctx_b`.
+        sync(rt, ctx_a.borrow()).unwrap();
+        assert_eq!(rt.elab().m.assignment(b_hidden_id), None, "branch A must not see branch-B unexported state");
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
 
         // 4. Unexported outer native expr mvar triggers `needs_sync` fallback and resolves to `Prop`.
         let (_, out_outer_expr) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), outer_lean.borrow()).unwrap();

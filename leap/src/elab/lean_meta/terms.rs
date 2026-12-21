@@ -4673,10 +4673,10 @@ impl DirectInstCache {
 /// `mctx.l_decls`, `needs_sync` triggers fallback to `state::sync`.
 ///
 /// Path-compressed assignments discovered while walking `e` are written back into the returned
-/// `MetavarContext` (matching stock `instantiateExprMVarsImp`). If compression occurs on a context
-/// whose address is currently tracked in `rt.host.sync.versions` or `held`, this returns `Ok(None)`
-/// so `state::sync` + `record_compression` keeps tracked versions and their unexported native state
-/// aligned.
+/// `MetavarContext` via `state::compress_unsynced` (matching stock `instantiateExprMVarsImp`).
+/// When `mctx` is tracked in `rt.host.sync`, `compress_unsynced` records a `CompressedAlias` so
+/// a subsequent `state::sync` on the returned context restores the tracked version (including any
+/// unexported native state) and replays the compressed reassignments without rolling back now.
 pub(super) fn instantiate_unsynced_mvars<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<lean::MetavarContext>,
@@ -4687,7 +4687,12 @@ pub(super) fn instantiate_unsynced_mvars<C: Core>(
     }
     let mut slot = rt.host.direct_inst_cache.take_slot(mctx);
     if let Some((_, r, cached_mctx)) = slot.root_results.get(&e.addr()) {
-        if cached_mctx.is_none() || !rt.host.sync.tracks_addr(mctx.addr()) {
+        let alias_ok = match cached_mctx {
+            None => true,
+            Some(om) => !rt.host.sync.tracks_or_aliased(mctx.addr())
+                || rt.host.sync.tracks_or_aliased(om.borrow().addr()),
+        };
+        if alias_ok {
             let r = r.clone();
             let out_mctx = cached_mctx.as_ref().map_or_else(|| mctx.to_owned(), Clone::clone);
             rt.host.direct_inst_cache.put_slot(slot);
@@ -4740,11 +4745,7 @@ pub(super) fn instantiate_unsynced_mvars<C: Core>(
         // Subterms cached in `slot.pass1` during a compressing walk would skip re-recording
         // compressions if reused by a different root on the original uncompressed `mctx`.
         slot.pass1.clear();
-        if rt.host.sync.tracks_addr(mctx.addr()) {
-            rt.host.direct_inst_cache.put_slot(slot);
-            return Ok(None);
-        }
-        let out_mctx = super::state::compress_unsynced(mctx.to_owned(), comp);
+        let out_mctx = super::state::compress_unsynced(rt, mctx, comp);
         slot.root_results.insert(e.addr(), (e.to_owned(), out.clone(), Some(out_mctx.clone())));
         rt.host.direct_inst_cache.put_slot(slot);
         return Ok(Some((out_mctx, out)));
