@@ -853,3 +853,10 @@ fn native_simprocs_match_mdata_like_stock() {
 fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
     check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
 }
+
+/// A bare delayed metavariable survives `instantiateMVars` unchanged while Pass 1 still compresses its
+/// pending assignment back into `MetavarContext.eAssignment`.
+#[test]
+fn bare_delayed_pending_compression_normalizes_in_pass1() {
+    check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
+}

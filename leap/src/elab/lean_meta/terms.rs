@@ -2548,12 +2548,13 @@ fn direct_mvar_val<C: Core>(
 }
 
 /// Check whether `name` is delayed-assigned (in the engine or in `mctx.d_assignment`) with an assigned
-/// pending goal, pre-normalizing its native pending goal with Pass-1 write-back if present.
+/// pending goal, pre-normalizing its pending goal via Pass 1 (matching stock's `instantiate_direct_fn`
+/// `get_assignment(mid_pending)`).
 fn check_delayed_mvar_pass1<C: Core>(
     rt: &mut Rt<H<C>>,
     ctx: &mut Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
-) -> bool {
+) -> R<bool> {
     let mut has_del = false;
     let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
     if mid_opt.is_none()
@@ -2580,13 +2581,14 @@ fn check_delayed_mvar_pass1<C: Core>(
                 });
             if !skip_prenorm {
                 let _ = rt.elab().m.prenorm_delayed_pending(mid);
+            } else {
+                let pname = super::handles::mvar_name(&mut rt.host, pending);
+                let _ = direct_mvar_val(rt, ctx, pname.borrow())?;
             }
             has_del = true;
-        } else if !ctx.e_assign_empty
-            && let Some(mctx) = ctx.mctx
-        {
+        } else if !ctx.e_assign_empty && ctx.mctx.is_some() {
             let pname = super::handles::mvar_name(&mut rt.host, pending);
-            if super::phm::id_value(mctx.e_assignment(), pname.borrow()).is_some() {
+            if direct_mvar_val(rt, ctx, pname.borrow())?.is_some() {
                 has_del = true;
             }
         }
@@ -2597,24 +2599,11 @@ fn check_delayed_mvar_pass1<C: Core>(
         && let Some(a) = super::phm::id_value(mctx.d_assignment(), name)
     {
         let pname = a.mvar_id_pending();
-        let pmid = rt
-            .host
-            .hs
-            .mvar_bindings()
-            .get(&lean_rt::name::NameRef(pname))
-            .copied();
-        if pmid.is_none()
-            && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
-        {
-            *flag = true;
-        }
-        let pending_assigned = pmid.is_some_and(|pmid| rt.elab().m.assignment(pmid).is_some())
-            || (!ctx.e_assign_empty && super::phm::id_value(mctx.e_assignment(), pname).is_some());
-        if pending_assigned {
+        if direct_mvar_val(rt, ctx, pname)?.is_some() {
             has_del = true;
         }
     }
-    has_del
+    Ok(has_del)
 }
 
 /// Instantiate a universe level in Pass 1 (native `instantiate_level`, then `mctx.l_assignment` if non-empty).
@@ -3101,7 +3090,7 @@ fn pass1_direct<C: Core>(
             if !in_app_head && let Some((val, d)) = direct_mvar_val(rt, ctx, name)? {
                 (val, d)
             } else {
-                let d = check_delayed_mvar_pass1(rt, ctx, name);
+                let d = check_delayed_mvar_pass1(rt, ctx, name)?;
                 (m.to_owned(), d)
             }
         }
