@@ -435,6 +435,11 @@ fn instantiate_mvars_sharing() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_mvars_sharing.lean"))]);
 }
 
+#[test]
+fn unassigned_metavariables_follow_the_callers_assignments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unassigned_metavariables.lean"))]);
+}
+
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
 #[test]
 fn infer_fvar_scope() {

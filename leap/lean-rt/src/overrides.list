@@ -382,3 +382,6 @@ String.Slice.trimAscii as TrimAscii
 Lean.registerPersistentEnvExtensionUnsafe._redArg as RegisterPersistentExtension
 Lean.Syntax.Traverser.left as SyntaxLeft
 Lean.PrettyPrinter.Formatter.concat as FormatterConcat
+Lean.instantiateMVarsCore as InstantiateMVarsCore
+Lean.instantiateMVarsCore._lam_0 as InstantiateMVarsCoreST
+Lean.mkAppB as MkAppB

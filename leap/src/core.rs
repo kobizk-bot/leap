@@ -581,6 +581,7 @@ pub trait Core: 'static {
     /// `Meta::point`, `Meta::at_point`, `Meta::goto_point`, `Point::saved`.
     fn point(&mut self) -> Self::Point;
     fn at_point(&self, p: &Self::Point) -> bool;
+    fn assignments_unchanged(&self, p: &Self::Point) -> bool;
     fn goto_point(&mut self, p: &Self::Point) -> bool;
     fn point_saved(p: &Self::Point) -> &Self::Saved;
     /// Whether a restore undid metavariable or universe metavariable `id` (`Meta::undone`).
@@ -1955,6 +1956,9 @@ impl Core for Meta {
     }
     fn at_point(&self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
         Meta::at_point(self, p)
+    }
+    fn assignments_unchanged(&self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
+        Meta::assignments_unchanged(self, p)
     }
     fn goto_point(&mut self, p: &std::rc::Rc<crate::meta::Point>) -> bool {
         Meta::goto_point(self, p)

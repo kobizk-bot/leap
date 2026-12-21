@@ -1780,7 +1780,7 @@ pub struct Meta {
     pub(super) massign_epoch: Vec<u64>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
-    pub lassign: Vec<Option<Level>>,
+    lassign: inst::LevelAssignments,
     /// `assign_epoch` of the last change to each universe metavariable's assignment or declaration,
     /// including unassignment (0 only if never touched).
     pub(super) lassign_epoch: Vec<u64>,
@@ -2170,7 +2170,7 @@ impl Meta {
             massign_epoch: Vec::new(),
             dassign: FxHashMap::default(),
             lmvars: Vec::new(),
-            lassign: Vec::new(),
+            lassign: Default::default(),
             lassign_epoch: Vec::new(),
             trail: Vec::new(),
             diagnostic_versions: Default::default(),
@@ -2334,7 +2334,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.massign_epoch);
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
-        crate::shared::clear_vec(&mut self.lassign);
+        self.lassign.clear();
         crate::shared::clear_vec(&mut self.lassign_epoch);
         crate::shared::clear_vec(&mut self.trail);
         crate::shared::clear_vec(&mut self.state_ids);
@@ -3570,7 +3570,7 @@ impl Meta {
     pub fn undeclared_lmvar(&mut self, order: LMVarOrder) -> Level {
         let id = self.lmvars.len() as u32;
         self.lmvars.push(LMVarDecl { depth: u32::MAX, order });
-        self.lassign.push(None);
+        self.lassign.declare();
         self.lassign_epoch.push(0);
         self.st.lv.mvar(id)
     }
@@ -3578,14 +3578,14 @@ impl Meta {
     pub fn new_lean_lmvar(&mut self, order: LMVarOrder) -> Level {
         let id = self.lmvars.len() as u32;
         self.lmvars.push(LMVarDecl { depth: self.depth, order });
-        self.lassign.push(None);
+        self.lassign.declare();
         self.lassign_epoch.push(0);
         self.st.lv.mvar(id)
     }
     pub fn new_lmvar(&mut self) -> Level {
         let id = self.lmvars.len() as u32;
         self.lmvars.push(LMVarDecl { depth: self.depth, order: LMVarOrder { created_after: id, lean_name: Name::ANON } });
-        self.lassign.push(None);
+        self.lassign.declare();
         self.lassign_epoch.push(0);
         self.st.lv.mvar(id)
     }
@@ -3852,7 +3852,7 @@ impl Meta {
     /// Replace a universe assignment by an equivalent one (path compression).
     fn lreassign(&mut self, m: u32, l: Level) {
         let old = self.lassign[m as usize].unwrap();
-        self.lassign[m as usize] = Some(l);
+        self.lassign.set(m as usize, Some(l));
         self.lassign_epoch[m as usize] = self.assign_epoch;
         *self.reassigned_l.entry(m).or_insert(0) += 1;
         self.push_trail(Undo::LReassign(m, old), false);
@@ -3930,7 +3930,7 @@ impl Meta {
     fn redeclare_mvar_decl(&mut self, m: u32, d: MVarDecl) {
         let (lctx, user_name) = (d.lctx, d.user_name);
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
-        if old.user_name != user_name || !old.declared() {
+        if old.user_name != user_name || old.declared() != (lctx != UNDECLARED) {
             if old.declared() && !old.user_name.is_anon() {
                 self.user_names.remove(&old.user_name);
             }
@@ -3978,7 +3978,7 @@ impl Meta {
         }
         self.assign_epoch += 1;
         self.last_lassign_change = self.imv_epoch();
-        self.lassign[m as usize] = value;
+        self.lassign.set(m as usize, value);
         self.lassign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::LAssign(m, old), true);
         self.mark_l(m);
@@ -4173,6 +4173,12 @@ impl Meta {
             self.undone.1.set_span(span);
         }
     }
+    /// The trail still contains `p` and no assignment has been added or removed since.
+    /// Path compression rewrites existing assignments without changing the state ID.
+    pub(crate) fn assignments_unchanged(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none() && self.floor_since(s) == s.trail && self.state_ids[s.trail] == self.state_id()
+    }
     /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
     pub fn at_point(&self, p: &Point) -> bool {
         let s = &p.saved;
@@ -4355,7 +4361,7 @@ impl Meta {
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
-                    self.lassign[m as usize] = old;
+                    self.lassign.set(m as usize, old);
                     self.lassign_epoch[m as usize] = self.assign_epoch;
                     self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
@@ -4416,7 +4422,7 @@ impl Meta {
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {
-                    self.lassign[m as usize] = Some(l);
+                    self.lassign.set(m as usize, Some(l));
                     self.lassign_epoch[m as usize] = self.assign_epoch;
                     if let Some(c) = self.reassigned_l.get_mut(&m) {
                         *c -= 1;
@@ -4510,7 +4516,7 @@ impl Meta {
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
-                    self.lassign[m as usize] = old;
+                    self.lassign.set(m as usize, old);
                     self.lassign_epoch[m as usize] = self.assign_epoch;
                     self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
@@ -4571,7 +4577,7 @@ impl Meta {
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {
-                    self.lassign[m as usize] = Some(l);
+                    self.lassign.set(m as usize, Some(l));
                     self.lassign_epoch[m as usize] = self.assign_epoch;
                     if let Some(c) = self.reassigned_l.get_mut(&m) {
                         *c -= 1;
@@ -4951,7 +4957,7 @@ impl Meta {
     // Universe levels.
 
     pub fn instantiate_level(&mut self, l: Level) -> Level {
-        if !self.st.lv.has_mvar(l) {
+        if !self.lassign.has_assignments() || !self.st.lv.has_mvar(l) {
             return l;
         }
         match self.st.lv.get(l) {
