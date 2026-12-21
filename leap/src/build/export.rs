@@ -111,34 +111,14 @@ fn export(mut env: Env<'_>, targets: Option<&[String]>, opts: Options, out: &mut
 /// each `«»`-quoted (a string, whatever it holds up to the first `»`), an identifier, or digits (a number).
 /// `None` for a valid name with a numeric component of 2^64 or more, which no name of leap's has.
 fn decode_name_lit(names: &mut crate::name::Names, s: &str) -> Result<Option<Name>, String> {
-    use crate::parse::chars::{ID_BEGIN_ESCAPE, ID_END_ESCAPE, is_id_first, is_id_rest};
-    let invalid = || format!("invalid name '{s}'");
-    let (mut n, mut too_large) = (Name::ANON, false);
-    let mut rest = s;
-    loop {
-        let curr = rest.chars().next().ok_or_else(invalid)?;
-        let len = if curr == ID_BEGIN_ESCAPE {
-            let end = rest.find(ID_END_ESCAPE).ok_or_else(invalid)?;
-            n = names.str(n, &rest[ID_BEGIN_ESCAPE.len_utf8()..end]);
-            end + ID_END_ESCAPE.len_utf8()
-        } else if is_id_first(curr) {
-            let len = rest.find(|c| !is_id_rest(c)).unwrap_or(rest.len());
-            n = names.str(n, &rest[..len]);
-            len
-        } else if curr.is_ascii_digit() {
-            let len = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
-            match rest[..len].parse() {
-                Ok(k) => n = names.num(n, k),
-                Err(_) => too_large = true,
-            }
-            len
-        } else {
-            return Err(invalid());
-        };
-        rest = &rest[len..];
-        if rest.is_empty() { return Ok((!too_large).then_some(n)); }
-        rest = rest.strip_prefix('.').ok_or_else(invalid)?;
-    }
+    use crate::parse::chars::{NameComponent, fold_name_lit};
+    fold_name_lit(s, Some(Name::ANON), |prefix, part| {
+        let prefix = prefix?;
+        Some(match part {
+            NameComponent::Str(text) => names.str(prefix, text),
+            NameComponent::Num(digits) => names.num(prefix, digits.parse().ok()?),
+        })
+    }).ok_or_else(|| format!("invalid name '{s}'"))
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -836,7 +816,7 @@ mod tests {
         let mut names = crate::name::Names::new();
         let n = decode_name_lit(&mut names, "Foo.«bar.baz».qux").unwrap().unwrap();
         assert_eq!(names.parts(n).len(), 3);
-        for bad in ["Foo..bar", "Foo.", "", "1a", "a b", "«a", "+"] {
+        for bad in ["Foo..bar", "Foo.", "", "1a", "a b", "«a", "+", "a.99999999999999999999."] {
             assert!(decode_name_lit(&mut names, bad).is_err(), "{bad}");
         }
         // An unquoted component of digits is a number, a quoted one a string.

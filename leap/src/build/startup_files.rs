@@ -343,14 +343,33 @@ fn parse(text: &str) -> (Vec<Listed>, bool) {
     let mut files: Vec<Listed> = Vec::new();
     let mut whole = true;
     for line in text.lines() {
-        let f: Vec<&str> = line.split('\t').collect();
-        let [path, rest @ ..] = f.as_slice() else { whole = false; continue };
-        let Ok(nums) = rest.iter().map(|x| x.parse::<u64>()).collect::<Result<Vec<_>, _>>() else { whole = false; continue };
-        let [size, dev, ino, off, len] = nums[..] else { whole = false; continue };
-        let path = Path::new(path);
+        let mut parts = line.split('\t');
+        let (Some(path), Some(size), Some(dev), Some(ino), Some(off), Some(len), None) = (
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+            parts.next(),
+        ) else {
+            whole = false;
+            continue;
+        };
+        let (Ok(size), Ok(dev), Ok(ino), Ok(off), Ok(len)) = (
+            size.parse::<u64>(),
+            dev.parse::<u64>(),
+            ino.parse::<u64>(),
+            off.parse::<u64>(),
+            len.parse::<u64>(),
+        ) else {
+            whole = false;
+            continue;
+        };
+        let id = [size, dev, ino];
         match files.last_mut() {
-            Some(m) if m.path == path && m.id == [size, dev, ino] => m.ranges.push((off, len)),
-            _ => files.push(Listed { path: path.to_path_buf(), id: [size, dev, ino], ranges: vec![(off, len)] }),
+            Some(m) if m.id == id && m.path.as_os_str() == std::ffi::OsStr::new(path) => m.ranges.push((off, len)),
+            _ => files.push(Listed { path: PathBuf::from(path), id, ranges: vec![(off, len)] }),
         }
     }
     (files, whole)
@@ -878,7 +897,10 @@ mod tests {
             Listed { path: "/a/c d".into(), id: [9, 1, 3], ranges: vec![(0, 9)] },
             Listed { path: "/a/tab\there".into(), id: [9, 1, 4], ranges: vec![(0, 9)] },
         ];
-        let text = format!("{}junk\n/a/e\t1\t2\n/a/f\tx\t1\t1\t0\t1\n", to_text(&files));
+        let text = format!(
+            "{}junk\n\n/a/e\t1\t2\n/a/f\tx\t1\t1\t0\t1\n/a/g\t1\t2\t3\t4\t5\textra\n",
+            to_text(&files)
+        );
         assert_eq!(parse(&text), (files[..2].to_vec(), false));
         assert_eq!(parse(&to_text(&files)), (files[..2].to_vec(), true));
     }

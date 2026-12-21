@@ -3293,46 +3293,131 @@ unsafe fn destroy(o: O) {
     if !needs_drain {
         return;
     }
+    drain_releases();
+}
+
+#[cold]
+#[inline(never)]
+fn drain_releases() {
     RELEASES.with(|cell| {
-        let mut o = {
+        {
             let mut releases = cell.borrow_mut();
-            if releases.draining {
+            if releases.draining || releases.pending.is_empty() {
                 return;
             }
-            let Some(first) = releases.pending.pop() else {
-                return;
-            };
             releases.draining = true;
-            first
-        };
-        // SAFETY: every object in `RELEASES.pending` has zero remaining references; no `RefCell` borrow
-        // spans `free_cell(o)` (which may run an external finalizer that reenters `destroy`).
+        }
+        // SAFETY: every object in `RELEASES.pending` has zero remaining references; `with_free` and `RefCell` borrows
+        // always end before `free_cell(fin)` (which may run an external finalizer that reenters `destroy`).
         unsafe {
             loop {
-                let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                if let Some((h, fields)) = r.ctor_header_and_fields() && (h.cs_sz as usize) <= SMALL {
-                    let sz = h.cs_sz as usize;
-                    let mut next: O = std::ptr::null_mut();
-                    {
-                        let mut releases = cell.borrow_mut();
-                        release_ctor_children(fields, |c| {
-                            if next.is_null() { next = c; } else { releases.pending.push(c); }
-                        });
+                let mut stack = [std::mem::MaybeUninit::<O>::uninit(); 64];
+                let mut len = {
+                    let mut releases = cell.borrow_mut();
+                    let take = releases.pending.len().min(64);
+                    let split = releases.pending.len() - take;
+                    for (i, &p) in releases.pending[split..].iter().enumerate() {
+                        stack[i].write(p);
                     }
-                    raw_free(o, sz, None);
-                    if !next.is_null() {
-                        o = next;
-                        continue;
+                    releases.pending.truncate(split);
+                    take
+                };
+                if len == 0 {
+                    cell.borrow_mut().draining = false;
+                    return;
+                }
+                let fin: Option<O> = with_free(|free| {
+                    len -= 1;
+                    let mut o = stack[len].assume_init();
+                    loop {
+                        let h = &*o;
+                        let tag = h.tag;
+                        let size = h.cs_sz as usize;
+                        let mut next: O = std::ptr::null_mut();
+                        let free_sz = if tag <= MAX_CTOR_TAG {
+                            let n = h.other as usize;
+                            if n != 0 {
+                                let fields = std::slice::from_raw_parts((o as *const Ref<'_>).add(1), n);
+                                release_ctor_children(fields, |c| {
+                                    if next.is_null() {
+                                        next = c;
+                                    } else if len < 64 {
+                                        stack[len].write(c);
+                                        len += 1;
+                                    } else {
+                                        cell.borrow_mut().pending.push(c);
+                                    }
+                                });
+                            }
+                            if size > 0 {
+                                Some(size)
+                            } else {
+                                Some(Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).cell_size())
+                            }
+                        } else if tag == ARRAY {
+                            let ah = &*(o as *const ArrayHeader);
+                            let n = ah.size;
+                            let cap = ah.capacity;
+                            if n != 0 {
+                                let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
+                                release_ctor_children(elems, |c| {
+                                    if next.is_null() { next = c; }
+                                    else if len < 64 { stack[len].write(c); len += 1; }
+                                    else { cell.borrow_mut().pending.push(c); }
+                                });
+                            }
+                            Some(24 + 8 * cap)
+                        } else if tag == CLOSURE {
+                            let ch = &*(o as *const ClosureHeader);
+                            let n = ch.fixed as usize;
+                            if n != 0 {
+                                let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
+                                release_ctor_children(elems, |c| {
+                                    if next.is_null() { next = c; }
+                                    else if len < 64 { stack[len].write(c); len += 1; }
+                                    else { cell.borrow_mut().pending.push(c); }
+                                });
+                            }
+                            Some(24 + 8 * n)
+                        } else if tag == STRING {
+                            let sh = &*(o as *const StringHeader);
+                            Some(align8(32 + sh.capacity))
+                        } else if tag == SCALAR_ARRAY {
+                            let ah = &*(o as *const ArrayHeader);
+                            Some(align8(24 + ((h.other & !LINEAR_MARK) as usize) * ah.capacity))
+                        } else if tag == EXTERNAL && h.other == EXTERNAL_FIELDS {
+                            Some(align8(size))
+                        } else {
+                            None
+                        };
+                        if let Some(sz) = free_sz {
+                            #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                            if sz <= SMALL {
+                                let c = (sz + 7) >> 3;
+                                *(o as *mut *mut u8) = free.heads[c];
+                                free.heads[c] = o as *mut u8;
+                            } else {
+                                raw_free(o, sz, Some(free));
+                            }
+                            #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                            raw_free(o, sz, Some(free));
+                            if !next.is_null() { o = next; continue; }
+                            if len > 0 { len -= 1; o = stack[len].assume_init(); continue; }
+                            return None;
+                        }
+                        if len > 0 {
+                            let extra = std::slice::from_raw_parts(stack.as_ptr() as *const O, len);
+                            cell.borrow_mut().pending.extend_from_slice(extra);
+                        }
+                        return Some(o);
                     }
-                } else {
+                });
+                if let Some(o) = fin {
                     release_children(o, &mut cell.borrow_mut().pending);
                     // External finalizers may call dec. No borrow of the work list spans this call.
                     free_cell(o);
                 }
-                let Some(next) = cell.borrow_mut().pending.pop() else { break; };
-                o = next;
             }
-            cell.borrow_mut().draining = false;
         }
     })
 }
@@ -3459,6 +3544,46 @@ mod tests {
         check("ref", || Obj::new_cell(Obj::scalar(0)));
         check("thunk", || Obj::new_thunk_in(Obj::scalar(0), 0));
         check("big number", || Obj::big_int(BigInt::from(1u128 << 100)));
+    }
+
+    #[test]
+    fn drain_releases_wide_array_with_reentrant_finalizers() {
+        use std::rc::Rc;
+        use std::cell::Cell;
+
+        struct CountDrop {
+            drops: Rc<Cell<usize>>,
+            reenter: bool,
+        }
+        impl Drop for CountDrop {
+            fn drop(&mut self) {
+                self.drops.set(self.drops.get() + 1);
+                if self.reenter {
+                    // Re-entrantly trigger another wide spill (> 64 children) inside a finalizer.
+                    let inner: Vec<Obj> = (0..90)
+                        .map(|i| Obj::ctor(0, [Obj::string(&format!("re-{i}")), Obj::scalar(i)], 0))
+                        .collect();
+                    drop(Obj::array(inner.into_iter()));
+                }
+            }
+        }
+
+        let drops = Rc::new(Cell::new(0usize));
+        let mut elems = Vec::with_capacity(220);
+        let mut expected_drops = 0usize;
+        for i in 0..220 {
+            if i % 17 == 0 {
+                expected_drops += 1;
+                elems.push(Obj::external_owned(99, CountDrop { drops: Rc::clone(&drops), reenter: i % 34 == 0 }));
+            } else if i % 3 == 0 {
+                elems.push(Obj::ctor(0, [Obj::string(&format!("elem-{i}")), Obj::ctor(1, [], 0)], 0));
+            } else {
+                elems.push(Obj::closure_of(i as u32, 2, vec![Obj::ctor(0, [Obj::scalar(i)], 0)]));
+            }
+        }
+        let wide = Obj::array(elems.into_iter());
+        drop(wide);
+        assert_eq!(drops.get(), expected_drops);
     }
 
     #[test]
