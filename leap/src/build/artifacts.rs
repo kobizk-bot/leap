@@ -898,7 +898,7 @@ mod tests {
             .iter()
             .map(|es| es.iter().map(|&(j, _, _, _)| (j as usize, ())).collect())
             .collect();
-        let partial_axioms = vec![(0u32, WireName::Str(Box::new(WireName::Anon), "ax0".into()))];
+        let partial_axioms = vec![(0u32, vec![crate::kernel::worker::Component::Str("ax0".into())])];
         let unexposed: HiddenByModule = Default::default();
         let placed: Vec<SectionAt> = (0..4)
             .map(|k| SectionAt {

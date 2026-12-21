@@ -2434,7 +2434,7 @@ mod tests {
                 ),
             ];
             let (mut st_ir, mut st_rs, mut st_direct) = (empty_state(), empty_state(), empty_state());
-            let mut seen = SeenTokens::default();
+            let mut seen = SeenParserEntries::default();
             for e in &entries {
                 st_ir = rt.call_ir_sig(add_ir, (st_ir, e.clone())).unwrap();
                 st_rs = rt.call_fn(add_fn, (st_rs, e.clone())).unwrap();
@@ -2731,8 +2731,8 @@ mod tests {
         let kind_name = Obj::<Name>::of_str("My.Syntax.Kind");
         let kind_entry = Obj::<ParserExtensionEntry>::kind(kind_name.clone());
 
-        state = add_entry_core(state, tok_entry.borrow(), Some(&mut seen)).unwrap().unwrap();
-        state = add_entry_core(state, kind_entry.borrow(), Some(&mut seen)).unwrap().unwrap();
+        state = add_entry_core(state, tok_entry.borrow(), Some(&mut seen)).unwrap().ok().expect("insert token");
+        state = add_entry_core(state, kind_entry.borrow(), Some(&mut seen)).unwrap().ok().expect("insert kind");
         let h = lean_rt::name::hash(kind_name.borrow());
         assert!(phm::phm_find(state.borrow().kinds(), h, |k| Ok::<_, Infallible>(lean_rt::name::eq(kind_name.borrow(), k))).unwrap().is_some());
         assert_eq!(trie_contains(state.borrow().tokens(), b"my_tok"), Some(true));
@@ -2742,9 +2742,9 @@ mod tests {
         let state_addr = state.borrow().addr();
         let tok_dup = Obj::<ParserExtensionEntry>::token(Obj::<Str>::string_of("my_tok"));
         let kind_dup = Obj::<ParserExtensionEntry>::kind(Obj::<Name>::of_str("My.Syntax.Kind"));
-        state = add_entry_core(state, tok_dup.borrow(), Some(&mut seen)).unwrap().unwrap();
+        state = add_entry_core(state, tok_dup.borrow(), Some(&mut seen)).unwrap().ok().expect("dup token");
         assert_eq!(state.borrow().addr(), state_addr);
-        state = add_entry_core(state, kind_dup.borrow(), Some(&mut seen)).unwrap().unwrap();
+        state = add_entry_core(state, kind_dup.borrow(), Some(&mut seen)).unwrap().ok().expect("dup kind");
         assert_eq!(state.borrow().addr(), state_addr);
     }
 }
