@@ -265,7 +265,8 @@ impl Store {
 /// The function id field of an operation, if it has one.
 fn fid_of(op: &mut Op) -> Option<&mut u32> {
     match op {
-        Op::Fap { f, .. } | Op::Pap { f, .. } | Op::Constant { f, .. } | Op::Bi { f, .. } | Op::RefRead { f, .. }
+        Op::Fap { f, .. } | Op::IncFap { f, .. } | Op::TailAdd { f, .. }
+        | Op::Pap { f, .. } | Op::Constant { f, .. } | Op::Bi { f, .. } | Op::RefRead { f, .. }
         | Op::RefWrite { f, .. } | Op::ArrayGet { f, .. } | Op::Bi2 { f, .. } | Op::BiCase { f, .. } | Op::Tail { f, .. } => Some(f),
         _ => None,
     }
