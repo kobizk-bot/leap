@@ -1,32 +1,56 @@
-//! Search a syntax tree by kind without rebuilding a name or calling Lean for each node.
+//! Preorder searches borrowing Lean syntax trees.
 #![forbid(unsafe_code)]
 
 use super::{Core, MetaHost, Rt, is_name_path};
 use lean_rt::interp::{Host, Kind, R};
 use lean_rt::ir::{Head, Ty};
-use lean_rt::obj::{Obj, Ref};
-use lean_rt::view::Opt;
+use lean_rt::obj::{Any, Obj, Ref};
+use lean_rt::view::{IoResult, Opt};
 use lean_rt::views::{self as lean, IrArgView, IrExprView, IrFnBodyView, IrTypeView, NameView, SyntaxView};
 
-/// `Syntax.findAux` tests the node itself before its children, left to right. Keep just the
-/// remaining siblings at each branch, borrowing the original tree until we have the result.
+/// A syntax search can end at this node, visit its children, or skip its subtree.
+enum Step {
+    Found,
+    Descend,
+    Skip,
+}
+
+impl Step {
+    fn test(found: bool) -> Self {
+        if found { Self::Found } else { Self::Descend }
+    }
+}
+
 fn find_kind<'a>(stx: Ref<'a, lean::Syntax>, kind: Ref<'_, lean::Name>) -> Option<Ref<'a, lean::Syntax>> {
     let simple = match kind.view() {
         NameView::Str(s) if s.pre().is_scalar() => Some(s.str().bytes()),
         _ => None,
     };
+    find_first(stx, |item| Step::test(match item {
+        SyntaxView::Node(n) => n.kind().eq(kind),
+        // `Syntax.getKind` gives an atom a single name component, even for a dotted token.
+        SyntaxView::Atom(a) => simple == Some(a.val().bytes()),
+        SyntaxView::Ident(_) => simple == Some(b"ident"),
+        SyntaxView::Missing => simple == Some(b"missing"),
+    }))
+}
+
+/// `Syntax.findAux` tests the node itself before its children, left to right. Keep just the
+/// remaining siblings at each branch, borrowing the original tree until we have the result.
+fn find_first<'a>(
+    stx: Ref<'a, lean::Syntax>,
+    test: impl Fn(SyntaxView<'a>) -> Step,
+) -> Option<Ref<'a, lean::Syntax>> {
     let mut pending = smallvec::SmallVec::<[&[Ref<'a, lean::Syntax>]; 16]>::new();
     let mut nodes = std::slice::from_ref(&stx);
     loop {
         let (&item, rest) = nodes.split_first()?;
         crate::units::unit(crate::units::Path::SyntaxVisit);
-        let children = match item.view() {
-            SyntaxView::Node(n) if !n.kind().eq(kind) => n.args().as_slice(),
-            // `Syntax.getKind` gives an atom a single name component, even for a dotted token.
-            SyntaxView::Atom(a) if simple != Some(a.val().bytes()) => &[],
-            SyntaxView::Ident(_) if simple != Some(b"ident") => &[],
-            SyntaxView::Missing if simple != Some(b"missing") => &[],
-            _ => return Some(item),
+        let view = item.view();
+        let children = match (test(view), view) {
+            (Step::Found, _) => return Some(item),
+            (Step::Descend, SyntaxView::Node(n)) => n.args().as_slice(),
+            _ => &[],
         };
         nodes = if !children.is_empty() {
             if !rest.is_empty() {
@@ -128,6 +152,42 @@ fn kind_constant<C: Core>(rt: &mut Rt<MetaHost<C>>, p: Ref<'_>) -> R<Option<u32>
 }
 
 lean_rt::prim! {
+    pub(super) fn has_missing[C: Core](_rt: MetaHost<C>) for lean_rt::overrides::SyntaxHasMissing
+        => (stx) -> bool {
+        Ok(find_first(stx, |s| Step::test(matches!(s, SyntaxView::Missing))).is_some())
+    }
+}
+
+/// `globalAttributeIn` walks `topDownSkipQuot` after `withSetOptionIn`. Only an
+/// `attribute` command under `in` can match. Leave the attribute filters and
+/// error locations to Lean for every such candidate.
+fn contains_attribute_in(stx: Ref<'_, lean::Syntax>) -> bool {
+    find_first(stx, |s| {
+        let SyntaxView::Node(n) = s else { return Step::Skip };
+        let NameView::Str(k) = n.kind().view() else { return Step::Descend };
+        match k.str().bytes() {
+            b"quot" => Step::Skip,
+            b"dynamicQuot" if is_name_path(k.pre(), &[b"Lean", b"Parser", b"Term"]) => Step::Skip,
+            b"in" if is_name_path(k.pre(), &[b"Lean", b"Parser", b"Command"]) => {
+                Step::test(n.args().get(0).is_some_and(|child| matches!(child.view(), SyntaxView::Node(a)
+                    if is_name_path(a.kind(), &[b"Lean", b"Parser", b"Command", b"attribute"]))))
+            }
+            _ => Step::Descend,
+        }
+    }).is_some()
+}
+
+lean_rt::prim! {
+    pub(super) fn global_attribute_in[C: Core](rt: MetaHost<C>) for lean_rt::overrides::GlobalAttributeIn
+        => (stx, ctx, state, world) -> Obj<IoResult<Any>> {
+        if contains_attribute_in(stx.borrow()) {
+            return rt.fallback_fn((stx, ctx, state, world));
+        }
+        Ok(Obj::<IoResult<Any>>::ok(Obj::scalar(0)))
+    }
+}
+
+lean_rt::prim! {
     pub(super) fn find[C: Core](rt: MetaHost<C>) for lean_rt::overrides::SyntaxFind => (stx, p) -> Obj<Opt<lean::Syntax>> {
         let Some(f) = kind_constant(rt, p.borrow())? else {
             return rt.fallback_fn((stx, p));
@@ -174,6 +234,56 @@ pub(super) mod tests {
 
     fn visits() -> u64 {
         crate::units::by_path()[crate::units::Path::SyntaxVisit as usize]
+    }
+
+    #[test]
+    fn attribute_search_skips_quotations_and_stops_at_the_first_candidate() {
+        let attr = node("Lean.Parser.Command.attribute", vec![]);
+        let candidate = node("Lean.Parser.Command.in", vec![attr.clone(), atom("in"), atom("body")]);
+        let quoted = node("term.quot", vec![candidate.clone()]);
+        let dynamic = node("Lean.Parser.Term.dynamicQuot", vec![candidate.clone()]);
+        let other = node("Lean.Parser.Command.in", vec![atom("attribute")]);
+        let empty = node("Lean.Parser.Command.in", vec![]);
+        let root = node("root", vec![quoted, dynamic, other, empty, attr]);
+        let before = visits();
+        assert!(!contains_attribute_in(root.borrow()));
+        assert_eq!(visits() - before, 7);
+        for n in [0, 1, 32, 1024] {
+            let mut args = vec![atom("token"); n];
+            args.push(node("custom.dynamicQuot", vec![candidate.clone()]));
+            args.push(root.clone());
+            let tree = node("root", args);
+            let before = visits();
+            assert!(contains_attribute_in(tree.borrow()));
+            assert_eq!(visits() - before, n as u64 + 3);
+        }
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn syntax_has_missing_matches_lean_across_choices_and_quotations() {
+        use super::super::super as meta;
+        use lean_rt::overrides::SyntaxHasMissing;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            meta::set_imports(&["Lean".into()]);
+            let mut layer = meta::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let rt = &mut layer.rt;
+            let ir = rt.ir_fn::<SyntaxHasMissing>().unwrap();
+            let id = meta::fun(rt, "Lean.Syntax.hasMissing");
+            let has_missing = rt.typed_fn::<(Ref<'static, Syntax>,), bool>(id);
+            for n in [0, 1, 32, 1024] {
+                let miss = node("choice", vec![atom("missing"); n]);
+                let quoted = node("term.quot", vec![Obj::<Syntax>::missing(), atom("after")]);
+                let hit = node("choice", vec![miss.clone(), quoted, atom("suffix")]);
+                for (stx, count) in [(&miss, n + 1), (&hit, n + 4)] {
+                    let expect = rt.call_ir_sig(ir, (stx.borrow(),)).unwrap();
+                    let before = visits();
+                    let actual = rt.call_fn(has_missing, (stx.borrow(),)).unwrap();
+                    assert_eq!(actual, expect);
+                    assert_eq!(visits() - before, count as u64);
+                }
+            }
+        }).unwrap().join().unwrap();
     }
 
     #[test]

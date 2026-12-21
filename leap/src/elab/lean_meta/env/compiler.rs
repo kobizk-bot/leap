@@ -2,13 +2,6 @@
 #![forbid(unsafe_code)]
 use super::*;
 
-struct Index {
-    /// Held so that its address stays the cache's key.
-    array: State,
-    /// Each name's entry, by its position in the array.
-    names: NameMap<usize>,
-}
-
 struct CompilerMemoEntry {
     name: State,
     ext_and_sig: usize,
@@ -57,10 +50,10 @@ impl CompilerMemo {
     }
 }
 
-/// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
+/// Imported compiler entry arrays (`baseExt`, `monoExt`, `impureSigExt`, `specExtension`, `declMapExt`)
+/// are sorted by `Name.quickLt`, so lookups binary-search them in place without faulting untouched pages.
 #[derive(Default)]
 pub(super) struct Entries {
-    by_array: FxHashMap<(usize, bool), Index>,
     mod_key: Option<Name>,
     arrays: Vec<State>,
     by_mod: FxHashMap<(usize, usize), (Option<u32>, Option<u32>)>,
@@ -96,8 +89,8 @@ pub(in crate::elab::lean_meta) enum SimpDeclCacheEntry {
 impl Entries {
     pub(super) fn clear_module_cache(&mut self) {
         self.mod_key = None;
-        self.arrays.clear();
-        self.by_mod.clear();
+        crate::shared::clear_vec(&mut self.arrays);
+        crate::shared::clear_map(&mut self.by_mod);
         self.imported_memo.clear();
         if self.simp_decl_cache.capacity() > 256 {
             self.simp_decl_cache = hashbrown::HashTable::new();
@@ -184,70 +177,51 @@ impl Entries {
         id
     }
 
-    fn find_by_id(&mut self, id: u32, name: Ref<'_>, signature: bool) -> Option<Obj> {
-        let array = self.arrays[id as usize].ref_handle();
-        let len = array.array_size();
-        if len == 0 { return None; }
-        if len <= 8 {
-            let target = name.downcast::<lean::Name>().expect("a Lean.Name");
-            let th = lean_rt::name::hash(target);
-            for i in 0..len {
-                let entry = array.array_get(i);
-                let sig = if signature { entry } else { entry.field(0) };
-                let k = sig.field(0);
-                if k.same(name) || (super::name_raw_hash(k) == th && lean_rt::name::eq(k.downcast::<lean::Name>().expect("a Lean.Name"), target)) {
-                    return Some(entry.to_owned());
-                }
-            }
-            return None;
-        }
-        let index = self.by_array.entry((array.addr(), signature)).or_insert_with(|| {
-            let mut names = NameMap::default();
-            for i in 0..len {
-                let entry = array.array_get(i);
-                let sig = if signature { entry } else { entry.field(0) };
-                names.insert(NameKey::from_any(sig.field(0)), i);
-            }
-            Index { array: State::of(array), names }
-        });
-        let &i = index.names.get(&lean_rt::name::AnyNameRef(name))?;
-        Some(index.array.ref_handle().array_get(i).to_owned())
+    fn find_by_id(&self, id: u32, name: Ref<'_>, signature: bool) -> Option<Obj> {
+        Self::find_sorted(self.arrays[id as usize].ref_handle(), name, signature)
     }
 
-    fn find(&mut self, array: Ref<'_>, name: Ref<'_>, signature: bool) -> Option<Obj> {
+    /// Binary search a `Name.quickLt`-sorted compiler entry array (matching Lean's `Array.binSearchAux`),
+    /// avoiding full-array scans over deferred `Section::ColdEntries` / `Section::Ir` pages.
+    fn find_sorted(array: Ref<'_>, name: Ref<'_>, signature: bool) -> Option<Obj> {
         let len = array.array_size();
         if len == 0 { return None; }
-        if len <= 8 {
-            let target = name.downcast::<lean::Name>().expect("a Lean.Name");
-            let th = lean_rt::name::hash(target);
-            for i in 0..len {
-                let entry = array.array_get(i);
-                let sig = if signature { entry } else { entry.field(0) };
-                let k = sig.field(0);
-                if k.same(name) || (super::name_raw_hash(k) == th && lean_rt::name::eq(k.downcast::<lean::Name>().expect("a Lean.Name"), target)) {
-                    return Some(entry.to_owned());
+        let target = name.downcast::<lean::Name>().expect("a Lean.Name");
+        let th = lean_rt::name::hash(target);
+        let (mut lo, mut hi) = (0usize, len - 1);
+        loop {
+            let mid = lo + (hi - lo) / 2;
+            let entry = array.array_get(mid);
+            let k = if signature { entry } else { entry.field(0) }.field(0);
+            let ord = if k.same(name) {
+                std::cmp::Ordering::Equal
+            } else {
+                match super::name_raw_hash(k).cmp(&th) {
+                    std::cmp::Ordering::Equal => {
+                        lean_rt::name::quick_cmp_same_hash(k.downcast::<lean::Name>().expect("a Lean.Name"), target)
+                    }
+                    ord => ord,
                 }
+            };
+            match ord {
+                std::cmp::Ordering::Less => {
+                    if mid == hi { return None; }
+                    lo = mid + 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    if mid == lo { return None; }
+                    hi = mid - 1;
+                }
+                std::cmp::Ordering::Equal => return Some(entry.to_owned()),
             }
-            return None;
         }
-        let index = self.by_array.entry((array.addr(), signature)).or_insert_with(|| {
-            let mut names = NameMap::default();
-            for i in 0..len {
-                let entry = array.array_get(i);
-                let sig = if signature { entry } else { entry.field(0) };
-                names.insert(NameKey::from_any(sig.field(0)), i);
-            }
-            Index { array: State::of(array), names }
-        });
-        let &i = index.names.get(&lean_rt::name::AnyNameRef(name))?;
-        Some(index.array.ref_handle().array_get(i).to_owned())
     }
 }
 
-fn module_entry<C: Core>(rt: &mut Rt<H<C>>, state: Ref<'_>, module: usize, name: Ref<'_>, sig: bool) -> Option<Obj> {
+fn module_entry<C: Core>(_rt: &mut Rt<H<C>>, state: Ref<'_>, module: usize, name: Ref<'_>, sig: bool) -> Option<Obj> {
     let modules = state.field(0);
     if module >= modules.array_size() { return None; }
-    rt.host.exts.compiler_entries.find(modules.array_get(module), name, sig)
+    Entries::find_sorted(modules.array_get(module), name, sig)
 }
 
 fn lookup_ext<C: Core>(
@@ -905,6 +879,54 @@ mod tests {
     use lean_rt::typed::Value;
 
     #[test]
+    fn find_sorted_matches_name_quick_cmp_for_sig_and_decl_entries() {
+        let mk_name = |parts: &[&str]| -> Obj {
+            let mut n = Obj::<lean::Name>::anonymous_impl();
+            for &p in parts {
+                n = lean_rt::name::mk_str(n, p);
+            }
+            n.erase()
+        };
+        let mut names: Vec<(usize, Obj)> = (0..40)
+            .map(|i| (i, mk_name(&["Test", "Mod", &format!("decl_{i:02}")])))
+            .collect();
+        // Also include synthetic hash collisions with identical stored hashes to exercise `quick_cmp_same_hash`.
+        let anon = Obj::<lean::Name>::anonymous_impl();
+        let collide_base = lean_rt::name::mk_str(lean_rt::name::mk_num(anon.clone(), 5), "x");
+        let h = collide_base.borrow().hash();
+        let c1 = Obj::<lean::Name>::str_impl(h, lean_rt::name::mk_num(anon.clone(), 6), Obj::<lean_rt::view::Str>::string_of("x")).erase();
+        let c2 = Obj::<lean::Name>::str_impl(h, lean_rt::name::mk_num(anon.clone(), 5), Obj::<lean_rt::view::Str>::string_of("y")).erase();
+        names.push((40, collide_base.erase()));
+        names.push((41, c1));
+        names.push((42, c2));
+        names.sort_by(|a, b| lean_rt::name::name_quick_cmp(a.1.borrow(), b.1.borrow()));
+
+        // Both signature entries `(name, payload)` and decl entries `((name, payload), body)`.
+        for signature in [true, false] {
+            for count in [0usize, 1, 5, 8, 9, names.len()] {
+                let slice = &names[..count];
+                let arr = Obj::array(slice.iter().map(|&(id, ref n)| {
+                    let sig = Obj::ctor(0, [n.clone(), Obj::scalar(id)], 0);
+                    if signature { sig } else { Obj::ctor(0, [sig, Obj::scalar(id + 100)], 0) }
+                }));
+                for &(id, ref n) in slice {
+                    let found = Entries::find_sorted(arr.borrow(), n.borrow(), signature)
+                        .unwrap_or_else(|| panic!("missing id={id} count={count} sig={signature}"));
+                    let got_sig = if signature { found.borrow() } else { found.borrow().field(0) };
+                    assert_eq!(got_sig.field(1).unbox(), id);
+                }
+                for absent in ["absent_a", "decl_99", "zzz"] {
+                    let miss = mk_name(&["Test", "Mod", absent]);
+                    assert!(
+                        Entries::find_sorted(arr.borrow(), miss.borrow(), signature).is_none(),
+                        "unexpected hit for {absent} count={count} sig={signature}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn a_second_runtime_uses_the_same_imports_and_extension_indices() {
         use std::thread::Builder;
@@ -1028,14 +1050,17 @@ mod tests {
                         let Src::Image(image) = src else { continue };
                         let Some((ir_entries, exported_entries)) = single_module_imported_entries(rt, module, envext, i).unwrap() else { continue };
                         for entries in [ir_entries, exported_entries].into_iter().flatten() {
-                            if entries.array_size() == 0 { continue; }
-                            let entry = entries.array_get(0);
-                            let signature = if sig { entry } else { entry.field(0) };
-                            let name = signature.field(0);
-                            rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
-                            names.push((name.to_owned(), Some(entry.to_owned())));
+                            let sz = entries.array_size();
+                            if sz == 0 { continue; }
+                            for idx in [0, sz / 2, sz - 1] {
+                                let entry = entries.array_get(idx);
+                                let signature = if sig { entry } else { entry.field(0) };
+                                let name = signature.field(0);
+                                rt.host.exts.extra_owners.insert(NameKey::from_any(name), *image as usize);
+                                names.push((name.to_owned(), Some(entry.to_owned())));
+                            }
                         }
-                        if names.len() >= 40 { break; }
+                        if names.len() >= 120 { break; }
                     }
                     assert!(!names.is_empty(), "{ext_name}");
                     let local = Obj::<lean::Name>::of_str("CompilerLookup.local").erase();

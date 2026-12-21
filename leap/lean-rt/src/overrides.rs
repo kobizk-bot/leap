@@ -481,6 +481,34 @@ impl Signature for InstantiateExprMVarsImp {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Lean.instantiateMVarsCore : Lean.MetavarContext → Lean.Expr → Prod Lean.Expr Lean.MetavarContext`
+pub enum InstantiateMVarsCore {}
+
+impl ParamAt<0> for InstantiateMVarsCore { type T = MetavarContext; }
+impl ParamAt<1> for InstantiateMVarsCore { type T = Expr; }
+impl Signature for InstantiateMVarsCore {
+    const NAME: &'static str = "Lean.instantiateMVarsCore";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<Prod<Expr, MetavarContext>> as Give>::PASS };
+    type Params<'a> = (Obj<MetavarContext>, Obj<Expr>, );
+    type Result = Obj<Prod<Expr, MetavarContext>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.instantiateMVarsCore._lam_0`, of `Lean.instantiateMVarsCore : Lean.MetavarContext → Lean.Expr → Prod Lean.Expr Lean.MetavarContext`
+pub enum InstantiateMVarsCoreST {}
+
+impl ParamAt<0> for InstantiateMVarsCoreST { type T = MetavarContext; }
+impl ParamAt<1> for InstantiateMVarsCoreST { type T = Expr; }
+impl Signature for InstantiateMVarsCoreST {
+    const NAME: &'static str = "Lean.instantiateMVarsCore._lam_0";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<MetavarContext> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Erased as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Expr, MetavarContext>> as Give>::PASS };
+    type Params<'a> = (Obj<MetavarContext>, Obj<Expr>, Erased, Erased, );
+    type Result = Obj<Prod<Expr, MetavarContext>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
 /// `Lean.instantiateLevelMVarsImp : Lean.MetavarContext → Lean.Level → Prod Lean.MetavarContext Lean.Level`
 pub enum InstantiateLevelMVarsImp {}
 
@@ -6338,5 +6366,48 @@ impl Signature for GuardWhitespace {
     type Result = Obj<Str>;
     #[inline(always)]
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
+/// `Lean.Syntax.hasMissing : Lean.Syntax → Bool`
+pub enum SyntaxHasMissing {}
+
+impl ParamAt<0> for SyntaxHasMissing { type T = Syntax; }
+impl Signature for SyntaxHasMissing {
+    const NAME: &'static str = "Lean.Syntax.hasMissing";
+    const SIG: &'static Sig = &Sig { params: &[<Ref<'static, Syntax> as Param>::PASS], result: <bool as Give>::PASS };
+    type Params<'a> = (Ref<'a, Syntax>, );
+    type Result = bool;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0`, of `_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn : Lean.Elab.Command.Linter`
+pub enum GlobalAttributeIn {}
+
+impl ParamAt<0> for GlobalAttributeIn { type T = Syntax; }
+impl ParamAt<1> for GlobalAttributeIn { type T = CommandContext; }
+impl ParamAt<2> for GlobalAttributeIn { type T = Any; }
+impl Signature for GlobalAttributeIn {
+    const NAME: &'static str = "_private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Syntax> as Param>::PASS, <Ref<'static, CommandContext> as Param>::PASS, <Ref<'static, Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Give>::PASS };
+    type Params<'a> = (Obj<Syntax>, Ref<'a, CommandContext>, Ref<'a, Any>, Erased, );
+    type Result = Obj<EstOut<Any, Any, Any>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), args.get(3), ) }
+}
+
+/// `Lean.mkAppB : Lean.Expr → Lean.Expr → Lean.Expr → Lean.Expr`
+pub enum MkAppB {}
+
+impl ParamAt<0> for MkAppB { type T = Expr; }
+impl ParamAt<1> for MkAppB { type T = Expr; }
+impl ParamAt<2> for MkAppB { type T = Expr; }
+impl Signature for MkAppB {
+    const NAME: &'static str = "Lean.mkAppB";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS, <Obj<Expr> as Param>::PASS], result: <Obj<Expr> as Give>::PASS };
+    type Params<'a> = (Obj<Expr>, Obj<Expr>, Obj<Expr>, );
+    type Result = Obj<Expr>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
