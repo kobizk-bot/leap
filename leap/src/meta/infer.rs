@@ -1381,10 +1381,15 @@ mod lazy_let_tests {
             }
             m.recursion_depth.current = 1;
             for e in terms {
-                m.cache_infer_type = true;
-                assert_eq!(m.infer(e).is_ok(), enabled);
-                m.cache_infer_type = false;
-                assert!(m.infer(e).is_err());
+                for read in [true, false] {
+                    m.cache_infer_type = read;
+                    if enabled && read {
+                        assert_eq!(m.infer(e).unwrap(), nat);
+                    } else {
+                        let limit = m.infer(e).unwrap_err().into_caught().unwrap_err();
+                        assert!(matches!(limit.into_parts(), crate::meta::RuntimeParts::Limit(crate::meta::RuntimeLimit::RecDepth, _)));
+                    }
+                }
             }
             m.recursion_depth.current = 0;
         }
