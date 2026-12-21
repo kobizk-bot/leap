@@ -58,15 +58,6 @@ unsafe def runEngine : MetaM Unit := do
   let b ← instantiateMVars (mkApp2 (mkConst ``Nat.add) f k)
   same "instantiateMVars keeps the term's own subterm" b.appFn!.appArg! f
   same "instantiateMVars unifier-assigned value across calls" b.appArg! a.appArg!
-  let raw := mkApp2 (mkConst ``Nat.add) f k
-  let _ ← inferType raw
-  let bConv ← instantiateMVars raw
-  same "instantiateMVars keeps subterm after inferType" bConv.appFn!.appArg! f
-  let inner := mkApp (mkConst ``Nat.add) f
-  let rawNested := mkApp2 (mkConst ``Nat.add) (mkNatLit 9) (mkApp inner k)
-  let _ ← inferType rawNested.appArg!
-  let bNested ← instantiateMVars rawNested
-  same "instantiateMVars keeps interior subterm after inferType" bNested.appArg!.appFn! inner
 
 /--
 info: instantiateMVars unifier-assigned value: shared
@@ -74,10 +65,6 @@ info: instantiateMVars unifier-assigned value: shared
 info: instantiateMVars keeps the term's own subterm: shared
 ---
 info: instantiateMVars unifier-assigned value across calls: shared
----
-info: instantiateMVars keeps subterm after inferType: shared
----
-info: instantiateMVars keeps interior subterm after inferType: shared
 -/
 #guard_msgs in #eval runEngine
 
@@ -87,13 +74,9 @@ unsafe def runBinder : MetaM Unit := do
     let q ← mkFreshExprMVar nat
     let _ ← isDefEq q (mkApp (mkConst ``Nat.succ) (mkNatLit 4))
     let some qv ← getExprMVarAssignment? q.mvarId! | throwError "unassigned"
-    let f := mkApp (mkConst ``Nat.succ) (mkNatLit 8)
     let body := mkApp2 (mkConst ``Nat.add) q x
     let i ← instantiateMVars body
     same "instantiateMVars of a term with no value Lean code assigned" i.appFn!.appArg! qv
-    let bodySub := mkApp2 (mkConst ``Nat.add) f q
-    let iSub ← instantiateMVars bodySub
-    same "instantiateMVars keeps subterm with no Lean-assigned mvars" iSub.appFn!.appArg! f
     let lam ← mkLambdaFVars #[x] body
     same "mkLambdaFVars body keeps the assigned value" lam.bindingBody!.appFn!.appArg! qv
     let c := mkApp (mkConst ``Nat.succ) (mkNatLit 5)
@@ -103,10 +86,47 @@ unsafe def runBinder : MetaM Unit := do
 /--
 info: instantiateMVars of a term with no value Lean code assigned: shared
 ---
-info: instantiateMVars keeps subterm with no Lean-assigned mvars: shared
----
 info: mkLambdaFVars body keeps the assigned value: shared
 ---
 info: mkLambdaFVars body keeps a closed subterm: shared
 -/
 #guard_msgs in #eval runBinder
+
+@[noinline] def mkFreshApp (a b : Expr) : MetaM Expr :=
+  return mkApp a b
+
+unsafe def runNativeAssignedSpine : MetaM Unit := do
+  let nat := mkConst ``Nat
+  let n7 := mkNatLit 7
+  let f2 ← mkFreshApp (mkConst ``Nat.succ) n7
+  let k ← mkFreshExprMVar nat
+  let _ ← isDefEq (mkApp2 (mkConst ``id [Level.one]) nat k) (mkApp2 (mkConst ``Nat.add) (mkNatLit 20) (mkNatLit 22))
+  -- No Lean-assigned mvars (`lean_assigned_values == false`), non-external unshared spine.
+  let body ← mkFreshApp (← mkFreshApp (mkConst ``Nat.add) f2) k
+  let outA ← instantiateMVars body
+  same "unassigned-lean spine" outA.appFn! body.appFn!
+  -- With Lean-assigned mvars, root converted via `inferType` (`hs.conv`).
+  let m0 ← mkFreshExprMVar nat
+  m0.mvarId!.assign (mkNatLit 1)
+  let raw ← mkFreshApp (← mkFreshApp (mkConst ``Nat.add) f2) k
+  let _ ← inferType raw
+  let outB ← instantiateMVars raw
+  same "converted-root spine" outB.appFn! raw.appFn!
+  -- With Lean-assigned mvars, interior subterm converted via `inferType` (`pass1_direct`).
+  let inner ← mkFreshApp (← mkFreshApp (mkConst ``Nat.add) f2) k
+  let outer ← mkFreshApp (← mkFreshApp (mkConst ``Nat.add) (mkNatLit 9)) inner
+  let _ ← inferType inner
+  let outC ← instantiateMVars outer
+  same "converted-interior spine" outC.appArg!.appFn! inner.appFn!
+
+elab "#run_native_assigned_spine" : command =>
+  Lean.Elab.Command.liftTermElabM (unsafe runNativeAssignedSpine)
+
+/--
+info: unassigned-lean spine: shared
+---
+info: converted-root spine: shared
+---
+info: converted-interior spine: shared
+-/
+#guard_msgs in #run_native_assigned_spine
