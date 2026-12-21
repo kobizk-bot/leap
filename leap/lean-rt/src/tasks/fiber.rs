@@ -33,9 +33,11 @@ impl Stack {
     pub fn guard(&self) -> (usize, usize) {
         (self.base as usize, self.base as usize + GUARD_BYTES)
     }
-    /// Give the pages a finished fiber touched back to the system, keeping the reservation.
-    pub fn release(&self) {
-        unsafe { libc::madvise(self.base.add(GUARD_BYTES) as *mut libc::c_void, STACK_BYTES, libc::MADV_DONTNEED) };
+    /// Discard a finished fiber's pages. Keep the top eight pages on the next stack to run:
+    /// short tasks touch these pages on every switch into a fresh fiber.
+    pub fn release(&self, keep_top: bool) {
+        let discard = if keep_top { STACK_BYTES - (32 << 10) } else { STACK_BYTES };
+        unsafe { libc::madvise(self.base.add(GUARD_BYTES) as *mut libc::c_void, discard, libc::MADV_DONTNEED) };
     }
 }
 

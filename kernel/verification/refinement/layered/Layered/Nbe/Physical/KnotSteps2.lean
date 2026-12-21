@@ -370,23 +370,6 @@ theorem step.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBo
   rw [member_eq% Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index] at run
   exact post_of.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop (F := fun arg => (Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member arg).evalWith cc (Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member arg).entry) hS run
 
-theorem step.Engine_body_type {W : World} {o : Option InputId} (x : In Engine.body_type.index) :
-    MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.body_type.index x) (members Engine.body_type.index x) := by
-  intro cc hcc q w mid run
-  have hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ u, q = u ++ mid :=
-    fun i x q w mid h => (hcc i x q w mid h).1
-  refine ⟨member_prefix hpre _ _ run, fun hleg => ?_⟩
-  have hS : BodyTypeSpec W (fun a1 a2 a3 => atCursor
-      (fun arg => (Engine.body_type.member arg).evalWith cc (Engine.body_type.member arg).entry) q
-      (show In Engine.body_type.index from (a1, a2, a3))) :=
-    Layered.Nbe.Physical.PureTrial.body_type_stepP
-      (fun q hq => of_post.Engine_infer (fun x w mid h => (hcc Engine.infer.index x q w mid h).2 hq))
-      q
-      hleg
-  change Post.Engine_body_type W x w
-  rw [member_eq% Engine.body_type.index] at run
-  exact post_of.Engine_body_type (F := fun arg => (Engine.body_type.member arg).evalWith cc (Engine.body_type.member arg).entry) hS run
-
 theorem step.Engine_string_constructor {W : World} {o : Option InputId} (x : In Engine.string_constructor.index) :
     MBodySpec (memberSpec W pureClosures o) (memberSpec W pureClosures o Engine.string_constructor.index x) (members Engine.string_constructor.index x) := by
   intro cc hcc q w mid run
@@ -484,9 +467,6 @@ theorem step.Engine_conv_eta_closure_Insts_CoreOpsFunctionFnOncePairMut4EngineVR
     Layered.Nbe.Physical.PureTrial.conv_eta_closure_stepP
       hpre
       (fun q hq => of_post.Engine_apply (fun x w mid h => (hcc Engine.apply.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_body_type (fun x w mid h => (hcc Engine.body_type.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_checked_type (fun x w mid h => (hcc Engine.checked_type.index x q w mid h).2 hq))
-      (fun q hq => of_post.Engine_conv_types (fun x w mid h => (hcc Engine.conv_types.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_conv (fun x w mid h => (hcc Engine.conv.index x q w mid h).2 hq))
       q
       hleg

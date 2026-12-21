@@ -179,7 +179,6 @@ theorem core_body_step (W : World)
   conv_pis_loop := conv_pis_loop_step hc
   conv_pis_c := conv_pis_closure_step hc
   conv_pis := conv_pis_step hc
-  body_type := body_type_step hc
   conv_lambdas_loop := conv_lambdas_loop_step hc
   conv_lambdas_c := conv_lambdas_closure_step hc
   conv_lambdas := conv_lambdas_step hc

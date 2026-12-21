@@ -3,6 +3,9 @@
 //! Lean's `Syntax`: `missing` (the scalar 0), `node info kind args` (1), `atom info val` (2) and
 //! `ident info rawVal val preresolved` (3), each with its `SourceInfo`.
 #![forbid(unsafe_code)]
+mod find;
+#[cfg(test)]
+pub(crate) use find::tests::syntax_visit_case;
 mod metadata;
 pub(super) use metadata::{lean_metadata_syntax, metadata_syntax};
 use super::MetaHost;
@@ -149,6 +152,9 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over_sig(find::has_missing::<C>());
+    rt.over_sig(find::global_attribute_in::<C>());
+    rt.over_sig(find::find::<C>());
     rt.over_sig(file_map::<C>());
     rt.over_sig(trim_ascii::<C>());
     rt.over_sig(syntax_left::<C>());
@@ -163,6 +169,16 @@ fn file_map_of(source: Obj<Str>) -> Obj<lean::FileMap> {
     positions.extend(bytes.iter().enumerate().filter(|&(_, &b)| b == b'\n').map(|(i, _)| Obj::small(i + 1)));
     positions.push(Obj::small(bytes.len()));
     Obj::<lean::FileMap>::new(source, Obj::array_of(positions.into_iter()))
+}
+
+pub(super) fn is_name_path(mut cur: Ref<'_, lean::Name>, parts: &[&[u8]]) -> bool {
+    for &part in parts.iter().rev() {
+        match cur.view() {
+            lean::NameView::Str(s) if s.str().bytes() == part => cur = s.pre(),
+            _ => return false,
+        }
+    }
+    cur.is_scalar()
 }
 
 /// The Lean name of a native name (persistent, cached).
