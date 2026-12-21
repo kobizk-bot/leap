@@ -12,7 +12,7 @@ use std::{io::{self, Write}, path::{Path, PathBuf}};
 
 const MAGIC: &[u8; 8] = b"leapmod\0";
 /// The layout of the container and of every section's encoding.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 /// The Lean version (`leap/lean-meta/lean-toolchain`), NUL-padded.
 const LEAN: &[u8; 32] = &{
     let (v, mut a, mut i) = (env!("LEAN_VERSION").as_bytes(), [0u8; 32], 0);
@@ -35,8 +35,8 @@ pub type Hash = [u8; 32];
 /// are the artifacts' format: a change that keeps the bytes keeps it, one that changes them makes every dependency set
 /// of the old format unreadable (`bench/artifact-format.py`).
 pub const FORMAT: [(&str, &str); 6] = [
-    ("container", "b4999fdb050c7f1e52cb8ae6cf90d351eab50ebc538db23de77e0de914d2361d"),
-    ("entries", "ce82d9d070449f5f1f1b5ec7bb71555ceb79cb3e34f0068a0de540cf5259eb56"),
+    ("container", "652f147203fb7ac7177d24b27a3218fb1da7d6224f9c86c7eb3b5ba0b10e9beb"),
+    ("entries", "9f498b68b9dae4ef6165fd3649fbfb9d4574871272dbb1c5e299fdf25fb1da58"),
     ("constants", "e7308e45322134fd0d0abaa24f05c8ce169a811ac3c9c531e708da1ec3d12542"),
     ("records", "d4377d902f193d10bcb1fb22283106832c110e1d690b5602104ce7e09019c11b"),
     ("module", "ef773ea0d975e4f35e3d6f1e4966c662c4589a7a18b37389994b9e0d5d015f7e"),
@@ -58,7 +58,7 @@ fn format_digest() -> blake3::Hash {
 
 /// `bench/artifact-format.py` reads this digest to compare revisions without running BLAKE3.
 /// A test checks it against [`format_digest`].
-pub const FORMAT_DIGEST: &str = "307a8622ee56377237d9ee7a49274612e958fff53c071d5d3b152e383c00286b";
+pub const FORMAT_DIGEST: &str = "f2e2a7454a9ba95500a009223ec003fc2b86f9aefde2671d9be97d1a6adf5b85";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
 /// digest.

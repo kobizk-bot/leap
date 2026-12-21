@@ -406,19 +406,29 @@ pub struct PendingModuleColdEntries {
 
 /// Extensions separated into `Section::ColdEntries` so hot meta/tactic reads do not fault
 /// compiler LCNF or LSP/documentation pages.
+///
+/// This classification is part of the artifact format (`build::format_fixtures::entries` pins one
+/// extension per branch; add a name here and to the fixture together so changes move `FORMAT_DIGEST`).
+///
+/// `SPEC_CACHE_EXT` is intentionally excluded: its entries are small `(Expr, Name)` pairs folded
+/// across all private imports by `specCacheExt.getState`, so storing it in `Section::ColdEntries`
+/// forces every lane that compiles a definition to map hundreds of cold LCNF/docstring sections.
 pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
-    name.starts_with("Lean.Compiler.LCNF.")
-        || name.contains(".Lean.Compiler.LCNF.")
-        || matches!(
-            name,
-            "Lean.Compiler.inlineAttrs"
-                | "Lean.declRangeExt"
-                | "Lean.docStringExt"
-                | "_private.Lean.DocString.Extension.0.Lean.moduleDocExt"
-                | "Lean.versoDocStringExt"
-                | "Lean.Meta.completionBlackListExt"
-        )
+    name != SPEC_CACHE_EXT
+        && (name.starts_with("Lean.Compiler.LCNF.")
+            || name.contains(".Lean.Compiler.LCNF.")
+            || matches!(
+                name,
+                "Lean.Compiler.inlineAttrs"
+                    | "Lean.declRangeExt"
+                    | "Lean.docStringExt"
+                    | "_private.Lean.DocString.Extension.0.Lean.moduleDocExt"
+                    | "Lean.versoDocStringExt"
+                    | "Lean.Meta.completionBlackListExt"
+            ))
 }
+
+pub(crate) const SPEC_CACHE_EXT: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
 
 /// Verified Lean core extensions whose `addImportedFn` ignores `importedEntries` (returning an empty local state)
 /// and whose imported entries are only ever read through `getModuleEntries` / `getModuleIREntries` /
@@ -8480,10 +8490,17 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             add.borrow().closure_info(),
             Some((fun_id, 2, 0)) if Some(fun_id) == rt.find_str("Lean.Parser.ParserExtension.addEntryImpl")
         );
-    let mut seen_tokens = if fast_parser { Some(super::parser_ext::SeenTokens::default()) } else { None };
+    let mut seen_parser = if fast_parser { Some(super::parser_ext::SeenParserEntries::default()) } else { None };
     let mut fast_decoder = if fast_parser && !pending.is_empty() {
         let impl_by = collect_implemented_by_names(rt)?;
         super::parser_ext::FastParserDecoder::new(rt, impl_by)?
+    } else {
+        None
+    };
+    // Keep `ParserExtensionState` typed across the entire fold so each of the ~88k token/kind/parser
+    // entries avoids re-validating `ParserExtensionState::shape` on newly mutated subtrees.
+    let mut parser_state: Option<Obj<lean::ParserExtensionState>> = if fast_parser && !pending.is_empty() {
+        Some(std::mem::replace(&mut state, Obj::scalar(0)).downcast::<lean::ParserExtensionState>().map_err(Trap)?)
     } else {
         None
     };
@@ -8497,23 +8514,23 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             let entry = entries.array_get(k);
             let global = entry.obj_tag() == 0;
             let alpha = entry.field(if global { 0 } else { 1 });
-            if global && let Some(seen) = seen_tokens.as_mut() {
+            if global && let (Some(seen), Some(typed_state)) = (seen_parser.as_mut(), parser_state.take()) {
                 if alpha.obj_tag() < 3 {
-                    state = super::parser_ext::add_parser_entry_direct(rt, &add, state, alpha, seen)?;
+                    parser_state = Some(super::parser_ext::add_parser_entry_typed(rt, &add, typed_state, alpha, seen)?);
                     continue;
                 }
                 if let Some(cached) = rt.host.exts.cached_parser_decodes.get(&alpha.addr()).cloned() {
                     if pure && !realize::is_certified(rt, cached.ref_handle()) {
                         pure = false;
                     }
-                    let typed_state = state.downcast::<lean::ParserExtensionState>().map_err(Trap)?;
                     let typed_entry = cached.ref_handle().downcast::<lean::ParserExtensionEntry>().map_err(Trap)?;
                     match super::parser_ext::add_entry_core(typed_state, typed_entry, Some(seen))? {
-                        Ok(next) => { state = next.erase(); continue; }
+                        Ok(next_state) => { parser_state = Some(next_state); continue; }
                         Err(s) => {
                             let beta = cached.clone().into_obj();
-                            state = rt.apply_obj(add.clone(), [s.erase(), beta])?;
+                            let next_raw: Obj = rt.apply_obj(add.clone(), [s.erase(), beta])?;
                             if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
+                            parser_state = Some(next_raw.downcast::<lean::ParserExtensionState>().map_err(Trap)?);
                             continue;
                         }
                     }
@@ -8522,16 +8539,15 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     && let Ok(cat_name) = alpha.field(0).downcast::<lean::Name>()
                     && let Ok(decl_name) = alpha.field(1).downcast::<lean::Name>()
                     && let Ok(prio) = alpha.field(2).downcast::<lean_rt::view::Nat>()
-                    && let Ok(typed_state) = state.borrow().downcast::<lean::ParserExtensionState>()
                     && let Some(decoded) = dec.try_decode_const(
                         rt,
                         ctx.field(0),
-                        typed_state.categories(),
+                        typed_state.borrow().categories(),
                         decl_name,
                         super::parser_ext::MAX_PARSER_REC,
                     )?
                 {
-                    dec.verify_against_lean(rt, ctx, typed_state.categories(), decl_name, &decoded)?;
+                    dec.verify_against_lean(rt, ctx, typed_state.borrow().categories(), decl_name, &decoded)?;
                     if pure {
                         if decoded.used_eval_const {
                             if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
@@ -8542,20 +8558,20 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                             pure = false;
                         }
                     }
-                    state = super::parser_ext::add_decoded_parser_direct(
+                    parser_state = Some(super::parser_ext::add_decoded_parser_direct_typed(
                         rt,
                         &add,
-                        state,
+                        typed_state,
                         cat_name,
                         decl_name,
                         decoded.leading,
                         decoded.first_tokens.as_ref(),
                         decoded.parser,
                         prio,
-                    )?;
+                    )?);
                     continue;
                 }
-                let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+                let out = rt.apply_obj(decode.clone(), [typed_state.borrow().erase().to_owned(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let beta = est_value_obj(rt, out, "scoped imported entry")?;
                 if pure {
                     if !realize::is_immutable_graph(rt, beta.borrow()) {
@@ -8563,7 +8579,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     }
                     epoch = lean_rt::obj::impure_epoch();
                 }
-                state = super::parser_ext::add_parser_entry_direct(rt, &add, state, beta.borrow(), seen)?;
+                parser_state = Some(super::parser_ext::add_parser_entry_typed(rt, &add, typed_state, beta.borrow(), seen)?);
                 if pure && lean_rt::obj::impure_epoch() != epoch { pure = false; }
                 continue;
             }
@@ -8597,16 +8613,19 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 && let Ok(cat_name) = alpha.field(0).downcast::<lean::Name>()
                 && let Ok(decl_name) = alpha.field(1).downcast::<lean::Name>()
                 && let Ok(prio) = alpha.field(2).downcast::<lean_rt::view::Nat>()
-                && let Ok(typed_state) = state.borrow().downcast::<lean::ParserExtensionState>()
+                && let Some(cats) = parser_state
+                    .as_ref()
+                    .map(|ts| ts.borrow().categories())
+                    .or_else(|| state.borrow().downcast::<lean::ParserExtensionState>().ok().map(|ts| ts.categories()))
                 && let Some(decoded) = dec.try_decode_const(
                     rt,
                     ctx.field(0),
-                    typed_state.categories(),
+                    cats,
                     decl_name,
                     super::parser_ext::MAX_PARSER_REC,
                 )?
             {
-                dec.verify_against_lean(rt, ctx, typed_state.categories(), decl_name, &decoded)?;
+                dec.verify_against_lean(rt, ctx, cats, decl_name, &decoded)?;
                 if pure {
                     if decoded.used_eval_const {
                         if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
@@ -8632,7 +8651,10 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 }
                 cached.into_obj()
             } else {
-                let out = rt.apply_obj(decode.clone(), [state.clone(), alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
+                let state_arg = parser_state
+                    .as_ref()
+                    .map_or_else(|| state.clone(), |ts| ts.borrow().erase().to_owned());
+                let out = rt.apply_obj(decode.clone(), [state_arg, alpha.to_owned(), ctx.to_owned(), Obj::scalar(0)])?;
                 let decoded = est_value_obj(rt, out, "scoped imported entry")?;
                 if !single_use && is_keyed_decode && realize::is_certified(rt, alpha) {
                     decoded.borrow().lasting();
@@ -8685,11 +8707,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         if in_lane {
             if next == key && !do_finalize {
                 super::simp::trie::lazy::seal(rt)?;
+                let cur_state = parser_state.as_ref().map_or_else(|| state.borrow(), |ts| ts.borrow().erase());
                 if pure && !lean_rt::obj::global_has_impure() {
-                    realize::certify_pure_root(rt, state.borrow());
+                    realize::certify_pure_root(rt, cur_state);
                     realize::certify_pure_root(rt, scoped.borrow());
                 }
-                rt.host.exts.lane_scoped_states.insert((i, next), (State::from(state.clone()), State::from(scoped.clone())));
+                rt.host.exts.lane_scoped_states.insert((i, next), (State::from(cur_state.to_owned()), State::from(scoped.clone())));
                 if let Some(set) = &inv1_hashes {
                     rt.host.exts.lane_simp_inv1.insert((i, next), set.clone());
                 }
@@ -8697,11 +8720,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
         } else if rt.host.exts.single_module_mode {
             if next == key && !do_finalize {
                 super::simp::trie::lazy::seal(rt)?;
+                let cur_state = parser_state.as_ref().map_or_else(|| state.borrow(), |ts| ts.borrow().erase());
                 if pure && !lean_rt::obj::global_has_impure() {
-                    realize::certify_pure_root(rt, state.borrow());
+                    realize::certify_pure_root(rt, cur_state);
                     realize::certify_pure_root(rt, scoped.borrow());
                 }
-                let saved = (State::from(state.clone()), State::from(scoped.clone()));
+                let saved = (State::from(cur_state.to_owned()), State::from(scoped.clone()));
                 let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
                 imports.states.insert(next, saved);
                 if let Some(set) = &inv1_hashes {
@@ -8713,11 +8737,12 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth))
         {
             super::simp::trie::lazy::seal(rt)?;
+            let cur_state = parser_state.as_ref().map_or_else(|| state.borrow(), |ts| ts.borrow().erase());
             if pure && !lean_rt::obj::global_has_impure() {
-                realize::certify_pure_root(rt, state.borrow());
+                realize::certify_pure_root(rt, cur_state);
                 realize::certify_pure_root(rt, scoped.borrow());
             }
-            let saved = (State::from(state.clone()), State::from(scoped.clone()));
+            let saved = (State::from(cur_state.to_owned()), State::from(scoped.clone()));
             let imports = rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports");
             imports.states.insert(next, saved);
             if let Some(set) = &inv1_hashes {
@@ -8725,7 +8750,11 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
             }
         }
     }
+    if let Some(ts) = parser_state {
+        state = ts.erase();
+    }
     if let Some(dec) = fast_decoder.as_ref() {
+        dec.save_disk_cache(in_lane);
         dec.report_verify();
     }
     if !do_finalize {
@@ -10760,7 +10789,7 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 
 /// Partition an `Array (Name × Array Entry)` into `(hot, optional_cold, cold_exts, optional_decl_map)`,
 /// skipping empty entry arrays and sorting by extension name to match [`module_export`].
-fn split_entries(entries: Ref<'_>, extract_decl_map: bool) -> (Obj, Option<Obj>, Vec<String>, Option<Obj>) {
+pub(crate) fn split_entries(entries: Ref<'_>, extract_decl_map: bool) -> (Obj, Option<Obj>, Vec<String>, Option<Obj>) {
     let mut hot: Vec<(String, Obj)> = Vec::new();
     let mut cold: Vec<(String, Obj)> = Vec::new();
     let mut cold_exts = Vec::new();
@@ -10897,7 +10926,16 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: Ref<'_>) -> R<State> 
         sources.build.iter().filter_map(|(m, source)| {
             let es = match source {
                 BuildIr::Exported => module_entries_fast(rt, *m, false, &name, is_cold, &mut ext_id),
-                BuildIr::Data => module_entries_fast(rt, *m, true, &name, is_cold, &mut ext_id),
+                BuildIr::Data => {
+                    if name.as_ref() == "Lean.IR.declMapExt"
+                        && (rt.host.exts.artifacts.module_ir_entries.get(m).is_some()
+                            || rt.host.exts.artifacts.pending_module_ir.get(m).is_some())
+                    {
+                        module_ir_entries_by_id(rt, *m, &name).unwrap_or_else(empty_array)
+                    } else {
+                        module_entries_fast(rt, *m, true, &name, is_cold, &mut ext_id)
+                    }
+                }
                 BuildIr::Ir => module_ir_entries_by_id(rt, *m, &name).unwrap_or_else(empty_array),
             };
             (!es.same(empty_array())).then_some((*m, es))
@@ -11027,8 +11065,8 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
             Src::Image(i) => {
                 let i = i as usize;
                 if let Some(part) = part {
-                    let cold = if is_cold_entry_ext(&name) {
-                        rt.host.im.cold_olean_for(i, &name)
+                    let cold = if is_cold_entry_ext(name) {
+                        rt.host.im.cold_olean_for(i, name)
                     } else {
                         None
                     };
@@ -11041,14 +11079,14 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                     });
                     index.get(name).copied()
                 } else {
-                    ir_entries(rt, i, &name).map(Persistent::get)
+                    ir_entries(rt, i, name).map(Persistent::get)
                 }
             }
             Src::Build(_, id) => {
                 match part {
                     Some(part) => {
-                        if is_cold_entry_ext(&name)
-                            && let Some(es) = module_cold_entries_opt(rt, id, part, &name)
+                        if is_cold_entry_ext(name)
+                            && let Some(es) = module_cold_entries_opt(rt, id, part, name)
                         {
                             es
                         } else {
@@ -11059,7 +11097,7 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                                 .or_else(|| (name == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, name)).flatten())
                         }
                     }
-                    None => module_ir_entries_by_id(rt, id, &name),
+                    None => module_ir_entries_by_id(rt, id, name),
                 }
             }
         };
@@ -11090,7 +11128,6 @@ fn single_module_imported_entries<C: Core>(
     };
     let view = imported(rt, current_mod)?;
     let Some(&(src, data)) = view.srcs.get(module_idx) else {
-        rt.host.exts.compiler_entries_cache.insert((i, module_idx), (None, None));
         return Ok(Some((None, None)));
     };
     let has_data = data.is_some();
@@ -11114,7 +11151,16 @@ fn single_module_imported_entries<C: Core>(
         Src::Build(_, m) => {
             let ir_arr = match sources.build_map.get(&m) {
                 Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
-                Some(BuildIr::Data) => Some(module_entries(rt, m, true, &name)),
+                Some(BuildIr::Data) => {
+                    if name.as_ref() == "Lean.IR.declMapExt"
+                        && (rt.host.exts.artifacts.module_ir_entries.get(&m).is_some()
+                            || rt.host.exts.artifacts.pending_module_ir.get(&m).is_some())
+                    {
+                        module_ir_entries_by_id(rt, m, &name)
+                    } else {
+                        Some(module_entries(rt, m, true, &name))
+                    }
+                }
                 Some(BuildIr::Ir) => module_ir_entries_by_id(rt, m, &name),
                 None => None,
             };
@@ -11868,9 +11914,6 @@ lean_rt::prim! {
         let ext_base = ext.field(0);
         let res = realize::with_environment(rt, checked, |rt| -> R<Option<Ref<'static>>> {
             let current = rt.elab().module;
-            if module_idx >= imported(rt, current)?.srcs.len() {
-                return Ok(None);
-            }
             match single_module_imported_entries(rt, current, ext_base, module_idx)? {
                 Some((ir_arr, _)) => Ok(Some(ir_arr.unwrap_or_else(empty_array))),
                 None => Ok(None),
@@ -12746,14 +12789,14 @@ pub(super) fn est_value_obj_pub<C: Core>(rt: &mut Rt<H<C>>, out: Obj, what: &str
     est_value_obj(rt, out, what)
 }
 
-/// Inspect a visible imported constant in `env_obj` directly from the engine store for fast
-/// `Lean.ParserDescr` decoding, returning `Ok(None)` if visibility or evaluation requires fallback.
-pub(super) fn with_visible_parser_const<C: Core, T>(
+/// Shared visibility and engine-environment guard for fast `Lean.ParserDescr` decoding and disk-cache
+/// hits: returns `Ok(Some(native_name))` iff `env_obj` is an un-asynced engine environment in which
+/// `decl_name` is visible, not retired/overridden/hidden/abandoned, and eligible for direct eval.
+fn visible_parser_const_name<C: Core>(
     rt: &mut Rt<H<C>>,
     env_obj: Ref<'_>,
     decl_name: Ref<'_, lean::Name>,
-    f: impl FnOnce(&crate::env::Store, &crate::env::Env, &crate::env::Const) -> Option<T>,
-) -> R<Option<T>> {
+) -> R<Option<crate::name::Name>> {
     if !rt.host.has_elab() {
         return Ok(None);
     }
@@ -12773,13 +12816,77 @@ pub(super) fn with_visible_parser_const<C: Core, T>(
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
         return Ok(None);
     }
+    Ok(Some(n))
+}
+
+/// Check that `decl_name` is a visible, unambiguous constant of the dependency snapshot in
+/// `env_obj` without decoding its `Const` payload from disk, returning its snapshot constant index.
+pub(super) fn check_visible_parser_dep_const<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env_obj: Ref<'_>,
+    decl_name: Ref<'_, lean::Name>,
+) -> R<Option<u32>> {
+    let Some(n) = visible_parser_const_name(rt, env_obj, decl_name)? else {
+        return Ok(None);
+    };
+    let env = rt.elab().m.env();
+    let idx = env.index_of(n).filter(|&i| i < env.imported_len() && !env.is_repeated(n));
+    Ok(idx.map(|i| i as u32))
+}
+
+/// Check that snapshot constant `idx` is still visible and unshadowed in `env_obj`, returning its
+/// Lean `Name` if so (for checking `implemented_by` and runtime extern/sorry/init flags).
+pub(super) fn check_visible_parser_dep_const_idx<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env_obj: Ref<'_>,
+    idx: u32,
+) -> R<Option<Obj<lean::Name>>> {
+    if !rt.host.has_elab() {
+        return Ok(None);
+    }
+    let n = {
+        let env = rt.elab().m.env();
+        let i = idx as usize;
+        if i >= env.imported_len() {
+            return Ok(None);
+        }
+        let n = env.name_at(i);
+        if env.index_of(n) != Some(i) || env.is_repeated(n) {
+            return Ok(None);
+        }
+        n
+    };
+    let lean_name = super::syntax::lean_name_owned(&mut rt.host, n);
+    if visible_parser_const_name(rt, env_obj, lean_name.borrow())? != Some(n) {
+        return Ok(None);
+    }
+    Ok(Some(lean_name))
+}
+
+/// Inspect a visible imported constant in `env_obj` directly from the engine store for fast
+/// `Lean.ParserDescr` decoding, returning `Ok(None)` if visibility or evaluation requires fallback,
+/// and `Ok(Some((val, dep_idx)))` where `dep_idx` is `Some(i)` iff the constant is an unambiguous
+/// member of the loaded dependency snapshot at index `i`.
+pub(super) fn with_visible_parser_const<C: Core, T>(
+    rt: &mut Rt<H<C>>,
+    env_obj: Ref<'_>,
+    decl_name: Ref<'_, lean::Name>,
+    f: impl FnOnce(&crate::env::Store, &crate::env::Env, &crate::env::Const) -> Option<T>,
+) -> R<Option<(T, Option<u32>)>> {
+    let Some(n) = visible_parser_const_name(rt, env_obj, decl_name)? else {
+        return Ok(None);
+    };
     let m = &rt.elab().m;
     let st = m.st_ref();
     let env = m.env();
+    let dep_idx = env
+        .index_of(n)
+        .filter(|&i| i < env.imported_len() && !env.is_repeated(n))
+        .map(|i| i as u32);
     let Some(ci) = env.get(st, n) else {
         return Ok(None);
     };
-    Ok(f(st, env, ci))
+    Ok(f(st, env, ci).map(|v| (v, dep_idx)))
 }
 
 fn collect_implemented_by_names<C: Core>(rt: &mut Rt<H<C>>) -> R<lean_rt::name::NameSet> {
@@ -14933,7 +15040,6 @@ mod import_tests {
             "Lean.Compiler.LCNF.monoExt",
             "Lean.Compiler.LCNF.baseExt",
             "Lean.Compiler.LCNF.impureSigExt",
-            "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt",
             "Lean.Compiler.LCNF.UnreachableBranches.functionSummariesExt",
             "_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt",
             "Lean.Compiler.inlineAttrs",
@@ -14954,9 +15060,38 @@ mod import_tests {
             "_private.Lean.Util.CollectAxioms.0.Lean.exportedAxiomsExt",
             "_private.Lean.Compiler.MetaAttr.0.Lean.declMetaExt",
             "Lean.IR.declMapExt",
+            SPEC_CACHE_EXT,
         ] {
             assert!(!is_cold_entry_ext(ext), "expected hot: {ext}");
         }
+
+        // `split_entries` places `SPEC_CACHE_EXT` in `hot` (never `cold` / `cold_exts`), keeps
+        // other LCNF extensions in `cold`, and splits `Lean.IR.declMapExt` only when requested.
+        let mk_pair = |name: &str, payload: usize| {
+            let n = Obj::<lean::Name>::of_str(name).erase();
+            let arr = Obj::array([Obj::scalar(payload)].into_iter());
+            Obj::ctor(0, [n, arr], 0)
+        };
+        let entries = Obj::array([
+            mk_pair(SPEC_CACHE_EXT, 1),
+            mk_pair("Lean.Compiler.LCNF.monoExt", 2),
+            mk_pair("Lean.IR.declMapExt", 3),
+            mk_pair("Lean.Meta.simpExtension", 4),
+        ].into_iter());
+        let names_of = |arr: Ref<'_>| -> Vec<String> {
+            (0..arr.array_size()).map(|i| name_text(arr.array_get(i).field(0))).collect()
+        };
+        let (hot, cold, cold_exts, decl_map) = split_entries(entries.borrow(), true);
+        assert_eq!(names_of(hot.borrow()), vec!["Lean.Meta.simpExtension", SPEC_CACHE_EXT]);
+        assert_eq!(names_of(cold.expect("cold entries").borrow()), vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert_eq!(cold_exts, vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert_eq!(names_of(decl_map.expect("decl map").borrow()), vec!["Lean.IR.declMapExt"]);
+
+        let (hot_mod, cold_mod, cold_exts_mod, decl_map_mod) = split_entries(entries.borrow(), false);
+        assert_eq!(names_of(hot_mod.borrow()), vec!["Lean.IR.declMapExt", "Lean.Meta.simpExtension", SPEC_CACHE_EXT]);
+        assert_eq!(names_of(cold_mod.expect("cold entries").borrow()), vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert_eq!(cold_exts_mod, vec!["Lean.Compiler.LCNF.monoExt"]);
+        assert!(decl_map_mod.is_none());
 
         let mut exts = Exts::default();
         let m1 = exts.intern_module("Test.Cold1");
