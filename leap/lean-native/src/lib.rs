@@ -241,12 +241,27 @@ pub fn compiler_id() -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
+#[cfg(target_arch = "x86_64")]
 const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
+#[cfg(target_arch = "x86_64")]
 const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "x86_64")]
 const LLC_FAST: &[&str] = &["-O1", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "x86_64")]
 const LLC_INDEX: &[&str] = &["-O0", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
-
+#[cfg(target_arch = "x86_64")]
 const RUSTLIB_BIN: &str = "lib/rustlib/x86_64-unknown-linux-gnu/bin";
+
+#[cfg(target_arch = "aarch64")]
+const OPT: &[&str] = &["-O3", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic"];
+#[cfg(target_arch = "aarch64")]
+const LLC: &[&str] = &["-O3", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "aarch64")]
+const LLC_FAST: &[&str] = &["-O1", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "aarch64")]
+const LLC_INDEX: &[&str] = &["-O0", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "aarch64")]
+const RUSTLIB_BIN: &str = "lib/rustlib/aarch64-unknown-linux-gnu/bin";
 
 fn has_llvm_tools(dir: &Path) -> bool {
     dir.join("opt").is_file() && dir.join("llc").is_file() && dir.join("rust-lld").is_file()

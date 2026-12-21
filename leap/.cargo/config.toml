@@ -1,0 +1,4 @@
+# x86_64-unknown-linux-gnu links with rust-lld by default, which resolves static archives in any order; GNU ld, the
+# aarch64 default, does not (lean-rt's bundled libcadical/libc++ come before the whole-archive CaDiCaL glue). Use lld.
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-Clink-arg=-fuse-ld=lld"]

@@ -520,7 +520,7 @@ macro_rules! konst_str {
 }
 konst_str!(
     /// `System.Platform.getTarget`.
-    platform_target, "x86_64-unknown-linux-gnu"
+    platform_target, crate::TARGET_TRIPLE
 );
 konst_str!(
     /// `Lean.Internal.getBuildType`.

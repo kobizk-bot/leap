@@ -118,7 +118,10 @@ extern "C" fn handler(_: libc::c_int, info: *mut libc::siginfo_t, context: *mut 
         let mut line = Line::new();
         let _ = write!(line, "[segv] fault at {addr:#x} (si_code {code})");
         line.write();
+        #[cfg(target_arch = "x86_64")]
         let ip = unsafe { (*(context as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize };
+        #[cfg(target_arch = "aarch64")]
+        let ip = unsafe { (*(context as *const libc::ucontext_t)).uc_mcontext.pc as usize };
         let mut found: libc::Dl_info = unsafe { std::mem::zeroed() };
         let mut line = Line::new();
         let _ = write!(line, "[segv] ip {ip:#x} = ");

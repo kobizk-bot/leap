@@ -3324,7 +3324,7 @@ const COLD: [(&str, u32, &str, &[&str]); 9] = [
 
 /// Native code never unwinds: the runtime's functions it calls are `extern "C"`, which abort on a panic, so every
 /// function is `nounwind` and has no unwind table.
-const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
+const PRELUDE: &str = r#"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
@@ -3781,6 +3781,7 @@ done:
 "#, TAG = layout::TAG, CS_SZ = layout::CS_SZ, OTHER = layout::OTHER)
         )
     };
+    let _ = writeln!(out, "target triple = \"{}\"", lean_rt::TARGET_TRIPLE);
     out.push_str(&PRELUDE.replace("FREE_CALL", &free_call).replace("FREE_SMALL_DEF", &free_small_def));
     out.push_str("@modidx = internal global i64 0, align 8\n\n");
     for (sym, arity) in &externs {
@@ -4036,7 +4037,7 @@ ask:
 
 /// The LLVM IR of a library's index of the module descriptors `symbols` and deduplicated inline-primitive rules `prims`.
 pub fn emit_index(symbols: &[String], prims: &[(String, String)]) -> String {
-    let mut out = String::from("target triple = \"x86_64-unknown-linux-gnu\"\n");
+    let mut out = format!("target triple = \"{}\"\n", lean_rt::TARGET_TRIPLE);
     for s in symbols {
         let _ = writeln!(out, "@{s} = external hidden constant i8");
     }
