@@ -6,8 +6,9 @@
 #                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
 #                 of data until it names nothing new.
 #   run JOB OUT   builds, waits for the data (~/.ci/inputs: ready or failed), runs the job into OUT and writes its result,
-#                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is the merge's first parent
-#                 (main).
+#                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is what the merge is
+#                 compared with: its first parent (main), or for a merge group whose check stands for the groups ahead of
+#                 it, the first parent of the earliest of them.
 # The jobs:
 #   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD) and the lowered unsafe budgets the merge
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
@@ -15,7 +16,7 @@
 #                 build; on the head alone: in the merge queue the unit job does it first
 #   core-tests    Lean core and the Lean tests (bench/gate/shard-core-tests.sh), then CompPoly's,
 #                 CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh) with the same release build,
-#                 judged together by verdict.py
+#                 over the projects' published baseline when it fits (bench/ci/baseline.sh), judged together by verdict.py
 #   unit          the checks job's work, then the elaborator's, lean-rt's and the kernel's unit tests
 #                 (bench/gate/unit-tests.sh), judged by verdict.py
 #   fixtures      the elaborator's checkpoint and fixture tests (bench/gate/shard-fixtures.sh) with a release build;
@@ -42,16 +43,26 @@ needs() {
     unit) native=false; mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
     core-tests)
       mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)"; bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
-      # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
-      # No other input has a .lake or .git directory.
+      # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets, or the
+      # published baseline the job takes itself, hold the builds. No other input has a .lake or .git directory.
       exclude=(.lake .git)
-      # A toolchain set over another Lean core than the projects' published sets reads their sets of its core.
-      local set=$scratch/deps/leap/$(lmkey) cid p
+      # The projects' dependency sets: the published baseline when it fits the merge's toolchain set
+      # (bench/ci/baseline.sh choose, recorded in ~/.ci/baseline for the run); otherwise the shared data's, and over
+      # another Lean core than theirs the sets of its core. Until the toolchain set has arrived (the first round) none.
+      local set=$scratch/deps/leap/$(lmkey) cid p choice=
+      mapfile -t paths < <(printf '%s\n' "${paths[@]}" | grep -vx 'deps/comppoly\|deps/compstark\|deps/aeneas')
+      rm -f "$HOME/.ci/baseline"
       if [ -s "$set/modules.txt" ]; then
-        cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
-        for p in comppoly compstark aeneas; do
-          [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || paths+=("deps/by-core/$cid/$p")
-        done
+        choice=$(bash bench/ci/baseline.sh choose "$set")
+        if [ -n "$choice" ]; then
+          echo "$choice" > "$HOME/.ci/baseline"
+        else
+          paths+=(deps/comppoly deps/compstark deps/aeneas)
+          cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
+          for p in comppoly compstark aeneas; do
+            [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || paths+=("deps/by-core/$cid/$p")
+          done
+        fi
       fi
       ;;
     *) echo "job.sh: no job $job" >&2; exit 2 ;;
@@ -116,13 +127,26 @@ run() {
       result success "Landing guards and compilation passed"
       ;;
     core-tests)
-      local projects=0
+      local projects=0 taking
+      # The projects' published baseline, taken beside the build once the data is here, when the job's last round of
+      # data chose it (~/.ci/baseline, which the runner's rounds write while the job runs).
+      (
+        until [ -s "$HOME/.ci/inputs" ]; do sleep 5; done
+        [ "$(cat "$HOME/.ci/inputs")" = ready ] || exit 0
+        # Bounded: a stalled download ends the take (an error) rather than the job's whole time.
+        [ ! -s "$HOME/.ci/baseline" ] ||
+          { timeout 900 bash bench/ci/baseline.sh take $(cat "$HOME/.ci/baseline") && touch "$HOME/.ci/baseline-taken"; }
+      ) > "$out/baseline.log" 2>&1 &
+      taking=$!
       build
       inputs
       (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
       (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh over the artifact toolchain set)"
       bash bench/gate/shard-core-tests.sh "$out" || status=$?
+      wait "$taking" || result error "Taking the projects' published baseline failed (baseline.log)"
+      # The guards over the sets the take selected, when it took them.
+      [ ! -e "$HOME/.ci/baseline-taken" ] || export PROJECT_BASELINES=1
       bash bench/gate/shard-projects.sh "$out" || projects=$?
       verdict core-tests "$status" projects "$projects"
       ;;

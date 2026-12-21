@@ -79,7 +79,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     CheckedHeadTypeSpec W (Proof.Core.checked_head_type (Proof.Core.body fs)) := by
   rw [Proof.Core.checked_head_type.eq_body]
-  intro G Δ en en' h ch r hinv hh hbel hallow hcall
+  intro G Δ en en' h ch r hinv hh hbel hallow hheadCh hcall
   core_opaque dsimp only [Proof.Core.checked_head_type.body] at hcall
   cases h with
   | Proj n i s =>
@@ -154,7 +154,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
       | Ok u0 =>
         cases hself1 rfl
         obtain ⟨d, hd, hlen, hsafe, hallows, _⟩ := hchkOk rfl
-        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow hcall
+        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.const hl) hbel hallow trivial hcall
         refine ⟨G1, hp1, ?_⟩
         cases r with
         | Err _ => exact hhtOut
@@ -168,7 +168,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
   | Var lv ty =>
     cases hh with
     | rigid htyR =>
-      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.rigid htyR) hbel hallow hcall
+      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.rigid htyR) hbel hallow trivial hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
       | Err _ => exact hhtOut
@@ -181,7 +181,7 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
   | Local lid =>
     cases hh with
     | loc hinfo htyR =>
-      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.loc hinfo htyR) hbel hallow hcall
+      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.loc hinfo htyR) hbel hallow trivial hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
       | Err _ => exact hhtOut
@@ -191,6 +191,19 @@ theorem checked_head_type_step {W : World} {fs : Proof.Core.Functions}
           fun Δ' hcur _ _ _ _ hΔ' => ?_⟩
         cases hevT Δ' hcur hΔ' with
         | headLoc => exact .headLoc
+  | Let v tv =>
+    cases hh with
+    | letVal hvR htvR =>
+      obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv (.letVal hvR htvR) hbel hallow hheadCh hcall
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => exact hhtOut
+      | Ok t =>
+        obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
+        refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
+          fun Δ' hcur _ _ _ _ hΔ' => ?_⟩
+        cases hevT Δ' hcur hΔ' with
+        | headLet => exact .headLet
 
 /-- Batch D step theorem for `checked_type.closure.closure'` on `Proof.Core`. -/
 theorem checked_type_cc0_step {W : World} {fs : Proof.Core.Functions}
@@ -747,10 +760,11 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
         cases hsp with
         | spine hnd hvs _ hall _ => exact ⟨_, _, hnd, hvs, hall⟩
       have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-      have hargUs := (hinv.neuOrigin v hd sp vs hsv hbvs).2
+      have hheadCh := hinv.neuOrigin.head_children_usable hsv hbvs
+      have hargUs := (hinv.neuOrigin v hd sp vs hsv hbvs).2.1
       obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh
         (fun n ls cls heq => hinv.valsClass v hd sp n ls cls hsv heq)
-        hsp hbvs hbel hallow hheadUs hargUs hcall
+        hsp hbvs hbel hallow hheadUs hheadCh hargUs hcall
       refine ⟨G1, hp1, ?_⟩
       cases r with
       | Err _ => exact hspOut
@@ -925,7 +939,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
       CheckedHeadTypeSpec W (fun en h =>
         atCursor (fun arg => (checkedHeadTypeMember arg).evalWith cc (checkedHeadTypeMember arg).entry)
           q (en, h)) := by
-  intro q hleg G Δ en en' h ch r hinv hh hbel hallow hcall0
+  intro q hleg G Δ en en' h ch r hinv hh hbel hallow hheadCh hcall0
   obtain ⟨rest, hcall⟩ := of_atCursor hcall0
   dsimp only [checkedHeadTypeMember] at hcall
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_head_type.member.eq_body] at hcall
@@ -1009,7 +1023,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
       | Ok u0 =>
         cases hself1 rfl
         obtain ⟨d, hd, hlen, hsafe, hallows, _⟩ := hchkOk rfl
-        obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q1 hq1 hinv (.const hl) hbel hallow
+        obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q1 hq1 hinv (.const hl) hbel hallow trivial
           (atCursor_of (MBody.evalWith_call_ok hcall))
         refine ⟨G1, hp1, ?_⟩
         cases r with
@@ -1024,7 +1038,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
   | Var lv ty =>
     cases hh with
     | rigid htyR =>
-      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv (.rigid htyR) hbel hallow
+      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv (.rigid htyR) hbel hallow trivial
         (atCursor_of (MBody.evalWith_call_ok hcall))
       refine ⟨G1, hp1, ?_⟩
       cases r with
@@ -1038,7 +1052,7 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
   | Local lid =>
     cases hh with
     | loc hinfo htyR =>
-      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv (.loc hinfo htyR) hbel hallow
+      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv (.loc hinfo htyR) hbel hallow trivial
         (atCursor_of (MBody.evalWith_call_ok hcall))
       refine ⟨G1, hp1, ?_⟩
       cases r with
@@ -1049,6 +1063,20 @@ theorem checked_head_type_stepP {W : World} {cl : PureClosures} {own : Option In
           fun Δ' hcur _ _ _ _ hΔ' => ?_⟩
         cases hevT Δ' hcur hΔ' with
         | headLoc => exact .headLoc
+  | Let v tv =>
+    cases hh with
+    | letVal hvR htvR =>
+      obtain ⟨G1, hp1, hhtOut⟩ := hHeadType q hleg hinv (.letVal hvR htvR) hbel hallow hheadCh
+        (atCursor_of (MBody.evalWith_call_ok hcall))
+      refine ⟨G1, hp1, ?_⟩
+      cases r with
+      | Err _ => exact hhtOut
+      | Ok t =>
+        obtain ⟨T, htR, hscT, huT, hevT⟩ := hhtOut
+        refine ⟨T, htR, hscT, huT, ⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp1.inv.frame.scopeEntry,
+          fun Δ' hcur _ _ _ _ hΔ' => ?_⟩
+        cases hevT Δ' hcur hΔ' with
+        | headLet => exact .headLet
 
 private noncomputable abbrev checkedTypeCC0Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.closure.closure'.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.member
@@ -1280,10 +1308,11 @@ private theorem checked_type_closure_stepP_neutral {W : World} {cl : PureClosure
       cases hsp with
       | spine hnd hvs _ hall _ => exact ⟨_, _, hnd, hvs, hall⟩
     have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-    have hargUs := (hinv.neuOrigin v hd sp vs hsv hbvs).2
+    have hheadCh := hinv.neuOrigin.head_children_usable hsv hbvs
+    have hargUs := (hinv.neuOrigin v hd sp vs hsv hbvs).2.1
     obtain ⟨G1, hp1, hspOut⟩ := hSpineType q hleg hinv hh
       (fun n ls cls heq => hinv.valsClass v hd sp n ls cls hsv heq)
-      hsp hbvs hbel hallow hheadUs hargUs (atCursor_of (MBody.evalWith_call_ok hcall))
+      hsp hbvs hbel hallow hheadUs hheadCh hargUs (atCursor_of (MBody.evalWith_call_ok hcall))
     refine ⟨G1, hp1, ?_⟩
     cases r with
     | Err _ => exact hspOut

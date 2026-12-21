@@ -982,7 +982,7 @@ private theorem nat_succ_shape {W G Δ} {en : nbe.Engine} {v pred : nbe.V} {a : 
               exact (Result.ok_injective hpred).symm
             subst hp0Eq
             have hUs : UsableBy (G.handles.val v) (G.handles.val pred) :=
-              (hinv.neuOrigin v _ sp [pred] hsv hspH).2 pred (by simp)
+              (hinv.neuOrigin v _ sp [pred] hsv hspH).2.1 pred (by simp)
             exact ⟨_, _, rfl, hpR, hUs⟩
   | sort hsv0 | nat hsv0 | str hsv0 | lam hsv0 | pi hsv0 | lamType hsv0 | unused hsv0 =>
     rw [hsv] at hsv0; cases hsv0

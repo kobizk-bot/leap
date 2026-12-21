@@ -1174,6 +1174,10 @@ mod tests {
                 };
                 let (a, b, private_b) = (entry(0), entry(1), entry(2));
                 let empty = Persistent::of(Obj::array(std::iter::empty()).persist()).expect("persistent empty array");
+                // Use Lean's registered extension, but give the synthetic modules their own
+                // directory and table so a cached Lean image cannot supply their entries.
+                rt.host.im = Images::new(Vec::new());
+                rt.host.exts.image_entry_tables.remove(&name);
                 rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
                 rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
                     (0, [Some(a), Some(a)]), (1, [Some(empty), Some(empty)]), (2, [Some(b), Some(private_b)]),

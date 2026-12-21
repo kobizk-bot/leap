@@ -1146,6 +1146,7 @@ def InBaseHead (N : Nat) : CHead → Prop
   | .const _ _ _ => True
   | .proj _ _ recv => InBaseVal N recv
   | .stuck fn => InBaseVal N fn
+  | .letVal v ty => InBaseVal N v ∧ InBaseVal N ty
 
 def InBaseEnv (N : Nat) : CEnv → Prop
   | .mk _ cs => InBaseOptList N cs
@@ -1249,6 +1250,7 @@ private theorem inBaseTag_tagRel {N : Nat} {P : U32 → nbe.Class → Prop}
   | str => intro h; exact h
   | rigid _ ih | proj _ ih | stuck _ ih | env _ ih | none _ ih => intro h; exact ih h
   | loc _ ih => intro ⟨ha, hb⟩; exact ⟨ih ha, hb⟩
+  | letVal _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
   | cons _ _ ih1 ih2 | some _ _ ih1 ih2 => intro ⟨ha, hb⟩; exact ⟨ih1 ha, ih2 hb⟩
 
 private theorem tagRel_imp {P Q : U32 → nbe.Class → Prop} (hPQ : ∀ n c, P n c → Q n c)
@@ -1267,6 +1269,7 @@ private theorem tagRel_imp {P Q : U32 → nbe.Class → Prop} (hPQ : ∀ n c, P 
   | const h1 h2 => exact .const (hPQ _ _ h1) (hPQ _ _ h2)
   | proj _ ih => exact .proj ih
   | stuck _ ih => exact .stuck ih
+  | letVal _ _ ihv iht => exact .letVal ihv iht
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -2046,6 +2049,10 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d1 := ih1 hLoc ⟨trivial, (hLoc _ _ h3).2 _ rfl⟩
     have p_d2 := ih2 hLoc ⟨p_d1.2, hv.2⟩
     exact ⟨.stepLocal p_d1.1 p_d2.1 h3, p_d2.2⟩
+  | stepLet _ ih =>
+    intro hLoc hv
+    have p_d := ih hLoc ⟨hv.1.1, hv.2⟩
+    exact ⟨.stepLet p_d.1, p_d.2⟩
   | stepProj _ _ _ ih1 ih2 ih3 =>
     intro hLoc hv
     have p_d1 := ih1 hLoc hv.1
@@ -2411,6 +2418,9 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     intro hLoc hh
     have p_d := ih hLoc hh
     exact ⟨.headStuck p_d.1, p_d.2⟩
+  | headLet =>
+    intro _ hh
+    exact ⟨.headLet, hh.2⟩
   | inferBound h1 h2 _ ih =>
     intro hLoc ⟨hσ, he⟩
     have p_d := ih hLoc (inBaseEnv_cell hσ h2)
@@ -2534,7 +2544,10 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d3 := ih3 hLoc ⟨hσ, hch.2.1⟩
     have p_d4 := ih4 hLoc ⟨hσ, hch.1⟩
     have p_d7 := ih7 hLoc ⟨hσ, hch.2.1⟩
-    have p_d8 := ih8 hLoc ⟨inBaseEnv_push hσ p_d7.2, hch.2.2⟩
+    have p_d8 := ih8 hLoc ⟨inBaseEnv_push hσ (by
+      split
+      · exact ⟨⟨p_d7.2, p_d4.2⟩, trivial⟩
+      · exact p_d7.2), hch.2.2⟩
     exact ⟨.letFull h10 p_d1.1 p_d2.1 p_d3.1 p_d4.1
       (fun ht => (ih5 ht hLoc ⟨p_d4.2, p_d3.2⟩).1) (fun hf => (ih6 hf hLoc ⟨p_d3.2, p_d4.2⟩).1) p_d7.1 p_d8.1, p_d8.2⟩
   | inferProj h1 _ _ _ ih1 ih2 ih3 =>

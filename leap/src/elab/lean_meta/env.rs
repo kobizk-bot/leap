@@ -2596,7 +2596,7 @@ fn lean_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, extension: usize, sour
     // The positions that can have entries: images in `present` imported with data, images imported without data
     // (when the images' IR has `name`), build modules imported without data (for `EntrySource::Declarations`), and
     // the sparse non-empty `build_entries`.
-    let has_ir_ext = rt.host.im.ir_entry_directory().is_ok_and(|d| d.contains_key(name));
+    let has_ir_ext = rt.host.im.has_ir_extension(name).unwrap_or(false);
     let view = imported(rt, module)?;
     let n_srcs = view.srcs.len();
     let mut img_at: Vec<(usize, usize, bool)> = Vec::new();
@@ -6029,7 +6029,7 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: Ref<'_>, c: Name)
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     // By name, for every extension the images hold entries of: one a module's header registers is registered only
     // in the lane that builds the module, at an index of its own.
-    let names: Vec<String> = rt.host.im.entry_directory().map_err(|e| Trap(e.to_string()))?.keys().map(|n| n.to_string()).collect();
+    let names = rt.host.im.extension_names().map_err(|e| Trap(e.to_string()))?;
     for name in names {
         image_entry_table(rt, &name)?;
     }
@@ -8786,10 +8786,16 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         // uses the same module sequence as its importedEntries and the environment header.
         let key = (module.0, i);
         if !rt.host.exts.imported_states.contains_key(&key) {
-            let add = p.ref_handle().field(2).to_owned();
             let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, image_table.present(), |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
-            let out = rt.apply_obj(add, [ordered, ctx.clone(), Obj::scalar(0)])?;
-            let st = est_value_obj(rt, out, &format!("the state of {name}"))?;
+            let st = if name == "_private.Lean.Namespace.0.Lean.namespacesExt" {
+                let hdr = header(rt, module)?;
+                let modules = hdr.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
+                maps::build_namespaces_state(modules, ordered.borrow())
+            } else {
+                let add = p.ref_handle().field(2).to_owned();
+                let out = rt.apply_obj(add, [ordered, ctx.clone(), Obj::scalar(0)])?;
+                est_value_obj(rt, out, &format!("the state of {name}"))?
+            };
             rt.host.exts.imported_states.insert(key, State::from(st));
         }
         (rt.host.exts.imported_states[&key].clone().into_obj(), false)
@@ -10000,6 +10006,16 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, ctx: &mut AxiomCtx<'_>, c: Name) -> R<(
 fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) -> Option<Ref<'static>> {
     let ext_id = rt.host.exts.artifacts.ext_names.get("Lean.IR.declMapExt")?;
     let decls = rt.host.exts.artifacts.module_ir_entries.get(&id).and_then(|part| lookup_entry_part(part, ext_id))?;
+    let d = lookup_ir_decl(decls, n)?;
+    let decl_name = NameRef::from_any(d.field(0));
+    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
+        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
+    }
+    Some(d)
+}
+
+/// Search a module's sorted `declMapExt` entries without retaining any references to the image.
+pub(super) fn lookup_ir_decl<'a>(decls: Ref<'a>, n: Ref<'_>) -> Option<Ref<'a>> {
     let (mut lo, mut hi) = (0, decls.array_size());
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
@@ -10010,14 +10026,35 @@ fn find_ir_decl_in_module<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId, n: Ref<'_>) 
         }
     }
     let d = (lo < decls.array_size()).then(|| decls.array_get(lo))?;
-    let decl_name = NameRef::from_any(d.field(0));
-    if decl_name != NameRef::from_any(n) {
+    if NameRef::from_any(d.field(0)) != NameRef::from_any(n) {
         return None;
     }
-    if !rt.host.exts.build_ir_cache.contains_key(&decl_name) {
-        rt.host.exts.build_ir_cache.insert(NameKey::of(decl_name.0), d);
-    }
     Some(d)
+}
+
+/// The defining module's own compiled functions, including private helpers and their bodies.
+pub(super) fn module_functions<C: Core>(rt: &mut Rt<H<C>>, definer: Name) -> Option<Ref<'static>> {
+    let text = rt.elab().m.st_ref().names.display(definer).to_string();
+    let ext = "Lean.IR.declMapExt";
+    if let Some(&i) = module_indices(rt).get(&text) {
+        return Images::ir_decls(&rt.host.im.modules()[i]).map(|ds| ds.erase());
+    }
+    module_ir_entries(rt, &text, ext)
+}
+
+/// The two views of a provider a downstream compiler can see, even if the current
+/// importer only sees its exported entries. Map only this module's parts.
+pub(super) fn provider_entries<C: Core>(rt: &mut Rt<H<C>>, definer: Name, ext: &str) -> Result<[Ref<'static>; 2], String> {
+    let text = rt.elab().m.st_ref().names.display(definer).to_string();
+    if let Some(&i) = module_indices(rt).get(&text) {
+        let parts = match rt.host.im.cold_olean_for(i, ext) {
+            Some(parts) => parts,
+            None => rt.host.im.olean(i).map_err(|e| e.to_string())?,
+        };
+        return Ok([0, 2].map(|j| Images::entries(parts[j].root(), ext).unwrap_or_else(empty_array)));
+    }
+    let id = *rt.host.exts.artifacts.module_names.ids.get(text.as_str()).ok_or("no local compiler data")?;
+    Ok([false, true].map(|private| module_entries(rt, id, private, ext)))
 }
 
 /// The IR declaration named `n` (borrowed) that a finished build module exports.
@@ -12468,11 +12505,11 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         && (is_imported_for_eval(rt, env, n)? || ir_decl_map_allows_direct(rt, env, n)?);
     let f = if direct {
         match found_f {
-            Some(f) if rt.fns[f as usize].head.is_some() => f,
+            Some(f) if rt.fns.has_head(f as usize) => f,
             _ => {
                 let n = n.to_owned().persist();
                 let f = rt.fun_id_of(n);
-                if rt.fns[f as usize].head.is_none() {
+                if !rt.fns.has_head(f as usize) {
                     <H<C> as lean_rt::interp::Host>::resolve(rt, f)?;
                 }
                 f
@@ -12486,10 +12523,10 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         let scoped = load_reachable(rt, env, n)?;
         rt.fun_id_of(scoped)
     };
-    if rt.fns[f as usize].head.is_none() {
+    if !rt.fns.has_head(f as usize) {
         return Ok(except_error(&format!("unknown declaration '{}' (no IR)", n.to_string())));
     }
-    if direct && let Some(culprit) = rt.fns[f as usize].head.as_ref().and_then(|h| h.sorry_dep()) {
+    if direct && let Some(culprit) = rt.fns.quick_sorry_dep(f as usize) {
         return Ok(except_error(&format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors")));
     }
     let v = match rt.arity(f).expect("a function with IR") {
@@ -12504,7 +12541,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         }
         0 => {
             // An unboxed result is boxed, as Lean's interpreter boxes it for `evalConst`'s caller.
-            let ret = rt.fns[f as usize].head.as_ref().map(|h| h.ret.clone());
+            let ret = rt.fns.quick_return_type(f as usize);
             match ret {
                 Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => {
                     let v = rt.call(f, &[])?;
@@ -12517,7 +12554,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
             // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
             let boxed = super::boxed_function(rt, f)?;
             if !direct && boxed != f {
-                let name = rt.fns[boxed as usize].name();
+                let name = rt.fns.imported_name(boxed as usize);
                 load_reachable(rt, env, name)?;
             }
             super::closure(rt, boxed)?
@@ -12537,11 +12574,17 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     let names = Obj::<lean_rt::view::Array<lean::Name>>::array_of(std::iter::once(name.to_owned()));
     let out = lean_rt::calls::mark_mod_inits_run(rt, names.borrow(), Erased)?;
     est_value_obj(rt, out.erase(), "the imported modules' initializers")?;
-    let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns[f as usize].name().to_owned()));
-    let runs = lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?;
+    // `Leap.initsToRun` sets `initRuntime := Elab.inServer.get opts || mod.irPhases != .runtime`, so any
+    // non-`.runtime` import (tag != 0) runs every regular initializer unconditionally.
+    let runs = if import.ir_phases() != 0 {
+        None
+    } else {
+        let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns.imported_name(f as usize).to_owned()));
+        Some(lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?)
+    };
     let mut completed = Vec::new();
     for (k, f) in inits.into_iter().enumerate() {
-        if runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
+        if let Some(ref runs) = runs && runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
             return Ok(Err(e.into_raw()));
         }

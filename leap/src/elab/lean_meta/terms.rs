@@ -887,7 +887,7 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
             }
         }
     } else {
-        let (h_side, p_side) = if ae0 { (ra0, b.erase()) } else { (rb0, a.erase()) };
+        let (h_side, p_side) = if ae0 { (ra0, rb0) } else { (rb0, ra0) };
         if let Some((kh, dh)) = h_side.external_word()
             && kh & 0xff == super::handles::K_EXPR
         {
@@ -903,14 +903,41 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
             return if ae0 { eq_native_lean(rt, ea, b, binders) } else { eq_native_lean(rt, ea, a, binders) };
         }
     }
-    let mut todo: smallvec::SmallVec<[(E<'a>, E<'b>); 16]> = smallvec::smallvec![(a, b)];
-    let mut seen: Option<FxHashSet<(usize, usize)>> = None;
+    thread_local! {
+        static SEEN: std::cell::RefCell<Option<FxHashSet<(usize, usize)>>> = const { std::cell::RefCell::new(None) };
+    }
+    struct SeenGuard(Option<FxHashSet<(usize, usize)>>);
+    impl SeenGuard {
+        #[inline]
+        fn insert(&mut self, pair: (usize, usize)) -> bool {
+            let set = self.0.get_or_insert_with(|| {
+                SEEN.with(|cell| cell.borrow_mut().take()).unwrap_or_default()
+            });
+            set.insert(pair)
+        }
+    }
+    impl Drop for SeenGuard {
+        fn drop(&mut self) {
+            if let Some(mut s) = self.0.take()
+                && s.capacity() <= 1024
+            {
+                s.clear();
+                SEEN.with(|cell| {
+                    let mut slot = cell.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(s);
+                    }
+                });
+            }
+        }
+    }
+    let mut todo: smallvec::SmallVec<[(Ref<'a>, Ref<'b>); 16]> = smallvec::smallvec![(ra0, rb0)];
+    let mut seen = SeenGuard(None);
     let mut steps: usize = 0;
-    while let Some((a, b)) = todo.pop() {
-        if a.same(b) {
+    while let Some((ra, rb)) = todo.pop() {
+        if ra.same(rb) {
             continue;
         }
-        let (ra, rb) = (a.erase(), b.erase());
         let (ae, be) = (ra.is_external(), rb.is_external());
         if !ae && !be {
             let tag = ra.obj_tag();
@@ -922,171 +949,165 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
             if ha != hb {
                 return Ok(false);
             }
-            steps += 1;
-            if steps >= 16 {
-                let set = seen.get_or_insert_with(FxHashSet::default);
-                if !set.insert((ra.addr(), rb.addr())) {
-                    continue;
-                }
-            }
-            match (a.view(rt)?, b.view(rt)?) {
-                (ExprView::Bvar(x), ExprView::Bvar(y)) => {
-                    let (ix, iy) = (x.de_bruijn_index(rt)?, y.de_bruijn_index(rt)?);
-                    if !ix.same(iy) && !ix.eq(iy) {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                (ExprView::Fvar(x), ExprView::Fvar(y)) => {
-                    if !name_eq(x.fvar_id(rt)?, y.fvar_id(rt)?) {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                (ExprView::Mvar(x), ExprView::Mvar(y)) => {
-                    if !name_eq(x.mvar_id(rt)?, y.mvar_id(rt)?) {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                (ExprView::Sort(x), ExprView::Sort(y)) => {
-                    let (lx, ly) = (x.u(rt)?, y.u(rt)?);
-                    if !level_eq(rt, lx, ly)? {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                (ExprView::Const(x), ExprView::Const(y)) => {
-                    if !name_eq(x.decl_name(rt)?, y.decl_name(rt)?) {
-                        return Ok(false);
-                    }
-                    let (ux, uy) = (x.us(rt)?, y.us(rt)?);
-                    if !ux.same(uy) && !levels_eq(rt, ux, uy)? {
-                        return Ok(false);
-                    }
-                    continue;
-                }
-                (ExprView::App(x), ExprView::App(y)) => {
-                    let (fa, fb) = (x.fn_(rt)?, y.fn_(rt)?);
-                    let (aa, ab) = (x.arg(rt)?, y.arg(rt)?);
-                    if !fa.same(fb) { todo.push((fa, fb)); }
-                    if !aa.same(ab) { todo.push((aa, ab)); }
-                    continue;
-                }
-                (ExprView::Lam(x), ExprView::Lam(y)) => {
-                    if binders && (x.binder_info(rt)? != y.binder_info(rt)?
-                        || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
+            let (Some(fa), Some(fb)) = (ra.ctor_fields(), rb.ctor_fields()) else {
+                return Ok(false);
+            };
+            match (tag, fa, fb) {
+                (0, [ix], [iy]) => {
+                    if !ix.same(*iy)
+                        && (ix.is_scalar()
+                            || iy.is_scalar()
+                            || !ix.downcast::<Nat>().map_err(Trap)?.eq(iy.downcast::<Nat>().map_err(Trap)?))
                     {
                         return Ok(false);
                     }
-                    let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
-                    let (ba, bb) = (x.body(rt)?, y.body(rt)?);
-                    if !ta.same(tb) { todo.push((ta, tb)); }
-                    if !ba.same(bb) { todo.push((ba, bb)); }
-                    continue;
                 }
-                (ExprView::ForallE(x), ExprView::ForallE(y)) => {
-                    if binders && (x.binder_info(rt)? != y.binder_info(rt)?
-                        || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
+                (1 | 2, [nx], [ny]) => {
+                    if !lean_rt::name::eq_any(*nx, *ny) {
+                        return Ok(false);
+                    }
+                }
+                (3, [lx], [ly]) => {
+                    if !lx.same(*ly)
+                        && !level_eq(rt, lx.downcast().map_err(Trap)?, ly.downcast().map_err(Trap)?)?
                     {
                         return Ok(false);
                     }
-                    let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
-                    let (ba, bb) = (x.body(rt)?, y.body(rt)?);
-                    if !ta.same(tb) { todo.push((ta, tb)); }
-                    if !ba.same(bb) { todo.push((ba, bb)); }
-                    continue;
                 }
-                (ExprView::LetE(x), ExprView::LetE(y)) => {
-                    if x.nondep(rt)? != y.nondep(rt)?
-                        || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?))
+                (4, [nx, ux], [ny, uy]) => {
+                    if !lean_rt::name::eq_any(*nx, *ny) {
+                        return Ok(false);
+                    }
+                    if !ux.same(*uy)
+                        && !levels_eq(rt, ux.downcast().map_err(Trap)?, uy.downcast().map_err(Trap)?)?
                     {
                         return Ok(false);
                     }
-                    let (ta, tb) = (x.type_(rt)?, y.type_(rt)?);
-                    let (va, vb) = (x.value(rt)?, y.value(rt)?);
-                    let (ba, bb) = (x.body(rt)?, y.body(rt)?);
-                    if !ta.same(tb) { todo.push((ta, tb)); }
-                    if !va.same(vb) { todo.push((va, vb)); }
-                    if !ba.same(bb) { todo.push((ba, bb)); }
-                    continue;
                 }
-                (ExprView::Lit(x), ExprView::Lit(y)) => {
-                    if !lit_eq(x.field0(rt)?, y.field0(rt)?) {
-                        return Ok(false);
+                (5, [fa0, aa], [fb0, ab]) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
+                        continue;
                     }
-                    continue;
+                    if !fa0.same(*fb0) { todo.push((*fa0, *fb0)); }
+                    if !aa.same(*ab) { todo.push((*aa, *ab)); }
                 }
-                (ExprView::Mdata(x), ExprView::Mdata(y)) => {
-                    let (da, db) = (x.data(rt)?, y.data(rt)?);
-                    if !kvmap_eq(rt, da, db)? {
-                        return Ok(false);
-                    }
-                    let (ba, bb) = (x.expr(rt)?, y.expr(rt)?);
-                    if !ba.same(bb) { todo.push((ba, bb)); }
-                    continue;
-                }
-                (ExprView::Proj(x), ExprView::Proj(y)) => {
-                    if !name_eq(x.type_name(rt)?, y.type_name(rt)?)
-                        || !x.idx(rt)?.eq(y.idx(rt)?)
+                (6 | 7, [na, ta, ba], [nb, tb, bb]) => {
+                    if binders
+                        && (ra.scalar_field::<u8>(3, 8) != rb.scalar_field::<u8>(3, 8)
+                            || !lean_rt::name::eq_any(*na, *nb))
                     {
                         return Ok(false);
                     }
-                    let (ba, bb) = (x.struct_(rt)?, y.struct_(rt)?);
-                    if !ba.same(bb) { todo.push((ba, bb)); }
-                    continue;
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
+                        continue;
+                    }
+                    if !ta.same(*tb) { todo.push((*ta, *tb)); }
+                    if !ba.same(*bb) { todo.push((*ba, *bb)); }
+                }
+                (8, [na, ta, va, ba], [nb, tb, vb, bb]) => {
+                    if ra.scalar_field::<u8>(4, 8) != rb.scalar_field::<u8>(4, 8)
+                        || (binders && !lean_rt::name::eq_any(*na, *nb))
+                    {
+                        return Ok(false);
+                    }
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
+                        continue;
+                    }
+                    if !ta.same(*tb) { todo.push((*ta, *tb)); }
+                    if !va.same(*vb) { todo.push((*va, *vb)); }
+                    if !ba.same(*bb) { todo.push((*ba, *bb)); }
+                }
+                (9, [lx], [ly]) => {
+                    if !lx.same(*ly)
+                        && !lit_eq(lx.downcast().map_err(Trap)?, ly.downcast().map_err(Trap)?)
+                    {
+                        return Ok(false);
+                    }
+                }
+                (10, [da, ba], [db, bb]) => {
+                    if !da.same(*db)
+                        && !kvmap_eq(rt, da.downcast().map_err(Trap)?, db.downcast().map_err(Trap)?)?
+                    {
+                        return Ok(false);
+                    }
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
+                        continue;
+                    }
+                    if !ba.same(*bb) { todo.push((*ba, *bb)); }
+                }
+                (11, [na, ia, ba], [nb, ib, bb]) => {
+                    if !lean_rt::name::eq_any(*na, *nb)
+                        || (!ia.same(*ib)
+                            && (ia.is_scalar()
+                                || ib.is_scalar()
+                                || !ia.downcast::<Nat>().map_err(Trap)?.eq(ib.downcast::<Nat>().map_err(Trap)?)))
+                    {
+                        return Ok(false);
+                    }
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
+                        continue;
+                    }
+                    if !ba.same(*bb) { todo.push((*ba, *bb)); }
                 }
                 _ => return Ok(false),
             }
-        } else {
-            if ae && be {
-                if let (Some((ka, _)), Some((kb, _))) = (ra.external_word(), rb.external_word())
-                    && ka & 0xff == super::handles::K_EXPR
-                    && kb & 0xff == super::handles::K_EXPR
-                {
-                    let (ea, eb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
-                    if ea == eb {
-                        continue;
-                    }
-                    if rt.host.hs.fvar_alts().is_empty() {
-                        if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
-                            return Ok(false);
-                        }
-                        continue;
-                    }
+            continue;
+        }
+        if ae && be {
+            if let (Some((ka, _)), Some((kb, _))) = (ra.external_word(), rb.external_word())
+                && ka & 0xff == super::handles::K_EXPR
+                && kb & 0xff == super::handles::K_EXPR
+            {
+                let (ea, eb) = (crate::expr::Expr((ka >> 32) as u32), crate::expr::Expr((kb >> 32) as u32));
+                if ea == eb {
+                    continue;
                 }
-            } else if ae != be {
-                let (h_side, p_side) = if ae { (ra, rb) } else { (rb, ra) };
-                if let Some((kh, dh)) = h_side.external_word()
-                    && kh & 0xff == super::handles::K_EXPR
-                {
-                    if super::handles::handle_tag(kh) != p_side.obj_tag() {
-                        return Ok(false);
-                    }
-                    if let Some(hd) = rt.host.hs.slot_data(dh)
-                        && hd as u32 != p_side.scalar_field::<u64>(p_side.num_objs(), 0) as u32
-                    {
-                        return Ok(false);
-                    }
-                    let ea = crate::expr::Expr((kh >> 32) as u32);
-                    let ok = if ae { eq_native_lean(rt, ea, b, binders)? } else { eq_native_lean(rt, ea, a, binders)? };
-                    if !ok {
+                if rt.host.hs.fvar_alts().is_empty() {
+                    if !rt.elab().m.st_ref().expr_equal(ea, eb, binders) {
                         return Ok(false);
                     }
                     continue;
                 }
             }
-            if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
-                return Ok(false);
+        } else if ae != be {
+            let (h_side, p_side) = if ae { (ra, rb) } else { (rb, ra) };
+            if let Some((kh, dh)) = h_side.external_word()
+                && kh & 0xff == super::handles::K_EXPR
+            {
+                if super::handles::handle_tag(kh) != p_side.obj_tag() {
+                    return Ok(false);
+                }
+                if let Some(hd) = rt.host.hs.slot_data(dh)
+                    && hd as u32 != p_side.scalar_field::<u64>(p_side.num_objs(), 0) as u32
+                {
+                    return Ok(false);
+                }
+                let ea = crate::expr::Expr((kh >> 32) as u32);
+                let ok = if ae {
+                    eq_native_lean(rt, ea, rb.downcast().map_err(Trap)?, binders)?
+                } else {
+                    eq_native_lean(rt, ea, ra.downcast().map_err(Trap)?, binders)?
+                };
+                if !ok {
+                    return Ok(false);
+                }
+                continue;
             }
+        }
+        let a: E<'a> = ra.downcast().map_err(Trap)?;
+        let b: E<'b> = rb.downcast().map_err(Trap)?;
+        if expr_data(rt, a)? as u32 != expr_data(rt, b)? as u32 {
+            return Ok(false);
         }
         crate::units::unit(crate::units::Path::Eqv);
         steps += 1;
-        if steps >= 16 {
-            let set = seen.get_or_insert_with(FxHashSet::default);
-            if !set.insert((ra.addr(), rb.addr())) {
-                continue;
-            }
+        if steps >= 16 && !seen.insert((ra.addr(), rb.addr())) {
+            continue;
         }
         match (a.view(rt)?, b.view(rt)?) {
             (ExprView::Bvar(x), ExprView::Bvar(y)) => {
@@ -1124,37 +1145,37 @@ pub fn eq<'a, 'b, C: Core>(rt: &mut Rt<H<C>>, a: E<'a>, b: E<'b>, binders: bool)
                     return Ok(false);
                 }
             }
-            (ExprView::App(x), ExprView::App(y)) => todo.extend([(x.fn_(rt)?, y.fn_(rt)?), (x.arg(rt)?, y.arg(rt)?)]),
+            (ExprView::App(x), ExprView::App(y)) => todo.extend([(x.fn_(rt)?.erase(), y.fn_(rt)?.erase()), (x.arg(rt)?.erase(), y.arg(rt)?.erase())]),
             (ExprView::Lam(x), ExprView::Lam(y)) => {
                 if binders && (!name_eq(x.binder_name(rt)?, y.binder_name(rt)?) || x.binder_info(rt)? != y.binder_info(rt)?) {
                     return Ok(false);
                 }
-                todo.extend([(x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)]);
+                todo.extend([(x.binder_type(rt)?.erase(), y.binder_type(rt)?.erase()), (x.body(rt)?.erase(), y.body(rt)?.erase())]);
             }
             (ExprView::ForallE(x), ExprView::ForallE(y)) => {
                 if binders && (!name_eq(x.binder_name(rt)?, y.binder_name(rt)?) || x.binder_info(rt)? != y.binder_info(rt)?) {
                     return Ok(false);
                 }
-                todo.extend([(x.binder_type(rt)?, y.binder_type(rt)?), (x.body(rt)?, y.body(rt)?)]);
+                todo.extend([(x.binder_type(rt)?.erase(), y.binder_type(rt)?.erase()), (x.body(rt)?.erase(), y.body(rt)?.erase())]);
             }
             (ExprView::LetE(x), ExprView::LetE(y)) => {
                 if x.nondep(rt)? != y.nondep(rt)? || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?)) {
                     return Ok(false);
                 }
-                todo.extend([(x.type_(rt)?, y.type_(rt)?), (x.value(rt)?, y.value(rt)?), (x.body(rt)?, y.body(rt)?)]);
+                todo.extend([(x.type_(rt)?.erase(), y.type_(rt)?.erase()), (x.value(rt)?.erase(), y.value(rt)?.erase()), (x.body(rt)?.erase(), y.body(rt)?.erase())]);
             }
             (ExprView::Mdata(x), ExprView::Mdata(y)) => {
                 let (da, db) = (x.data(rt)?, y.data(rt)?);
                 if !kvmap_eq(rt, da, db)? {
                     return Ok(false);
                 }
-                todo.push((x.expr(rt)?, y.expr(rt)?));
+                todo.push((x.expr(rt)?.erase(), y.expr(rt)?.erase()));
             }
             (ExprView::Proj(x), ExprView::Proj(y)) => {
                 if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
                     return Ok(false);
                 }
-                todo.push((x.struct_(rt)?, y.struct_(rt)?));
+                todo.push((x.struct_(rt)?.erase(), y.struct_(rt)?.erase()));
             }
             _ => return Ok(false),
         }
@@ -1236,8 +1257,36 @@ fn levels_eq_native_lean<C: Core>(rt: &mut Rt<H<C>>, us: crate::level::Levels, m
 /// avoiding temporary `K_EXPR` child handle projections on mixed `K_EXPR` vs plain Lean `Expr` trees.
 pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Expr, b0: E<'b>, binders: bool) -> R<bool> {
     use crate::expr::{E as NE, ProjIndex};
+    thread_local! {
+        static SEEN: std::cell::RefCell<Option<FxHashSet<(u32, usize)>>> = const { std::cell::RefCell::new(None) };
+    }
+    struct SeenGuard(Option<FxHashSet<(u32, usize)>>);
+    impl SeenGuard {
+        #[inline]
+        fn insert(&mut self, pair: (u32, usize)) -> bool {
+            let set = self.0.get_or_insert_with(|| {
+                SEEN.with(|cell| cell.borrow_mut().take()).unwrap_or_default()
+            });
+            set.insert(pair)
+        }
+    }
+    impl Drop for SeenGuard {
+        fn drop(&mut self) {
+            if let Some(mut s) = self.0.take()
+                && s.capacity() <= 1024
+            {
+                s.clear();
+                SEEN.with(|cell| {
+                    let mut slot = cell.borrow_mut();
+                    if slot.is_none() {
+                        *slot = Some(s);
+                    }
+                });
+            }
+        }
+    }
     let mut todo: smallvec::SmallVec<[(crate::expr::Expr, E<'b>); 8]> = smallvec::smallvec![(ea, b0)];
-    let mut seen: Option<FxHashSet<(u32, usize)>> = None;
+    let mut seen = SeenGuard(None);
     let mut steps = 0usize;
     while let Some((ea, b)) = todo.pop() {
         let br = b.erase();
@@ -1261,13 +1310,6 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                 return Ok(false);
             }
             continue;
-        }
-        steps += 1;
-        if steps >= 16 {
-            let set = seen.get_or_insert_with(FxHashSet::default);
-            if !set.insert((ea.0, br.addr())) {
-                continue;
-            }
         }
         let node = rt.elab().m.st_ref().get(ea);
         match (node, b.view(rt)?) {
@@ -1295,6 +1337,10 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                 if !levels_eq_native_lean(rt, us, lv)? { return Ok(false); }
             }
             (NE::App(f, a), ExprView::App(v)) => {
+                steps += 1;
+                if steps >= 16 && !seen.insert((ea.0, br.addr())) {
+                    continue;
+                }
                 todo.push((f, v.fn_(rt)?));
                 todo.push((a, v.arg(rt)?));
             }
@@ -1305,6 +1351,10 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                     if bi.code() != vbi || !super::syntax::same_name(&rt.elab().m.st_ref().names, n, vn) {
                         return Ok(false);
                     }
+                }
+                steps += 1;
+                if steps >= 16 && !seen.insert((ea.0, br.addr())) {
+                    continue;
                 }
                 todo.push((t, v.binder_type(rt)?));
                 todo.push((body, v.body(rt)?));
@@ -1317,6 +1367,10 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                         return Ok(false);
                     }
                 }
+                steps += 1;
+                if steps >= 16 && !seen.insert((ea.0, br.addr())) {
+                    continue;
+                }
                 todo.push((t, v.binder_type(rt)?));
                 todo.push((body, v.body(rt)?));
             }
@@ -1327,6 +1381,10 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                     if !super::syntax::same_name(&rt.elab().m.st_ref().names, n, vn) {
                         return Ok(false);
                     }
+                }
+                steps += 1;
+                if steps >= 16 && !seen.insert((ea.0, br.addr())) {
+                    continue;
                 }
                 todo.push((t, v.type_(rt)?));
                 todo.push((val, v.value(rt)?));
@@ -1362,6 +1420,10 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                 if !rt.elab().m.st_ref().mdata_eqv(kv, lean_kv) {
                     return Ok(false);
                 }
+                steps += 1;
+                if steps >= 16 && !seen.insert((ea.0, br.addr())) {
+                    continue;
+                }
                 todo.push((body, v.expr(rt)?));
             }
             (NE::Proj(s, idx, body), ExprView::Proj(v)) => {
@@ -1373,6 +1435,10 @@ pub(super) fn eq_native_lean<'b, C: Core>(rt: &mut Rt<H<C>>, ea: crate::expr::Ex
                     ProjIndex::Big(bi) => idx_ref.big() == num_bigint::BigInt::from(rt.elab().m.st_ref().ex.bignats[bi as usize].clone()),
                 };
                 if !ok { return Ok(false); }
+                steps += 1;
+                if steps >= 16 && !seen.insert((ea.0, br.addr())) {
+                    continue;
+                }
                 todo.push((body, v.struct_(rt)?));
             }
             _ => return Ok(false),
@@ -3647,7 +3713,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             && let Some(v_nat) = rt.elab().m.assignment(p_mid)
         {
             let v_obj = lean_term(rt, v_nat)?;
-            if (!self.p1.e_assign_empty || !self.p1.l_assign_empty)
+            if (!self.p1.e_assign_empty || !self.p1.l_assign_empty || !self.p1.d_assign_empty)
                 && rt.elab().m.st_ref().ex.has_any_mvar(v_nat)
             {
                 let (v_p1, _) = pass1_direct(rt, v_obj.borrow(), self.p1, false, false)?;
@@ -3785,7 +3851,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 }
             }
             let a_lean = lean_term(rt, a_nat)?;
-            let a_new = self.visit(rt, a_lean.borrow(), false)?;
+            let (a_p1, _) = pass1_direct(rt, a_lean.borrow(), self.p1, false, false)?;
+            let a_new = self.visit(rt, a_p1.borrow(), false)?;
             if !a_new.borrow().same(a_lean.borrow())
                 && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
             {
@@ -6703,6 +6770,74 @@ mod tests {
                     let lhs = pa2.arg(rt).unwrap().to_owned();
                     assert!(lhs.borrow().same(rhs.borrow()),
                         "5h.4: repeated lift of compound substituted value must be ptrEq");
+
+                    // 5h.5: normalize_unresolvable_pending must run pass1_direct before pass2 visit
+                    // so direct-assigned mvars inside an unresolvable pending value are instantiated
+                    // alongside nested delayed assignments before native write-back.
+                    // Place d1's delayed assignment in the Lean context (leaving e_assignment empty)
+                    // so pass 1 takes the d_assignment branch without native pre-normalization and
+                    // LeanDelayedPass2::normalize_unresolvable_pending sees the raw native pending value.
+                    let prop_nat = rt.elab().m.st.prop();
+                    let one_lvl = rt.elab().m.st.lv.succ(crate::level::Level(0));
+                    let ty0 = rt.elab().m.st.sort(one_lvl);
+                    let p_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let d2_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let p2_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let q_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let u_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let mvid = |e: crate::expr::Expr, rt: &Rt<H<Native>>| match rt.host.elab_ref().m.st.get(e) {
+                        crate::expr::E::MVar(id) => id,
+                        _ => unreachable!(),
+                    };
+                    let (p_id, d2_id, p2_id, q_id) = (
+                        mvid(p_e, rt), mvid(d2_e, rt), mvid(p2_e, rt), mvid(q_e, rt),
+                    );
+                    let fv_y = rt.elab().m.st.fvar(202);
+                    rt.elab().m.assign(q_id, prop_nat);
+                    rt.elab().m.assign(p2_id, fv_y);
+                    rt.elab().m.assign_delayed(d2_id, vec![202], p2_id);
+                    let d2_prop = rt.elab().m.st.app(d2_e, prop_nat);
+                    let q_u = rt.elab().m.st.app(q_e, u_e);
+                    let p_val = rt.elab().m.st.app(d2_prop, q_u);
+                    rt.elab().m.assign(p_id, p_val);
+                    let p_lean = lean_term(rt, p_e).unwrap();
+                    let ExprView::Mvar(pv) = p_lean.borrow().view(rt).unwrap() else { unreachable!() };
+                    let p_name = pv.mvar_id(rt).unwrap().to_owned();
+                    let d1_name = Obj::<lean::Name>::of_str("mv.5h5.d1");
+                    let fv_x_lean = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h5.x"));
+                    let mc5 = add_d(mctx.clone(), d1_name.clone(), vec![fv_x_lean], p_name);
+                    let prop_lean = lean_term(rt, prop_nat).unwrap();
+                    let d1_app_lean = mk_app(rt, mk_mvar(d1_name), prop_lean.clone()).unwrap();
+                    let _ = instantiate_live_mvars(rt, mc5.borrow(), d1_app_lean.borrow()).unwrap();
+                    let prop_u = rt.elab().m.st.app(prop_nat, u_e);
+                    let expected_p = rt.elab().m.st.app(prop_nat, prop_u);
+                    assert_eq!(
+                        rt.elab().m.assignment(p_id),
+                        Some(expected_p),
+                        "5h.5: normalize_unresolvable_pending must instantiate both direct and delayed mvars"
+                    );
+
+                    // 5h.6: pending_assignment must run pass1_direct on a native pending value when
+                    // d_assignment is non-empty (even with empty e_assignment/l_assignment), so a
+                    // Lean-context delayed assignment whose native pending value chains through an
+                    // assigned native mvar (?p := ?q, ?q := Prop) is recognized as resolvable.
+                    let p6_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let q6_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let (p6_id, q6_id) = (mvid(p6_e, rt), mvid(q6_e, rt));
+                    rt.elab().m.assign(q6_id, prop_nat);
+                    rt.elab().m.assign(p6_id, q6_e);
+                    let p6_lean = lean_term(rt, p6_e).unwrap();
+                    let ExprView::Mvar(p6v) = p6_lean.borrow().view(rt).unwrap() else { unreachable!() };
+                    let p6_name = p6v.mvar_id(rt).unwrap().to_owned();
+                    let d6_name = Obj::<lean::Name>::of_str("mv.5h6.d");
+                    let fv6_x = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h6.x"));
+                    let mc6 = add_d(mctx.clone(), d6_name.clone(), vec![fv6_x], p6_name);
+                    let d6_app = mk_app(rt, mk_mvar(d6_name), prop_lean.clone()).unwrap();
+                    let res6 = instantiate_live_mvars(rt, mc6.borrow(), d6_app.borrow()).unwrap();
+                    assert!(
+                        eq(rt, res6.borrow(), prop_lean.borrow(), false).unwrap(),
+                        "5h.6: Lean delayed assignment over native ?p := ?q (?q := Prop) must resolve to Prop"
+                    );
                 }
 
                 rt.elab().m.restore(snap_5g);

@@ -188,6 +188,8 @@ inductive Reads (R : Rd) : (k : RKind) → k.Handle → k.Code → Prop
       Reads R .head (.Proj owner field recv) (.proj owner field.val r)
   | stuck {fn f} : Reads R .val fn f → StuckHead f →
       Reads R .head (.Stuck fn) (.stuck f)
+  | letVal {v tv a τ} : Reads R .val v a → Reads R .val tv τ →
+      Reads R .head (.Let v tv) (.letVal a τ)
   | spine {sp node} {vs : List nbe.V} {args : List CVal} :
       R.s.spines.val[sp.val]? = some node →
       vs.length = node.len.val →

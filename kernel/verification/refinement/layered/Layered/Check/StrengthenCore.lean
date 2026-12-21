@@ -133,6 +133,7 @@ def CleanHead (W : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop) : CHe
   | .const n _ _ => S_new n = false
   | .proj owner _ recv => S_new owner = false ∧ CleanVal W S_new F_ok recv
   | .stuck fn => CleanVal W S_new F_ok fn
+  | .letVal v ty => CleanVal W S_new F_ok v ∧ CleanVal W S_new F_ok ty
 
 def CleanVal (W : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop) : CVal → Prop
   | .neutral h args => CleanHead W S_new F_ok h ∧ CleanSpine W S_new F_ok args
@@ -437,6 +438,7 @@ noncomputable def maskHead (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat
   | .const n us cls => .const n us cls
   | .proj owner idx recv => .proj owner idx (maskVal W₀ S_new F_ok recv)
   | .stuck fn => .stuck (maskVal W₀ S_new F_ok fn)
+  | .letVal v ty => .letVal (maskVal W₀ S_new F_ok v) (maskVal W₀ S_new F_ok ty)
 
 /-- Mask every non-`CleanVal` cell in captured `CEnv`s inside a `CVal` to `none`. -/
 noncomputable def maskVal (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop) : CVal → CVal
@@ -696,7 +698,7 @@ theorem mask_below {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Pro
       (fun v _ => (maskVal W₀ S_new F_ok v).Below k)
       (fun h _ => (maskHead W₀ S_new F_ok h).Below k)
       (fun σ _ => (maskEnv W₀ S_new F_ok σ).Below k)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v hb
     · intro h args _ _ ihh iha
       exact .neutral ihh (fun a ha => by
         rw [maskSpine_eq_map] at ha
@@ -714,6 +716,7 @@ theorem mask_below {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Pro
     · intro n us cls; exact .const
     · intro owner idx recv _ ih; exact .proj ih
     · intro fn _ ih; exact .stuck ih
+    · intro v ty _ _ ihv iht; exact .letVal ihv iht
     · intro s cs _ ih
       refine .mk (fun a ha => ?_)
       obtain ⟨b, hb, rfl⟩ := maskCells_mem_some ha
@@ -726,6 +729,7 @@ theorem mask_below {W₀ : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Pro
     | const => exact .const
     | proj hr => exact .proj (hv hr)
     | stuck hf => exact .stuck (hv hf)
+    | letVal hvv hty => exact .letVal (hv hvv) (hv hty)
   have hσ : ∀ {σ : CEnv}, σ.Below k → (maskEnv W₀ S_new F_ok σ).Below k := by
     intro σ hb
     cases hb with
@@ -927,6 +931,9 @@ theorem tagRel_clean_and_mask {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok 
       fun ⟨_, hr⟩ => .proj (ih.2 hr)⟩
   | stuck _ ih =>
     exact ⟨ih.1, fun hf => .stuck (ih.2 hf)⟩
+  | letVal _ _ ihv iht =>
+    exact ⟨⟨fun ⟨h1, h2⟩ => ⟨ihv.1.mp h1, iht.1.mp h2⟩, fun ⟨h1, h2⟩ => ⟨ihv.1.mpr h1, iht.1.mpr h2⟩⟩,
+      fun ⟨h1, h2⟩ => .letVal (ihv.2 h1) (iht.2 h2)⟩
   | nil => exact ⟨Iff.rfl, fun _ => .nil⟩
   | cons _ _ ih1 ih2 =>
     exact ⟨⟨fun ⟨h1, h2⟩ => ⟨ih1.1.mp h1, ih2.1.mp h2⟩, fun ⟨h1, h2⟩ => ⟨ih1.1.mpr h1, ih2.1.mpr h2⟩⟩,
@@ -1078,6 +1085,7 @@ private theorem sameHead_mask_of_clean {W₀ W : World} {S_new : Std.U32 → Boo
     exact ⟨rfl, rfl, hSub.classFits_of_clean chx hf1, hSub.classFits_of_clean chx hf2⟩
   · rcases h with ⟨rfl, rfl, rfl⟩; exact ⟨rfl, rfl, rfl⟩
   · subst h; rfl
+  · rcases h with ⟨rfl, rfl⟩; exact ⟨rfl, rfl⟩
 
 private theorem sameClosure_mask_world_eq {W₀ W : World} {S_new : Std.U32 → Bool} {F_ok : Nat → Prop}
     (hn : W₀.node = W.node) {x y : CVal} (h : SameClosure W x y) :
@@ -3644,6 +3652,7 @@ private theorem strengthen_letFull
     {vt : CVal}
     {tv : CVal}
     {dir : Bool}
+    {wrapped : Bool}
     {x : CVal}
     {τ : CVal}
     (h1 : W.node e = some (expr_ast.Node.Let t v b))
@@ -3684,9 +3693,9 @@ private theorem strengthen_letFull
             Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.eval σ v x)))
     (ih8 : ∀ {Δ₀ : Ctx},
       LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
-        CleanInputs W₀ S_new F_ok (Form.infer Grade.full (σ.push x) b τ) →
-          CleanOutputs W₀ S_new F_ok (Form.infer Grade.full (σ.push x) b τ) ∧
-            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.infer Grade.full (σ.push x) b τ)))
+        CleanInputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ) →
+          CleanOutputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.infer Grade.full (σ.push (if wrapped then .neutral (.letVal x tv) List.nil else x)) b τ)))
     {Δ₀ : Ctx}
     (hLoc : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
     (hin : CleanInputs W₀ S_new F_ok (Form.infer Grade.full σ e τ)) :
@@ -3707,10 +3716,20 @@ private theorem strengthen_letFull
   obtain ⟨cvt, d3⟩ := ih3 hLoc ⟨cleanEnvFor_letVal h1' hin.1, hv⟩
   obtain ⟨ctv, d4⟩ := ih4 hLoc ⟨cleanEnvFor_letTy h1' hin.1, ht⟩
   obtain ⟨cx, d7⟩ := ih7 hLoc ⟨cleanEnvFor_letVal h1' hin.1, hv⟩
-  obtain ⟨cτ, d8⟩ := ih8 hLoc ⟨cleanEnvFor_push (cleanEnvFor_letBody h1' hin.1) cx, hb⟩
-  rw [maskForm, maskEnv_push_clean cx] at d8
-  exact ⟨cτ, .letFull h1' d1 d2 d3 d4
-    (fun hd => (ih5 hd hLoc ⟨ctv, cvt⟩).2) (fun hd => (ih6 hd hLoc ⟨cvt, ctv⟩).2) d7 d8⟩
+  have cb : CleanVal W₀ S_new F_ok (if wrapped then .neutral (.letVal x tv) List.nil else x) := by
+    cases wrapped with
+    | false => exact cx
+    | true => exact ⟨⟨cx, ctv⟩, trivial⟩
+  obtain ⟨cτ, d8⟩ := ih8 hLoc ⟨cleanEnvFor_push (cleanEnvFor_letBody h1' hin.1) cb, hb⟩
+  rw [maskForm, maskEnv_push_clean cb] at d8
+  cases wrapped with
+  | false =>
+    exact ⟨cτ, .letFull (wrapped := false) h1' d1 d2 d3 d4
+      (fun hd => (ih5 hd hLoc ⟨ctv, cvt⟩).2) (fun hd => (ih6 hd hLoc ⟨cvt, ctv⟩).2) d7 d8⟩
+  | true =>
+    exact ⟨cτ, .letFull (wrapped := true) h1' d1 d2 d3 d4
+      (fun hd => (ih5 hd hLoc ⟨ctv, cvt⟩).2) (fun hd => (ih6 hd hLoc ⟨cvt, ctv⟩).2) d7
+      (by simpa [maskVal, maskHead, maskSpine] using d8)⟩
 
 private theorem strengthen_inferProj
     {W₀ : World}
@@ -4290,6 +4309,9 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     obtain ⟨ch, dh⟩ := ih1 hLoc ⟨cleanEnvFor_empty _ _ _ _, hct⟩
     obtain ⟨cr, dr⟩ := ih2 hLoc ⟨ch, hin.2⟩
     exact ⟨cr, .stepLocal dh dr hloc0⟩
+  | stepLet _ ih =>
+    obtain ⟨cr, dr⟩ := ih hLoc ⟨hin.1.1, hin.2⟩
+    exact ⟨cr, .stepLet dr⟩
   | stepProj _ _ _ ih1 ih2 ih3 =>
     obtain ⟨crv', d1⟩ := ih1 hLoc hin.1.2
     obtain ⟨cg, d2⟩ := ih2 hLoc ⟨crv', hin.1.1⟩
@@ -4571,6 +4593,7 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
   | headStuck _ ih =>
     obtain ⟨cτ, d1⟩ := ih hLoc hin
     exact ⟨cτ, .headStuck d1⟩
+  | headLet => exact ⟨hin.2, .headLet⟩
   | inferBound h1 h2 _ ih =>
     have cv := cleanEnvFor_bound (hn.symm ▸ h1) h2 hin.1
     obtain ⟨cτ, d1⟩ := ih hLoc cv

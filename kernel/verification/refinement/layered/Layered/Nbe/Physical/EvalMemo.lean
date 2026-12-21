@@ -489,6 +489,32 @@ private theorem evalRegionBinder {W G Δ} {en en' : nbe.Engine}
         exact evalEntryResult (hp.trans (valid.trans store)) hrep hnf hkey
           (ev.mono (valid.trans store).ext (valid.trans store).ghost)
 
+private theorem evalGuardedKeyed {T2 : Type}
+    {inst : core.ops.function.FnOnce T2 nbe.Engine ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)}
+    {W G Δ} {en self1 : nbe.Engine} {f : T2}
+    {key : nbe.EnvId} {e : U32} {p : scope_backend.PackedNode} {σ : CEnv}
+    {r1 : core.result.Result nbe.V nbe.Fail}
+    (hinv : Inv W G Δ en) (hpat : PackedAt en e p)
+    (hstep : ∀ {d1 : U32} {en2 : nbe.Engine},
+      Inv W G Δ { en with depth := d1 } →
+      PackedAt { en with depth := d1 } e p →
+      inst.call_once f { en with depth := d1 } = ok (r1, en2) →
+      EvalResult W G Δ { en with depth := d1 } en2 key e σ r1)
+    (hguard : nbe.Engine.guarded inst en f = ok (r1, self1)) :
+    EvalResult W G Δ en self1 key e σ r1 := by
+  rcases guarded_spec hinv hguard with ⟨rfl, hp, hf⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
+  · exact ⟨G, hp, hf⟩
+  · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
+      hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
+    have hpat1 : PackedAt { en with depth := d1 } e p := packedAt_of_same_packed hpat rfl rfl
+    obtain ⟨G1, hpB, hres⟩ := hstep hinv1 hpat1 hcall
+    have hpC : EnginePost W G1 Δ en2 { en2 with depth := d2 } G1 :=
+      hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
+    refine ⟨G1, (hpA.trans hpB).trans hpC, ?_⟩
+    cases r1 with
+    | Err _ => exact hres
+    | Ok _ => exact hres
+
 /-- Physical-gate step theorem for `nbe.Engine.eval_memo_keyed` on `Proof.Core`. -/
 theorem eval_memo_keyed_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -529,20 +555,8 @@ theorem eval_memo_keyed_step {W : World} {fs : Proof.Core.Functions}
           subst hbFalse
           rw [ite_eq_right Bool.false_ne_true] at h
           obtain ⟨⟨r1, self1⟩, hguard, h⟩ := bind_eq_ok h
-          have hres1 : EvalResult W G Δ en self1 key e σ r1 := by
-            rcases guarded_spec hinv hguard with ⟨rfl, hp, hf⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
-            · exact ⟨G, hp, hf⟩
-            · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
-                hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-              have hpat1 : PackedAt { en with depth := d1 } e p := packedAt_of_same_packed hpat rfl rfl
-              obtain ⟨G1, hpB, hres⟩ := hc.eval_memo_keyed_c hinv1 hrep hbel hallow hpat1 hcall
-              have hpC : EnginePost W G1 Δ en2 { en2 with depth := d2 } G1 :=
-                hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
-              refine ⟨G1, (hpA.trans hpB).trans hpC, ?_⟩
-              cases r1 with
-              | Err _ => exact hres
-              | Ok _ => exact hres
-          obtain ⟨G1, hp1, hok1⟩ := hres1
+          obtain ⟨G1, hp1, hok1⟩ := evalGuardedKeyed hinv hpat
+            (fun hinv1 hpat1 hcall => hc.eval_memo_keyed_c hinv1 hrep hbel hallow hpat1 hcall) hguard
           cases r1 with
           | Err f =>
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -613,20 +627,8 @@ theorem eval_memo_keyed_step {W : World} {fs : Proof.Core.Functions}
           (hinv.cache.eval eval_key v (table_get_has' ho))
       | none =>
         obtain ⟨⟨r1, self1⟩, hguard, h⟩ := bind_eq_ok h
-        have hres1 : EvalResult W G Δ en self1 key e σ r1 := by
-          rcases guarded_spec hinv hguard with ⟨rfl, hp, hf⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
-          · exact ⟨G, hp, hf⟩
-          · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
-              hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-            have hpat1 : PackedAt { en with depth := d1 } e p := packedAt_of_same_packed hpat rfl rfl
-            obtain ⟨G1, hpB, hres⟩ := hc.eval_memo_keyed_c1 hinv1 hrep hbel hallow hpat1 hcall
-            have hpC : EnginePost W G1 Δ en2 { en2 with depth := d2 } G1 :=
-              hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
-            refine ⟨G1, (hpA.trans hpB).trans hpC, ?_⟩
-            cases r1 with
-            | Err _ => exact hres
-            | Ok _ => exact hres
-        obtain ⟨G1, hp1, hok1⟩ := hres1
+        obtain ⟨G1, hp1, hok1⟩ := evalGuardedKeyed hinv hpat
+          (fun hinv1 hpat1 hcall => hc.eval_memo_keyed_c1 hinv1 hrep hbel hallow hpat1 hcall) hguard
         cases r1 with
         | Err f =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

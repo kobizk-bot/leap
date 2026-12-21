@@ -251,6 +251,7 @@ pub fn cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
 }
 
 /// The components of a name, outermost last.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Comp<'a> {
     Str(&'a str),
     Num(u64),
@@ -275,8 +276,9 @@ pub fn name_components<'a>(mut n: Ref<'a, Name>) -> Vec<Comp<'a>> {
     v
 }
 
-/// The name as Lean prints it without escaping: components joined by dots.
-pub fn to_string(n: Ref<'_, Name>) -> String {
+/// Write the unescaped dot-joined UTF-8 bytes of `n` (identical to [`to_string`]) into `buf`, clearing it first.
+pub fn write_to_buf(n: Ref<'_, Name>, buf: &mut Vec<u8>) {
+    buf.clear();
     let mut size = 0;
     let mut node = n;
     loop {
@@ -286,10 +288,13 @@ pub fn to_string(n: Ref<'_, Name>) -> String {
             NameView::Num(x) => { size += 1 + num_component(x.i()).max(1).ilog10() as usize + 1; node = x.pre(); }
         }
     }
-    if size <= 1 { return "[anonymous]".into(); }
+    if size <= 1 {
+        buf.extend_from_slice(b"[anonymous]");
+        return;
+    }
     // Names link from the last component to the first. Fill one allocation in that order.
-    let mut bytes = vec![0; size - 1];
-    let mut end = bytes.len();
+    buf.resize(size - 1, 0);
+    let mut end = buf.len();
     node = n;
     loop {
         node = match node.view() {
@@ -297,23 +302,85 @@ pub fn to_string(n: Ref<'_, Name>) -> String {
             NameView::Str(x) => {
                 let part = x.str().bytes();
                 end -= part.len();
-                bytes[end..end + part.len()].copy_from_slice(part);
+                buf[end..end + part.len()].copy_from_slice(part);
                 x.pre()
             }
             NameView::Num(x) => {
                 let mut k = num_component(x.i());
                 loop {
                     end -= 1;
-                    bytes[end] = b'0' + (k % 10) as u8;
+                    buf[end] = b'0' + (k % 10) as u8;
                     k /= 10;
                     if k == 0 { break; }
                 }
                 x.pre()
             }
         };
-        if !node.is_scalar() { end -= 1; bytes[end] = b'.'; }
+        if !node.is_scalar() { end -= 1; buf[end] = b'.'; }
     }
-    String::from_utf8(bytes).expect("components are UTF-8 strings or decimal numerals, separated by ASCII dots")
+}
+
+/// Write the unescaped dot-joined string of `n` (identical to [`to_string`]) into `out`, clearing it first.
+pub fn write_to_str(n: Ref<'_, Name>, out: &mut String) {
+    out.clear();
+    if let NameView::Str(x) = n.view() && x.pre().is_scalar() {
+        let s = x.str().as_str();
+        out.push_str(if s.is_empty() { "[anonymous]" } else { s });
+        return;
+    }
+    let mut parts: smallvec::SmallVec<[Comp<'_>; 8]> = smallvec::SmallVec::new();
+    let mut size = 0usize;
+    let mut node = n;
+    loop {
+        match node.view() {
+            NameView::Anonymous => break,
+            NameView::Str(x) => {
+                let s = x.str().as_str();
+                size += 1 + s.len();
+                parts.push(Comp::Str(s));
+                node = x.pre();
+            }
+            NameView::Num(x) => {
+                let k = num_component(x.i());
+                size += 1 + k.max(1).ilog10() as usize + 1;
+                parts.push(Comp::Num(k));
+                node = x.pre();
+            }
+        }
+    }
+    if size <= 1 {
+        out.push_str("[anonymous]");
+        return;
+    }
+    out.reserve(size - 1);
+    for (i, part) in parts.into_iter().rev().enumerate() {
+        if i != 0 {
+            out.push('.');
+        }
+        match part {
+            Comp::Str(s) => out.push_str(s),
+            Comp::Num(mut k) => {
+                let mut digits = [0u8; 20];
+                let mut pos = digits.len();
+                loop {
+                    pos -= 1;
+                    digits[pos] = b'0' + (k % 10) as u8;
+                    k /= 10;
+                    if k == 0 { break; }
+                }
+                for &d in &digits[pos..] {
+                    out.push(d as char);
+                }
+            }
+        }
+    }
+}
+
+/// The name as Lean prints it without escaping: components joined by dots.
+pub fn to_string(n: Ref<'_, Name>) -> String {
+    let mut out = String::new();
+    write_to_str(n, &mut out);
+    out
 }
 
 /// A name as an owned hash-map key, compared structurally.
@@ -627,6 +694,31 @@ mod tests {
                     assert_eq!(quick_cmp_same_hash(a.borrow(), b.borrow()), ref_cmp_aux(a.borrow(), b.borrow()), "same_hash ({i}, {j})");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn write_to_str_matches_write_to_buf() {
+        let anon = Obj::<Name>::anonymous_impl();
+        let big = num_node(anon.clone(), Obj::<Nat>::of_big(num_bigint::BigInt::from(1u64) << 96));
+        let deep = mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(anon.clone(), "a"), "b"), "c"), "d"), "e"), "f"), "g"), "h"), "i");
+        let names = [
+            anon.clone(),
+            mk_str(anon.clone(), ""),
+            mk_str(anon.clone(), "Lean"),
+            mk_num(anon.clone(), 0),
+            mk_num(anon.clone(), 42),
+            mk_num(anon.clone(), u64::MAX),
+            big,
+            mk_str(mk_num(mk_str(mk_str(anon.clone(), "_private"), "Lean"), 0), "namespacesExt"),
+            mk_str(mk_str(anon, ""), "x"),
+            deep,
+        ];
+        let mut buf = Vec::new();
+        for n in &names {
+            write_to_buf(n.borrow(), &mut buf);
+            let expected = std::str::from_utf8(&buf).unwrap();
+            assert_eq!(to_string(n.borrow()), expected);
         }
     }
 }

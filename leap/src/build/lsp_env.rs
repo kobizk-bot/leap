@@ -320,24 +320,19 @@ fn build_session_layout(
     let mut files = vec![PathBuf::new(); deps];
     let mut module_flags = vec![false; deps];
     let mut sourceless = vec![false; deps];
-    let mut index: FxHashMap<String, usize> =
-        names.iter().enumerate().map(|(k, n)| (n.clone(), k)).collect();
+    let mut index: FxHashMap<&str, usize> =
+        base.names().enumerate().map(|(k, n)| (n, k)).collect();
 
     for (m, &m_is_module) in extra.iter().zip(extra_is_module) {
         let mut own = Vec::with_capacity(m.header.direct.len());
         for d in &m.header.direct {
-            let &j = index.get(&d.module).ok_or_else(|| {
+            let &j = index.get(d.module.as_str()).ok_or_else(|| {
                 format!("{} imports {}, which is not in the dependency set", m.header.module, d.module)
             })?;
-            let flags: String = [(d.public, 'p'), (d.all, 'a'), (d.meta, 'm')]
-                .into_iter()
-                .filter(|(on, _)| *on)
-                .map(|(_, c)| c)
-                .collect();
-            own.push((j, flags));
+            own.push((j, super::deps::import_flags_str(d.public, d.all, d.meta)));
         }
         let k = names.len();
-        index.insert(m.header.module.clone(), k);
+        index.insert(m.header.module.as_str(), k);
         names.push(m.header.module.clone());
         imports.push(own);
         stock.push(usize::MAX);
@@ -348,7 +343,7 @@ fn build_session_layout(
 
     let mut target_imports = Vec::with_capacity(direct_imports.len());
     for imp in direct_imports {
-        let &j = index.get(&imp.module).ok_or_else(|| {
+        let &j = index.get(imp.module.as_str()).ok_or_else(|| {
             format!(
                 "unknown module prefix '{}'\n\nNo directory '{}' or file '{}.olean' in the search path entries",
                 imp.module,
@@ -705,6 +700,7 @@ impl LspBase {
             set_renamed_stock,
             renamed: FxHashMap::default(),
             stock_ir_heads: FxHashMap::default(),
+            stock_helpers: FxHashMap::default(),
             stock_oleans: FxHashMap::default(),
             stock_auxiliaries: FxHashMap::default(),
             out: work_dir.0.clone(),

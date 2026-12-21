@@ -698,6 +698,7 @@ derive_evaluator_verdict_frame Kernel.nbe.Engine.conv
 derive_evaluator_verdict_frame Kernel.nbe.Engine.conv_types
 derive_evaluator_verdict_frame Kernel.nbe.Engine.sort_level
 derive_evaluator_verdict_frame Kernel.nbe.Engine.apply
+derive_evaluator_verdict_frame Kernel.nbe.Engine.apply_spine
 derive_evaluator_verdict_frame Kernel.nbe.Engine.instantiate
 derive_evaluator_verdict_frame Kernel.nbe.Engine.source_sort_level
 derive_evaluator_verdict_frame Kernel.nbe.Engine.ty_value

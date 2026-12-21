@@ -576,6 +576,10 @@ theorem engine_apply_sound (W : World) :
     ApplySpec W nbe.Engine.apply :=
   Proof.Core.apply.eq_functions ▸ (core_fixpoint_contract W).apply
 
+theorem engine_apply_spine_sound (W : World) :
+    ApplySpineSpec W nbe.Engine.apply_spine :=
+  Proof.Core.apply_spine.eq_functions ▸ (core_fixpoint_contract W).apply_spine
+
 theorem engine_project_sound (W : World) :
     ProjectSpec W nbe.Engine.project :=
   Proof.Core.project.eq_functions ▸ (core_fixpoint_contract W).project
