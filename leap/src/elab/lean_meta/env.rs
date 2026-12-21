@@ -13048,6 +13048,14 @@ fn registered_extensions<C: Core>(rt: &mut Rt<H<C>>) -> R<usize> {
 }
 
 lean_rt::prim! {
+    fn register_persistent_extension[C: Core](rt: H<C>) for lean_rt::overrides::RegisterPersistentExtension =>
+        (descr, w) -> Obj<lean::EstOut<Any, Any, lean::PersistentEnvExtension<Any, Any, Any>>>
+    {
+        lean_rt::calls::register_persistent_extension(rt, descr, w)
+    }
+}
+
+lean_rt::prim! {
     /// `runInit (env) (opts) (decl initDecl)`: run `initDecl`, an `IO` action, its IR from `env`, and keep its value
     /// as `decl`'s.
     pub(super) fn run_init[C: Core](rt: H<C>) for lean_rt::overrides::RunInit => (env, _opts, decl, init, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
@@ -14359,6 +14367,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     for &(n, f) in ps {
         rt.over_typed(n, f);
     }
+    rt.over_sig(register_persistent_extension::<C>());
     rt.over_sig(realize::isolated::<C>());
     rt.over_sig(original_kind::<C>());
     rt.over_sig(add_decl::<C>());

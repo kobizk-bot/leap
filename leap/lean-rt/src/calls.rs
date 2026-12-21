@@ -3351,22 +3351,28 @@ pub fn method_specs_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name
     rt.call_stub(556, (n, cls, private_specs, field3, ))
 }
 
+/// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
+#[inline(always)]
+pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
+    rt.call_stub(557, (descr, field1, ))
+}
+
 /// `Leap.extendLibraryTree : {α : Type} → Option (Lean.Meta.LazyDiscrTree (Prod Nat α)) → Array (Prod Nat (Lean.Meta.LazyDiscrTree.PreDiscrTree α)) → Lean.Meta.LazyDiscrTree (Prod Nat α)`
 #[inline(always)]
 pub fn extend_library_tree<H: Host>(rt: &mut Rt<H>, field0: Erased, base: Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>>, extra: Ref<'_, Array<Prod<Nat, LazyPreDiscrTree<Any>>>>) -> R<Obj<LazyDiscrTree<Prod<Nat, Any>>>> {
-    rt.call_stub(557, (field0, base, extra, ))
+    rt.call_stub(558, (field0, base, extra, ))
 }
 
 /// `Lean.Meta.LibrarySearch.libSearchFindDecls : Lean.Expr → Lean.Meta.MetaM (Array (Prod Lean.Name Lean.Meta.LibrarySearch.DeclMod))`
 #[inline(always)]
 pub fn library_search_find_decls<H: Host>(rt: &mut Rt<H>, ty: Obj<Expr>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>>> {
-    rt.call_stub(558, (ty, a, a2, a3, a4, field5, ))
+    rt.call_stub(559, (ty, a, a2, a3, a4, field5, ))
 }
 
 /// `Leap.logLibraryFailures : Array Lean.Meta.LazyDiscrTree.ImportFailure → Lean.Meta.MetaM Unit`
 #[inline(always)]
 pub fn log_library_failures<H: Host>(rt: &mut Rt<H>, failures: Ref<'_, Array<LazyImportFailure>>, a: Ref<'_, MetaContext>, a2: Ref<'_, StRef<MetaState>>, a3: Ref<'_, CoreContext>, a4: Ref<'_, StRef<CoreState>>, field5: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(559, (failures, a, a2, a3, a4, field5, ))
+    rt.call_stub(560, (failures, a, a2, a3, a4, field5, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -3928,6 +3934,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Leap.methodSpecsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.registerPersistentExtension._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Param>::PASS }),
     ("Leap.extendLibraryTree", Sig { params: &[<Erased as Param>::PASS, <Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Nat, LazyPreDiscrTree<Any>>>> as Param>::PASS], result: <Obj<LazyDiscrTree<Prod<Nat, Any>>> as Param>::PASS }),
     ("Lean.Meta.LibrarySearch.libSearchFindDecls", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Param>::PASS }),
     ("Leap.logLibraryFailures", Sig { params: &[<Ref<'static, Array<LazyImportFailure>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
