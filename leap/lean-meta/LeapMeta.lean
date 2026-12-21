@@ -8,6 +8,7 @@ import all Lean.Meta.Tactic.Apply
 import all Lean.Environment
 import all Lean.CoreM
 import all Lean.ExtraModUses
+import all Lean.Namespace
 import all Lean.Elab.StructInst
 import Lean.Meta.Native
 import Lean.Meta.PPBinder
@@ -2422,7 +2423,9 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     fileName, fileMap, cmdPos := ← commandPosRef.get, quotContext? := s.mainModule, currMacroScope := s.currMacroScope,
     ref := s.ref, macroStack := s.macroStack, snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors,
     checkDeprecated := s.checkDeprecated }
-  let st : Command.State := { Command.mkState s.env {} opts with
+  let st : Command.State := {
+    env := s.env
+    maxRecDepth := maxRecDepth.get opts
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks
     prevLinterStates := ← frontendLinterStates.get
@@ -2431,10 +2434,10 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
     nextMacroScope := s.nextMacroScope, ngen := { namePrefix := s.namePrefix, idx := s.ngenIdx }, auxDeclNGen := ← auxDeclNGen }
   return (ctx, st)
 
-unsafe def sameScopesUnsafe (a b : List Command.Scope) : Bool := ptrAddrUnsafe a == ptrAddrUnsafe b
+private unsafe def sameObjectImpl {α : Type} (a b : α) : Bool := ptrEq a b
 
-/-- Whether `a` is the list `b` itself (the scopes a command left unchanged). -/
-@[implemented_by sameScopesUnsafe] opaque sameScopes (a b : List Command.Scope) : Bool
+/-- Whether a command left an immutable state or one of its fields untouched. -/
+@[implemented_by sameObjectImpl] private opaque sameObject {α : Type} (a b : α) : Bool
 
 /-- Run the command elaborator `cmd` on `stx` in the frame `s`: the environment it leaves, the next macro scope and the
 info trees it recorded (holes filled in), or `none` when it rejects the syntax (`unsupportedSyntax`, whose state `elabCommandUsing` discards). A command that
@@ -2486,7 +2489,7 @@ private def runCommandWith {α : Type} (s : FrameSpec) (cmd : Command.CommandEla
     commitSnapshotTasks initialTasks st.snapshotTasks
     frontendLinterStates.set st.prevLinterStates
     -- The scopes the command leaves, when it changed them (`modifyScope`, scope commands it ran).
-    let scopes := if sameScopes st.scopes scopes0 then none else some st.scopes
+    let scopes := if sameObject st.scopes scopes0 then none else some st.scopes
     forwardedLazyInfo.set <| st.infoState.lazyAssignment.toList.toArray.map fun (m, t) => (m, t.get)
     return finish (status matches .threw) <| some (st.env, st.nextMacroScope, st.infoState.trees.toArray.map (·.substitute st.infoState.assignment), scopes)
   | .error _ => unreachable!
@@ -3057,10 +3060,6 @@ def sparseCasesOnExtName : Name := Name.mkNum `_private.Lean.AuxRecursor 0 ++ `L
 
 def metaExtName : Name := Name.mkNum `_private.Lean.Compiler.MetaAttr 0 ++ `Lean.metaExt
 
-/-- The name of Lean's private `namespacesExt`. -/
-def namespacesExtName : Name :=
-  Name.mkStr (Name.mkStr (Name.mkNum (Name.mkStr (Name.mkStr (Name.mkStr .anonymous "_private") "Lean") "Namespace") 0) "Lean") "namespacesExt"
-
 def sparseCasesOnInfoExtName : Name :=
   Name.mkNum `_private.Lean.Meta.Constructions.SparseCasesOn 0 ++ `Lean.Meta.sparseCasesOnInfoExt
 
@@ -3081,7 +3080,7 @@ def decodedExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName, metaExtName, noncomputableExt.name, Meta.matcherLikeExt.name, Meta.completionBlackListExt.name,
       classExtension.name,
       defeqAttr.ext.name, backwardDefeqAttr.ext.name, coeExt.ext.name, instanceExtension.ext.name, protectedExt.name,
-      namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
+      namespacesExt.name, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
       aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name,
@@ -3373,7 +3372,7 @@ unsafe def tagEntries (kind : Nat) (n : Name) : IO (Array RecordEntry) :=
     | 5 => defeqAttr.ext.name
     | 6 => backwardDefeqAttr.ext.name
     | 7 => protectedExt.name
-    | 8 => namespacesExtName
+    | 8 => namespacesExt.name
     | 9 => Elab.Term.elabAsElim.ext.name
     | 10 => matchPatternAttr.ext.name
     | 11 => Elab.Term.elabWithoutExpectedTypeAttr.ext.name
@@ -3518,7 +3517,7 @@ def recordExtensions : IO (Array Name) := do
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
       reducibilityExtraExt.ext.name, reducibilityCoreExt.name, protectedExt.name,
-      namespacesExtName, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, methodSpecsExtName, metaExtName,
+      namespacesExt.name, grindSymbolPrioExtName, congrKindsExt.name, funIndInfoExt.name, methodSpecsExtName, metaExtName,
       noncomputableExt.name, defeqAttr.ext.name, backwardDefeqAttr.ext.name, matchPatternAttr.ext.name, unificationHintExtension.ext.name,
       Elab.Term.elabAsElim.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, Meta.Match.Extension.extension.name,
       sparseCasesOnInfoExtName,
@@ -3568,6 +3567,13 @@ def matcherRecord (n : Name) (m : Meta.MatcherInfo) : String :=
     ("discrInfos", Json.arr (m.discrInfos.map fun d => Json.mkObj [("hName", hName d.hName?)])),
     ("overlaps", Json.arr overlaps)]
 
+/-- The state adds a fresh global or scoped wrapper around a module entry.
+The payload can still be the same object as the one kept by a record. -/
+private unsafe def sameScopedEntry {α} : ScopedEnvExtension.Entry α → ScopedEnvExtension.Entry α → Bool
+  | .global x, .global y => ptrEq x y
+  | .scoped n x, .scoped m y => n == m && ptrEq x y
+  | _, _ => false
+
 /-- The records of the entries Lean code added to extension `ext` from environment `env₀` to `env`, whose current
 module's entries are `e₀` and `e` (`records` makes the records of entries, oldest first). `recent` holds the entries of
 the records logged since the command began, native work's and those earlier frames took up: `env₀` holds them after
@@ -3576,7 +3582,7 @@ were logged, a message's, holds fewer), interleaved with Lean code's entries in 
 others `env₀` has. Lean code's entries are `env`'s beyond those others, without one entry of the same record for each
 held one. `ofEntry` is the module entry the extension's state adds for a record's entry (`RecordEntry.entry`). -/
 unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e₀ e : ModuleEntries α)
-    (ofEntry : EnvExtensionEntry → α)
+    (ofEntry : EnvExtensionEntry → α) (same : α → α → Bool)
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
   let ofExt (rs : Array RecordEntry) : List α :=
     rs.toList.filterMap fun r => if r.ext == ext then some (ofEntry r.entry) else none
@@ -3584,25 +3590,30 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
   if e.holds e₀.raw e₀.size then return ← records (e.top (e.size - e₀.size))
   let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
-  let mut out ← records (e.top (e.size + n - e₀.size))
-  if n == 0 then return out
+  let additions := e.top (e.size + n - e₀.size)
+  if n == 0 then return ← records additions
+  let suffix := e₀.top n
+  -- A callback can rebuild both lists from the log. If the starting
+  -- suffix and the final additions are exactly the recorded entries,
+  -- there is nothing to serialize or reconcile.
+  if e₀.size ≥ n && suffix.isEqv recent same && additions.isEqv held same then return #[]
+  let mut out ← records additions
   let sorted (rs : Array (String × Array RecordEntry)) := (rs.map (·.1)).qsort (· < ·)
-  unless e₀.size ≥ n && sorted (← records (e₀.top n)) == sorted (← records recent) do
+  unless e₀.size ≥ n && sorted (← records suffix) == sorted (← records recent) do
     throw <| IO.userError s!"meta layer: extension {ext}'s entries in the environment a frame began with do not end with those of the records logged since its command began"
-  -- An environment Lean code went back to, from before some of the records were logged, holds those of them its
-  -- entries have.
-  -- Each held record takes back one of `env`'s entries of it, as many as `env` has: an extension that keeps an
-  -- entry once (`extraModUses`) holds one for records logged twice.
-  let mut entries : Std.HashMap String Nat := {}
-  for (r, _) in ← records (e.top e.size) do
-    entries := entries.insert r (entries.getD r 0 + 1)
+  -- Each held record takes back at most one matching addition. Only a
+  -- missing addition needs a look in the older entries: the environment
+  -- may predate the record, or keep just one entry for repeated records.
+  let mut missing := #[]
   for (r, _) in ← records held do
-    let k := entries.getD r 0
-    if k == 0 then continue
-    entries := entries.insert r (k - 1)
-    let some i := out.findIdx? (·.1 == r)
-      | throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
-    out := out.eraseIdx! i
+    match out.findIdx? (·.1 == r) with
+    | some i => out := out.eraseIdx! i
+    | none => missing := missing.push r
+  unless missing.isEmpty do
+    let older ← records ((e.top e.size).take (e₀.size - n))
+    for r in missing do
+      if older.any (·.1 == r) then
+        throw <| IO.userError s!"meta layer: extension {ext}'s entries in a frame's environment lack a record it holds: {r}"
   return out
 
 /-- The current module's new or replaced declaration ranges in name order. Shared subtrees
@@ -3624,21 +3635,53 @@ private unsafe def changedDeclRanges (old current : NameMap DeclarationRanges) :
     return visit right₀ right out
   visit old.inner.inner current.inner.inner #[]
 
+/-- The extra module uses of the current file. The extension prepends entries and exports
+the list in insertion order. Stop at the shared tail, or reconcile the two exported sequences
+when the frame returned a different branch. -/
+private unsafe def newExtraModUses (env₀ env : Environment) (recent held : Array RecordEntry) :
+    IO (Array (String × Array RecordEntry)) := do
+  let encode (es : List ExtraModUse) := es.toArray.map fun e =>
+    (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
+      #[recordEntry extraModUses.name e])
+  let old := extraModUses.getEntries env₀
+  let current := extraModUses.getEntries env
+  let mut added := []
+  let mut rest := current
+  while !(ptrEq old rest) do
+    let e :: es := rest
+      | return ← addedRecords recent held extraModUses.name (.ofArray old.reverse.toArray)
+          (.ofArray current.reverse.toArray) unsafeCast ptrEq fun es => pure (encode es)
+    added := e :: added
+    rest := es
+  return encode added
+
 /-- The records of what `env` adds beyond `env₀` to the extensions named `changed`, each with the entries it holds of
 the extensions whose module states take the module's records (`decodedExtensions`); `recent` are the entries of the
 records logged since the command began and `held` those of them `env` holds (`addedRecords`). -/
 unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent held : Array RecordEntry) :
     IO (Array (String × Array RecordEntry)) := do
   if changed.isEmpty then return #[]
+  -- Local updates to a scoped extension leave its list of module entries intact.
+  -- Coercions are read from the active map, including local declarations.
+  let mut changed := changed
+  unless changed.size == 1 && changed[0]! == extraModUses.name do
+    for ext in ← scopedEnvExtensionsRef.get do
+      let n := ext.ext.name
+      if n != coeExt.ext.name && changed.contains n &&
+          ptrEq (ext.ext.getState env₀).newEntries (ext.ext.getState env).newEntries then
+        changed := changed.erase n
+        if changed.isEmpty then return #[]
+  if changed.size == 1 && changed[0]! == extraModUses.name then
+    return ← newExtraModUses env₀ env recent held
   let mut out := #[]
   -- The records Lean code added to scoped extension `ext` and to the persistent extension named `n`.
   let scopedRecords {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ)
       (records : List (ScopedEnvExtension.Entry α) → IO (Array (String × Array RecordEntry))) :=
     addedRecords recent held ext.ext.name (scopedEntries ext env₀) (scopedEntries ext env)
-      (fun r => scopedModuleEntry ext (unsafeCast r)) records
+      (fun r => scopedModuleEntry ext (unsafeCast r)) sameScopedEntry records
   let persistentRecords (n : Name) (records : List EnvExtensionEntry → IO (Array (String × Array RecordEntry))) := do
     let (e₀, e) ← persistentEntries env₀ env n
-    addedRecords recent held n e₀ e id records
+    addedRecords recent held n e₀ e id ptrEq records
   for (attr, ext) in ← simpSets do
     unless changed.contains ext.ext.name do continue
     out := out ++ (← scopedRecords ext fun es => return es.toArray.map fun entry =>
@@ -3656,7 +3699,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
         ("keys", toJson (e.keys.map keyToString)), ("scope", scope)], #[⟨ext.ext.name, unsafeCast added⟩]))
   if changed.contains classExtension.name then
     out := out ++ (← addedRecords recent held classExtension.name (.ofList (classExtension.getEntries env₀))
-      (.ofList (classExtension.getEntries env)) unsafeCast fun es => return es.toArray.map fun entry =>
+      (.ofList (classExtension.getEntries env)) unsafeCast ptrEq fun es => return es.toArray.map fun entry =>
         (record [("class", nameToJson entry.name), ("outParams", toJson entry.outParams),
           ("outLevelParams", toJson entry.outLevelParams)], #[recordEntry classExtension.name entry]))
   if changed.contains Rfl.reflExt.ext.name then
@@ -3709,10 +3752,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       let (a, t) : AliasEntry := unsafeCast entry
       (record [("alias", nameToJson a), ("target", nameToJson t)], #[⟨aliasExtension.name, entry⟩]))
   if changed.contains extraModUses.name then
-    out := out ++ (← persistentRecords extraModUses.name fun es => return es.toArray.map fun entry =>
-      let e : ExtraModUse := unsafeCast entry
-      (record [("extraModUse", nameToJson e.module), ("exported", e.isExported), ("meta", e.isMeta)],
-        #[⟨extraModUses.name, entry⟩]))
+    out := out ++ (← newExtraModUses env₀ env recent held)
   if changed.contains indirectModUseExt.name then
     out := out ++ (← persistentRecords indirectModUseExt.name fun es => return es.toArray.map fun entry =>
       let e : IndirectModUse := unsafeCast entry
@@ -3776,10 +3816,18 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     out := out ++ (← persistentRecords grindSymbolPrioExtName fun es => return es.toArray.map fun e =>
       let (scope, n, prio) := grindSymbolPrio e
       (record [("grindSymbolPrio", nameToJson n), ("prio", prio), ("scope", scope)], #[⟨grindSymbolPrioExtName, e⟩]))
-  if changed.contains namespacesExtName then
-    for n in env.getNamespaces do
-      unless env₀.isNamespace n do
-        out := out.push (record [("namespace", nameToJson n)], #[recordEntry namespacesExtName n])
+  if changed.contains namespacesExt.name then
+    let old := namespacesExt.getState env₀
+    let current := namespacesExt.getState env
+    -- getNamespaces visits the imported map before the local one. A shared import map
+    -- contributes no new names, including private imports registered again locally.
+    unless ptrEq old.map₁ current.map₁ do
+      for (n, _) in current.map₁.iter do
+        unless old.contains n do
+          out := out.push (record [("namespace", nameToJson n)], #[recordEntry namespacesExt.name n])
+    for (n, _) in current.map₂.iter do
+      unless old.contains n do
+        out := out.push (record [("namespace", nameToJson n)], #[recordEntry namespacesExt.name n])
   if changed.contains protectedExt.name then
     let old := protectedExt.getState env₀
     for n in (protectedExt.getState env).toList do
@@ -3831,7 +3879,7 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     -- filter only affects the exported and server arrays.
     let ext := Meta.Match.Extension.extension
     let entries (e : Environment) := ModuleEntries.ofArray (ext.getEntries e).reverse.toArray
-    out := out ++ (← addedRecords recent held ext.name (entries env₀) (entries env) unsafeCast fun es =>
+    out := out ++ (← addedRecords recent held ext.name (entries env₀) (entries env) unsafeCast ptrEq fun es =>
       return es.toArray.map fun m => (matcherRecord m.name m.info, #[recordEntry ext.name m]))
   if changed.contains sparseCasesOnInfoExtName then
     let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == sparseCasesOnInfoExtName)
@@ -4882,34 +4930,88 @@ def elabSyntaxCommand : Command.CommandElab := fun stx =>
 
 private initialize frontendLintCommands : IO.Ref (Array Syntax) ← IO.mkRef #[]
 
+@[noinline] private def runSyncLinter (log : IO.Ref (Array Linter.CodeQualityLogEntry))
+    (stx : Syntax) (linter : Command.Linter) : Command.CommandElabM Unit := do
+  let saved ← get
+  try
+    linter.run stx
+  catch ex =>
+    match ex with
+    | .error ref msg => logException (.error ref m!"linter {.ofConstName linter.name} failed: {msg}")
+    | .internal _ _ => logException ex
+  finally
+    let current ← get
+    unless sameObject saved current do
+      let newState := Linter.codeQualityLogExt.getState current.env
+      set { saved with messages := current.messages, traceState := current.traceState }
+      let oldSize := (Linter.codeQualityLogExt.getState saved.env).size
+      if oldSize < newState.size then
+        log.modify (· ++ newState.extract oldSize)
+
+/-- The synchronous branch of Command.runLintersAsync. It keeps messages, traces and
+code quality entries. Only the asynchronous branch publishes linter info trees. -/
+private def runSyncLinters (stx : Syntax) : Command.CommandElabM Unit := do
+  withoutModifyingEnv do
+    let entries ← profileitM Exception "linting" (← getOptions) do
+      withTraceNode `Elab.lint (fun _ => return m!"running linters") do
+        let log ← IO.mkRef (#[] : Array Linter.CodeQualityLogEntry)
+        let opts ← getOptionsUnrestricted
+        let traced ← if opts.hasTrace then do
+          pure ((← isTracingEnabledFor `Elab.lint) || trace.profiler.get opts)
+        else pure false
+        for linter in ← Command.lintersRef.get do
+          if traced then
+            withTraceNode `Elab.lint (fun _ => return m!"running linter: {.ofConstName linter.name}")
+                (tag := linter.name.toString) do
+              runSyncLinter log stx linter
+          else
+            runSyncLinter log stx linter
+        log.get
+    modify fun s => { s with codeQualityEntryTasks := s.codeQualityEntryTasks.push (.pure entries) }
+
 /-- `is` with the holes `lazy` names filled once read (`elabAsync`'s `lazyAssignment` of its proof's trees). -/
 def addLazyInfo (is : InfoState) (lazy : Array (MVarId × InfoTree)) : InfoState :=
   { is with lazyAssignment := lazy.foldl (fun a (m, t) => a.insert m (.pure t)) is.lazyAssignment }
+
+/-- `elabCommandTopLevel` leaves linting to a guard that runs its own command. -/
+def guardedCommand (stx : Syntax) : Bool :=
+  (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome
+
+/-- Without an info trace or end-of-file tasks the only remaining frontend work
+for a guarded command is collecting its syntax for the module linters. -/
+def collectGuardedCommand (stx : Syntax) (opts : Options) (traces : List Name) : IO Bool := do
+  if Parser.isTerminalCommand stx then return false
+  let opts := traces.foldl (fun o c => o.setBool (`trace ++ c) true) opts
+  if checkTraceOption (← inheritedTraceOptions.get) opts `Elab.info then return false
+  frontendLintCommands.modify (·.push stx)
+  return true
 
 /-- Run the file frontend's linters with the completed command's messages and info trees, as `elabCommandTopLevel`
 runs them (`runLintersAsync`, `runStatefulLintersAsync`): under `Elab.async` in snapshot tasks of the command's, which
 run once its other snapshot tasks are done and put the info trees the linters made in a `LinterInfoGroup` node of the
 command's tree; otherwise in place, the proof trees of the command's asynchronous theorems still the holes `lazy`
 fills (`elabAsync`'s `lazyAssignment`). -/
-def runFrontendLinters (s : FrameSpec) (stx : Syntax) (trees : Array InfoTree) (lazy : Array (MVarId × InfoTree)) :
+def runFrontendLinters (s : FrameSpec) (stx : Syntax) (guarded : Bool) (trees : Array InfoTree) (lazy : Array (MVarId × InfoTree)) :
     IO (Option (Environment × Nat × Array InfoTree × Option (List Command.Scope))) := do
   let result ← runCommand s (fun stx => do
     if !Parser.isTerminalCommand stx then
       frontendLintCommands.modify (·.push stx)
     let old ← getInfoState
     modifyInfoState fun i => addLazyInfo { i with trees := trees.toPArray' } lazy
-    let linted ← getInfoState
     -- The guard elaborator runs its own top-level command and collects its linter messages.
-    let linted ← if (stx.find? (·.isOfKind ``Lean.guardMsgsCmd)).isSome then pure linted else do
-      try
+    let linted ← try
+      unless guarded do
         unless (← read).suppressElabErrors do
-          Command.runLintersAsync stx
+          if Elab.async.get (← getOptions) then
+            Command.runLintersAsync stx
+          else
+            runSyncLinters stx
         Command.runStatefulLintersAsync stx
         if Parser.isTerminalCommand stx then
           Command.runModuleLintersAsync (← frontendLintCommands.get)
-        getInfoState
-      finally
-        modifyInfoState fun _ => old
+      getInfoState
+    finally
+      modifyInfoState fun _ => old
     -- `runFrontend`: accumulate per-command capture tasks without leaking them into the next command's state,
     -- then merge them into the module's environment at end of file.
     frontendCodeQualityEntryTasks.modify (· ++ (← get).codeQualityEntryTasks)
@@ -5905,7 +6007,7 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
   discard <| constants.toIO { fileName := "<stock records>", fileMap := default, options := {}, maxHeartbeats := 0 } { env }
   for (a, t) in stockEntries AliasEntry d aliasExtension.name do
     emit [("alias", nameToJson a), ("target", nameToJson t)]
-  for n in stockEntries Name d namespacesExtName do
+  for n in stockEntries Name d namespacesExt.name do
     unless n.isAnonymous do
       emit [("namespace", nameToJson n)]
   out.get
