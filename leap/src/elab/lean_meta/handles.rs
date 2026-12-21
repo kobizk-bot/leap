@@ -723,7 +723,7 @@ impl Handles {
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
     fn collect_conversions(&mut self) {
-        if self.equal_apps.as_ref().is_some_and(|(x, y)| x.borrow().is_sole_reference() || y.borrow().is_sole_reference()) {
+        if self.equal_apps.as_ref().is_some_and(|(x, y)| x.borrow().erase().is_sole_reference() || y.borrow().erase().is_sole_reference()) {
             self.equal_apps = None;
         }
         self.conv_rev.clear();
