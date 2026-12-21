@@ -35,17 +35,27 @@ pub(super) type ModUse = (Name, bool, bool);
 /// A later command's use stays visible when an earlier proof finishes.
 #[derive(Clone, Default)]
 pub(super) struct ModUses {
-    main: PersistentSet<ModUse>,
+    /// Count new main-branch registrations of each entry. An earlier
+    /// registration can belong to a discarded environment.
+    main: PersistentMap<ModUse, usize>,
     proofs: PersistentMap<ModUse, PersistentSet<Name>>,
 }
 
 impl ModUses {
     pub(super) fn record(&mut self, key: ModUse, proof: Option<Name>) {
         if let Some(name) = proof {
-            if !self.main.contains(&key) { self.proofs.entry(key).or_default().insert(name); }
+            // The local extension did not contain this entry at the fork.
+            self.proofs.entry(key).or_default().insert(name);
         } else {
-            self.main.insert(key);
+            *self.main.entry(key).or_default() += 1;
             self.proofs.remove(&key);
+        }
+    }
+
+    /// Preserve any main-branch registration made after this proof forked.
+    pub(super) fn merge_proof(&mut self, key: ModUse, proof: Name, start: &Self) {
+        if self.main.get(&key) == start.main.get(&key) {
+            self.record(key, Some(proof));
         }
     }
 
@@ -193,6 +203,8 @@ pub(super) struct PublishedCommand {
 }
 
 impl PublishedCommand {
+    pub(super) fn mod_uses(&self) -> &ModUses { &self.roots.mod_uses }
+
     pub(super) fn into_local(self) -> CommandState {
         CommandState {
             roots: self.roots,
@@ -274,9 +286,30 @@ mod tests {
         assert!(uses.hidden(key, Some(Name(3))));
         assert!(!uses.hidden(key, Some(Name(2))));
         uses.record(key, None);
-        uses.record(key, Some(Name(3)));
+        uses.merge_proof(key, Name(3), &snapshot);
         assert!(!uses.hidden(key, None));
         assert!(snapshot.hidden(key, Some(Name(3))));
+    }
+
+    #[test]
+    fn a_discarded_module_use_does_not_make_a_proof_use_visible() {
+        let mut uses = super::ModUses::default();
+        let key = (Name(1), false, false);
+        uses.record(key, None);
+        // A temporary Lean environment registered the key and was
+        // discarded. The next proof sees it absent and adds it again.
+        let start = uses.clone();
+        let mut inline = start.clone();
+        inline.record(key, Some(Name(2)));
+        uses.merge_proof(key, Name(2), &start);
+        for state in [&inline, &uses] {
+            assert!(state.hidden(key, None));
+            assert!(state.hidden(key, Some(Name(3))));
+            assert!(!state.hidden(key, Some(Name(2))));
+        }
+        uses.record(key, None);
+        uses.merge_proof(key, Name(3), &start);
+        assert!(!uses.hidden(key, None));
     }
 
     #[test]

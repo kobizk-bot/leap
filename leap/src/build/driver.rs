@@ -4264,6 +4264,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }
     let completed_proofs = proofs.completed;
+    let mut order = std::mem::take(&mut proofs.order);
     drop(proofs);
     drop(lints);
     let meta0 = meta_instructions();
@@ -4306,7 +4307,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         Ok(uses) => uses,
         Err(error) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason: message(e, error) },
     };
-    let use_order = export_module_uses(&mut entries, uses, completed_proofs != 0, |physical| {
+    order.uses = export_module_uses(&mut entries, uses, completed_proofs != 0, |physical| {
         e.has_logged_module_uses(physical)
     });
     let entries = module_records(e, entries, &own);
@@ -4340,7 +4341,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     }
     let i0 = crate::instr::raw();
     let names: Vec<crate::name::Name> = refs.iter().map(|c| c.name).collect();
-    let region = crate::elab::lean_meta::export_module_entries(&mut cx.e, &names, &use_order);
+    let region = crate::elab::lean_meta::export_module_entries(&mut cx.e, &names, &order);
     stages.write += crate::instr::raw() - i0;
     startup_phase("module export entries", &mut mod_phase);
     if !refs.is_empty() {
@@ -4487,6 +4488,7 @@ struct Proofs {
     lane: Option<std::rc::Rc<crate::elab::lean_meta::Lane>>,
     slots: Vec<recovery::PoolSlot>,
     pending: std::collections::VecDeque<ProofCommand>,
+    order: crate::elab::lean_meta::ExportOrder,
     window: usize,
     max_pending: usize,
     completed: usize,
@@ -4557,7 +4559,10 @@ impl Proofs {
             let mut records = records.into_iter();
             e.module_records.extend(records.by_ref().take(proof.header_records));
             let mut outer = std::mem::replace(&mut e.m.kernel_pending, kernel);
+            let header = proof.header_revision;
+            let before = crate::elab::lean_meta::record_revision();
             let finished = proof.finish(e, &mut lint.lint).map_err(|reason| lint.report.failure(reason))?;
+            self.order.proof(header, before, crate::elab::lean_meta::record_revision());
             self.resumed += usize::from(finished.recycle.is_none());
             let mut result = finished.published;
             lint.recycle = finished.recycle;

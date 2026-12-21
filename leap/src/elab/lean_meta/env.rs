@@ -9402,7 +9402,7 @@ pub enum ScopeOp {
 /// A module outside the module system has one olean level (the private one), with `Lean.IR.declMapExt`
 /// separated into `Section::Ir`.
 /// `consts` are the module's constants, in the environment's order.
-pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name], use_order: &[usize]) -> R<(O, Option<O>, Vec<String>, O)> {
+pub(super) fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name], order: &super::ExportOrder) -> R<(O, Option<O>, Vec<String>, O)> {
     let module = rt.elab().module;
     let env_root = environment(rt, module)?;
     let env = env_root.ref_handle();
@@ -9413,9 +9413,10 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
     let mut cold_levels: [Vec<(String, Obj)>; 3] = Default::default();
     let mut legacy_ir: Vec<(String, Obj)> = Vec::new();
     let current = rt.elab().m.st_ref().names.display(module).to_string();
-    // Decode each native record once. Records for a given extension keep their insertion order.
+    // Decode the original journal entries with their Lean payloads.
     let mut by_extension: FxHashMap<String, Vec<State>> = FxHashMap::default();
-    for rec in super::records_of(&current, 0) {
+    let use_order = &order.uses;
+    for rec in order.ordered(super::records_of(&current, 0), |entry| entry.id as usize) {
         let entries = record_entries(rt, env, &rec)?;
         let entries = entries.ref_handle();
         for j in 0..entries.array_size() {

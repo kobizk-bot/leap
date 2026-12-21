@@ -50,6 +50,7 @@ pub(crate) struct Pending {
     pub(in crate::elab) index: usize,
     pub(crate) kernel_position: usize,
     pub(crate) header_records: usize,
+    pub(crate) header_revision: usize,
     pub(in crate::elab) name: Name,
     pub(in crate::elab) goals_accomplished: Option<crate::syntax::Syntax>,
     limit: crate::kernel::worker::CheckLimit,
@@ -434,8 +435,9 @@ impl Effects {
         Ok(Self { realized, compilation, declarations, checks, aux, main })
     }
 
-    fn install(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint, index: usize, name: Name,
-        limit: crate::kernel::worker::CheckLimit, returned: Values, inputs: &[env::State]) -> Result<(Published, Vec<Obj>, Option<SendObjs>)> {
+    fn install(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint, index: usize, owner: &Owner,
+        limit: crate::kernel::worker::CheckLimit, returned: Values) -> Result<(Published, Vec<Obj>, Option<SendObjs>)> {
+        let name = owner.name;
         let Published { mut constants, reused, mut no_index } = self.realized.install_constants(e)?;
         let terms = self.declarations.terms.replay(&mut e.m.st);
         constants.reserve(self.aux.len() + 1);
@@ -483,7 +485,7 @@ impl Effects {
             Values::Local(values) => (values, None),
             Values::Reader(returned) => {
                 let mut layer = Meta::<Native>::enter(e).ok_or("no proof runtime")?;
-                let (values, shared) = returned.install(&mut layer.rt, inputs)?;
+                let (values, shared) = returned.install(&mut layer.rt, &owner.roots)?;
                 (values, Some(shared))
             }
         };
@@ -523,8 +525,9 @@ impl Effects {
             }
             if let Record::ExtraModUse { module, exported, meta } = record {
                 let key = (module, exported, meta);
-                e.command.mod_uses.record(key, Some(name));
-                lint.command.mod_uses.record(key, Some(name));
+                let start = owner.job.frame.command.mod_uses();
+                e.command.mod_uses.merge_proof(key, name, start);
+                lint.command.mod_uses.merge_proof(key, name, start);
                 e.m.log_entry(&record);
                 e.m.meta_env_modified();
             } else {
@@ -579,6 +582,7 @@ impl Input {
         let limit = crate::kernel::worker::Limits::from_options(e.m.opts()).check_limit();
         let kernel_position = e.m.engine().kernel_pending.len();
         let header_records = e.effects.entries.iter().count();
+        let header_revision = super::record_revision();
         let epoch = self.frame.info_epoch;
         let job = Arc::new(Job { frame: self.frame, body });
         let owner = Rc::new(Owner {
@@ -598,7 +602,7 @@ impl Input {
         drop(layer);
         e.info.proof_epoch = Some(epoch);
         Ok((proof, Pending {
-            index, name, limit, kernel_position, header_records, owner, goals_accomplished: None,
+            index, name, limit, kernel_position, header_records, header_revision, owner, goals_accomplished: None,
             tasks_before: self.tasks_before, result,
         }))
     }
@@ -839,7 +843,7 @@ impl Pending {
         // Kernel additions made by attributes come after the proof even
         // when they have already finished elaborating on the owner.
         let attributes = e.m.kernel_pending.split_off(self.kernel_position);
-        let (constants, values, shared) = output.effects.install(e, lint, self.index, self.name, self.limit, returned, &self.owner.roots)?;
+        let (constants, values, shared) = output.effects.install(e, lint, self.index, &self.owner, self.limit, returned)?;
         e.m.kernel_pending.extend(attributes);
         if let Some(tasks) = output.messages.read(&values)?.snapshot_tasks {
             let outer = lint.messages.snapshot_tasks.take();
