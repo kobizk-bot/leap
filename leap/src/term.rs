@@ -414,7 +414,7 @@ impl Store {
     }
 
     pub fn is_app(&self, e: Expr) -> bool {
-        matches!(self.get(e), E::App(..))
+        self.ex.app_children(e).is_some()
     }
     /// The head of `e` and its number of arguments: a node read for terms made after the environment.
     pub fn app_head(&self, e: Expr) -> (Expr, u32) {
@@ -459,10 +459,7 @@ impl Store {
         (head, out)
     }
     pub fn const_name(&self, e: Expr) -> Option<Name> {
-        match self.get(e) {
-            E::Const(n, _) => Some(n),
-            _ => None,
-        }
+        self.ex.const_name(e)
     }
     /// The constant at the head of an application.
     pub fn head_const(&self, e: Expr) -> Option<Name> {
@@ -472,7 +469,8 @@ impl Store {
         self.const_name(e) == Some(n)
     }
     pub fn is_app_of(&self, e: Expr, n: Name, nargs: usize) -> bool {
-        self.head_const(e) == Some(n) && self.app_nargs(e) == nargs
+        let (head, count) = self.app_head(e);
+        count as usize == nargs && self.is_const_of(head, n)
     }
     pub fn app_arg(&self, e: Expr, i: usize) -> Expr {
         self.app_arg_rev(e, self.app_nargs(e) - 1 - i)
@@ -480,10 +478,10 @@ impl Store {
     /// Argument counted from the outermost application, with zero selecting its argument.
     pub fn app_arg_rev(&self, mut e: Expr, i: usize) -> Expr {
         for _ in 0..i {
-            let E::App(f, _) = self.get(e) else { unreachable!("argument outside application") };
+            let Some((f, _)) = self.ex.app_children(e) else { unreachable!("argument outside application") };
             e = f;
         }
-        let E::App(_, a) = self.get(e) else { unreachable!("argument outside application") };
+        let Some((_, a)) = self.ex.app_children(e) else { unreachable!("argument outside application") };
         a
     }
 

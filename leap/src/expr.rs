@@ -786,7 +786,7 @@ impl<'a, T> IntoIterator for &'a Pool<T> {
 /// The expressions available to a reader at publication. Persistent IDs keep the same meaning
 /// while the writer elaborates later declarations.
 pub(crate) struct PublishedExpressions {
-    base: Arc<BaseNodes>,
+    base: BaseNodes,
     base_info: &'static [Info],
     base_properties: &'static [u16],
     base_table: &'static [u32],
@@ -820,7 +820,7 @@ impl<T: Copy> Segment<T> {
     // A reader resolves a store ID against two immutable ranges and
     // two private ones. Keep that selection out of the owner's inlined
     // expression and property loads.
-    #[inline(never)]
+    #[inline]
     fn read<'a>(&'a self, own: &'a Slab<T>, index: usize) -> &'a T {
         if let Some(item) = self.get(index) {
             item
@@ -879,7 +879,7 @@ impl PublishedExpressions {
 
     pub(crate) fn branch(self, buffers: ExprBuffers) -> Exprs {
         let base = Base {
-            nodes: (*self.base).clone(), info: self.base_info, properties: self.base_properties, table: self.base_table,
+            nodes: self.base, info: self.base_info, properties: self.base_properties, table: self.base_table,
         };
         let mut ex = Exprs::from_parts(base, self.bignats.branch(), self.strs.branch(), self.kvs.branch(),
             Some(Box::new(self.inherited)), buffers);
@@ -906,8 +906,13 @@ const APP_TABLE_MIN_BITS: u32 = 11;
 const APP_TABLE_CACHE_MIN_BITS: u32 = 14;
 const APP_TABLE_MAX_BITS: u32 = 16;
 
+enum NodeRef<'a> {
+    Base(&'a Node),
+    Stored(&'a StoredNode),
+}
+
 pub struct Exprs {
-    base_nodes: std::sync::Arc<BaseNodes>,
+    base_nodes: BaseNodes,
     base_info: &'static [Info],
     base_properties: &'static [u16],
     base_table: &'static [u32],
@@ -955,6 +960,10 @@ pub struct Exprs {
     /// The metadata maps (of the environment's terms, the compiler's `borrowed` annotations).
     pub kvs: Pool<Box<[(Name, KVal)]>>,
     base_len: u32,
+    /// All non-base IDs on the owner address its slab directly. A reader
+    /// splits both segments between the published prefix and its private
+    /// suffix, so its direct interval is empty.
+    direct_start: u32,
     /// Counts of the names, levels, level lists, big numbers and strings the
     /// base can mention: a node mentioning a later one is not in the base.
     pub base_limits: [u32; 5],
@@ -997,7 +1006,8 @@ impl Exprs {
             None => (Slab::new(persistent_capacity), Slab::new(persistent_capacity)),
         };
         let mut e = Exprs {
-            base_nodes: std::sync::Arc::new(base.nodes),
+            base_nodes: base.nodes,
+            direct_start: if prefix.is_some() { EXPR_ID_END } else { base_len },
             base_info: base.info,
             base_properties: base.properties,
             base_table: base.table,
@@ -1037,51 +1047,69 @@ impl Exprs {
         e
     }
     #[inline(always)]
-    fn stored(&self, e: Expr) -> &StoredNode {
-        let idx = (e.0 - self.base_len) as usize;
-        match &self.prefix {
-            Some(p) => p.nodes.read(&self.nodes, idx),
-            None => self.nodes.at(idx),
+    fn lookup(&self, e: Expr) -> NodeRef<'_> {
+        if let Some(index) = e.0.checked_sub(self.direct_start) {
+            NodeRef::Stored(self.nodes.at(index as usize))
+        } else if let Some(node) = self.base_nodes.get(e.0 as usize) {
+            NodeRef::Base(node)
+        } else {
+            NodeRef::Stored(self.branch_node(e))
         }
+    }
+
+    #[inline(never)]
+    fn branch_node(&self, e: Expr) -> &StoredNode {
+        self.prefix.as_ref().unwrap().nodes.read(&self.nodes, (e.0 - self.base_len) as usize)
     }
 
     #[inline(always)]
     pub fn node(&self, e: Expr) -> Node {
-        if let Some(&n) = self.base_nodes.get(e.0 as usize) {
-            n
-        } else {
-            self.stored(e).unpack()
+        match self.lookup(e) {
+            NodeRef::Base(n) => *n,
+            NodeRef::Stored(n) => n.unpack(),
         }
     }
     #[inline(always)]
     pub fn get(&self, e: Expr) -> E {
-        if let Some(n) = self.base_nodes.get(e.0 as usize) {
-            n.view()
-        } else {
-            self.stored(e).view()
+        match self.lookup(e) {
+            NodeRef::Base(n) => n.view(),
+            NodeRef::Stored(n) => n.view(),
         }
     }
     #[inline]
     pub(crate) fn app_children(&self, e: Expr) -> Option<(Expr, Expr)> {
-        if let Some(n) = self.base_nodes.get(e.0 as usize) {
-            n.application()
-        } else {
-            self.stored(e).application()
+        match self.lookup(e) {
+            NodeRef::Base(n) => n.application(),
+            NodeRef::Stored(n) => n.application(),
+        }
+    }
+    #[inline]
+    pub(crate) fn const_name(&self, e: Expr) -> Option<Name> {
+        match self.lookup(e) {
+            NodeRef::Base(n) => (n.tag == T_CONST).then(|| Name(n.a)),
+            NodeRef::Stored(n) => (u32::from(n.tag) == T_CONST).then(|| Name(n.a)),
         }
     }
     #[inline(always)]
     pub fn properties(&self, e: Expr) -> Properties {
-        if let Some(&short) = self.base_properties.get(e.0 as usize) {
-            if short == u16::MAX {
-                return Properties(self.base_info[e.0 as usize].data);
-            }
+        if let Some(index) = e.0.checked_sub(self.direct_start) {
+            Properties(*self.properties.at(index as usize))
+        } else if let Some(&short) = self.base_properties.get(e.0 as usize)
+            && short != u16::MAX
+        {
             Properties(u32::from(short))
         } else {
-            let idx = (e.0 - self.base_len) as usize;
-            Properties(*match &self.prefix {
-                Some(p) => p.properties.read(&self.properties, idx),
-                None => self.properties.at(idx),
-            })
+            self.other_properties(e)
+        }
+    }
+
+    #[inline(never)]
+    fn other_properties(&self, e: Expr) -> Properties {
+        if let Some(info) = self.base_info.get(e.0 as usize) {
+            Properties(info.data)
+        } else {
+            let prefix = self.prefix.as_ref().unwrap();
+            Properties(*prefix.properties.read(&self.properties, (e.0 - self.base_len) as usize))
         }
     }
     /// The instantiation of `e`'s loose bound variable 0 by `v` made earlier in the declaration, if remembered, as the
@@ -1157,19 +1185,27 @@ impl Exprs {
         n
     }
     /// The head of `e` and its number of arguments.
-    #[inline]
+    #[inline(always)]
     pub fn app_head(&self, e: Expr) -> (Expr, u32) {
-        if e.0 >= self.base_len {
-            let n = self.stored(e);
-            return if u32::from(n.tag) == T_APP { (Expr(n.c), n.d) } else { (e, 0) };
+        match self.lookup(e) {
+            NodeRef::Stored(n) if u32::from(n.tag) == T_APP => (Expr(n.c), n.d),
+            NodeRef::Stored(_) => (e, 0),
+            NodeRef::Base(n) => self.base_app_head(e, n),
         }
-        let (mut e, mut k) = (e, 0);
-        while let E::App(f, _) = self.get(e) {
+    }
+
+    // Children of a dependency node stay in the same segment.
+    #[inline(never)]
+    fn base_app_head<'a>(&'a self, mut e: Expr, mut n: &'a Node) -> (Expr, u32) {
+        let mut k = 0;
+        while let Some((f, _)) = n.application() {
             e = f;
+            n = &self.base_nodes[f.0 as usize];
             k += 1;
         }
         (e, k)
     }
+
     pub(crate) fn publish(&self) -> PublishedExpressions {
         assert!(self.prefix.is_none(), "only the command owner publishes expressions");
         let (checkpoint, b, s, k) = self.checkpoint;
@@ -2202,9 +2238,7 @@ impl Exprs {
     }
 
     pub(crate) fn release_file_pages(&mut self) {
-        if let Some(base) = std::sync::Arc::get_mut(&mut self.base_nodes) {
-            base.release_pages();
-        }
+        self.base_nodes.release_pages();
     }
 
     /// Return unused local term pages at a module or kernel-request boundary, keeping live and persisted terms.
@@ -2727,6 +2761,42 @@ mod tests {
     }
 
     #[test]
+    fn owner_and_reader_follow_an_application_across_every_segment() {
+        let mut st = crate::env::Store::empty();
+        let name = st.names.of("Example.f");
+        let empty = st.lv.list(&[]);
+        let nodes = [E::Const(name, empty), E::BVar(1023), E::App(Expr(0), Expr(1))].map(Node::of);
+        let full = 1024 << 8;
+        let infos = nodes.iter().enumerate().map(|(i, n)| Info {
+            hash: hash_node(n), data: if i == 0 { 0 } else { full },
+        }).collect::<Vec<_>>();
+        let table = build_table(nodes.len(), infos.iter().map(|i| i.hash));
+        st.ex = Exprs::new(Base {
+            nodes: BaseNodes::from_static(Box::leak(Box::new(nodes))), info: infos.leak(),
+            properties: &[0, u16::MAX, u16::MAX], table: table.leak(),
+        }, Vec::new(), Vec::new(), Vec::new());
+        let checkpoint = st.app(Expr(2), Expr(0));
+        st.set_checkpoint();
+        let persisted = st.app(checkpoint, Expr(1));
+        assert!(st.ex.is_persisted(persisted));
+        let mut reader = st.publish().branch(Default::default());
+        for store in [&mut st, &mut reader] {
+            let tail = store.fvar(7);
+            let spine = store.app(persisted, tail);
+            assert!(store.is_app_of(spine, name, 4));
+            assert!(!store.is_app_of(spine, name, 3));
+            assert_eq!(store.app_arg_rev(spine, 0), tail);
+            assert_eq!(store.app_arg(spine, 1), Expr(0));
+            assert_eq!(store.app_arg(spine, 0), Expr(1));
+            assert_eq!(store.ex.lbr(spine), 1024);
+            assert!(store.ex.has_fvar(spine));
+            assert!(!store.ex.has_fvar(persisted));
+            assert_eq!(store.ex.lbr(Expr(2)), 1024);
+            assert_eq!(store.app_head(Expr(2)), (Expr(0), 1));
+        }
+    }
+
+    #[test]
     fn a_store_version_keeps_one_identity_for_terms_and_literals() {
         let mut st = crate::env::Store::empty();
         let name = st.names.of("Example.x");
@@ -2745,7 +2815,8 @@ mod tests {
         let value = st.mk(E::Str(text));
         let app = st.app(f, value);
         let ptr = st.ex.strs[text as usize].as_ptr() as usize;
-        let node = st.ex.stored(app) as *const _ as usize;
+        let NodeRef::Stored(node) = st.ex.lookup(app) else { panic!() };
+        let node = node as *const _ as usize;
         let scratch = st.fvar(45);
         st.add_fvar_alias(46, 45);
         let published = st.publish();
@@ -2759,7 +2830,8 @@ mod tests {
             let mut reader = published.branch(Default::default());
             assert_eq!(reader.fvar_root(46), 46);
             assert_eq!(reader.ex.find_fvar(45), None);
-            assert_eq!(reader.ex.stored(app) as *const _ as usize, node);
+            let NodeRef::Stored(shared) = reader.ex.lookup(app) else { panic!() };
+            assert_eq!(shared as *const _ as usize, node);
             assert_eq!(reader.ex.strs[text as usize].as_ptr() as usize, ptr);
             assert_eq!(reader.names.of("Example.x"), name);
             assert_eq!(reader.lv.param(name), u);
