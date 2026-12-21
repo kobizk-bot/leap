@@ -119,7 +119,7 @@ theorem Frame.value (F : Frame P T N) {v item w}
     cases o with
     | some _ => cases Result.ok_injective call; exact ⟨rfl, kept⟩
     | none =>
-      iterate 3 obtain ⟨_, _, call⟩ := bind_eq_ok call
+      iterate 6 obtain ⟨_, _, call⟩ := bind_eq_ok call
       obtain ⟨⟨_, _⟩, alloc, call⟩ := bind_eq_ok call
       obtain ⟨_, put, call⟩ := bind_eq_ok call
       cases Result.ok_injective call
