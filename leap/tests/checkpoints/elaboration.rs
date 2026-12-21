@@ -848,3 +848,8 @@ fn result_out_param_support_requires_coe_m() {
 fn native_simprocs_match_mdata_like_stock() {
     check_project(&[("Aeneas", include_str!("../fixtures/simproc_mdata.lean"))]);
 }
+
+#[test]
+fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
+}
