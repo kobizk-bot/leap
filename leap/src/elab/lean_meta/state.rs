@@ -161,6 +161,9 @@ pub struct Version<P> {
     /// True when this version imported a pre-floor context above an active floor, so `obj`'s
     /// address aliases a pre-floor version and must not enter `held` or escape a callback.
     clamped: bool,
+    /// An open variable may already have a native assignment at `point`. The trail
+    /// after the point alone cannot tell the next write-back which ones to publish.
+    scan_open: bool,
 }
 
 impl<P: Clone> Version<P> {
@@ -175,11 +178,16 @@ impl<P: Clone> Version<P> {
         skipped(self.mvars, &self.declared, j)
     }
 
+    /// The start of the assignment delta, or a request to check all open variables.
+    fn write_point(&self) -> Option<&P> {
+        if self.scan_open { None } else { self.point.as_ref() }
+    }
+
     /// The version with a reference of its own to its context.
     fn retained(&self) -> Self {
         Version { obj: self.obj.clone(), point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
             lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), depth: self.depth,
-            declared: self.declared.clone(), renamed: self.renamed.clone(), clamped: self.clamped }
+            declared: self.declared.clone(), renamed: self.renamed.clone(), clamped: self.clamped, scan_open: self.scan_open }
     }
 
     /// Give a clamped version a fresh `MetavarContext` identity before it escapes its callback.
@@ -192,6 +200,15 @@ impl<P: Clone> Version<P> {
         }
         self
     }
+}
+
+/// Synchronization and compression record a new restore point without writing back
+/// the caller's native assignments. Carry the need to scan across those points.
+fn pending_writes<C: Core>(rt: &Rt<MetaHost<C>>, v: &Version<C::Point>) -> bool {
+    let m = &rt.host.elab_ref().m;
+    (v.open.len() != 0 || v.lopen.len() != 0)
+        && rt.host.sync.scanned_revision != Some(m.assignment_revision())
+        && !v.write_point().is_some_and(|p| m.at_point(p))
 }
 
 /// Whether a version with `mvars` and `declared` skips the engine's metavariable `j`: one below `mvars` that its
@@ -738,7 +755,7 @@ impl<C: Core> Sync<C> {
         let fork = |v: &Version<C::Point>| {
             let obj = if v.clamped { v.obj.as_ref().map(|o| o.borrow().copy_ctor()) } else { v.obj.clone() };
             Version { obj, point: v.point.clone(), seq: v.seq, mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
-                lopen: v.lopen.clone(), depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone(), clamped: false }
+                lopen: v.lopen.clone(), depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone(), clamped: false, scan_open: v.scan_open }
         };
         s.versions = self.versions.iter().map(fork).collect();
         s.rebuild_version_index();
@@ -2029,7 +2046,7 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let sync = &mut rt.host.sync;
     sync.depth = depth;
     sync.record(Version { obj: Some(base), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
-        lopen: IdSet::default(), depth, declared: IdSet::default(), renamed, clamped: false });
+        lopen: IdSet::default(), depth, declared: IdSet::default(), renamed, clamped: false, scan_open: false });
     rt.host.sync.push_version(last);
     rt.host.sync.scanned_revision = None;
     let r = hand_over(rt, obj, roots)?;
@@ -2278,7 +2295,7 @@ pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Meta
     begin_level_scope(rt);
     let retained = m.clone();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), depth, declared: IdSet::default(), renamed, clamped: false });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), depth, declared: IdSet::default(), renamed, clamped: false, scan_open: false });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -3051,6 +3068,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     if !independent && i < top {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
+    let scan_open = !independent && pending_writes(rt, &rt.host.sync.versions[i]);
     let (mut open, mut declared, mut lmvars, mut lopen) = if independent {
         begin_level_scope(rt);
         (IdSet::default(), IdSet::default(), IdSet::default(), IdSet::default())
@@ -3333,7 +3351,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     let point = rt.elab().m.point();
     let mvars = rt.elab().m.num_mvars();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(mc.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, depth, declared, renamed, clamped });
+    rt.host.sync.record(Version { obj: Some(mc.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, depth, declared, renamed, clamped, scan_open });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -3405,7 +3423,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ref<lean::MetavarContext>) -
     let point = rt.elab().m.point();
     let retained = c.to_owned();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false, scan_open: false });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -3448,6 +3466,7 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
             && nlm <= sync.level_indices.reserved
             && let Some(last) = sync.versions.last()
             && !last.clamped
+            && !last.scan_open
             && last.addr() == m.borrow().addr()
             && last.mvars == nm
             && last.depth == el.m.mctx_depth() as usize
@@ -3513,7 +3532,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     let since = if scanned { None } else {
         let el = rt.host.elab_ref();
         let v = &rt.host.sync.versions[top];
-        v.point.as_ref().and_then(|p| el.m.assigned_since(C::point_saved(p), v.open.len()))
+        v.write_point().and_then(|p| el.m.assigned_since(C::point_saved(p), v.open.len()))
     };
     let mut fresh: Vec<u32> = if scanned { Vec::new() } else if let Some(ids) = since {
         let open = &rt.host.sync.versions[top].open;
@@ -3527,7 +3546,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     let lfresh: Vec<u32> = if scanned { Vec::new() } else {
         let (v, el) = (&rt.host.sync.versions[top], rt.host.elab_ref());
         let assigned = |i: &u32| el.m.lassignment(*i).is_some();
-        match v.point.as_ref().and_then(|p| el.m.lassigned_since(C::point_saved(p), v.lopen.len())) {
+        match v.write_point().and_then(|p| el.m.lassigned_since(C::point_saved(p), v.lopen.len())) {
             Some(mut ids) => {
                 ids.sort_unstable();
                 ids.dedup();
@@ -3623,7 +3642,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     let point = rt.elab().m.point();
     let retained = m.clone();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false, scan_open: false });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -3713,6 +3732,7 @@ pub(super) fn record_compression<C: Core>(
     }
     if changed {
         if let Some(top) = rt.host.sync.versions.last() {
+            let scan_open = pending_writes(rt, top);
             let open = top.open.clone();
             let lmvars = top.lmvars.clone();
             let lopen = top.lopen.clone();
@@ -3734,6 +3754,7 @@ pub(super) fn record_compression<C: Core>(
                 declared,
                 renamed,
                 clamped: false,
+                scan_open,
             });
             rt.host.sync.scanned_revision = None;
         }
@@ -4028,6 +4049,7 @@ mod pa_tests {
                 declared: IdSet::default(),
                 renamed: Default::default(),
                 clamped: false,
+                scan_open: false,
             }
         };
 
