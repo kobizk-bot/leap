@@ -3898,7 +3898,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         // that can observe linter effects wait for the checked reports.
         let candidate = !proofs.unavailable && !reader_available && !profiling && stop_after.is_none()
             && e.m.kernel.is_some() && !crate::tactic_dump::enabled() && !e.lints_in_place()
-            && e.theorem_command(&stx);
+            && e.proof_candidate(&stx);
         let proof_command = candidate && proofs.admit(start, text.len());
         let outstanding = !pending_lints.is_empty() || !lints.running.is_empty() || !proofs.pending.is_empty();
         let barrier = !proof_command && !proofs.pending.is_empty()

@@ -753,6 +753,13 @@ impl<C: Core> Elab<C> {
     /// `elabCommand` past `expandMacroImpl?` for `stx`; `builtin_macros` when the native elaborator stands for the
     /// builtin macros of a `declaration` or `mutual` command (their expansions' scopes are its).
     fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool) -> R<()> {
+        // Only the final expansion can authorize an asynchronous body.
+        // A macro may introduce a group or change the declaration kind.
+        if self.commands_running == 1 && self.proof_readers.is_some()
+            && (stx.node_kind() != Some(self.k.declaration) || !self.proof_candidate(stx))
+        {
+            self.proof_readers = None;
+        }
         // `Lean.Parser.Command.InternalSyntax.without_check_deprecated` (Lean 4.37):
         // disables deprecation warnings while elaborating the inner command.
         if stx.node_kind() == Some(self.m.n("Lean.Parser.Command.InternalSyntax.without_check_deprecated")) {
@@ -939,13 +946,25 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    pub(crate) fn theorem_command(&self, stx: &crate::parse::stx::Stx) -> bool {
-        use crate::parse::stx::Stx;
-        if stx.node_kind() != Some(self.k.declaration)
-            || stx.args().get(1).and_then(Stx::node_kind) != Some(self.k.theorem)
-        {
-            return false;
+    /// A declaration macro can present the same modifiers, name, signature
+    /// and value as a theorem. Its expansion still runs on the owner.
+    pub(crate) fn proof_candidate(&self, stx: &Stx) -> bool {
+        let [mods, d] = stx.args() else { return false };
+        if stx.node_kind() == Some(self.k.declaration) {
+            if d.node_kind() != Some(self.k.theorem) { return false; }
+        } else {
+            let [_, _, sig, val] = d.args() else { return false };
+            if !val.node_kind().is_some_and(|k| k == self.k.decl_val_simple || k == self.k.decl_val_eqns) {
+                return false;
+            }
+            if mods.node_kind() != Some(self.k.decl_modifiers) || sig.node_kind() != Some(self.k.decl_sig) {
+                return false;
+            }
         }
+        self.single_proof(stx)
+    }
+
+    fn single_proof(&self, stx: &Stx) -> bool {
         // Verso may execute commands against the checked declaration.
         // Lifted definitions form a group with their own attributes and
         // docs, whose publication also belongs to the owner.

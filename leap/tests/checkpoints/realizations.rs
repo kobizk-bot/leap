@@ -810,3 +810,40 @@ end CheckedIndex
     let actual = rows(&out).remove(0);
     assert_eq!(actual["selfDigests"], expected["selfDigests"], "{log}");
 }
+
+/// A macro can leave exactly one theorem or introduce declarations that
+/// need to finish together. The syntax before expansion is only a hint.
+#[test]
+fn proof_admission_checks_macro_expansions() {
+    let source = r#"import Lean
+open Lean Parser Command
+
+syntax (name := claim) declModifiers group("claim " declId ppIndent(declSig) declVal) : command
+@[macro «claim»] def expandClaim : Macro := fun stx => do
+  let stx := stx.modifyArg 1 fun stx =>
+    let stx := stx.modifyArg 0 (mkAtomFrom · "theorem" (canonical := true))
+    stx.setKind ``Parser.Command.theorem
+  pure <| stx.setKind ``Parser.Command.declaration
+
+syntax (name := pairCmd) declModifiers group("pairOf " declId ppIndent(declSig) declVal) : command
+macro_rules
+  | `(pairOf $n:ident : $ty := $t) => `(theorem $n : $ty := helper where helper : $ty := $t)
+"#;
+    let use_macro = r#"import Aeneas
+
+claim one : True := by trivial
+claim two : True := one
+pairOf three : True := two
+claim four : True := three
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", use_macro)]);
+    let run = |width: &str| {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+        assert_eq!(row["status"], "built", "{row}\n{log}");
+        if width == "2" { assert!(log.contains("proof reader: completed=3 resumed=0 "), "{log}"); }
+        (row["selfDigests"].clone(), std::fs::read(out.join("AeneasMeta.jsonl")).unwrap())
+    };
+    assert_eq!(run("0"), run("2"));
+}
