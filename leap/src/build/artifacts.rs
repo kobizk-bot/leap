@@ -54,12 +54,15 @@ pub(super) struct Artifacts {
     baseline_override: Vec<bool>,
     /// Partial definitions that their declaring module exports as axioms.
     partial_axioms: Vec<(u32, WireName)>,
+    /// Monotonic generation bumped whenever `partial_axioms` changes (append or truncate),
+    /// ensuring `dep_vis` never serves stale owner runs after a truncate + same-length append.
+    partial_axioms_gen: u64,
     /// Non-partial definitions exported as axioms, grouped by owning module index.
     unexposed_defs: HiddenByModule,
-    /// Lazily computed topological visibility projection keyed by `(Modules::graph_gen(), partial_axioms.len())`
+    /// Lazily computed topological visibility projection keyed by `(Modules::graph_gen(), partial_axioms_gen)`
     /// for fast bulk partial-axiom filtering; built only once a wave issues enough `module` queries at the same
     /// `graph_gen` (so small 1..15-module waves avoid paying a topological pass) and cleared before forking lanes.
-    dep_vis: std::cell::RefCell<Option<(u64, usize, PartialAxiomIndex)>>,
+    dep_vis: std::cell::RefCell<Option<(u64, u64, PartialAxiomIndex)>>,
     dep_vis_queries: std::cell::Cell<(u64, u32)>,
 }
 
@@ -103,7 +106,7 @@ impl Artifacts {
         Artifacts { dir, base: set.toolchain_key(), names: layout.names.clone(), deps: layout.deps, dep_end: layout.dep_end, toolchain: set.toolchain_len(),
             dep_artifacts, direct, order: std::cell::RefCell::new(None), closure_bits: std::cell::RefCell::new(vec![None; n]),
             present: vec![None; n], kernel: vec![None; n], digests, own_self_digests: vec![None; n],
-            baseline_override: vec![false; n], partial_axioms, unexposed_defs,
+            baseline_override: vec![false; n], partial_axioms, partial_axioms_gen: 0, unexposed_defs,
             dep_vis: std::cell::RefCell::new(None),
             dep_vis_queries: std::cell::Cell::new((0, 0)) }
     }
@@ -215,6 +218,7 @@ impl Artifacts {
         consts: impl IntoIterator<Item = &'a crate::env::Const>, visibility: &serde_json::Value,
     ) {
         let Some(axioms) = visibility["axioms"].as_array().filter(|axioms| !axioms.is_empty()) else { return };
+        let before = self.partial_axioms.len();
         self.partial_axioms.extend(consts.into_iter().filter_map(|c| {
             if !matches!(c.kind, crate::env::Kind::Def { partial: true, .. }) {
                 return None;
@@ -222,6 +226,9 @@ impl Artifacts {
             axioms.contains(&crate::record::name_json(&st.names, c.name))
                 .then(|| (k as u32, wire_name(&st.names, c.name)))
         }));
+        if self.partial_axioms.len() != before {
+            self.partial_axioms_gen = self.partial_axioms_gen.wrapping_add(1);
+        }
     }
 
     pub(super) fn partial_axioms_json<'a>(st: &crate::env::Store,
@@ -238,10 +245,14 @@ impl Artifacts {
     }
 
     pub(super) fn record_partial_axioms_json(&mut self, k: usize, names: &mut crate::name::Names, partial_axioms: &[serde_json::Value]) {
+        if partial_axioms.is_empty() {
+            return;
+        }
         for j in partial_axioms {
             let n = crate::info::name(names, j);
             self.partial_axioms.push((k as u32, wire_name(names, n)));
         }
+        self.partial_axioms_gen = self.partial_axioms_gen.wrapping_add(1);
     }
 
     /// The partial definitions the build's modules export as axioms, by module.
@@ -250,7 +261,11 @@ impl Artifacts {
     }
 
     pub(super) fn truncate_partial_axioms(&mut self, len: usize) {
-        self.partial_axioms.truncate(len);
+        if len < self.partial_axioms.len() {
+            self.partial_axioms.truncate(len);
+            self.partial_axioms_gen = self.partial_axioms_gen.wrapping_add(1);
+            self.clear_dep_vis();
+        }
     }
 
     /// Non-partial definitions that their declaring module exports as axioms, grouped by module.
@@ -469,9 +484,9 @@ impl Artifacts {
         }
         const DEP_VIS_THRESHOLD: u32 = PARTIAL_AXIOM_BATCH_THRESHOLD as u32;
         let graph_gen = modules.graph_gen();
-        let pa_len = self.partial_axioms.len();
+        let pa_gen = self.partial_axioms_gen;
         let mut slot = self.dep_vis.borrow_mut();
-        if slot.as_ref().is_none_or(|(g, n, _)| *g != graph_gen || *n != pa_len) {
+        if slot.as_ref().is_none_or(|(g, p, _)| *g != graph_gen || *p != pa_gen) {
             let (q_gen, count) = self.dep_vis_queries.get();
             let next = if q_gen == graph_gen { count.saturating_add(1) } else { 1 };
             self.dep_vis_queries.set((graph_gen, next));
@@ -479,7 +494,7 @@ impl Artifacts {
                 drop(slot);
                 return module_partial_axioms(&self.partial_axioms, modules, k);
             }
-            *slot = Some((graph_gen, pa_len, PartialAxiomIndex::new(&self.partial_axioms, modules)));
+            *slot = Some((graph_gen, pa_gen, PartialAxiomIndex::new(&self.partial_axioms, modules)));
         }
         let (_, _, index) = slot.as_ref().expect("computed dep_vis");
         index.seen_axioms(&self.partial_axioms, modules, k)
@@ -816,6 +831,7 @@ mod tests {
             own_self_digests: vec![None; names.len()],
             baseline_override: vec![false; names.len()],
             partial_axioms: Vec::new(),
+            partial_axioms_gen: 0,
             unexposed_defs: Default::default(),
             dep_vis: std::cell::RefCell::new(None),
             dep_vis_queries: std::cell::Cell::new((0, 0)),
@@ -865,6 +881,7 @@ mod tests {
             own_self_digests: vec![None; n],
             baseline_override: vec![false; n],
             partial_axioms: vec![(m0, ax0.clone()), (m1, ax1.clone())],
+            partial_axioms_gen: 0,
             unexposed_defs: Default::default(),
             dep_vis: std::cell::RefCell::new(None),
             dep_vis_queries: std::cell::Cell::new((0, 0)),
@@ -982,5 +999,73 @@ mod tests {
                 .collect();
             assert_eq!(native.partial_axioms, expected, "bootstrap mismatch at module {k}");
         }
+    }
+
+    #[test]
+    fn partial_axioms_dep_vis_invalidates_after_truncate_and_same_len_push() {
+        let mut names = crate::name::Names::new();
+        let mut modules = crate::modules::Modules::empty();
+        // M0 and M1 are siblings with different importers:
+        // M2 publicly imports M0 only; M3 publicly imports M1 only; M4 imports M0 via `import all` and M1 publicly.
+        let m0 = modules.add_module(names.of("M0"), &[], true);
+        let m1 = modules.add_module(names.of("M1"), &[], true);
+        let m2 = modules.add_module(names.of("M2"), &[(m0, true, false, false)], true);
+        let m3 = modules.add_module(names.of("M3"), &[(m1, true, false, false)], true);
+        let m4 = modules.add_module(names.of("M4"), &[(m0, true, true, false), (m1, true, false, false)], true);
+
+        let mod_names: Vec<String> = ["M0", "M1", "M2", "M3", "M4"].into_iter().map(String::from).collect();
+        let n = mod_names.len();
+        let mut artifacts = Artifacts {
+            dir: PathBuf::new(),
+            base: [0; 32],
+            names: mod_names,
+            deps: 0,
+            dep_end: 0,
+            toolchain: 0,
+            dep_artifacts: Vec::new(),
+            direct: vec![Vec::new(); n],
+            order: std::cell::RefCell::new(None),
+            closure_bits: std::cell::RefCell::new(vec![None; n]),
+            present: vec![None; n],
+            kernel: vec![None; n],
+            digests: vec![None; n],
+            own_self_digests: vec![None; n],
+            baseline_override: vec![false; n],
+            partial_axioms: Vec::new(),
+            partial_axioms_gen: 0,
+            unexposed_defs: Default::default(),
+            dep_vis: std::cell::RefCell::new(None),
+            dep_vis_queries: std::cell::Cell::new((0, 0)),
+        };
+
+        // 1. Record 1 partial axiom for M0 and populate `dep_vis` at length 1.
+        artifacts.record_partial_axioms_json(m0 as usize, &mut names, &[serde_json::json!(["ax_m0"])]);
+        for _ in 0..4 {
+            for k in [m0, m1, m2, m3, m4] {
+                let expected = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(k));
+                assert_eq!(artifacts.partial_axioms_for(k, &modules), expected);
+            }
+        }
+        assert!(artifacts.dep_vis.borrow().is_some());
+
+        // 2. Roll back (truncate to 0) without changing `graph_gen`, then push 1 partial axiom for M1 (same length!).
+        artifacts.truncate_partial_axioms(0);
+        assert!(artifacts.dep_vis.borrow().is_none());
+        assert_eq!(artifacts.dep_vis_queries.get(), (0, 0));
+
+        artifacts.record_partial_axioms_json(m1 as usize, &mut names, &[serde_json::json!(["ax_m1"])]);
+        assert_eq!(artifacts.partial_axioms.len(), 1);
+
+        // 3. Query enough times to cross threshold and rebuild `dep_vis`; every module must match `seen_as_axioms`.
+        for _ in 0..5 {
+            for k in [m0, m1, m2, m3, m4] {
+                let expected = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(k));
+                assert_eq!(artifacts.partial_axioms_for(k, &modules), expected, "stale dep_vis for module {k}");
+            }
+        }
+        assert!(artifacts.dep_vis.borrow().is_some());
+        assert!(artifacts.partial_axioms_for(m2, &modules).is_empty());
+        assert_eq!(artifacts.partial_axioms_for(m3, &modules).len(), 1);
+        assert_eq!(artifacts.partial_axioms_for(m4, &modules).len(), 1);
     }
 }

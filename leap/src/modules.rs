@@ -476,7 +476,7 @@ mod tests {
                 .into_iter()
                 .map(|(id, priv_)| (modules.name(id), priv_))
                 .collect();
-        assert_eq!(fast_prefix, slow_prefix, "prefix mismatch target={t}");
+            assert_eq!(fast_prefix, slow_prefix, "prefix mismatch target={t}");
         }
         let tv = modules.target_axiom_visibility(&all_targets);
         for &m in &all_targets {
