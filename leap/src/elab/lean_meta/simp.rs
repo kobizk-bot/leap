@@ -1597,7 +1597,8 @@ fn lean_origin<C: Core>(rt: &mut Rt<H<C>>, term_origins: &[(Name, Obj<lean::Simp
 }
 
 impl<C: Core> crate::elab::Elab<C> {
-    /// `recordSimpUses` visits the persistent map of used origins.
+    /// `recordSimpUses` visits the persistent map of used origins. Only `.decl` origins enter the map so internal
+    /// `FVarId` numbering (whose hash otherwise splits buckets and reorders declarations) does not affect the order.
     pub(in crate::elab) fn simp_use_decls(&mut self, origins: &[crate::elab::simp_stats::Origin]) -> crate::meta::R<Vec<Name>> {
         use crate::elab::simp_stats::Origin;
         let decls: Vec<Name> = origins.iter().filter_map(|o| match o {
@@ -1609,7 +1610,10 @@ impl<C: Core> crate::elab::Elab<C> {
         }
         let Some(mut meta) = super::Meta::enter(self) else { return Ok(decls) };
         let rt = &mut meta.rt;
-        let origins: Vec<_> = origins.iter().map(|o| lean_origin(rt, &[], o)).collect();
+        let origins: Vec<_> = origins.iter()
+            .filter(|o| matches!(o, Origin::Decl { .. }))
+            .map(|o| lean_origin(rt, &[], o))
+            .collect();
         let origins = Obj::array_of(origins.into_iter());
         let decls = lean_rt::calls::simp_use_decls(rt, origins.borrow())
             .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
@@ -2634,11 +2638,109 @@ lean_rt::prim! {
     }
 }
 
+/// Walk a `PersistentHashMap Origin Nat` root node (`UsedSimps.map`), collecting `.decl` origins with their
+/// first-use indices and noting whether any non-`.decl` origin (such as `.fvar`) is present.
+fn collect_used_simp_decls(
+    node: Ref<'_, PhmNode<lean::SimpOrigin, Nat>>,
+    decls: &mut Vec<(usize, Obj<lean::SimpOrigin>)>,
+    has_non_decl: &mut bool,
+) {
+    match node.view() {
+        lean::PhmNodeView::Entries(es) => {
+            for entry in es.es().iter() {
+                match entry.view() {
+                    lean::PhmEntryView::Null => {}
+                    lean::PhmEntryView::Entry(e) => {
+                        let origin = e.key();
+                        if matches!(origin.view(), lean::SimpOriginView::Decl(_)) {
+                            decls.push((e.val().small().unwrap_or(usize::MAX), origin.to_owned()));
+                        } else {
+                            *has_non_decl = true;
+                        }
+                    }
+                    lean::PhmEntryView::Ref(r) => collect_used_simp_decls(r.node(), decls, has_non_decl),
+                }
+            }
+        }
+        lean::PhmNodeView::Collision(c) => {
+            let ks = c.ks();
+            let vs = c.vs();
+            for i in 0..ks.len() {
+                let origin = ks.get(i).expect("collision key");
+                if matches!(origin.view(), lean::SimpOriginView::Decl(_)) {
+                    let idx = vs.get(i).expect("collision value").small().unwrap_or(usize::MAX);
+                    decls.push((idx, origin.to_owned()));
+                } else {
+                    *has_non_decl = true;
+                }
+            }
+        }
+    }
+}
+
+/// Rebuild `s` with a `UsedSimps` containing only its `.decl` origins (inserted in first-use order) when non-`.decl`
+/// origins (such as `.fvar`) are present alongside at least two declarations, so internal `FVarId` numbering cannot
+/// split hash-map buckets and reorder recorded extra module uses.
+fn decl_only_simp_state<C: Core>(
+    rt: &mut Rt<H<C>>,
+    s: Ref<'_, lean::MetaSimpState>,
+) -> R<Option<Obj<lean::MetaSimpState>>> {
+    let used_theorems = s.used_theorems();
+    if used_theorems.is_scalar() || used_theorems.num_objs() < 1 {
+        return Ok(None);
+    }
+    let Ok(map) = used_theorems.field(0).downcast::<PhmNode<lean::SimpOrigin, Nat>>() else {
+        return Ok(None);
+    };
+    let mut decls = Vec::new();
+    let mut has_non_decl = false;
+    collect_used_simp_decls(map, &mut decls, &mut has_non_decl);
+    if !has_non_decl || decls.len() < 2 {
+        return Ok(None);
+    }
+    decls.sort_unstable_by_key(|(idx, _)| *idx);
+    let used_arr = Obj::<Array<lean::SimpOrigin>>::array_of(decls.into_iter().map(|(_, o)| o));
+    let empty_map = Obj::<PhmNode<lean::SimpOrigin, Nat>>::entries(
+        Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::SimpOrigin, Nat, PhmNode<lean::SimpOrigin, Nat>>>::null())),
+    );
+    let empty_used = Obj::ctor::<2>(0, [empty_map.erase(), Obj::scalar(0)], 0);
+    let num_steps = s.num_steps().to_owned();
+    let empty_state = Obj::<lean::MetaSimpState>::new(
+        s.cache().to_owned(),
+        s.congr_cache().to_owned(),
+        s.dsimp_cache().to_owned(),
+        empty_used,
+        num_steps.clone(),
+        s.diag().to_owned(),
+    );
+    let empty_used_counts = Obj::<Array<Prod<lean::SimpOrigin, Nat>>>::empty();
+    let empty_tried = Obj::<Array<Prod<lean::SimpOrigin, Nat>>>::empty();
+    let empty_congr = Obj::<Array<Prod<lean::Name, Nat>>>::empty();
+    let empty_bad = Obj::<Array<BadKey>>::empty();
+    let rebuilt = lean_rt::calls::simp_state_with(
+        rt, empty_state, used_arr.borrow(), empty_used_counts.borrow(),
+        empty_tried.borrow(), empty_congr.borrow(), empty_bad.borrow(), num_steps,
+    )?;
+    Ok(Some(rebuilt))
+}
+
+lean_rt::prim! {
+    /// `_private.Lean.Meta.Tactic.Simp.Main.0.Lean.Meta.Simp.recordSimpUses`: keep only `.decl` origins in
+    /// `usedTheorems` when forwarding to Lean so `FVarId` numbering cannot reorder extra module uses.
+    fn record_simp_uses_override[C: Core](rt: H<C>) for lean_rt::overrides::SimpRecordSimpUses => (s, mctx, msref, cctx, csref, w) -> Obj<lean_rt::views::EstOut<Any, Any, Any>> {
+        if let Some(rebuilt) = decl_only_simp_state(rt, s)? {
+            return rt.fallback_fn((rebuilt.borrow(), mctx, msref, cctx, csref, w));
+        }
+        rt.fallback_fn((s, mctx, msref, cctx, csref, w))
+    }
+}
+
 pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     trie::register(rt);
     rt.over_sig(main_core::<C>());
     rt.over_sig(simp_impl::<C>());
     rt.over_sig(dsimp_impl::<C>());
+    rt.over_sig(record_simp_uses_override::<C>());
     rt.over_sig(native_simp_step::<C>());
     rt.over_sig(native_discharge::<C>());
 }
@@ -3257,6 +3359,138 @@ mod tests {
                 assert_eq!(custom_of.procs.len(), 1);
                 assert_eq!(custom_of.procs[0].grind, None,
                     "custom callback registered via Simprocs.addCore under Lean.Meta.Grind.simpEq must not be replaced by builtin");
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn collect_used_simp_decls_strips_non_decls_and_keeps_indices() {
+        let mk_decl = |s: &str| Obj::<lean::SimpOrigin>::decl(Obj::<lean::Name>::of_str(s), 1, 0);
+        let mk_fvar = |id: usize| {
+            let root = Obj::<lean::Name>::of_str("_fvar");
+            let n = Obj::<lean::Name>::num(root, Obj::<Nat>::small(id));
+            Obj::<lean::SimpOrigin>::fvar(n)
+        };
+        let collision = Obj::<PhmNode<lean::SimpOrigin, Nat>>::collision(
+            Obj::array_of([mk_fvar(7), mk_decl("B"), mk_decl("A")].into_iter()),
+            Obj::array_of([Obj::<Nat>::small(0), Obj::<Nat>::small(2), Obj::<Nat>::small(1)].into_iter()),
+        );
+        let mut entries: Vec<Obj<lean::PhmEntry<lean::SimpOrigin, Nat, PhmNode<lean::SimpOrigin, Nat>>>> =
+            (0..32).map(|_| Obj::<lean::PhmEntry<lean::SimpOrigin, Nat, PhmNode<lean::SimpOrigin, Nat>>>::null()).collect();
+        entries[3] = Obj::entry(mk_decl("C"), Obj::<Nat>::small(3));
+        entries[17] = Obj::ref_(collision);
+        let root = Obj::<PhmNode<lean::SimpOrigin, Nat>>::entries(Obj::array_of(entries.into_iter()));
+        let mut decls = Vec::new();
+        let mut has_non_decl = false;
+        collect_used_simp_decls(root.borrow(), &mut decls, &mut has_non_decl);
+        assert!(has_non_decl);
+        decls.sort_unstable_by_key(|(idx, _)| *idx);
+        let got: Vec<(usize, String)> = decls.into_iter().map(|(i, o)| match o.borrow().view() {
+            lean::SimpOriginView::Decl(d) => (i, d.decl_name().to_string()),
+            _ => unreachable!(),
+        }).collect();
+        assert_eq!(got, vec![(1, "A".to_owned()), (2, "B".to_owned()), (3, "C".to_owned())]);
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn simp_use_decls_and_record_simp_uses_ignore_fvar_numbering() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                // Enough declarations to put multiple pairs into the same 32-way root bucket so that fvars falling
+                // into those buckets push a `Collision` leaf past `maxCollisions` (4) and split/reorder declarations.
+                let decl_names: Vec<String> = (0..32).map(|i| format!("Test.Mod{i}.thm_{i}")).collect();
+                let mk_decl = |s: &str| Obj::<lean::SimpOrigin>::decl(Obj::<lean::Name>::of_str(s), 1, 0);
+                let mk_fvar = |id: usize| {
+                    let root = Obj::<lean::Name>::of_str("_fvar");
+                    let n = Obj::<lean::Name>::num(root, Obj::<Nat>::small(id));
+                    Obj::<lean::SimpOrigin>::fvar(n)
+                };
+
+                let decls_only = Obj::<Array<lean::SimpOrigin>>::array_of(decl_names.iter().map(|s| mk_decl(s)));
+                let expected: Vec<String> = lean_rt::calls::simp_use_decls(rt, decls_only.borrow())
+                    .unwrap()
+                    .borrow()
+                    .iter()
+                    .map(|n| n.to_string())
+                    .collect();
+
+                // Verify that including fvars in the raw PHashMap really does depend on fvar numbering.
+                let mut raw_orders = std::collections::BTreeSet::from([expected.clone()]);
+                for base in [0usize, 100, 1000, 5000] {
+                    let mut mixed: Vec<Obj<lean::SimpOrigin>> = (base..base + 96).map(mk_fvar).collect();
+                    mixed.extend(decl_names.iter().map(|s| mk_decl(s)));
+                    let arr = Obj::<Array<lean::SimpOrigin>>::array_of(mixed.into_iter());
+                    let order: Vec<String> = lean_rt::calls::simp_use_decls(rt, arr.borrow())
+                        .unwrap()
+                        .borrow()
+                        .iter()
+                        .map(|n| n.to_string())
+                        .collect();
+                    raw_orders.insert(order);
+                }
+                assert!(raw_orders.len() > 1, "expected raw PHashMap order to vary with fvar numbering");
+
+                // Verify `decl_only_simp_state`: rebuilding a Simp.State whose UsedSimps mixes fvars and decls
+                // produces a UsedSimps whose PHashMap iteration order matches `expected` regardless of fvar IDs.
+                let empty_map = || Obj::<PhmNode<lean::SimpOrigin, Nat>>::entries(
+                    Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<lean::SimpOrigin, Nat, PhmNode<lean::SimpOrigin, Nat>>>::null())),
+                );
+                let empty_used = || Obj::ctor::<2>(0, [empty_map().erase(), Obj::scalar(0)], 0);
+                let empty_smap = Obj::<lean::SMap<lean::Expr, lean::MetaSimpResult>>::new(
+                    true,
+                    Obj::<lean::HashMapRaw<lean::Expr, lean::MetaSimpResult>>::new(Obj::<Nat>::small(0), Obj::empty()),
+                    Obj::collision(Obj::empty(), Obj::empty()),
+                );
+                let empty_hm = Obj::<lean::HashMapRaw<lean::Expr, Opt<Any>>>::new(Obj::<Nat>::small(0), Obj::empty());
+                let empty_dhm = Obj::<lean::HashMapRaw<lean::Expr, lean::Expr>>::new(Obj::<Nat>::small(0), Obj::empty());
+                let empty_diag_phm = || Obj::<PhmNode<Any, Any>>::entries(
+                    Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<Any, Any, PhmNode<Any, Any>>>::null())),
+                );
+                let empty_diag = Obj::ctor::<4>(0, [
+                    empty_diag_phm().erase(),
+                    empty_diag_phm().erase(),
+                    empty_diag_phm().erase(),
+                    Obj::<Array<Any>>::empty().erase(),
+                ], 0);
+                let empty_uc = Obj::<Array<Prod<lean::SimpOrigin, Nat>>>::empty();
+                let empty_tc = Obj::<Array<Prod<lean::SimpOrigin, Nat>>>::empty();
+                let empty_cc = Obj::<Array<Prod<lean::Name, Nat>>>::empty();
+                let empty_bk = Obj::<Array<BadKey>>::empty();
+
+                for base in [0usize, 100, 1000, 5000] {
+                    let mut mixed: Vec<Obj<lean::SimpOrigin>> = (base..base + 96).map(mk_fvar).collect();
+                    mixed.extend(decl_names.iter().map(|s| mk_decl(s)));
+                    let arr = Obj::<Array<lean::SimpOrigin>>::array_of(mixed.into_iter());
+                    let s0 = Obj::<lean::MetaSimpState>::new(
+                        empty_smap.clone(),
+                        empty_hm.clone(),
+                        empty_dhm.clone(),
+                        empty_used(),
+                        Obj::<Nat>::small(0),
+                        empty_diag.clone(),
+                    );
+                    let with_fvars = lean_rt::calls::simp_state_with(
+                        rt, s0, arr.borrow(), empty_uc.borrow(), empty_tc.borrow(), empty_cc.borrow(), empty_bk.borrow(), Obj::<Nat>::small(0),
+                    ).unwrap();
+                    let rebuilt = decl_only_simp_state(rt, with_fvars.borrow()).unwrap().expect("should strip fvars");
+                    let map = rebuilt.borrow().used_theorems().field(0).downcast::<PhmNode<lean::SimpOrigin, Nat>>().unwrap();
+                    let mut got = Vec::new();
+                    let mut has_non_decl = false;
+                    collect_used_simp_decls(map, &mut got, &mut has_non_decl);
+                    assert!(!has_non_decl);
+                    let names: Vec<String> = got.into_iter().map(|(_, o)| match o.borrow().view() {
+                        lean::SimpOriginView::Decl(d) => d.decl_name().to_string(),
+                        _ => unreachable!(),
+                    }).collect();
+                    assert_eq!(names, expected, "decl_only_simp_state order drifted for fvar base {base}");
+                }
             });
         }).unwrap().join().unwrap();
     }
