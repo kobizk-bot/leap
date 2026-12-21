@@ -591,7 +591,8 @@ fn build_with(
             && deferred_dep_replay.is_none()
             && let Ok(kernel) = kernel_worker.as_mut()
         {
-            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, unexposed_defs, is_module, cache_source) {
+            let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), is_module);
+            if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, placed, partial_axioms, unexposed_defs, &graph, cache_source) {
                 early_kernel_hashes = Some(placed.iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect());
                 deferred_dep_replay = Some(replay);
                 pending_live_ws_placed = None;
@@ -652,12 +653,13 @@ fn build_with(
     let set_data = super::deps::SetModuleData::read_bin(&cache_lease.path.join(SET_DATA))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
-    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
     if let Some(placed) = pending_live_ws_placed.take()
         && deferred_dep_replay.is_none()
         && let Ok(kernel) = kernel_worker.as_mut()
     {
-        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &set_is_module, cache_source) {
+        let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
+        let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), &is_module);
+        if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &graph, cache_source) {
             for (k, at) in placed.iter().enumerate() {
                 artifacts.set_kernel(k, at.hash);
             }
@@ -670,6 +672,7 @@ fn build_with(
     // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
     let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
         .map(|m| m.header.module.clone()).collect();
+    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
     let bundled = started_list.is_bundled();
     let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
         (full_deps..layout.names.len())
@@ -3069,7 +3072,7 @@ fn try_start_live_ws_replay(
     placed: &[crate::kernel::worker::SectionAt],
     partial_axioms: &[(u32, crate::kernel::worker::WireName)],
     unexposed_defs: &crate::kernel::worker::HiddenByModule,
-    is_module: &[bool],
+    modules: &crate::modules::Modules,
     source: &Path,
 ) -> Option<DeferredDepKernelReplay> {
     let key = KernelImageKeys::dependencies().key(&set.key());
@@ -3083,18 +3086,13 @@ fn try_start_live_ws_replay(
         return None;
     }
     let manifest_meta = dep_manifest_meta_for(set, placed);
-    // Legacy (`!is_module`) modules see every transitive private body and no exported partial axioms as axioms,
-    // so only build the dependency import graph when a replayed suffix module uses the module system.
-    let graph = (start..placed.len())
-        .any(|k| is_module[k])
-        .then(|| crate::modules::Modules::from_import_graph(&set.import_edges(), is_module));
     let sections = super::artifacts::bootstrap_sections_from(
         &layout.names,
         &layout.imports,
         partial_axioms,
         unexposed_defs,
         placed,
-        graph.as_ref(),
+        modules,
         start,
     );
     let recorded_order = merge_base_dep_order(placed, Some(&base_secs));
