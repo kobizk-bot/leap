@@ -3351,22 +3351,28 @@ pub fn method_specs_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name
     rt.call_stub(556, (n, cls, private_specs, field3, ))
 }
 
+/// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
+#[inline(always)]
+pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
+    rt.call_stub(557, (descr, field1, ))
+}
+
 /// `Leap.scopeExposes : Lean.Elab.Command.Scope → Bool`
 #[inline(always)]
 pub fn scope_exposes<H: Host>(rt: &mut Rt<H>, s: Obj<CommandScope>) -> R<bool> {
-    rt.call_stub(557, (s, ))
+    rt.call_stub(558, (s, ))
 }
 
 /// `Leap.guardedCommand : Lean.Syntax → Bool`
 #[inline(always)]
 pub fn guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<bool> {
-    rt.call_stub(558, (stx, ))
+    rt.call_stub(559, (stx, ))
 }
 
 /// `Leap.collectGuardedCommand : Lean.Syntax → Lean.Options → List Lean.Name → IO Bool`
 #[inline(always)]
 pub fn collect_guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, opts: Obj<Options>, traces: Obj<List<Name>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(559, (stx, opts, traces, field3, ))
+    rt.call_stub(560, (stx, opts, traces, field3, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -3928,6 +3934,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Leap.methodSpecsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.registerPersistentExtension._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Param>::PASS }),
     ("Leap.scopeExposes", Sig { params: &[<Obj<CommandScope> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.guardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.collectGuardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),

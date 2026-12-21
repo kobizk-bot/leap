@@ -4498,6 +4498,34 @@ initialize do
       name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
       descr := "(interpreter) whether to use precompiled code where available" }
 
+/-- Lean's `registerPersistentEnvExtensionUnsafe`. Scan the registry with a direct loop so
+the duplicate check does not allocate a monadic continuation for every installed extension. -/
+unsafe def registerPersistentExtension {α β σ : Type} (descr : PersistentEnvExtensionDescr α β σ) : IO (PersistentEnvExtension α β σ) := do
+  for ext in (← persistentEnvExtensionsRef.get) do
+    if ext.name == descr.name then
+      throw (IO.userError s!"invalid environment extension, '{descr.name}' has already been used")
+  let replay? := descr.replay?.map fun replay =>
+    fun oldState newState newConsts s => { s with state := replay oldState.state newState.state newConsts s.state }
+  let ext ← registerEnvExtension (asyncMode := descr.asyncMode) (replay? := replay?)
+      (name := descr.name) (trackGen := descr.trackGen)
+      (logWrites := descr.logWrites) do
+    let initial ← descr.mkInitial
+    let s : PersistentEnvExtensionState α σ := {
+      importedEntries := #[],
+      state           := initial
+    }
+    pure s
+  let pExt : PersistentEnvExtension α β σ := {
+    toEnvExtension  := ext,
+    name            := descr.name,
+    addImportedFn   := descr.addImportedFn,
+    addEntryFn      := descr.addEntryFn,
+    exportEntriesFn := descr.exportEntriesFnEx,
+    statsFn         := descr.statsFn
+  }
+  persistentEnvExtensionsRef.modify fun pExts => pExts.push (unsafeCast pExt)
+  return pExt
+
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 
