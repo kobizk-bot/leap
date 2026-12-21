@@ -4796,6 +4796,9 @@ impl Meta {
             config_stash, zeta_tracked, whnf_let_mvar, infer_dep_mvar, infer_dep_alias, reduction_diagnostics, at_matcher, can_unfold_custom, can_unfold_id, lean_fresh,
             mvars_to_abstract, cfg, opts, hb, defeq_depth, recursion_depth, track, exporting);
         swap(&mut self.synth.pending_depth, &mut r.synth_pending_depth);
+        // The outgoing task flushed its units before the switch. Resume
+        // from the incoming task's fraction, past other tasks' work.
+        self.hb.units = crate::units::cost();
     }
     /// The settings under which the caches that depend on settings serve every task with the same ones: `None` when
     /// a native scope's caches are its own (zeta tracking, a custom unfolding predicate, a `zetaDeltaSet`).

@@ -7407,6 +7407,15 @@ impl<C: Core> Elab<C> {
         all: Vec<Name>,
         info: CommandInfo,
     ) -> R<PendingCommandLint> {
+        // Freezing the linter's inputs is task setup. Whether it is needed
+        // depends on kernel completion and cannot affect later commands.
+        let hb = self.m.enter_realization_heartbeats();
+        let pending = self.freeze_lint_inputs(top_ref, all, info);
+        self.m.leave_realization_heartbeats(hb);
+        pending
+    }
+
+    fn freeze_lint_inputs(&mut self, top_ref: &crate::syntax::Syntax, all: Vec<Name>, info: CommandInfo) -> R<PendingCommandLint> {
         self.freeze_diagnostics();
         let guard_kind = self.m.n("Lean.guardMsgsCmd");
         let is_guard = syntax_has_kind(top_ref, guard_kind);

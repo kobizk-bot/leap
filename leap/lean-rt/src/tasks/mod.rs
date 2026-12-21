@@ -233,7 +233,10 @@ fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context) {
     std::mem::swap(&mut rt.frames, &mut ctx.frames);
     std::mem::swap(&mut rt.import_thunks, &mut ctx.import_thunks);
     let beats = H::heartbeats(rt);
-    H::set_heartbeats(rt, ctx.beats);
+    // The host swaps each fiber's fractional work with its registers.
+    // Only the whole counter is thread-local. IO.setNumHeartbeats would
+    // also discard the fraction of the task that is about to resume.
+    crate::obj::set_heartbeats(ctx.beats);
     ctx.beats = beats;
     let streams = rt.io.take_streams();
     rt.io.set_streams(std::mem::replace(&mut ctx.streams, streams));

@@ -2813,6 +2813,38 @@ mod tests {
     }
 
     #[test]
+    fn suspended_tasks_retain_their_own_fraction_and_skip_other_tasks_units() {
+        let original = lean_rt::obj::heartbeats();
+        let (mut m, _) = nat_variable();
+        m.set_heartbeats(0);
+        let mut other = m.new_task_registers();
+        crate::units::unit(crate::units::Path::Store);
+        let parent = m.heartbeats();
+        let parent_part = m.hb.remainder;
+        assert_ne!(parent_part, 0);
+
+        m.swap_task_registers(&mut other);
+        assert_eq!(m.heartbeats(), parent);
+        assert_eq!(m.hb.remainder, 0);
+        for _ in 0..5 { crate::units::unit(crate::units::Path::Store); }
+        let child = m.heartbeats();
+        let child_part = m.hb.remainder;
+        assert_ne!(child_part, parent_part);
+
+        // Only exchange the host registers. The runtime keeps the whole
+        // counter, so a read after each exchange must leave it untouched.
+        m.swap_task_registers(&mut other);
+        assert_eq!(m.heartbeats(), child);
+        assert_eq!(m.hb.remainder, parent_part);
+        m.set_heartbeats(parent);
+        assert_eq!(m.hb.remainder, 0);
+        m.swap_task_registers(&mut other);
+        assert_eq!(m.heartbeats(), parent);
+        assert_eq!(m.hb.remainder, child_part);
+        lean_rt::obj::set_heartbeats(original);
+    }
+
+    #[test]
     fn realization_work_does_not_spend_the_caller_heartbeat_budget() {
         let original = lean_rt::obj::heartbeats();
         let (mut m, _) = nat_variable();
