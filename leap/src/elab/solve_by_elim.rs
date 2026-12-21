@@ -225,7 +225,7 @@ impl<C: Core> Elab<C> {
         let cfg_nonempty = cfg_stx.kind() == self.k.opt_config
             && cfg_stx.arg(0).kind() == self.k.null
             && cfg_stx.arg(0).nargs() > 0;
-        if self.info.enabled && cfg_nonempty {
+        if opts.in_server && cfg_nonempty {
             return true;
         }
         false
@@ -245,7 +245,11 @@ impl<C: Core> Elab<C> {
         if stx.kind() != self.k.opt_config || stx.arg(0).kind() != self.k.null {
             return None;
         }
-        for item in stx.arg(0).args() {
+        for raw_item in stx.arg(0).args() {
+            let mut item = raw_item.clone();
+            while (item.kind() == self.k.config_item || item.kind() == self.k.null) && item.nargs() == 1 {
+                item = item.arg(0);
+            }
             let ik = item.kind();
             if ik == self.k.pos_config_item {
                 let name = self.plain_field_name(&item.arg(1))?;
@@ -1275,16 +1279,22 @@ mod tests {
     fn parse_opt_config_literals_and_fallback() {
         let mut el = mk_empty_elab();
         let max_depth = Syntax::node(
-            el.k.val_config_item,
-            vec![
-                Syntax::atom("("),
-                Syntax::ident(el.m.n("maxDepth")),
-                Syntax::atom(":="),
-                Syntax::node(el.k.num, vec![Syntax::atom("12")]),
-                Syntax::atom(")"),
-            ],
+            el.k.config_item,
+            vec![Syntax::node(
+                el.k.val_config_item,
+                vec![
+                    Syntax::atom("("),
+                    Syntax::ident(el.m.n("maxDepth")),
+                    Syntax::atom(":="),
+                    Syntax::node(el.k.num, vec![Syntax::atom("12")]),
+                    Syntax::atom(")"),
+                ],
+            )],
         );
-        let no_symm = Syntax::node(el.k.neg_config_item, vec![Syntax::atom("-"), Syntax::ident(el.m.n("symm"))]);
+        let no_symm = Syntax::node(
+            el.k.config_item,
+            vec![Syntax::node(el.k.neg_config_item, vec![Syntax::atom("-"), Syntax::ident(el.m.n("symm"))])],
+        );
         let opt = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![max_depth, no_symm])]);
         let cfg = el.parse_solve_by_elim_config(&opt, ConfigKind::SolveByElim).expect("should parse");
         assert_eq!(cfg.max_depth, 12);

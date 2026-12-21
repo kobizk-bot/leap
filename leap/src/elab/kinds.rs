@@ -229,6 +229,7 @@ kinds! {
     pos_config_item = "Lean.Parser.Tactic.posConfigItem",
     neg_config_item = "Lean.Parser.Tactic.negConfigItem",
     val_config_item = "Lean.Parser.Tactic.valConfigItem",
+    config_item = "Lean.Parser.Tactic.configItem",
     namespace = "Lean.Parser.Command.namespace",
     section = "Lean.Parser.Command.section",
     noncomputable_section = "Lean.Parser.Command.noncomputableSection",
