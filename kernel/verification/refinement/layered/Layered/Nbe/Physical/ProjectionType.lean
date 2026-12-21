@@ -822,7 +822,7 @@ theorem projection_type_step {W : World} {fs : Proof.Core.Functions}
                               have hkA : k < sargs.length := hforAll.length_eq ▸ hk
                               have hru := List.Forall₂.getElem hforAll k hk hkA
                               rw [(hp2.ghost.trans hp3.ghost hp2.ext).valOrigin hru]
-                              exact ((hp1.inv.neuOrigin stVal (.Const sn ls cls) sp vs hsv hbvs).2 _ hu).trans huBJoin
+                              exact ((hp1.inv.neuOrigin stVal (.Const sn ls cls) sp vs hsv hbvs).2.1 _ hu).trans huBJoin
                             have hsargsBel : ∀ x ∈ sargs, ScopedBy A.Below x := fun x hx k hAK => by
                               cases hscB k hAK with | neutral _ h2 => exact h2 x hx
                             have hrec := hc.projection_type_loop0 hp3.inv (hsR.mono hp13.ext)
@@ -1862,7 +1862,7 @@ theorem projection_type_stepP {W : World} {cl : PureClosures} {own : Option Inpu
                         have hsUs3 : UsableBy ((G.handles.val s).join (G.handles.val st)) (G3.handles.val s) := by
                           rw [hp13.ghost.valOrigin hsR]; exact hsUsJoin
                         have hargUs3 := spineArgs_usable hforAll (hp2.ghost.trans hp3.ghost hp2.ext)
-                          (fun u mem => ((hp1.inv.neuOrigin stVal (.Const sn ls cls) sp vs hsv hbvs).2 u mem).trans huBJoin)
+                          (fun u mem => ((hp1.inv.neuOrigin stVal (.Const sn ls cls) sp vs hsv hbvs).2.1 u mem).trans huBJoin)
                         have hsargsBel : ∀ x ∈ sargs, ScopedBy A.Below x := fun x hx k hAK => by
                           cases hscB k hAK with | neutral _ h2 => exact h2 x hx
                         have hrec := hLoop qCt legalCt hp3.inv (hsR.mono hp13.ext)

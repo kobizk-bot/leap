@@ -959,6 +959,7 @@ private theorem goodVal_mono_free_aux {W : World} {K P_proj : U32 → Prop} {All
       | const _ _ _ => exact hg
       | proj _ _ recv => exact ⟨hg.1, ihV recv (by simp at hs; omega) hg.2⟩
       | stuck fn => exact ihV fn (by simp at hs; omega) hg
+      | letVal v ty => exact ⟨ihV v (by simp at hs; omega) hg.1, ihV ty (by simp at hs; omega) hg.2⟩
     · intro v hs hg
       cases v with
       | neutral h args =>
@@ -969,6 +970,7 @@ private theorem goodVal_mono_free_aux {W : World} {K P_proj : U32 → Prop} {All
         | loc _ _ _ _ => exact ihS args (by simp at hs; omega) hg.2
         | proj _ _ _ => exact ihS args (by simp at hs; omega) hg.2
         | stuck _ => exact ihS args (by simp at hs; omega) hg.2
+        | letVal _ _ => exact ihS args (by simp at hs; omega) hg.2
       | lam _ σ _ =>
         cases σ with
         | mk _ cs =>

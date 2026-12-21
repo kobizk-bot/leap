@@ -67,10 +67,10 @@ theorem neutral_alloc {original : List nbe.V} {head : CHead} {codes : List CVal}
   obtain ⟨other, stored', vals⟩ := SpineHandles.of_reads read
   cases stored.functional stored'
   have extra := resolved_reads copies vals
-  have newHead := copied.2 _ hd
+  have newHead := copied.2.1 _ hd
   have zero : Reads (EngineRd en) .spine 0#u32 [] := Reads.spine_zero current.cache.spines0
   have zeroSpine : SpineHandles (EngineRd en) 0#u32 [] := SpineHandles.zero current.cache.spines0
-  obtain ⟨origin, usable⟩ := before.neuOrigin v _ _ _ slot stored
+  obtain ⟨origin, usable, headCh⟩ := before.neuOrigin v _ _ _ slot stored
   have compat : ∀ u ∈ [] ++ args.val,
       UsableBy (((headOrigin H (EngineRd en) k).join (LocalOrigin.joinList ([].map H.handles.val))).join
         (LocalOrigin.joinList (args.val.map H.handles.val))) (H.handles.val u) := by
@@ -79,7 +79,7 @@ theorem neutral_alloc {original : List nbe.V} {head : CHead} {codes : List CVal}
     rw [← origin]
     exact copy_usable copies usable
   obtain ⟨J, post, result, eq⟩ :=
-    current.of_neutral_apply_slice newHead zero zeroSpine extra classFits compat routed
+    current.of_neutral_apply_slice newHead zero zeroSpine extra classFits (copied.2.2 headCh) compat routed
   have shape := (neutral_apply_head_spec current.clearable
     (fun f active => (current.intern f active).ready.neus) ⟨_, current.cache.spines0⟩
     newHead extra call).2.2.2.1
@@ -108,6 +108,14 @@ def resolveHead (vs : alloc.vec.Vec U32) (iter : Cursor) (eh : nbe.region.EvacHe
       | .Plan i => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs i
     ok (iter, .Var lv x)
   | .Local lid => ok (iter, .Local lid)
+  | .Let v tv => do
+    let x ← match v with
+      | .Pre x => ok x
+      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
+    let y ← match tv with
+      | .Pre y => ok y
+      | .Plan j => alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice nbe.V) vs j
+    ok (iter, .Let x y)
   | .Proj n i recv => do
     let x ← match recv with
       | .Pre x => ok x
@@ -157,5 +165,12 @@ theorem resolve_head {eh head}
     obtain ⟨_, read, call⟩ := bind_eq_ok call
     cases Result.ok_injective call
     exact ⟨rfl, .stuck (state.resolveVal snap ref read), fun _ _ _ eq => nomatch eq⟩
+  | letVal refV refT =>
+    unfold resolveHead at call
+    obtain ⟨_, readV, call⟩ := bind_eq_ok call
+    obtain ⟨_, readT, call⟩ := bind_eq_ok call
+    cases Result.ok_injective call
+    exact ⟨rfl, .letVal (state.resolveVal snap refV readV) (state.resolveVal snap refT readT),
+      fun _ _ _ eq => nomatch eq⟩
 
 end Layered.Nbe.Physical.Region

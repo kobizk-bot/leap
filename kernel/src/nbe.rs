@@ -227,6 +227,8 @@ enum Head {
     Var(u32, V),
     /// A local of the term-level interface; an index into `Store::locals`.
     Local(u32),
+    /// A checked `let` binding carrying its evaluated value `.0` and declared type `.1`.
+    Let(V, V),
     /// A stuck projection `s.i` out of structure `n` (whose receiver `s` may be
     /// a neutral or a non-neutral value).
     Proj(Name, u32, V),
@@ -298,6 +300,7 @@ fn head_hash(head: Head) -> u64 {
         Head::Proj(n, i, s) => (pack(3, n), pack(i, s.0)),
         Head::Const(n, l, _) => (pack(4, n), u64::from(l.0)),
         Head::Stuck(f) => (pack(5, f.0), 0),
+        Head::Let(v, ty) => (pack(6, v.0), u64::from(ty.0)),
     };
     (a.wrapping_mul(K) ^ b).wrapping_mul(K)
 }
@@ -1735,17 +1738,27 @@ impl<'v, 'a> View<'v, 'a> {
     fn reducible(self, context: &crate::synthetic::Context, mut v: V) -> bool {
         loop {
             match self.val(v) {
-                Val::Neutral(Head::Const(n, _, Class::Definition), sp) => {
-                    return !context.is_opaque_def(n) || (self.spine_len(sp) == 2 && context.is_hidden_native(n));
+                Val::Neutral(head, sp) => match head {
+                    Head::Const(n, _, Class::Definition) => {
+                        return !context.is_opaque_def(n)
+                            || (self.spine_len(sp) == 2 && context.is_hidden_native(n));
+                    }
+                    Head::Const(_, _, Class::Recursor | Class::QuotLift | Class::QuotInd) => {
+                        return true;
+                    }
+                    Head::Const(_, _, Class::Constructor | Class::Inductive | Class::Opaque | Class::QuotMk) => {
+                        return false;
+                    }
+                    Head::Local(id) => {
+                        return self.s.locals[id as usize].value.is_some();
+                    }
+                    Head::Let(..) => return true,
+                    Head::Proj(_, _, s) => v = s,
+                    Head::Var(..) | Head::Stuck(_) => return false,
+                },
+                Val::Lam(..) | Val::Pi(..) | Val::LamType(..) | Val::Sort(_) | Val::Nat(_) | Val::Str(_) | Val::Unused => {
+                    return false;
                 }
-                Val::Neutral(Head::Const(_, _, c), _) => {
-                    return matches!(c, Class::Recursor | Class::QuotLift | Class::QuotInd);
-                }
-                Val::Neutral(Head::Local(id), _) => {
-                    return self.s.locals[id as usize].value.is_some();
-                }
-                Val::Neutral(Head::Proj(_, _, s), _) => v = s,
-                _ => return false,
             }
         }
     }
@@ -1773,13 +1786,19 @@ impl<'v, 'a> View<'v, 'a> {
         )
     }
 
-    /// Whether `v` is a let-bound local or a projection out of a reducible term,
-    /// which reduce before any comparison of heads.
+    /// Whether `v` is a let-bound local, a checked `let` value, or a projection
+    /// out of a reducible term, which reduce before any comparison of heads.
     fn reduces_first(self, context: &crate::synthetic::Context, v: V) -> bool {
         match self.val(v) {
-            Val::Neutral(Head::Local(_), _) => self.reducible(context, v),
-            Val::Neutral(Head::Proj(_, _, s), _) => self.reducible(context, s),
-            _ => false,
+            Val::Neutral(head, _) => match head {
+                Head::Local(_) => self.reducible(context, v),
+                Head::Let(..) => true,
+                Head::Proj(_, _, s) => self.reducible(context, s),
+                Head::Var(..) | Head::Stuck(_) | Head::Const(..) => false,
+            },
+            Val::Lam(..) | Val::Pi(..) | Val::LamType(..) | Val::Sort(_) | Val::Nat(_) | Val::Str(_) | Val::Unused => {
+                false
+            }
         }
     }
 
@@ -2502,6 +2521,7 @@ impl<'a> Engine<'a> {
         match h {
             Head::Var(level, ty) => self.fresh(level, ty),
             Head::Local(id) => self.s.locals[id as usize].head,
+            Head::Let(v, ty) => self.neutral_apply_head(Head::Let(v, ty), &[]),
             Head::Proj(n, i, s) => self.neutral_proj(s, n, i),
             Head::Stuck(f) => f,
             Head::Const(n, l, _) => self.constant(n, l),
@@ -4470,6 +4490,7 @@ impl<'a> Engine<'a> {
                 }
                 None => Ok(None),
             },
+            Head::Let(value, _) => en.apply_spine(value, sp).map(Some),
             Head::Proj(n, i, s) => en.step_proj(n, i, s, sp),
             // Fold a unary `Nat.succ` over any closed numeral (literal, `Nat.zero`,
             // or definition/let reducing to one), checking `nat_max_size`, only when
@@ -4492,7 +4513,11 @@ impl<'a> Engine<'a> {
             Head::Const(n, levels, Class::Definition) => en.unfold(n, levels, sp, whnf),
             Head::Const(n, levels, Class::Recursor) => en.iota(n, levels, sp),
             Head::Const(n, levels, Class::QuotLift | Class::QuotInd) => en.quot(n, levels, sp),
-            _ => Ok(None),
+            Head::Var(..)
+            | Head::Stuck(_)
+            | Head::Const(_, _, Class::Constructor | Class::Inductive | Class::Opaque | Class::QuotMk) => {
+                Ok(None)
+            }
         })?;
         self.set_red(v, r.map_or(STUCK, |r| r.0));
         Ok(r)
@@ -4583,18 +4608,28 @@ impl<'a> Engine<'a> {
                 continue;
             }
             match self.view().val(v) {
-                Val::Neutral(Head::Var(..), _) => {
-                    self.s.closed[v.0 as usize] = Some(false);
-                    self.s.closed[root.0 as usize] = Some(false);
-                    return false;
-                }
-                Val::Neutral(head, sp) => {
-                    todo.push((v, true));
-                    if let Head::Proj(_, _, s) | Head::Stuck(s) = head {
-                        todo.push((s, false));
+                Val::Neutral(head, sp) => match head {
+                    Head::Var(..) => {
+                        self.s.closed[v.0 as usize] = Some(false);
+                        self.s.closed[root.0 as usize] = Some(false);
+                        return false;
                     }
-                    self.view().push_spine_args(sp, &mut todo);
-                }
+                    Head::Let(val, ty) => {
+                        todo.push((v, true));
+                        todo.push((val, false));
+                        todo.push((ty, false));
+                        self.view().push_spine_args(sp, &mut todo);
+                    }
+                    Head::Proj(_, _, s) | Head::Stuck(s) => {
+                        todo.push((v, true));
+                        todo.push((s, false));
+                        self.view().push_spine_args(sp, &mut todo);
+                    }
+                    Head::Local(_) | Head::Const(..) => {
+                        todo.push((v, true));
+                        self.view().push_spine_args(sp, &mut todo);
+                    }
+                },
                 Val::Lam(_, env, _) | Val::Pi(_, env, _) | Val::LamType(_, env, _) => {
                     todo.push((v, true));
                     self.view().push_env_values(env, &mut todo);
@@ -4602,7 +4637,9 @@ impl<'a> Engine<'a> {
                         todo.push((domain, false));
                     }
                 }
-                _ => self.s.closed[v.0 as usize] = Some(true),
+                Val::Sort(_) | Val::Nat(_) | Val::Str(_) | Val::Unused => {
+                    self.s.closed[v.0 as usize] = Some(true);
+                }
             }
         }
         true
@@ -5329,6 +5366,7 @@ impl<'a> Engine<'a> {
         match h {
             Head::Var(_, ty) => Ok(ty),
             Head::Local(id) => Ok(self.s.locals[id as usize].ty),
+            Head::Let(_, ty) => Ok(ty),
             Head::Proj(n, i, s) => {
                 let st = self.value_type(s)?;
                 self.projection_type(s, st, n, i, false)
@@ -5424,7 +5462,7 @@ impl<'a> Engine<'a> {
                 return self.projection_type(s, st, n, i, true);
             }
             Head::Stuck(f) => return self.checked_type(f),
-            _ => {}
+            Head::Var(..) | Head::Local(_) | Head::Let(..) => {}
         }
         self.head_type(h)
     }
@@ -5738,7 +5776,7 @@ impl<'a> Engine<'a> {
                 let i = p.unary();
                 let v = self.lookup(env, i)?;
                 if check {
-                    if let Val::Neutral(Head::Var(_, ty), 0) = self.view().val(v) {
+                    if let Val::Neutral(Head::Var(_, ty) | Head::Let(_, ty), 0) = self.view().val(v) {
                         return Ok(ty);
                     }
                     self.checked_type(v)
@@ -6121,7 +6159,7 @@ impl<'a> Engine<'a> {
             PackedKind::Let => {
                 let ty = p.unary();
                 let [value, body] = self.view().extra(p.extra_index());
-                if check {
+                let let_ty = if check {
                     let tt = self.infer(true, env, ty)?;
                     self.source_sort_level(tt, env, ty)?;
                     let vt = self.infer(true, env, value)?;
@@ -6133,9 +6171,16 @@ impl<'a> Engine<'a> {
                             expected_type: tv,
                         }));
                     }
-                }
+                    Some(tv)
+                } else {
+                    None
+                };
                 let v = self.eval(env, value)?;
-                let inner = self.extend(env, v);
+                let bound = match let_ty {
+                    Some(tv) => self.neutral_apply_head(Head::Let(v, tv), &[]),
+                    None => v,
+                };
+                let inner = self.extend(env, bound);
                 self.infer(check, inner, body)
             }
             PackedKind::Proj => {
@@ -6359,14 +6404,14 @@ impl<'a> Engine<'a> {
             if x == y || self.same_closure(x, y)? {
                 return Ok(true);
             }
-            if matches!(self.view().val(x), Val::Neutral(Head::Local(_), _))
+            if matches!(self.view().val(x), Val::Neutral(Head::Local(_) | Head::Let(..), _))
                 && self.view().reducible(self.context, x)
                 && let Some(r) = self.step(x, false)?
             {
                 x = r;
                 continue;
             }
-            if matches!(self.view().val(y), Val::Neutral(Head::Local(_), _))
+            if matches!(self.view().val(y), Val::Neutral(Head::Local(_) | Head::Let(..), _))
                 && self.view().reducible(self.context, y)
                 && let Some(r) = self.step(y, false)?
             {
@@ -6502,7 +6547,17 @@ impl<'a> Engine<'a> {
         };
         match (hx, hy) {
             (Head::Const(a, la, _), Head::Const(b, lb, _)) => a == b && self.levels_eq(la, lb),
-            _ => hx == hy,
+            (Head::Var(a, ta), Head::Var(b, tb)) => a == b && ta == tb,
+            (Head::Local(a), Head::Local(b)) => a == b,
+            (Head::Let(va, ta), Head::Let(vb, tb)) => va == vb && ta == tb,
+            (Head::Proj(na, ia, sa), Head::Proj(nb, ib, sb)) => na == nb && ia == ib && sa == sb,
+            (Head::Stuck(a), Head::Stuck(b)) => a == b,
+            (Head::Const(..), _)
+            | (Head::Var(..), _)
+            | (Head::Local(_), _)
+            | (Head::Let(..), _)
+            | (Head::Proj(..), _)
+            | (Head::Stuck(_), _) => false,
         }
     }
 
@@ -6905,7 +6960,7 @@ impl<'a> Engine<'a> {
                 let sig = self.signature(n)?;
                 Ok((sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0))
             }
-            Val::Neutral(Head::Var(_, ty), 0) => {
+            Val::Neutral(Head::Var(_, ty) | Head::Let(_, ty), 0) => {
                 if matches!(self.view().val(ty), Val::Sort(_)) {
                     return Ok(Some(false));
                 }
@@ -7241,6 +7296,10 @@ impl<'a> Engine<'a> {
                     Head::Local(id) => {
                         let index = en.s.locals[id as usize].index;
                         en.t.node(Node::Free(index))
+                    }
+                    Head::Let(v, _) => {
+                        let applied = en.apply_spine(v, sp)?;
+                        return en.quote(applied);
                     }
                     Head::Proj(n, i, s) => {
                         let se = en.quote(s)?;
