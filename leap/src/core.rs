@@ -267,7 +267,8 @@ pub trait Core: 'static {
     fn add_entry(&mut self, r: &crate::record::Record);
     /// Whether the current module's `extraModUses` has the dependency on `module` (exported, `meta`).
     fn has_extra_mod_use(&self, module: crate::name::Name, exported: bool, meta: bool) -> bool;
-    /// The current module's `extraModUses`: the dependencies' modules, whether exported and whether `meta`.
+    /// The current module's `extraModUses`, newest first (matching `extraModUses.getEntries`): the dependencies'
+    /// modules, whether exported and whether `meta`.
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)>;
     /// Whether the current module's `indirectModUseExt` entries have attribute `kind` on declaration `decl`.
     fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool;
@@ -497,6 +498,14 @@ pub trait Core: 'static {
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
+    /// Replace a metavariable's direct assignment by an equivalent one (path compression).
+    fn reassign_pub(&mut self, m: u32, v: Expr);
+    /// Replace a universe metavariable's assignment by an equivalent one (path compression).
+    fn lreassign_pub(&mut self, m: u32, l: Level);
+    /// Current length of the metavariable undo trail.
+    fn trail_len(&self) -> usize;
+    /// Expression and universe metavariables compressed since trail index `from`.
+    fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>);
     fn assign(&mut self, m: u32, v: Expr);
     /// Assign after checking the candidate against the metavariable's local context and occurs check.
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
@@ -1278,7 +1287,10 @@ impl Core for Meta {
     }
     fn extra_mod_uses(&self) -> Vec<(crate::name::Name, bool, bool)> {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("extra module uses outside a module");
-        self.info.extra_mod_uses.keys().filter(|e| e.0 == current).map(|&(_, m, x, meta)| (m, x, meta)).collect()
+        self.info.extra_mod_use_order.iter().rev()
+            .filter(|e| e.0 == current)
+            .map(|&(_, m, x, meta)| (m, x, meta))
+            .collect()
     }
     fn has_indirect_mod_use(&self, decl: crate::name::Name, kind: &str) -> bool {
         let current = self.modules.as_ref().and_then(|m| m.current).expect("an indirect module use outside a module");
@@ -1795,6 +1807,18 @@ impl Core for Meta {
     }
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
+    }
+    fn reassign_pub(&mut self, m: u32, v: Expr) {
+        Meta::reassign_pub(self, m, v)
+    }
+    fn lreassign_pub(&mut self, m: u32, l: Level) {
+        Meta::lreassign_pub(self, m, l)
+    }
+    fn trail_len(&self) -> usize {
+        Meta::trail_len(self)
+    }
+    fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>) {
+        Meta::reassigned_since(self, from)
     }
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
         let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };
@@ -2437,5 +2461,70 @@ impl Core for Meta {
     }
     fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e, no_index_at_args)
+    }
+}
+
+#[cfg(test)]
+mod extra_mod_uses_tests {
+    use super::Core;
+    use crate::env::{Env, Store};
+    use crate::info::Info;
+    use crate::meta::Meta;
+    use crate::modules::Modules;
+    use crate::record::Record;
+
+    fn run_with_intern_order(pre_intern: &[&str]) -> Vec<(String, bool, bool)> {
+        let mut st = Store::empty();
+        for s in pre_intern {
+            st.names.of(s);
+        }
+        let mut m = Meta::new(st, Env::new(Vec::new()), Info::default());
+        let mut mods = Modules::from_import_graph(&[vec![]], &[false]);
+        mods.current = Some(0);
+        m.modules = Some(mods);
+        let logical = [
+            ("Mathlib.Data.Set.Basic", false, false),
+            ("Std.Data.DTreeMap.Internal.Balancing", false, false),
+            ("Std.Data.DTreeMap.Internal.Operations", true, false),
+            ("Init.Omega", false, true),
+            ("Mathlib.Data.Set.Basic", false, false), // duplicate: keeps first position
+            ("Init.Tactics", false, false),
+        ];
+        for (dep, exported, meta) in logical {
+            let dep_name = m.st.names.of(dep);
+            m.add_entry(&Record::ExtraModUse { module: dep_name, exported, meta });
+        }
+        Core::extra_mod_uses(&m)
+            .into_iter()
+            .map(|(n, x, meta)| (m.st_ref().names.display(n).to_string(), x, meta))
+            .collect()
+    }
+
+    #[test]
+    fn extra_mod_uses_order_is_newest_first_and_independent_of_name_ids() {
+        let expected = vec![
+            ("Init.Tactics".to_owned(), false, false),
+            ("Init.Omega".to_owned(), false, true),
+            ("Std.Data.DTreeMap.Internal.Operations".to_owned(), true, false),
+            ("Std.Data.DTreeMap.Internal.Balancing".to_owned(), false, false),
+            ("Mathlib.Data.Set.Basic".to_owned(), false, false),
+        ];
+        let a = run_with_intern_order(&[
+            "Mathlib.Data.Set.Basic",
+            "Std.Data.DTreeMap.Internal.Balancing",
+            "Std.Data.DTreeMap.Internal.Operations",
+            "Init.Omega",
+            "Init.Tactics",
+        ]);
+        let b = run_with_intern_order(&[
+            "Dummy.A", "Dummy.B", "Dummy.C",
+            "Init.Tactics",
+            "Init.Omega",
+            "Std.Data.DTreeMap.Internal.Operations",
+            "Std.Data.DTreeMap.Internal.Balancing",
+            "Mathlib.Data.Set.Basic",
+        ]);
+        assert_eq!(a, expected);
+        assert_eq!(b, expected);
     }
 }
