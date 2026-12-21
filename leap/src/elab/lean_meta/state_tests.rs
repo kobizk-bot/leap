@@ -398,7 +398,7 @@ fn id_set_ranges_share_words_and_restore_membership() {
     let mut bitmap = IdSet::default();
     let mut expected = FxHashSet::default();
     for (start, end) in [(0, 0), (0, 63), (63, 64), (64, 65), (127, 257), (1023, 5000)] {
-        bitmap.insert_range(start, end);
+        for i in start..end { bitmap.insert(i); }
         expected.extend(start..end);
         assert_eq!(bitmap.len(), expected.len());
         let saved = bitmap.clone();
@@ -413,7 +413,7 @@ fn id_set_ranges_share_words_and_restore_membership() {
         bitmap = saved;
     }
     let saved = bitmap.clone();
-    bitmap.insert_range(0, 65537);
+    for i in 0..65537 { bitmap.insert(i); }
     for id in [0, 63, 64, 4095, 4096, 65535, 65536] {
         assert!(bitmap.contains(&id));
         assert_eq!(saved.contains(&id), expected.contains(&id));
@@ -431,7 +431,7 @@ fn id_set_starts_at_its_lowest_word() {
     assert!(set.insert(1_000_000));
     assert_eq!(set.words.len(), 1);
     assert!(set.insert(999_000) && !set.insert(999_000));
-    set.insert_range(998_990, 999_010);
+    for i in 998_990..999_010 { set.insert(i); }
     assert!(set.insert(1_000_200));
     assert!(set.remove(&999_005) && !set.remove(&5) && !set.contains(&5));
     let mut want: Vec<u32> = (998_990..999_010).filter(|&i| i != 999_005).collect();
@@ -885,7 +885,7 @@ fn declared_metavariables_stand_for_the_skipped_ones() {
                     skipped_ids.remove(&j);
                 }
             }
-            // `sync`: Lean's declarations below the count, and the metavariables it makes.
+            // `sync`: imports declarations and may allocate placeholders for names in terms.
             _ => {
                 skipped_ids.extend(mvars as u32..n as u32);
                 for _ in 0..next(20) {
@@ -894,7 +894,9 @@ fn declared_metavariables_stand_for_the_skipped_ones() {
                     skipped_ids.remove(&j);
                 }
                 let made = n + next(30) as usize;
-                declared.insert_range(n as u32, made as u32);
+                for j in n as u32..made as u32 {
+                    if next(2) == 0 { declared.insert(j); } else { skipped_ids.insert(j); }
+                }
                 mvars = made;
                 assert!((0..mvars as u32 + 64).all(|j| skipped(mvars, &declared, j) == skipped_ids.contains(&j)), "step {step}");
                 continue;
@@ -2461,6 +2463,7 @@ fn cheap_instantiate_sync_classifies_same_small_and_large_disjoint() {
         declared: IdSet::default(),
         renamed: super::super::handles::Renames::default(),
         clamped: false,
+        scan_open: false,
     });
     assert!(sync.cheap_instantiate_sync(base.borrow()), "identical address is cheap");
 
@@ -2738,4 +2741,209 @@ fn unassigned_leaves_do_not_switch_to_the_saved_context() {
         assert_eq!(rt.elab().m.assignment(j), Some(prop));
         assert_eq!(rt.elab().m.lassignment(i), Some(one));
     });
+}
+
+/// A retained value is still an assignment when its declaration is absent. Reinstalling the
+/// declaration must keep both the value and the native ID used by terms already in the store.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn declarations_can_be_reinserted_with_direct_delayed_and_level_assignments() {
+    level_input_fixture(|rt| {
+        use super::super::{handles, phm};
+        let m = &mut rt.elab().m;
+        let prop = m.st.prop();
+        let one = m.st.lv.succ(crate::level::Level(0));
+        let ty = m.st.sort(one);
+        let x = m.new_mvar(ty, MKind::Natural);
+        let y = m.new_mvar(ty, MKind::Natural);
+        let E::MVar(a) = m.st.get(x) else { unreachable!() };
+        let E::MVar(b) = m.st.get(y) else { unreachable!() };
+        let u = m.new_lmvar();
+        let crate::level::LNode::MVar(i) = m.st.lv.get(u) else { unreachable!() };
+        let sort = m.st.sort(u);
+        m.assign(a, prop);
+        m.assign_delayed(b, vec![], a);
+        m.lassign_set(i, one);
+        let base = initial(rt, &[x, y, sort]).unwrap();
+        let ax = mvar_name(&mut rt.host, a);
+        let by = mvar_name(&mut rt.host, b);
+        let ui = handles::level_name(&mut rt.host, i);
+        let dx = phm::id_value(base.borrow().decls(), ax.borrow()).unwrap().to_owned();
+        let dy = phm::id_value(base.borrow().decls(), by.borrow()).unwrap().to_owned();
+        let du = phm::id_value(base.borrow().l_decls(), ui.borrow()).unwrap().to_owned();
+        let erased = erase_field(base.clone(), mctx::DECLS, ax.borrow());
+        let erased = erase_field(erased, mctx::DECLS, by.borrow());
+        let erased = erase_field(erased, mctx::LDECLS, ui.borrow());
+        sync(rt, erased.borrow()).unwrap();
+        assert!(!rt.elab().m.mdecl(a).declared());
+        assert!(!rt.elab().m.mdecl(b).declared());
+        assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
+        let reader = crate::meta::projection::DiagnosticReader::capture(&mut rt.elab().m);
+        let snapshot = reader.project(&mut rt.elab().m, &[y, sort]);
+        let projected = extend_captured_context(rt, base.clone(), &snapshot.variables).unwrap();
+        assert!(phm::id_value(projected.borrow().decls(), ax.borrow()).is_none());
+        assert!(phm::id_value(projected.borrow().decls(), by.borrow()).is_none());
+        let empty = rt.host.sync.f.empty_mctx();
+        let projected = extend_captured_context(rt, empty, &snapshot.variables).unwrap();
+        assert_eq!(projected.borrow().mvar_counter().small(), Some(0));
+        assert_eq!(projected.borrow().lmvar_counter().small(), Some(0));
+        assert!(phm::id_value(projected.borrow().e_assignment(), ax.borrow()).is_some());
+        let delay = phm::id_value(projected.borrow().d_assignment(), by.borrow()).unwrap();
+        assert!(delay.mvar_id_pending().eq(ax.borrow()));
+        assert!(phm::id_value(projected.borrow().l_decls(), ui.borrow()).is_none());
+        assert!(phm::id_value(projected.borrow().l_assignment(), ui.borrow()).is_some());
+        let restored = add_expr_decl(erased.clone(), ax.borrow(), dx);
+        let mut restored = add_expr_decl(restored, by.borrow(), dy).into_mut();
+        restored.update_l_decls(|map| insert_map(map, IdKeys, ui.clone(), du));
+        let restored = restored.into_obj();
+        sync(rt, restored.borrow()).unwrap();
+        assert_eq!(rt.host.hs.known_mvar(ax.borrow(), false), Some(a));
+        assert_eq!(rt.host.hs.known_mvar(by.borrow(), false), Some(b));
+        assert_eq!(rt.host.hs.known_mvar(ui.borrow(), true), Some(i));
+        assert_eq!(rt.elab().m.assignment(a), Some(prop));
+        assert_eq!(rt.elab().m.delayed(b).unwrap().pending, a);
+        assert_eq!(rt.elab().m.lassignment(i), Some(one));
+        assert!(rt.elab().m.mdecl(a).declared());
+        assert!(rt.elab().m.mdecl(b).declared());
+        assert_eq!(rt.elab().m.lmvar_depth(i), 0);
+        sync(rt, erased.borrow()).unwrap();
+        assert!(!rt.elab().m.mdecl(a).declared());
+        assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
+        sync(rt, base.borrow()).unwrap();
+        assert!(rt.elab().m.mdecl(a).declared());
+        assert_eq!(rt.elab().m.lassignment(i), Some(one));
+    });
+}
+
+/// A detached run can allocate only expressions when its caller has only levels, or vice versa.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn disjoint_contexts_reset_both_counters() {
+    level_input_fixture(|rt| {
+        let base = rt.host.sync.f.empty_mctx();
+        let exprs = with_counters(base.clone(), 1, 0);
+        let levels = with_counters(base.clone(), 0, 1);
+        assert!(starts_before(exprs.borrow(), levels.borrow()));
+        assert!(starts_before(levels.borrow(), exprs.borrow()));
+        assert!(!starts_before(exprs.borrow(), base.borrow()));
+        assert!(!starts_before(levels.borrow(), base.borrow()));
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn assignments_and_delayed_dependencies_do_not_declare_their_names() {
+    level_input_fixture(|rt| {
+        let base = initial(rt, &[]).unwrap();
+        let prop = rt.elab().m.st.prop();
+        let d = Obj::<lean::Name>::of_str("delayed");
+        let p = Obj::<lean::Name>::of_str("pending");
+        let x = Obj::<lean::Name>::of_str("direct");
+        let delay = Obj::<lean::DelayedMetavarAssignment>::new(Obj::array_of(std::iter::empty()), p.clone());
+        let next = assign_delayed(base.clone(), d.borrow(), delay);
+        let next = assign_expr(next, x.borrow(), super::super::boundary::lean_expr(&mut rt.host, prop));
+        sync(rt, next.borrow()).unwrap();
+        let [delayed, pending, direct] = [&d, &p, &x].map(|id| rt.host.hs.known_mvar(id.borrow(), false).unwrap());
+        assert_eq!(rt.elab().m.delayed(delayed).unwrap().pending, pending);
+        assert_eq!(rt.elab().m.assignment(direct), Some(prop));
+        for i in [delayed, pending, direct] {
+            assert!(!rt.elab().m.mdecl(i).declared());
+            let version = rt.host.sync.versions.last().unwrap();
+            assert!(version.skipped(i));
+            assert!(!version.open.contains(&i));
+        }
+        let root = rt.elab().m.st.mvar(delayed);
+        let out = write_back(rt, next, &[root]).unwrap();
+        for name in [&d, &p, &x] {
+            assert!(super::super::phm::id_value(out.borrow().decls(), name.borrow()).is_none());
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn changing_a_level_index_preserves_a_hidden_native_assignment() {
+    level_input_fixture(|rt| {
+        let u = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let sort = rt.elab().m.st.sort(u);
+        let entry = initial(rt, &[sort]).unwrap();
+        let name = super::super::handles::level_name(&mut rt.host, i);
+        let changed = with_counters(add_level_decl(entry, name.borrow(), 0, 3), 0, 4);
+        rt.elab().m.lassign_set(i, crate::level::Level(0));
+        sync(rt, changed.borrow()).unwrap();
+        assert_eq!(rt.elab().m.lassignment(i), Some(crate::level::Level(0)));
+        let written = write_back(rt, changed, &[sort]).unwrap();
+        assert!(super::super::phm::id_value(written.borrow().l_assignment(), name.borrow()).is_some());
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn hidden_assignments_survive_derived_and_restored_contexts() {
+    level_input_fixture(|rt| {
+        let u = rt.elab().m.new_lmvar();
+        let LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let sort = rt.elab().m.st.sort(u);
+        let one = rt.elab().m.st.lv.succ(crate::level::Level(0));
+        let ty = rt.elab().m.st.sort(one);
+        let x = rt.elab().m.new_mvar(ty, MKind::Natural);
+        let E::MVar(j) = rt.elab().m.st.get(x) else { unreachable!() };
+        let entry = initial(rt, &[sort, x]).unwrap();
+        let level = super::super::handles::level_name(&mut rt.host, i);
+        let name = mvar_name(&mut rt.host, j);
+        let prop = rt.elab().m.st.prop();
+        rt.elab().m.assign(j, prop);
+        rt.elab().m.lassign_set(i, one);
+        let first = with_counters(entry.clone(), 2, 1);
+        sync(rt, first.borrow()).unwrap();
+        let second = with_counters(first, 3, 1);
+        sync(rt, second.borrow()).unwrap();
+        sync(rt, entry.borrow()).unwrap();
+        assert_eq!(rt.elab().m.assignment(j), None);
+        assert_eq!(rt.elab().m.lassignment(i), None);
+        sync(rt, second.borrow()).unwrap();
+        let out = write_back(rt, second, &[]).unwrap();
+        assert!(super::super::phm::id_value(out.borrow().e_assignment(), name.borrow()).is_some());
+        assert!(super::super::phm::id_value(out.borrow().l_assignment(), level.borrow()).is_some());
+        let again = write_back(rt, out.clone(), &[]).unwrap();
+        assert!(again.borrow().same(out.borrow()));
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn compression_distinguishes_open_variables_from_unpublished_assignments() {
+    for pending in [false, true] {
+        level_input_fixture(move |rt| {
+            let m = &mut rt.elab().m;
+            let u = m.new_lmvar();
+            let v = m.new_lmvar();
+            let LNode::MVar(i) = m.st.lv.get(u) else { unreachable!() };
+            let LNode::MVar(j) = m.st.lv.get(v) else { unreachable!() };
+            let sort = m.st.sort(u);
+            let one = m.st.lv.succ(crate::level::Level(0));
+            let ty = m.st.sort(one);
+            let x = m.new_mvar(ty, MKind::Natural);
+            let E::MVar(k) = m.st.get(x) else { unreachable!() };
+            m.lassign_set(i, v);
+            m.lassign_set(j, one);
+            let entry = initial(rt, &[sort, x]).unwrap();
+            let name = mvar_name(&mut rt.host, k);
+            if pending {
+                let prop = rt.elab().m.st.prop();
+                rt.elab().m.assign(k, prop);
+            }
+            let before = rt.elab().m.trail_len();
+            assert_eq!(rt.elab().m.instantiate_level(u), one);
+            assert!(rt.elab().m.trail_len() > before);
+            let out = record_compression(rt, entry.clone(), before, super::super::terms::Compressed::default()).unwrap();
+            assert!(!entry.borrow().same(out.borrow()));
+            let version = rt.host.sync.versions.last().unwrap();
+            assert!(version.open.contains(&k));
+            assert_eq!(version.scan_open, pending);
+            let written = write_back(rt, out, &[]).unwrap();
+            assert_eq!(super::super::phm::id_value(written.borrow().e_assignment(), name.borrow()).is_some(), pending);
+        });
+    }
 }
