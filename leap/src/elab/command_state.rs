@@ -365,7 +365,7 @@ mod tests {
         let live = &mut elab.command;
         live.scope.ns = outer;
         let saved = live.scope.clone();
-        live.scopes.push(command::OuterScope { id: 1, header: inner, saved });
+        live.scopes.push(command::OuterScope { id: 1, header: inner, saved, local_attrs_from: None });
         live.scope.ns = inner;
         live.decl_refs.insert(decl, site(12));
         live.marked_meta.insert(decl);

@@ -249,6 +249,9 @@ pub struct OuterScope {
     pub id: u64,
     pub header: Name,
     pub saved: crate::shared::Shared<Scope>,
+    /// When `end_local_scope` cleared `delimitsLocal` on this scope, the `local_attrs_len()` mark
+    /// from which `end_scopes` propagates subsequent local attributes to `saved`.
+    pub local_attrs_from: Option<[usize; 5]>,
 }
 
 /// The current namespace and `open`s as the parser asks for them (`open … in` inside a command, parser names in
@@ -491,13 +494,11 @@ impl<C: Core> Elab<C> {
         self.trace_floor = outer_floor;
         let cleanup = (|| -> R<()> {
             self.flush_traces(&reference, traces)?;
-            // A file command reports its tasks after the command's own messages, the output of its isolated streams last
-            // among them (`doElab`). A nested command returns its tasks to its caller.
-            if self.commands_running == 0 && !super::lean_meta::in_forwarded_command::<C>() {
+            // `doElab` captures the whole top-level command, including synchronous linters.
+            // A frontend that defers the tasks also closes the streams in `finish_command_log`.
+            if self.commands_running == 0 && !self.defer_task_logs && !super::lean_meta::in_forwarded_command::<C>() {
                 self.finish_output(None)?;
-                if !self.defer_task_logs {
-                    self.report_task_logs(tasks)?;
-                }
+                self.report_task_logs(tasks)?;
             }
             Ok(())
         })();
@@ -548,20 +549,24 @@ impl<C: Core> Elab<C> {
         self.decl_doc_lctx = None;
     }
 
-    /// What a command leaves for its end, done in the scope it was elaborated in: the namespaces and records it
-    /// registered, its definitions compiled, and what Lean does after compiling them.
-    pub(super) fn finish_command(&mut self) -> R<()> {
-        self.finish_command_on(None)
-    }
-
-    fn finish_command_on(&mut self, compiler: Option<Compiler<'_, C>>) -> R<()> {
-        // The namespaces the command registered, for importers.
+    /// The records of declarations already added, visible to the compiler and to a caller
+    /// that catches a compilation exception. Each record belongs to the layer adding it.
+    pub(super) fn publish_command_entries(&mut self) {
         for ns in std::mem::take(&mut self.new_namespaces) {
             let rec = crate::record::Record::Tag(crate::record::Tag::Namespace, ns);
             self.m.add_entry(&rec);
             self.effects.entries.push(rec);
         }
         self.publish_pending_entries();
+    }
+
+    /// Finish publication, compilation and after-compilation work in the command's scope.
+    pub(super) fn finish_command(&mut self) -> R<()> {
+        self.finish_command_on(None)
+    }
+
+    fn finish_command_on(&mut self, compiler: Option<Compiler<'_, C>>) -> R<()> {
+        self.publish_command_entries();
         // Lean compiles once the declaration is done: its state goes first, so that realizations the compiler asks
         // for are of the earlier declarations they are for.
         if !self.compile_queue.is_empty() || !self.inline_marks.is_empty() || !self.implemented_by.is_empty() {
@@ -868,15 +873,12 @@ impl<C: Core> Elab<C> {
             }).and_then(|_| {
                 self.take_macro_scopes(1);
                 self.end_local_scope(1);
-                let before = self.command.scope.local_attrs_len();
-                self.elab_nested_command(&stx.args()[2])?;
-                Ok(self.command.scope.local_attrs_since(before))
+                self.elab_nested_command(&stx.args()[2])
             });
             self.take_macro_scopes(1);
-            self.end_scopes(None)?;
-            self.command.scope.add_local_attrs(r?);
-            self.command.scope.sync(&mut self.m);
-            return Ok(());
+            let ended = self.end_scopes(None);
+            r?;
+            return ended;
         }
         // `expandNamespacedDeclaration` runs before the command elaborators for a declaration.
         if builtin_macros && stx.node_kind() == Some(self.k.declaration)
@@ -948,6 +950,20 @@ impl<C: Core> Elab<C> {
                 _ => self.elab_gen_injective_theorems(&c),
             };
         }
+        if kind == self.k.end_local_scope {
+            let num = syntax.arg(1);
+            let depth = if num.kind() == self.k.num {
+                num.arg(0)
+                    .atom_val()
+                    .and_then(super::syntax_cmds::decode_numeral::<num_bigint::BigUint>)
+                    .map(|n| usize::try_from(&n).unwrap_or(usize::MAX))
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            self.end_local_scope(depth);
+            return Ok(());
+        }
         if [k.namespace, k.section, k.noncomputable_section, k.end, k.open, k.variable, k.universe,
             k.include, k.omit, k.attribute, k.set_option].contains(&kind)
         {
@@ -995,12 +1011,8 @@ impl<C: Core> Elab<C> {
         let depth = self.m.st_ref().names.num_parts(ns);
         self.end_local_scope(depth);
         self.command.scope.sync(&mut self.m);
-        let before = self.command.scope.local_attrs_len();
         let result = f(self);
-        let added = self.command.scope.local_attrs_since(before);
         let ended = self.end_scopes(Some(ns));
-        self.command.scope.add_local_attrs(added);
-        self.command.scope.sync(&mut self.m);
         result.and_then(|value| ended.map(|()| value))
     }
 
@@ -3657,7 +3669,7 @@ impl<C: Core> Elab<C> {
         self.register_namespace(ns)?;
         let saved = self.command.scope.clone();
         let id = self.alloc_scope_id();
-        self.command.scopes.push(OuterScope { id, header, saved });
+        self.command.scopes.push(OuterScope { id, header, saved, local_attrs_from: None });
         self.command.scope.simp_depth = self.command.scopes.len();
         self.command.scope.ns = ns;
         let layer = self.m.local_entry_layer();
@@ -3739,7 +3751,36 @@ impl<C: Core> Elab<C> {
     fn end_local_scope(&mut self, depth: usize) {
         let layer = self.m.local_entry_layer();
         self.scope_effect(ParserEffect::EndLocalScope(depth, layer));
-        self.command.scope.simp_depth = self.command.scopes[self.command.scopes.len() - depth].saved.simp_depth;
+        let len = self.command.scopes.len();
+        let d = depth.min(len);
+        if d > 0 {
+            // Flush already-marked inner scopes from innermost down before marking newly cleared outer scopes,
+            // so entries added after an earlier smaller `end_local_scope` stop at the scope that was delimiting
+            // when they were added (matching `ScopedEnvExtension.stateStackModify`).
+            for i in (0..len).rev() {
+                let Some(mark) = self.command.scopes[i].local_attrs_from else { break };
+                let (added, new_mark) = if i + 1 == len {
+                    (self.command.scope.local_attrs_since(mark), self.command.scope.local_attrs_len())
+                } else {
+                    let child = &self.command.scopes[i + 1].saved;
+                    (child.local_attrs_since(mark), child.local_attrs_len())
+                };
+                self.command.scopes[i].saved.add_local_attrs(added);
+                self.command.scopes[i].local_attrs_from = Some(new_mark);
+            }
+            let start = len - d;
+            let target_simp_depth = self.command.scopes[start].saved.simp_depth;
+            self.command.scope.simp_depth = target_simp_depth;
+            for i in start..len {
+                let mark = if i + 1 == len {
+                    self.command.scope.local_attrs_len()
+                } else {
+                    self.command.scopes[i + 1].saved.simp_depth = target_simp_depth;
+                    self.command.scopes[i + 1].saved.local_attrs_len()
+                };
+                self.command.scopes[i].local_attrs_from.get_or_insert(mark);
+            }
+        }
     }
 
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
@@ -3774,9 +3815,13 @@ impl<C: Core> Elab<C> {
                     Some(_) => "invalid 'end', name mismatch".to_string(),
                 });
             }
+            let propagated = outer.local_attrs_from.map(|before| self.command.scope.local_attrs_since(before));
             // The scope's local simp theorems leave their sets.
             self.leave_local_simp_scope(self.command.scopes.len() + 1);
             self.command.scope = outer.saved;
+            if let Some(added) = propagated {
+                self.command.scope.add_local_attrs(added);
+            }
             let layer = self.m.local_entry_layer();
             self.scope_effect(ParserEffect::PopScope(layer));
         }
@@ -3819,5 +3864,65 @@ mod tests {
         assert!(e.m.find(flat).is_some());
         assert!(e.m.find(preloaded).is_none());
         assert!(e.m.find(equation).is_none());
+    }
+
+    #[test]
+    fn end_local_scope_propagates_only_post_marker_local_attrs_across_nested_scopes() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let ns_a = e.m.n("A");
+        let ns_b = e.m.n("B");
+        let ns_c = e.m.n("C");
+        let pre_a = e.m.n("pre_a");
+        let pre_b = e.m.n("pre_b");
+        let post_b = e.m.n("post_b");
+        let pre_c = e.m.n("pre_c");
+        let post_c = e.m.n("post_c");
+        let post_a = e.m.n("post_a");
+        let push_local = |e: &mut Elab<Meta>, name: Name| {
+            e.command.scope.simproc_erasures.push((name, true), 0);
+        };
+
+        e.push_scope(ns_a, ns_a).unwrap();
+        push_local(&mut e, pre_a);
+        e.push_scope(ns_b, ns_b).unwrap();
+        push_local(&mut e, pre_b);
+        // `end_local_scope 0` and over-deep `end_local_scope 99` must not panic; depth 2 clears both A and B.
+        e.end_local_scope(0);
+        e.end_local_scope(2);
+        assert_eq!(e.command.scope.simp_depth, 0);
+        push_local(&mut e, post_b);
+        e.end_scopes(Some(ns_b)).unwrap();
+        // A's `simp_depth` was also lowered by `end_local_scope 2` and must remain 0 after `end B`.
+        assert_eq!(e.command.scope.simp_depth, 0);
+        // A second nested scope C with `end_local_scope 1` must preserve both `post_b` and `post_c` in A.
+        e.push_scope(ns_c, ns_c).unwrap();
+        push_local(&mut e, pre_c);
+        e.end_local_scope(1);
+        assert_eq!(e.command.scope.simp_depth, 0);
+        push_local(&mut e, post_c);
+        e.end_scopes(Some(ns_c)).unwrap();
+        push_local(&mut e, post_a);
+        e.end_scopes(Some(ns_a)).unwrap();
+        e.end_local_scope(99);
+
+        let kept: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
+        assert_eq!(kept, vec![post_b, post_c, post_a]);
+
+        // Clearing an outer scope after an inner one already took entries must not leak the earlier entry out of A:
+        // `section A; section B; end_local_scope 1; add X; end_local_scope 2; add Y; end B; end A` keeps only Y outside.
+        let x = e.m.n("X");
+        let y = e.m.n("Y");
+        e.push_scope(ns_a, ns_a).unwrap();
+        e.push_scope(ns_b, ns_b).unwrap();
+        e.end_local_scope(1);
+        push_local(&mut e, x);
+        e.end_local_scope(2);
+        push_local(&mut e, y);
+        e.end_scopes(Some(ns_b)).unwrap();
+        let in_a: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
+        assert_eq!(in_a, vec![post_b, post_c, post_a, x, y]);
+        e.end_scopes(Some(ns_a)).unwrap();
+        let outside: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
+        assert_eq!(outside, vec![post_b, post_c, post_a, y]);
     }
 }
