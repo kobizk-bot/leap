@@ -3763,12 +3763,16 @@ mod tests {
             let pa = en.push(Val::Neutral(Head::Proj(c, 0, a), 0));
             let pb = en.push(Val::Neutral(Head::Proj(c, 0, b), 0));
             assert!(!en.congruent_chain(pa, pb));
-            let mut prefix = discard;
-            for _ in 0..64 {
-                prefix = en.neutral_apply(prefix, a);
+            // The only difference is in the first, absent slot. The side
+            // comparison declines applications wider than the mask.
+            let (mut wide_a, mut wide_b) = (ca, cb);
+            for _ in 1..64 {
+                wide_a = en.neutral_apply(wide_a, a);
+                wide_b = en.neutral_apply(wide_b, a);
             }
-            let over_a = en.neutral_apply(prefix, a);
-            let over_b = en.neutral_apply(prefix, b);
+            assert_eq!(en.absent_pair(wide_a, wide_b), visible);
+            let over_a = en.neutral_apply(wide_a, a);
+            let over_b = en.neutral_apply(wide_b, a);
             assert!(!en.absent_pair(over_a, over_b));
             let extend = |en: &mut Engine<'_>, left, right| {
                 let partial = en.neutral_apply(plus, left);
@@ -3782,9 +3786,12 @@ mod tests {
             }
             // One real difference at the bottom, or two at the top, cannot
             // establish conversion. A miss records no negative verdict.
-            let two = extend(&mut en, z, b);
             assert!(!en.congruent_chain(x, z));
-            assert!(!en.congruent_chain(x, two));
+            for (l1, l2, r1, r2) in [(a, x, b, y), (x, a, y, b)] {
+                let left = extend(&mut en, l1, l2);
+                let right = extend(&mut en, r1, r2);
+                assert!(!en.congruent_chain(left, right));
+            }
             assert!(!en.is_unequal(0, pack(x.0, z.0)));
             assert_eq!(en.congruent_chain(x, y), visible);
             if visible {
@@ -3796,6 +3803,10 @@ mod tests {
                 assert!(en.aborted);
                 en.probe = None;
                 en.aborted = false;
+                en.failure = None;
+                // After unfolding, a second scan is unavailable.
+                en.budget = crate::limits::Budget::fixed(1);
+                assert!(en.conv_delta(x, y, true).is_err());
                 en.failure = None;
                 en.budget = crate::limits::Budget::fixed(1);
                 assert_eq!(en.conv(x, y).ok(), Some(true));
