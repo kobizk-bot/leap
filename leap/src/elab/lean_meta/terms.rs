@@ -6898,7 +6898,8 @@ mod tests {
                 let f4_lean = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat.succ"), Obj::list_of(std::iter::empty())).unwrap();
                 let sub4_lean = mk_app(rt, f4_lean.clone(), a_obj_g.clone()).unwrap();
                 let app4_lean = mk_app(rt, sub4_lean.clone(), m4_lean.clone()).unwrap();
-                // Convert `app4_lean` to native so `hs.has_conv_expr(app4_lean.addr())` is true.
+                // Convert shared `app4_lean` to native so `hs.has_conv_expr(app4_lean.addr())` is true.
+                let _pin4 = app4_lean.clone();
                 let _ = super::super::handles::to_expr(&mut rt.host, app4_lean.borrow().erase()).unwrap();
                 assert!(rt.host.hs.has_conv_expr(app4_lean.borrow().addr()));
                 let outer4_lean = mk_app(rt, f4_lean, app4_lean.clone()).unwrap();
