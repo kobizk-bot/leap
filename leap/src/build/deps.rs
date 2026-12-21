@@ -542,7 +542,9 @@ impl DependencySet {
 
     /// The set's modules that the stock export `export` lists (its `modules.txt`): a project's pinned export is the
     /// project's import closure, so a build of the project loads its own dependencies of a set that several projects
-    /// share. They are closed under imports.
+    /// share. They are closed under imports. The result has no layers, as a published project set has none: a set
+    /// `leap build` wrote over the toolchain's (a workspace's baseline set) loses the toolchain modules the export does
+    /// not list, so its layers would no longer count its modules.
     pub fn within(self, export: &Path) -> DependencySet {
         let listed = std::fs::read_to_string(export.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", export.join("modules.txt").display()));
         let listed: rustc_hash::FxHashSet<&str> = listed.lines().collect();
@@ -553,7 +555,6 @@ impl DependencySet {
                 panic!("{}: {} imports {}, which {} does not list", self.dir.display(), m.header.module, d.module, export.display());
             }
         }
-        assert!(self.layers.is_none(), "{}: a probe's set is a toolchain's", self.dir.display());
         let lossy_modules = self.lossy_modules.into_iter().filter(|m| kept.contains(m.as_str())).collect();
         DependencySet { dir: self.dir, modules, layers: None, lossy_modules, reader_lease: self.reader_lease }
     }
