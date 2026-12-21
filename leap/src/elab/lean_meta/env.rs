@@ -6871,11 +6871,10 @@ fn with_kernel_environment<C: Core, T>(
     rt: &mut Rt<H<C>>, env: Env<'_>, query: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<T> {
     if !env.engine() { return query(rt); }
-    super::proof_worker::Owners::submit_prefix(rt)?;
     realize::with_environment(rt, env, |rt| {
         let view = hidden_constants(rt, env.epoch());
         let outer = rt.elab().m.replace_branch_view(view);
-        let result = query(rt);
+        let result = super::proof_worker::Owners::submit_prefix(rt).and_then(|()| query(rt));
         super::leave_caller(rt, outer);
         result
     })
@@ -12958,9 +12957,7 @@ lean_rt::prim! {
 /// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
 /// declaration in its own context (`realize::add_to_saved`).
 fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<Obj> {
-    super::proof_worker::Owners::submit_prefix(rt)?;
-    let checked = env;
-    realize::add_to_saved(rt, checked, |rt| add_decl_here(rt, checked, d, check, limits))
+    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check, limits))
 }
 
 fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bool, limits: &crate::kernel::worker::Limits) -> R<Obj> {
@@ -12971,6 +12968,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, d: Ref<'_>, check: bo
         None
     };
     let result = (|| -> R<Obj> {
+        super::proof_worker::Owners::submit_prefix(rt)?;
         let added: crate::meta::R<Vec<Name>> = match if d.is_scalar() { 4 } else { d.obj_tag() } {
             0..=3 | 5 => {
                 let aux = decode_decls(rt, d)?;
@@ -13192,9 +13190,9 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, call: AddDecl<'_>) -> R<Obj> {
     let nested_frontend = call.state.with_value(rt, |st| realize::in_import_root(rt, Env::lean(st.env()).scope()));
     let default = !nested_frontend && rt.elab().m.opts().elab_async;
     let async_check = can_fork && super::options::bool_in(opts.borrow(), key.borrow(), default);
-    if !async_check { super::proof_worker::Owners::submit_prefix(rt)?; }
     let view = super::enter_caller(rt, call.state);
     let r = realize::with_core_environment(rt, call.state, |rt| {
+        if !async_check { super::proof_worker::Owners::submit_prefix(rt)?; }
         add_decl_active(rt, call, opts.borrow(), async_check, nested_frontend)
     });
     super::leave_caller(rt, view);

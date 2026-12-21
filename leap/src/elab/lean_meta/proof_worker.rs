@@ -752,7 +752,9 @@ impl Owner {
         if let Some(result) = self.completed.borrow().as_ref() {
             return result.as_ref().map(|_| ()).map_err(Clone::clone);
         }
+        let previous = rt.host.proofs.running.replace(self.index);
         let mut result = self.run(rt);
+        rt.host.proofs.running = previous;
         let value = result.as_mut().ok().and_then(|(out, _)| out.take_proof());
         self.proof.finish_on_owner(value);
         let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -838,7 +840,7 @@ impl Owner {
             |rt| {
                 // This proof can perform synchronous kernel work before
                 // the driver returns to its publication queue.
-                Owners::advance(rt, self.index, true).map_err(Trap)?;
+                Owners::submit_prefix(rt)?;
                 self.job.setup(rt.elab(), &values).map_err(Trap)?;
                 let (out, roots) = self.job.run(rt, &self.options).map_err(Trap)?;
                 // Promote every root before closing the proof's handle
@@ -857,7 +859,14 @@ impl Owner {
 }
 
 #[derive(Default)]
-pub(super) struct Owners(std::collections::VecDeque<Weak<Owner>>);
+pub(super) struct Owners {
+    jobs: std::collections::VecDeque<Weak<Owner>>,
+    // A resumed body owns its original position, even inside a callback
+    // using another environment. It can only demand its predecessors.
+    running: Option<usize>,
+}
+
+enum Demand { Kernel, Effects }
 
 pub(in crate::elab) fn resolve_nested<C: Core>(e: &mut Elab<C>, n: Name) {
     if !e.m.env().has_pending_theorems() || e.m.st_ref().names.is_reader()
@@ -874,8 +883,8 @@ pub(in crate::elab) fn resolve_nested<C: Core>(e: &mut Elab<C>, n: Name) {
 
 impl Owners {
     fn add(&mut self, owner: &Rc<Owner>) {
-        while self.0.front().is_some_and(|job| job.strong_count() == 0) { self.0.pop_front(); }
-        self.0.push_back(Rc::downgrade(owner));
+        while self.jobs.front().is_some_and(|job| job.strong_count() == 0) { self.jobs.pop_front(); }
+        self.jobs.push_back(Rc::downgrade(owner));
     }
 
     /// A prefix lookup needs the branch even when an exact lookup only
@@ -883,7 +892,7 @@ impl Owners {
     pub(super) fn nested<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>, name: Name,
     ) -> lean_rt::interp::R<()> {
-        if rt.host.proofs.0.is_empty() || rt.host.elab_ref().m.env().index_of(name).is_some() { return Ok(()); }
+        if rt.host.proofs.jobs.is_empty() || rt.host.elab_ref().m.env().index_of(name).is_some() { return Ok(()); }
         Self::demand(rt, name, false)
     }
 
@@ -892,7 +901,7 @@ impl Owners {
     pub(super) fn demand<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>, name: Name, public: bool,
     ) -> lean_rt::interp::R<()> {
-        if rt.host.proofs.0.is_empty() { return Ok(()); }
+        if rt.host.proofs.jobs.is_empty() { return Ok(()); }
         let m = &rt.host.elab_ref().m;
         if !m.env().has_pending_theorems() { return Ok(()); }
         let name = match m.env().index_of(name) {
@@ -900,7 +909,7 @@ impl Owners {
             None if let Some((parent, _)) = m.env().proof_parent(m.st_ref(), name) => parent,
             _ => return Ok(()),
         };
-        let interrupted = rt.host.proofs.0.iter().filter_map(Weak::upgrade)
+        let interrupted = rt.host.proofs.jobs.iter().filter_map(Weak::upgrade)
             .find(|j| j.name == name).is_some_and(|job| job.proof.needs_owner());
         if interrupted { Self::resume(rt)?; }
         Ok(())
@@ -912,9 +921,9 @@ impl Owners {
     pub(super) fn submit_prefix<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>,
     ) -> lean_rt::interp::R<()> {
-        if rt.host.proofs.0.is_empty() || !rt.host.elab_ref().m.env().has_pending_theorems() { return Ok(()); }
+        if rt.host.proofs.jobs.is_empty() || !rt.host.elab_ref().m.env().has_pending_theorems() { return Ok(()); }
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
-        Self::advance(rt, usize::MAX, true).map_err(Trap)
+        Self::advance(rt, Demand::Kernel).map_err(Trap)
     }
 
     /// Interruption retires the pool. Finish the bodies on their original
@@ -922,18 +931,24 @@ impl Owners {
     pub(super) fn resume<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>,
     ) -> lean_rt::interp::R<()> {
-        if rt.host.proofs.0.is_empty() { return Ok(()); }
+        if rt.host.proofs.jobs.is_empty() { return Ok(()); }
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
-        Self::advance(rt, usize::MAX, false).map_err(Trap)
+        Self::advance(rt, Demand::Effects).map_err(Trap)
     }
 
-    fn advance(rt: &mut Runtime, before: usize, submit: bool) -> Result<()> {
-        let jobs: Vec<_> = rt.host.proofs.0.iter().filter_map(Weak::upgrade)
+    fn advance(rt: &mut Runtime, demand: Demand) -> Result<()> {
+        let submit = matches!(demand, Demand::Kernel);
+        let before = rt.host.proofs.running.unwrap_or(usize::MAX);
+        let jobs: Vec<_> = rt.host.proofs.jobs.iter().filter_map(Weak::upgrade)
             .take_while(|job| job.index < before).collect();
         for job in jobs {
-            let env = &rt.elab().m.env;
-            if env.index_of(job.name) != Some(job.index) || env.pending_theorem(job.index).is_none() {
-                continue;
+            // A kernel operation observes only the selected installations.
+            // Initialized cells are shared across scopes, so a write must
+            // also wait for proofs absent from the caller's environment.
+            if submit {
+                let m = &rt.elab().m;
+                if m.branch_installation(job.name) != Some(job.index as u32)
+                    || m.env.pending_theorem(job.index).is_none() { continue; }
             }
             if job.proof.needs_owner() { job.resolve(rt)?; }
             if submit { job.submit(rt.elab())?; }
