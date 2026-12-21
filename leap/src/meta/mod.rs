@@ -1908,6 +1908,9 @@ pub struct Meta {
     pub(super) compressed_from: FxHashMap<u32, smallvec::SmallVec<[(Expr, u64); 2]>>,
     /// Active trail counts of `Undo::Reassign` and `Undo::LReassign` per metavariable ID,
     /// maintained across push/restore so `instantiateMVars` can detect prior native compressions.
+    /// Cleared conservatively wherever `compressed_from` is cleared while `Undo::Reassign`/`LReassign`
+    /// entries remain on the trail: undo tolerates missing entries, and restoring across a clear may
+    /// leave the map empty for earlier reassignments (conservative misses only, never wrong values).
     reassigned_m: FxHashMap<u32, u32>,
     reassigned_l: FxHashMap<u32, u32>,
     /// Value of `assign_epoch` at the most recent universe-level metavariable change (assign, undo, reset, adopt).
@@ -3648,8 +3651,8 @@ impl Meta {
         if self.massign[m as usize].is_some() {
             self.undo_epoch += 1;
             self.compressed_from.clear();
-        self.reassigned_m.clear();
-        self.reassigned_l.clear();
+            self.reassigned_m.clear();
+            self.reassigned_l.clear();
         } else {
             self.compressed_from.remove(&m);
         }
@@ -3684,8 +3687,8 @@ impl Meta {
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
                 self.compressed_from.clear();
-        self.reassigned_m.clear();
-        self.reassigned_l.clear();
+                self.reassigned_m.clear();
+                self.reassigned_l.clear();
                 self.massign[m as usize] = Some(v);
                 self.massign_epoch[m as usize] = self.assign_epoch;
                 self.push_trail(Undo::SetAssignment(m, old, had_wb), true);
@@ -3804,8 +3807,8 @@ impl Meta {
         if self.dassign.contains_key(&m) {
             self.undo_epoch += 1;
             self.compressed_from.clear();
-        self.reassigned_m.clear();
-        self.reassigned_l.clear();
+            self.reassigned_m.clear();
+            self.reassigned_l.clear();
         }
         self.assign_epoch += 1;
         let old = self.dassign.insert(m, Delayed { fvars, pending });
@@ -3896,8 +3899,8 @@ impl Meta {
         if old.is_some() {
             self.undo_epoch += 1;
             self.compressed_from.clear();
-        self.reassigned_m.clear();
-        self.reassigned_l.clear();
+            self.reassigned_m.clear();
+            self.reassigned_l.clear();
         }
         self.assign_epoch += 1;
         self.last_lassign_change = self.imv_epoch();

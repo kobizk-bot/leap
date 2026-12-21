@@ -2551,7 +2551,8 @@ fn direct_mvar_val<C: Core>(
 
 /// Check whether `name` is delayed-assigned (in the engine or in `mctx.d_assignment`) with an assigned
 /// pending goal, pre-normalizing its pending goal via Pass 1 (matching stock's `instantiate_direct_fn`
-/// `get_assignment(mid_pending)`).
+/// `get_assignment(mid_pending)`). Using `direct_mvar_val(..).is_some()` intentionally treats a
+/// `visiting_lean` cycle on the pending goal as non-resolvable.
 fn check_delayed_mvar_pass1<C: Core>(
     rt: &mut Rt<H<C>>,
     ctx: &mut Pass1Ctx<'_>,
@@ -4453,11 +4454,20 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 pub(super) struct Compressed {
     pub(super) exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
     pub(super) levels: Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+    /// Engine expression metavariables whose pre-call native compression needs syncing into `mctx`
+    /// (values are read from `rt.elab().m.assignment(j)` after instantiation so same-call
+    /// compressions are never overwritten or rolled back).
+    pub(super) prior_expr_mvars: Vec<u32>,
+    /// Engine universe metavariables whose pre-call native compression needs syncing into `mctx`.
+    pub(super) prior_level_mvars: Vec<u32>,
 }
 
 impl Compressed {
     pub(super) fn is_empty(&self) -> bool {
-        self.exprs.is_empty() && self.levels.is_empty()
+        self.exprs.is_empty()
+            && self.levels.is_empty()
+            && self.prior_expr_mvars.is_empty()
+            && self.prior_level_mvars.is_empty()
     }
 }
 
@@ -4662,80 +4672,92 @@ fn live_full_key<C: Core>(
 
 /// Drain `todo_levels` and `todo_lean_levels`, collecting any universe metavariables already
 /// path-compressed natively (`is_reassigned_lmvar`) whose `mctx.l_assignment` entry still holds
-/// an older uncompressed level, and following those stale entries transitively.
+/// an older uncompressed level, instantiating any engine-bound metavariables found along those
+/// stale chains (so the trail carries their compressions too), and recording prior IDs in `out`.
 fn drain_prior_level_compressions<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<'_, lean::MetavarContext>,
-    todo_levels: &mut smallvec::SmallVec<[crate::level::Level; 8]>,
-    todo_lean_levels: &mut smallvec::SmallVec<[Obj<lean::Level>; 8]>,
-    seen_native: &mut FxHashSet<crate::level::Level>,
-    seen_lean: &mut FxHashSet<usize>,
-    seen_lmvar: &mut FxHashSet<u32>,
-    out: &mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+    todo_levels: &mut smallvec::SmallVec<[(crate::level::Level, bool); 8]>,
+    todo_lean_levels: &mut smallvec::SmallVec<[(Obj<lean::Level>, bool); 8]>,
+    seen_native: &mut FxHashMap<crate::level::Level, bool>,
+    seen_lean: &mut FxHashMap<usize, bool>,
+    seen_lmvar: &mut FxHashMap<u32, bool>,
+    out: &mut Vec<u32>,
 ) -> R<()> {
     use crate::level::LNode;
     loop {
-        if let Some(u) = todo_levels.pop() {
-            if !rt.elab().m.st_ref().lv.has_mvar(u) || !seen_native.insert(u) {
+        if let Some((u, on_stale)) = todo_levels.pop() {
+            if !rt.elab().m.st_ref().lv.has_mvar(u)
+                || seen_native.get(&u).is_some_and(|&was_stale| was_stale || !on_stale)
+            {
                 continue;
             }
+            seen_native.insert(u, on_stale);
             match rt.elab().m.st_ref().lv.get(u) {
                 LNode::MVar(mid) => {
-                    if !seen_lmvar.insert(mid) {
+                    if seen_lmvar.get(&mid).is_some_and(|&was_stale| was_stale || !on_stale) {
                         continue;
                     }
-                    if let Some(lv_nat) = rt.elab().m.lassignment(mid) {
+                    seen_lmvar.insert(mid, on_stale);
+                    if let Some(mut lv_nat) = rt.elab().m.lassignment(mid) {
+                        if on_stale && rt.elab().m.st_ref().lv.has_mvar(lv_nat) {
+                            let u_mv = rt.elab().m.st().lv.mvar(mid);
+                            let _ = rt.elab().m.instantiate_level(u_mv);
+                            lv_nat = rt.elab().m.lassignment(mid).unwrap();
+                        }
                         if rt.elab().m.is_reassigned_lmvar(mid)
                             && let Some(v_mctx) = phm_lmvar_value(&rt.host.hs, mctx.l_assignment(), mid).map(Ref::to_owned)
                             && constructors::level_bits(rt, v_mctx.borrow())? & (1 << 32) != 0
                             && super::handles::known_level(&mut rt.host, v_mctx.borrow().erase())? != Some(lv_nat)
+                            && super::handles::to_level(&mut rt.host, v_mctx.borrow().erase())? != lv_nat
                         {
-                            todo_lean_levels.push(v_mctx);
-                            let name = super::handles::lmvar_name(&mut rt.host, mid);
-                            let lv_lean = super::handles::level(&mut rt.host, lv_nat);
-                            out.push((name, lv_lean));
+                            todo_lean_levels.push((v_mctx, true));
+                            out.push(mid);
                         }
                         if rt.elab().m.st_ref().lv.has_mvar(lv_nat) {
-                            todo_levels.push(lv_nat);
+                            todo_levels.push((lv_nat, on_stale));
                         }
                     }
                 }
-                LNode::Succ(a) => todo_levels.push(a),
+                LNode::Succ(a) => todo_levels.push((a, on_stale)),
                 LNode::Max(a, b) | LNode::IMax(a, b) => {
-                    todo_levels.push(b);
-                    todo_levels.push(a);
+                    todo_levels.push((b, on_stale));
+                    todo_levels.push((a, on_stale));
                 }
                 LNode::Zero | LNode::Param(_) => {}
             }
             continue;
         }
-        let Some(ul) = todo_lean_levels.pop() else { break };
+        let Some((ul, on_stale)) = todo_lean_levels.pop() else { break };
         let er = ul.borrow().erase();
         if let Some((kf, _)) = er.external_word() && kf & 0xff == super::handles::K_LEVEL {
-            todo_levels.push(crate::level::Level((kf >> 32) as u32));
+            todo_levels.push((crate::level::Level((kf >> 32) as u32), on_stale));
             continue;
         }
-        if constructors::level_bits(rt, ul.borrow())? & (1 << 32) == 0 || !seen_lean.insert(er.addr()) {
+        if constructors::level_bits(rt, ul.borrow())? & (1 << 32) == 0
+            || seen_lean.get(&er.addr()).is_some_and(|&was_stale| was_stale || !on_stale)
+        {
             continue;
         }
+        seen_lean.insert(er.addr(), on_stale);
         match ul.borrow().view(rt)? {
             lean::LevelView::Mvar(v) => {
                 let id = v.field0(rt)?;
                 if let Some(&mid) = rt.host.hs.lmvar_bindings().get(&lean_rt::name::NameRef(id)) {
                     let lv = rt.elab().m.st().lv.mvar(mid);
-                    todo_levels.push(lv);
+                    todo_levels.push((lv, on_stale));
                 } else if let Some(v_mctx) = super::phm::id_value(mctx.l_assignment(), id) {
-                    todo_lean_levels.push(v_mctx.to_owned());
+                    todo_lean_levels.push((v_mctx.to_owned(), on_stale));
                 }
             }
-            lean::LevelView::Succ(v) => todo_lean_levels.push(v.field0(rt)?.to_owned()),
+            lean::LevelView::Succ(v) => todo_lean_levels.push((v.field0(rt)?.to_owned(), on_stale)),
             lean::LevelView::Max(v) => {
-                todo_lean_levels.push(v.field1(rt)?.to_owned());
-                todo_lean_levels.push(v.field0(rt)?.to_owned());
+                todo_lean_levels.push((v.field1(rt)?.to_owned(), on_stale));
+                todo_lean_levels.push((v.field0(rt)?.to_owned(), on_stale));
             }
             lean::LevelView::Imax(v) => {
-                todo_lean_levels.push(v.field1(rt)?.to_owned());
-                todo_lean_levels.push(v.field0(rt)?.to_owned());
+                todo_lean_levels.push((v.field1(rt)?.to_owned(), on_stale));
+                todo_lean_levels.push((v.field0(rt)?.to_owned(), on_stale));
             }
             lean::LevelView::Zero | lean::LevelView::Param(_) => {}
         }
@@ -4745,21 +4767,29 @@ fn drain_prior_level_compressions<C: Core>(
 
 /// Collect universe metavariables reachable from `root` that the engine already path-compressed
 /// before this `instantiateLevelMVarsImp` call, while `mctx.l_assignment` still holds an older
-/// uncompressed level.
+/// uncompressed level (instantiating any stale-chain members the main call skipped).
 pub(super) fn collect_prior_level_compressions<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<'_, lean::MetavarContext>,
     root: Ref<'_, lean::Level>,
-    out: &mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+    out: &mut Vec<u32>,
 ) -> R<()> {
-    if !rt.elab().m.has_reassigned_lmvars() || super::phm::phm_empty(mctx.l_assignment()) {
+    if super::phm::phm_empty(mctx.l_assignment()) {
+        return Ok(());
+    }
+    let er = root.erase();
+    if let Some((kf, _)) = er.external_word() && kf & 0xff == super::handles::K_LEVEL {
+        if !rt.elab().m.st_ref().lv.has_mvar(crate::level::Level((kf >> 32) as u32)) {
+            return Ok(());
+        }
+    } else if constructors::level_bits(rt, root)? & (1 << 32) == 0 {
         return Ok(());
     }
     let mut todo_levels = smallvec::SmallVec::new();
-    let mut todo_lean_levels = smallvec::smallvec![root.to_owned()];
-    let mut seen_native = FxHashSet::default();
-    let mut seen_lean = FxHashSet::default();
-    let mut seen_lmvar = FxHashSet::default();
+    let mut todo_lean_levels = smallvec::smallvec![(root.to_owned(), false)];
+    let mut seen_native = FxHashMap::default();
+    let mut seen_lean = FxHashMap::default();
+    let mut seen_lmvar = FxHashMap::default();
     drain_prior_level_compressions(
         rt, mctx, &mut todo_levels, &mut todo_lean_levels,
         &mut seen_native, &mut seen_lean, &mut seen_lmvar, out,
@@ -4768,38 +4798,57 @@ pub(super) fn collect_prior_level_compressions<C: Core>(
 
 /// Collect expression and universe metavariables reachable from `root` that the engine already
 /// path-compressed before this `instantiateExprMVarsImp` call, while `mctx` still holds older
-/// uncompressed entries (following pre-compression chains stored in `mctx`).
+/// uncompressed entries (instantiating any engine-bound members along stale pre-compression chains
+/// that the main call skipped, and recording prior IDs so `record_compression` reads post-call values).
 pub(super) fn collect_prior_expr_compressions<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<'_, lean::MetavarContext>,
     root: E,
+    had_prior_e: bool,
+    had_prior_l: bool,
     comp: &mut Compressed,
 ) -> R<()> {
-    let check_e = rt.elab().m.has_reassigned_mvars() && !super::phm::phm_empty(mctx.e_assignment());
-    let check_l = rt.elab().m.has_reassigned_lmvars() && !super::phm::phm_empty(mctx.l_assignment());
+    let check_e = had_prior_e && !super::phm::phm_empty(mctx.e_assignment());
+    let check_l = had_prior_l && !super::phm::phm_empty(mctx.l_assignment());
     if !check_e && !check_l {
         return Ok(());
     }
+    let root_er = root.erase();
+    if let Some((kf, _)) = root_er.external_word() && kf & 0xff == super::handles::K_EXPR {
+        if !rt.elab().m.st_ref().ex.has_any_mvar(crate::expr::Expr((kf >> 32) as u32)) {
+            return Ok(());
+        }
+    } else if (expr_flags(rt, root)? >> 41) & 3 == 0 {
+        return Ok(());
+    }
     let d_empty = super::phm::phm_empty(mctx.d_assignment());
-    let mut seen_lean: FxHashSet<usize> = FxHashSet::default();
-    let mut seen_native: FxHashSet<crate::expr::Expr> = FxHashSet::default();
-    let mut seen_mvar: FxHashSet<u32> = FxHashSet::default();
-    let mut todo_lean: smallvec::SmallVec<[Obj<lean::Expr>; 16]> = smallvec::smallvec![root.to_owned()];
-    let mut todo_native: smallvec::SmallVec<[crate::expr::Expr; 16]> = smallvec::SmallVec::new();
-    let mut todo_levels: smallvec::SmallVec<[crate::level::Level; 8]> = smallvec::SmallVec::new();
-    let mut todo_lean_levels: smallvec::SmallVec<[Obj<lean::Level>; 8]> = smallvec::SmallVec::new();
+    let l_nonempty = !super::phm::phm_empty(mctx.l_assignment());
+    let mut seen_lean: FxHashMap<usize, bool> = FxHashMap::default();
+    let mut seen_native: FxHashMap<crate::expr::Expr, bool> = FxHashMap::default();
+    let mut seen_mvar: FxHashMap<u32, bool> = FxHashMap::default();
+    let mut todo_lean: smallvec::SmallVec<[(Obj<lean::Expr>, bool); 16]> = smallvec::smallvec![(root.to_owned(), false)];
+    let mut todo_native: smallvec::SmallVec<[(crate::expr::Expr, bool); 16]> = smallvec::SmallVec::new();
+    let mut todo_levels: smallvec::SmallVec<[(crate::level::Level, bool); 8]> = smallvec::SmallVec::new();
+    let mut todo_lean_levels: smallvec::SmallVec<[(Obj<lean::Level>, bool); 8]> = smallvec::SmallVec::new();
 
     let visit_native_mvar = |rt: &mut Rt<H<C>>,
                                  mid: u32,
-                                 seen_mvar: &mut FxHashSet<u32>,
-                                 todo_lean: &mut smallvec::SmallVec<[Obj<lean::Expr>; 16]>,
-                                 todo_native: &mut smallvec::SmallVec<[crate::expr::Expr; 16]>,
+                                 on_stale: bool,
+                                 seen_mvar: &mut FxHashMap<u32, bool>,
+                                 todo_lean: &mut smallvec::SmallVec<[(Obj<lean::Expr>, bool); 16]>,
+                                 todo_native: &mut smallvec::SmallVec<[(crate::expr::Expr, bool); 16]>,
                                  comp: &mut Compressed|
      -> R<()> {
-        if !seen_mvar.insert(mid) {
+        if seen_mvar.get(&mid).is_some_and(|&was_stale| was_stale || !on_stale) {
             return Ok(());
         }
-        if let Some(v_nat) = rt.elab().m.assignment(mid) {
+        seen_mvar.insert(mid, on_stale);
+        if let Some(mut v_nat) = rt.elab().m.assignment(mid) {
+            if on_stale && rt.elab().m.st_ref().ex.has_any_mvar(v_nat) {
+                let mvar_expr = rt.elab().m.st().mvar(mid);
+                let _ = rt.elab().m.instantiate_mvars(mvar_expr);
+                v_nat = rt.elab().m.assignment(mid).unwrap();
+            }
             if check_e
                 && rt.elab().m.is_reassigned_mvar(mid)
                 && let Some(v_mctx) = phm_mvar_value(&rt.host.hs, mctx.e_assignment(), mid).map(Ref::to_owned)
@@ -4809,137 +4858,144 @@ pub(super) fn collect_prior_expr_compressions<C: Core>(
                 let v_lean = rt.host.hs.conv_rev_expr(v_nat)
                     .unwrap_or_else(|| super::boundary::lean_expr(&mut rt.host, v_nat));
                 if !eq(rt, v_mctx.borrow(), v_lean.borrow(), false)? {
-                    todo_lean.push(v_mctx);
-                    let name = super::handles::mvar_name(&mut rt.host, mid);
-                    comp.exprs.push((name, v_lean));
+                    todo_lean.push((v_mctx, true));
+                    comp.prior_expr_mvars.push(mid);
                 }
             }
             if rt.elab().m.st_ref().ex.has_any_mvar(v_nat) {
-                todo_native.push(v_nat);
+                todo_native.push((v_nat, on_stale));
             }
         }
         if let Some(pending) = rt.elab().m.delayed(mid).map(|d| d.pending) {
             let p_expr = rt.elab().m.st().mvar(pending);
-            todo_native.push(p_expr);
+            todo_native.push((p_expr, on_stale));
         } else if !d_empty
             && let Some(da) = phm_mvar_value(&rt.host.hs, mctx.d_assignment(), mid)
         {
-            todo_lean.push(mk_mvar(da.mvar_id_pending().to_owned()));
+            todo_lean.push((mk_mvar(da.mvar_id_pending().to_owned()), on_stale));
         }
         Ok(())
     };
 
     loop {
-        if let Some(x) = todo_native.pop() {
-            if !rt.elab().m.st_ref().ex.has_any_mvar(x) || !seen_native.insert(x) {
+        if let Some((x, on_stale)) = todo_native.pop() {
+            if !rt.elab().m.st_ref().ex.has_any_mvar(x)
+                || seen_native.get(&x).is_some_and(|&was_stale| was_stale || !on_stale)
+            {
                 continue;
             }
+            seen_native.insert(x, on_stale);
             use crate::expr::E as NE;
             match rt.elab().m.st_ref().get(x) {
                 NE::MVar(mid) => {
-                    visit_native_mvar(rt, mid, &mut seen_mvar, &mut todo_lean, &mut todo_native, comp)?;
+                    visit_native_mvar(rt, mid, on_stale, &mut seen_mvar, &mut todo_lean, &mut todo_native, comp)?;
                 }
                 NE::Sort(u) => {
-                    if check_l && rt.elab().m.st_ref().lv.has_mvar(u) {
-                        todo_levels.push(u);
+                    if (check_l || (on_stale && l_nonempty)) && rt.elab().m.st_ref().lv.has_mvar(u) {
+                        todo_levels.push((u, on_stale));
                     }
                 }
                 NE::Const(_, us) => {
-                    if check_l && rt.elab().m.st_ref().lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
+                    if (check_l || (on_stale && l_nonempty))
+                        && rt.elab().m.st_ref().lv.list_flags(us) & crate::level::HAS_MVAR != 0
+                    {
                         let lv = &rt.elab().m.st_ref().lv;
                         for &u in lv.list_get(us) {
                             if lv.has_mvar(u) {
-                                todo_levels.push(u);
+                                todo_levels.push((u, on_stale));
                             }
                         }
                     }
                 }
                 NE::App(f, a) => {
-                    todo_native.push(a);
-                    todo_native.push(f);
+                    todo_native.push((a, on_stale));
+                    todo_native.push((f, on_stale));
                 }
                 NE::Lam(_, _, t, b) | NE::Pi(_, _, t, b) => {
-                    todo_native.push(b);
-                    todo_native.push(t);
+                    todo_native.push((b, on_stale));
+                    todo_native.push((t, on_stale));
                 }
                 NE::Let(_, t, v, b, _) => {
-                    todo_native.push(b);
-                    todo_native.push(v);
-                    todo_native.push(t);
+                    todo_native.push((b, on_stale));
+                    todo_native.push((v, on_stale));
+                    todo_native.push((t, on_stale));
                 }
                 NE::MData(_, b) | NE::Proj(_, _, b) => {
-                    todo_native.push(b);
+                    todo_native.push((b, on_stale));
                 }
                 NE::BVar(_) | NE::FVar(_) | NE::Nat(_) | NE::BigNat(_) | NE::Str(_) => {}
             }
             continue;
         }
-        let Some(e) = todo_lean.pop() else { break };
+        let Some((e, on_stale)) = todo_lean.pop() else { break };
         let er = e.borrow().erase();
         if let Some((kf, _)) = er.external_word() && kf & 0xff == super::handles::K_EXPR {
-            todo_native.push(crate::expr::Expr((kf >> 32) as u32));
+            todo_native.push((crate::expr::Expr((kf >> 32) as u32), on_stale));
             continue;
         }
-        if (expr_flags(rt, e.borrow())? >> 41) & 3 == 0 || !seen_lean.insert(er.addr()) {
+        if (expr_flags(rt, e.borrow())? >> 41) & 3 == 0
+            || seen_lean.get(&er.addr()).is_some_and(|&was_stale| was_stale || !on_stale)
+        {
             continue;
         }
+        seen_lean.insert(er.addr(), on_stale);
         match e.borrow().view(rt)? {
             ExprView::Mvar(v) => {
                 let name = v.mvar_id(rt)?;
                 if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)) {
-                    visit_native_mvar(rt, mid, &mut seen_mvar, &mut todo_lean, &mut todo_native, comp)?;
+                    visit_native_mvar(rt, mid, on_stale, &mut seen_mvar, &mut todo_lean, &mut todo_native, comp)?;
                 } else {
                     if let Some(val) = super::phm::id_value(mctx.e_assignment(), name) {
-                        todo_lean.push(val.to_owned());
+                        todo_lean.push((val.to_owned(), on_stale));
                     }
                     if !d_empty
                         && let Some(da) = super::phm::id_value(mctx.d_assignment(), name)
                     {
-                        todo_lean.push(mk_mvar(da.mvar_id_pending().to_owned()));
+                        todo_lean.push((mk_mvar(da.mvar_id_pending().to_owned()), on_stale));
                     }
                 }
             }
             ExprView::Sort(v) => {
-                if check_l {
-                    todo_lean_levels.push(v.u(rt)?.to_owned());
+                if check_l || (on_stale && l_nonempty) {
+                    todo_lean_levels.push((v.u(rt)?.to_owned(), on_stale));
                 }
             }
             ExprView::Const(v) => {
-                if check_l {
+                if check_l || (on_stale && l_nonempty) {
                     for u in v.us(rt)?.iter() {
-                        todo_lean_levels.push(u.to_owned());
+                        todo_lean_levels.push((u.to_owned(), on_stale));
                     }
                 }
             }
             ExprView::App(v) => {
-                todo_lean.push(v.arg(rt)?.to_owned());
-                todo_lean.push(v.fn_(rt)?.to_owned());
+                todo_lean.push((v.arg(rt)?.to_owned(), on_stale));
+                todo_lean.push((v.fn_(rt)?.to_owned(), on_stale));
             }
             ExprView::Lam(v) => {
-                todo_lean.push(v.body(rt)?.to_owned());
-                todo_lean.push(v.binder_type(rt)?.to_owned());
+                todo_lean.push((v.body(rt)?.to_owned(), on_stale));
+                todo_lean.push((v.binder_type(rt)?.to_owned(), on_stale));
             }
             ExprView::ForallE(v) => {
-                todo_lean.push(v.body(rt)?.to_owned());
-                todo_lean.push(v.binder_type(rt)?.to_owned());
+                todo_lean.push((v.body(rt)?.to_owned(), on_stale));
+                todo_lean.push((v.binder_type(rt)?.to_owned(), on_stale));
             }
             ExprView::LetE(v) => {
-                todo_lean.push(v.body(rt)?.to_owned());
-                todo_lean.push(v.value(rt)?.to_owned());
-                todo_lean.push(v.type_(rt)?.to_owned());
+                todo_lean.push((v.body(rt)?.to_owned(), on_stale));
+                todo_lean.push((v.value(rt)?.to_owned(), on_stale));
+                todo_lean.push((v.type_(rt)?.to_owned(), on_stale));
             }
-            ExprView::Mdata(v) => todo_lean.push(v.expr(rt)?.to_owned()),
-            ExprView::Proj(v) => todo_lean.push(v.struct_(rt)?.to_owned()),
+            ExprView::Mdata(v) => todo_lean.push((v.expr(rt)?.to_owned(), on_stale)),
+            ExprView::Proj(v) => todo_lean.push((v.struct_(rt)?.to_owned(), on_stale)),
             ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Lit(_) => {}
         }
     }
-    if check_l && (!todo_levels.is_empty() || !todo_lean_levels.is_empty()) {
-        let mut seen_lv_nat = FxHashSet::default();
-        let mut seen_lv_lean = FxHashSet::default();
-        let mut seen_lmvar = FxHashSet::default();
+    if !todo_levels.is_empty() || !todo_lean_levels.is_empty() {
+        let mut seen_lv_nat = FxHashMap::default();
+        let mut seen_lv_lean = FxHashMap::default();
+        let mut seen_lmvar = FxHashMap::default();
         drain_prior_level_compressions(
             rt, mctx, &mut todo_levels, &mut todo_lean_levels,
-            &mut seen_lv_nat, &mut seen_lv_lean, &mut seen_lmvar, &mut comp.levels,
+            &mut seen_lv_nat, &mut seen_lv_lean, &mut seen_lmvar, &mut comp.prior_level_mvars,
         )?;
     }
     Ok(())
