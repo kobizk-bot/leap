@@ -3465,6 +3465,12 @@ pub fn log_library_failures<H: Host>(rt: &mut Rt<H>, failures: Ref<'_, Array<Laz
     rt.call_stub(575, (failures, a, a2, a3, a4, field5, ))
 }
 
+/// `Leap.declValueInfo : Lean.Syntax → Lean.Name → Lean.Syntax → Bool → Lean.Elab.Info`
+#[inline(always)]
+pub fn decl_value_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, decl_name: Obj<Name>, header_ref: Obj<Syntax>, is_proof: bool) -> R<Obj<Info>> {
+    rt.call_stub(576, (stx, decl_name, header_ref, is_proof, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -4043,4 +4049,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.extendLibraryTree", Sig { params: &[<Erased as Param>::PASS, <Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Nat, LazyPreDiscrTree<Any>>>> as Param>::PASS], result: <Obj<LazyDiscrTree<Prod<Nat, Any>>> as Param>::PASS }),
     ("Lean.Meta.LibrarySearch.libSearchFindDecls", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Param>::PASS }),
     ("Leap.logLibraryFailures", Sig { params: &[<Ref<'static, Array<LazyImportFailure>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.declValueInfo", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Info> as Param>::PASS }),
 ];

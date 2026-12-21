@@ -755,6 +755,16 @@ fn kernel_check_closes_over_the_current_declaration_of_a_dependency() {
     check_project(&[("Aeneas", include_str!("../fixtures/kernel_check_local_alias.lean"))]);
 }
 
+#[test]
+fn instantiated_local_contexts_keep_their_own_types_and_let_values() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiated_local_contexts.lean"))]);
+}
+
+#[test]
+fn metavariable_types_and_assignments_use_the_callers_local_declarations() {
+    check_project(&[("CompPoly", include_str!("../fixtures/indirect_local_contexts.lean"))]);
+}
+
 /// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
 /// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
 #[test]
@@ -762,6 +772,13 @@ fn info_tree_terms_keep_their_metavariables() {
     let project = check_project(&[("CompPoly", include_str!("../fixtures/info_terms_uninstantiated.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap_or_default();
     assert!(!messages.contains("Forbidden variable"), "{messages}");
+}
+
+/// Metaprograms can see the value and original header before an asynchronous
+/// proof completes. Synchronous bodies also record their auxiliary locals.
+#[test]
+fn declaration_values_use_source_headers_and_proof_local_contexts() {
+    check_project(&[("CompPoly", include_str!("../fixtures/declaration_values.lean"))]);
 }
 
 /// Forwarded commands (`elabCommand` inside `withNewMCtxDepth`, such as `ToJson`/`FromJson` deriving)

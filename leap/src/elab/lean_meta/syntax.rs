@@ -68,6 +68,8 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over_sig(find::has_missing::<C>());
+    rt.over_sig(find::global_attribute_in::<C>());
     rt.over_sig(find::find::<C>());
     rt.over_sig(file_map::<C>());
     rt.over_sig(format_pretty::<C>());

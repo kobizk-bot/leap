@@ -1885,10 +1885,10 @@ fn same_decl<C: Core>(
     let ty = to_expr_in(rt, c, parts.ty.erase())?;
     let val = match parts.val { None => None, Some(v) => Some(to_expr_in(rt, c, v.erase())?) };
     let kind = local_kind(rt, l, &parts)?;
-    let m = &mut rt.elab().m;
-    let native = m.fdecl(x).clone();
-    let same = native.kind == kind && native.nondep == parts.nondep && m.instantiate_mvars(native.ty) == m.instantiate_mvars(ty)
-        && native.val.map(|v| m.instantiate_mvars(v)) == val.map(|v| m.instantiate_mvars(v));
+    // A Lean declaration retains the expressions it was made with, including any
+    // metavariables. A solution in one context may be absent from another.
+    let native = rt.host.elab_ref().m.fdecl(x);
+    let same = (native.kind, native.nondep, native.ty, native.val) == (kind, parts.nondep, ty, val);
     if same { rt.host.sync.locals.matched.insert(x, d.to_owned()); }
     Ok(same)
 }
