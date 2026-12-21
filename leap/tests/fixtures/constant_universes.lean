@@ -108,4 +108,40 @@ run_meta do
   guard ((← instantiateLevelMVars u) == .succ (.succ .zero))
   expectError "unexpected bound variable #2" (discard <| inferType (mkBVar 2))
 
+-- Constructing the mismatch infers the argument's type again. Its lazy
+-- message must still see the caller's assignments when it is printed.
+run_meta do
+  let nat := mkConst ``Nat
+  let b := mkConst ``Bool
+  let m ← mkFreshExprMVar (mkSort 1)
+  let n ← mkFreshExprMVar (mkSort 1)
+  m.mvarId!.assign n
+  n.mvarId!.assign b
+  let saved ← withLocalDeclD `g (← mkArrow nat m) fun g => do
+    let a := mkApp g (mkNatLit 0)
+    try
+      discard <| mkAppM' (mkConst ``Nat.succ) #[a]
+      pure MessageData.nil
+    catch ex => pure ex.toMessageData
+  for _ in [:2] do
+    let text ← saved.toString
+    guard (text == "Application type mismatch: The argument\n  g 0\nhas type\n  Bool\nbut is expected to have type\n  Nat\nin the application\n  Nat.succ (g 0)")
+    guard ((← instantiateMVars m) == b)
+
+-- An error raised at a subterm takes its reference from the subterm and
+-- the rest of the reader from the call.
+run_elab do
+  let outer := Syntax.atom (.synthetic ⟨7⟩ ⟨9⟩) "marker"
+  let inner := Syntax.ident (.synthetic ⟨15⟩ ⟨27⟩) "notInScope".toRawSubstring `notInScope []
+  withRef outer <| withOptions (fun o => o.setBool `pp.universes true) do
+    try
+      discard <| Lean.Elab.Term.withoutErrToSorry <| Lean.Elab.Term.elabTerm inner none
+      throwError "expected an unknown identifier"
+    catch ex =>
+      let .error ref data := ex | throw ex
+      let .withContext ctx _ := data | throwError "no captured reader: {data}"
+      guard (ref.getPos? == inner.getPos?)
+      guard (ctx.opts.getBool `pp.universes false)
+      guard ((← data.toString) == "Unknown identifier `notInScope`")
+
 end UniverseArguments

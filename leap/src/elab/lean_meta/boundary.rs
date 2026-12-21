@@ -868,7 +868,7 @@ fn error_exception<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj> {
 impl EnteredMeta<'_> {
     /// Write back and number the call's variables before projecting a captured error.
     /// The throwing action runs in Lean and can itself call back into native Meta.
-    pub(super) fn leave_error<C: Core, T>(self, rt: &mut Rt<H<C>>, err: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+    pub(super) fn leave_error<C: Core, T: lean_rt::verified::Shape>(self, rt: &mut Rt<H<C>>, err: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
         leave(rt, self, &[])?.ex_result(rt, err)
     }
 }
@@ -2182,9 +2182,9 @@ pub(super) struct ExitedMeta<'a> {
 }
 
 impl ExitedMeta<'_> {
-    fn throw<C: Core, T>(
+    fn throw<C: Core, T: lean_rt::verified::Shape>(
         self, rt: &mut Rt<H<C>>, msg: &crate::meta::Msg,
-        ctx: Obj<lean::MetaContext>, local: Obj<lean::MetavarContext>,
+        ctx: Obj<lean::MetaContext>, local: Obj<lean::MetavarContext>, reference: Option<&crate::syntax::Syntax>,
     ) -> R<Obj<IoResult<T>>> {
         let action = throw_action(rt, "", msg)?;
         // MessageData.formatAux has independent metavariable bindings. Freeze
@@ -2193,22 +2193,38 @@ impl ExitedMeta<'_> {
         let mut ctx = ctx.into_mut();
         ctx.set_lctx(super::env::retain_value(rt, ctx.get().lctx())?);
         ctx.set_local_instances(super::env::retain_value(rt, ctx.get().local_instances())?);
+        let mut cctx = self.m.cctx.to_owned();
+        if let Some(reference) = reference {
+            let mut at = cctx.into_mut();
+            at.set_ref(super::syntax::to_lean_owned(&mut rt.host, reference));
+            cctx = at.into_obj();
+        }
         let mut st = self.m.sref.get_owned().into_mut();
+        let base = st.get().mctx().to_owned();
         st.set_mctx(super::env::retain_value(rt, local.borrow())?);
         let temporary = rt.new_ref(st.into_obj());
-        rt.apply_obj(action, [
-            ctx.into_obj().erase(), temporary.erase(), self.m.cctx.to_owned().erase(), self.m.csref.to_owned().erase(), Obj::scalar(0),
-        ])
+        // Constructing the message can infer types in the temporary state.
+        // Freeze the result with those bindings, then restore the caller on
+        // every exit, including a trap during evaluation or retention.
+        let lctx = rt.elab().m.lctx();
+        let result: R<Obj<IoResult<T>>> = rt.apply_obj(action, [
+            ctx.into_obj().erase(), temporary.erase(), cctx.erase(), self.m.csref.to_owned().erase(), Obj::scalar(0),
+        ]);
+        let result = result.and_then(|out| super::env::retain_value(rt, out.borrow()));
+        let restored = state::sync(rt, base.borrow());
+        rt.elab().m.set_lctx(lctx);
+        restored?;
+        result
     }
 
     /// Keep the calling MetaM's reference, environment and options. A captured
     /// error can also depend on a telescope and assignments that have unwound.
-    pub(super) fn ex_result<C: Core, T>(self, rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+    pub(super) fn ex_result<C: Core, T: lean_rt::verified::Shape>(self, rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
         let caller = self.m;
-        if let Some(error) = e.error_msg() && error.reference().is_none() {
+        if let Some(error) = e.error_msg() {
             if let Some(msg) = error.deferred() {
                 let local = caller.sref.with_value(rt, |st| st.mctx().to_owned());
-                return self.throw(rt, msg, caller.ctx.to_owned(), local);
+                return self.throw(rt, msg, caller.ctx.to_owned(), local, error.reference());
             }
             if let Some((reader, msg)) = error.structure().and_then(|data| data.native_throw()) {
                 let m = &mut rt.elab().m;
@@ -2217,7 +2233,7 @@ impl ExitedMeta<'_> {
                 let base = caller.sref.with_value(rt, |st| st.mctx().to_owned());
                 let local = state::extend_captured_context(rt, base, &diagnostic.variables)?;
                 let ctx = state::diagnostic_reader(rt, caller.ctx, self.entry, diagnostic.local)?;
-                return self.throw(rt, &msg, ctx, local);
+                return self.throw(rt, &msg, ctx, local, error.reference());
             }
         }
         let ex = exception_with_ref(rt, e, |_| caller.cctx.ref_().to_owned())?;
@@ -3697,7 +3713,7 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
             let base = m.sref.with_value(rt, |st| st.mctx().to_owned());
             let local = state::extend_captured_context(rt, base, &ctx.variables)?;
             let msg = crate::meta::Msg::Throw { lean: crate::meta::LeanThrow::AppTypeMismatch, args: vec![f, x] };
-            return caller.throw(rt, &msg, m.ctx.to_owned(), local);
+            return caller.throw(rt, &msg, m.ctx.to_owned(), local, None);
         }
         Err(e) => return old.leave_error(rt, e),
     };

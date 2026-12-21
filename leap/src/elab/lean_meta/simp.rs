@@ -2480,7 +2480,7 @@ fn continue_run<'a, C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bo
 }
 
 /// The `EIO` result of a native step: `ok` with `v`, or the error thrown.
-fn step_out<C: Core, T, U>(rt: &mut Rt<H<C>>, caller: boundary::ExitedMeta<'_>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> Obj<U>) -> R<Obj<IoResult<U>>> {
+fn step_out<C: Core, T, U: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, caller: boundary::ExitedMeta<'_>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> Obj<U>) -> R<Obj<IoResult<U>>> {
     match r {
         Ok(x) => Ok(Obj::<IoResult<U>>::ok(v(rt, x))),
         Err(e) => caller.ex_result(rt, e),
