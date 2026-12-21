@@ -441,11 +441,17 @@ pub fn received_signal() -> i32 {
 static ATEXIT_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static ATEXIT_INSTALLED: Once = Once::new();
 
-extern "C" fn remove_registered_dirs() {
+/// Run any directory removals registered with [`remove_dir_at_exit`] now, draining the list so a
+/// later `atexit` run or repeated call does not remove them twice.
+pub fn run_registered_dir_cleanups() {
     let dirs = std::mem::take(&mut *ATEXIT_DIRS.lock().unwrap_or_else(|e| e.into_inner()));
     for dir in dirs {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+extern "C" fn remove_registered_dirs() {
+    run_registered_dir_cleanups();
 }
 
 /// Register `dir` to be removed recursively when the process exits normally (`atexit`).
@@ -720,6 +726,22 @@ mod tests {
     fn unix_stream_peer_uid_matches_self() {
         let (a, _b) = UnixStream::pair().unwrap();
         assert!(peer_is_self_uid(&a).unwrap());
+    }
+
+    #[test]
+    fn run_registered_dir_cleanups_removes_and_drains() {
+        let dir = std::env::temp_dir().join(format!("leap-sys-cleanup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/file"), b"ok").unwrap();
+        remove_dir_at_exit(dir.clone());
+        run_registered_dir_cleanups();
+        assert!(!dir.exists());
+        // Recreating after drain must not be removed by a second cleanup call.
+        std::fs::create_dir_all(&dir).unwrap();
+        run_registered_dir_cleanups();
+        assert!(dir.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
