@@ -6,8 +6,9 @@
 #                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
 #                 of data until it names nothing new.
 #   run JOB OUT   builds, waits for the data (~/.ci/inputs: ready or failed), runs the job into OUT and writes its result,
-#                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is the merge's first parent
-#                 (main).
+#                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is what the merge is
+#                 compared with: its first parent (main), or for a merge group whose check stands for the groups ahead of
+#                 it, the first parent of the earliest of them.
 # The jobs:
 #   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD) and the lowered unsafe budgets the merge
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
