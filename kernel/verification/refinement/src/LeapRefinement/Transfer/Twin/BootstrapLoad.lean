@@ -3,12 +3,11 @@ module
 public import LeapRefinement.Transfer.AgreePost
 public import LeapRefinement.Transfer.Twin.ParseViewNames
 public import LeapRefinement.Transfer.Twin.ReadOnlyLoopReplay
-public import LeapRefinement.Host.Twin.Bodies.L000_11
+public import LeapRefinement.Host.Twin.Bodies.L002_4
 public import LeapRefinement.Host.Twin.Bodies.L002_5
 public import LeapRefinement.Host.Twin.Bodies.L006_3
 public import LeapRefinement.Host.Twin.Bodies.L007_2
 public import LeapRefinement.Host.Twin.Bodies.L008_1
-public import LeapRefinement.Host.Twin.Recovers.L000_11
 public import LeapRefinement.Host.Twin.Recovers.L001_4
 public import LeapRefinement.Host.Twin.Recovers.L002_5
 public import LeapRefinement.Host.Twin.Recovers.L003_5
@@ -40,7 +39,7 @@ private def ViewsBootOK (v : parse.views.ModuleViews) : Prop :=
 
 -- Map.get specialization for `env.name_map` in `parse.views.Input.spelling`.
 derive_transfer_source Leap.Host.Transfer.storage.Map.get.i1040473751_L000_11_src
-  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_11
+  from Leap.Host.Twin.Body.Kernel.storage.Map.get.i1040473751.LeapRefinement.Host.Twin.Bodies.L000_6
   with "0"
 
 -- Map.get_base and Map.get specializations for `env.decls` in `L000_1` (used by `contains_key` below).
@@ -706,10 +705,10 @@ private theorem bootstrap_layout_matches_agree {own : Option InputId} {self : pa
       ((Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches self sections).eval
        (Twin.Body.Kernel.parse.views.bootstrap.Input.bootstrap_layout_matches self sections).entry) := by
   have hAll1 : ∀ iter, PureReplyAgreement own
-      ((Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).eval
-       (Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).entry) := by
+      ((Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).eval
+       (Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).entry) := by
     intro iter
-    rw [Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body]
+    rw [Twin.Body.StdModel.all.i827400028.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body]
     refine (AgreePost.mutual (Inv := fun _ st => st.2 = self) (Post := fun _ _ _ => True) ?_ rfl).agree
     intro idx st calls oracle hst; cases idx; subst hst
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun a _ => ?_
@@ -728,10 +727,10 @@ private theorem bootstrap_layout_matches_agree {own : Option InputId} {self : pa
       refine AgreePost.mdite (fun _ => AgreePost.mcall (oracle () _) ha1)
         (fun _ => AgreePost.mlift fun _ _ => trivial)
   have hAll2 : ∀ iter, PureReplyAgreement own
-      ((Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).eval
-       (Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5 iter self).entry) := by
+      ((Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).eval
+       (Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4 iter self).entry) := by
     intro iter
-    rw [Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_5.eq_body]
+    rw [Twin.Body.StdModel.all.i2302669535.LeapRefinement.Host.Twin.Bodies.L002_4.eq_body]
     refine (AgreePost.mutual (Inv := fun _ st => st.2 = self) (Post := fun _ _ _ => True) ?_ rfl).agree
     intro idx st calls oracle hst; cases idx; subst hst
     refine AgreePost.mbind (AgreePost.mlift fun _ _ => trivial) fun a _ => ?_

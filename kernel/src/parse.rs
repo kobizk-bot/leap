@@ -2176,7 +2176,7 @@ impl Input {
                     }
                 }
                 crate::term::NodeView::Const(name, empty) => {
-                    if self.env.names().try_get(name as usize).is_none() {
+                    if (name as usize) >= self.env.names().len() {
                         return Err("unknown name handle".into());
                     }
                     let arity = match scope.iter().find(|(n, _)| *n == name) {
@@ -2219,7 +2219,7 @@ impl Input {
                     todo.push(c);
                 }
                 crate::term::NodeView::Proj(name, _, argument) => {
-                    if self.env.names().try_get(name as usize).is_none() {
+                    if (name as usize) >= self.env.names().len() {
                         return Err("unknown name handle".into());
                     }
                     let owner = self.get_dependency(name)?;
@@ -2550,7 +2550,9 @@ impl Input {
                 if coverage_ok && covered_count == job_count && seen.iter().all(|&s| s) {
                     Ok(())
                 } else {
-                    Err("batch coverage mismatch: not every queued declaration was verified exactly once".into())
+                    Err(crate::error::Error::Internal(
+                        "batch coverage mismatch: not every queued declaration was verified exactly once".into(),
+                    ))
                 }
             }
             (None, Some((err_idx, err))) => Err(if batch.reordered && err_idx > 0 {
@@ -2584,7 +2586,7 @@ impl Input {
                 self.stores.push(store);
                 found.map(|(_, err)| err)
             }
-            Err(()) => Some("worker panic".into()),
+            Err(()) => Some(crate::error::Error::Internal("worker panic".into())),
         };
         // `recheck_run` returned or its unwind was caught: its fork is gone.
         self.t.retire(lease);
@@ -2779,7 +2781,7 @@ impl Input {
             Ok(dispatched) => dispatched,
             Err(e) => {
                 self.release_batch(batch);
-                return Err(e.into());
+                return Err(crate::error::Error::Internal(format!("cannot create checker thread: {e}").into()));
             }
         };
         Ok((dispatched, batch))
@@ -3325,7 +3327,7 @@ fn settle_worker_outcome(
 ) -> (Option<(usize, crate::error::Error)>, Option<Store>, bool, bool, Coverage) {
     match received {
         Some((r, store, large_release, panicked, covered)) => (r.err(), Some(store), large_release, panicked, covered),
-        None => (Some((0, "worker panic".into())), None, false, true, Vec::new()),
+        None => (Some((0, crate::error::Error::Internal("worker panic".into()))), None, false, true, Vec::new()),
     }
 }
 
@@ -3553,7 +3555,7 @@ fn worker_entry(
     match catch_worker(state, &mut progress, worker_run) {
         Ok((r, store, covered)) => ((r, store, progress.budget.large_release, false, covered), true),
         Err(()) => {
-            let failure = Err((progress.at, "worker panic".into()));
+            let failure = Err((progress.at, crate::error::Error::Internal("worker panic".into())));
             ((failure, Store::default(), progress.budget.large_release, true, Vec::new()), false)
         }
     }

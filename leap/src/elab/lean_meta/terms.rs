@@ -18,7 +18,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 pub(super) mod levels;
 pub(super) mod constructors;
 pub(super) mod queries;
-mod sharing;
+pub(super) mod sharing;
 mod normalize;
 pub(super) mod transform;
 mod classify;
@@ -174,7 +174,6 @@ fn known_expr<C: Core>(h: &mut MetaHost<C>, e: E) -> R<Option<crate::expr::Expr>
     super::handles::known_expr(h, e.erase())
 }
 #[inline(always)]
-#[inline]
 pub(super) fn has_fvar<C: Core>(rt: &mut Rt<H<C>>, o: E) -> R<bool> {
     Ok((expr_flags(rt, o)? >> 40) & 1 == 1)
 }
@@ -3537,21 +3536,397 @@ fn mvar_key_of<C: Core>(rt: &mut Rt<H<C>>, name: Ref<'_, lean::Name>) -> MVarKey
     }
 }
 
+/// Scope-aware cache for `LeanDelayedPass2` (`src/library/scope_cache.h`): caches
+/// `(expr_addr, depth) -> Obj<Expr>` across nested delayed-assignment scopes with lazy staleness
+/// rewinding and cross-scope pointer sharing when `result_scope` matches an existing valid entry.
+#[derive(Clone)]
+struct LeanScopeEntry {
+    result: Obj<lean::Expr>,
+    scope_level: u32,
+    gen_idx: u32,
+    result_scope: u32,
+}
+
+struct LeanScopeCache {
+    /// Active (top-of-stack) entry per `(expr_addr, depth)`.
+    map: FxHashMap<(usize, u32), LeanScopeEntry>,
+    /// Lower stack entries for keys visited across multiple nested scopes simultaneously.
+    overflow: FxHashMap<(usize, u32), Vec<LeanScopeEntry>>,
+    /// Retained input expressions so raw `usize` keys cannot be freed and reused mid-pass.
+    saved: Vec<Obj<lean::Expr>>,
+    /// Persistent parent-linked generation nodes: `(gen, parent_idx)` with `u32::MAX` for root.
+    gen_arena: Vec<(u32, u32)>,
+    /// Active generation index at each scope level `0..=scope`, for O(1) ancestor checks.
+    active_gens: Vec<u32>,
+    cur_gen_idx: u32,
+    gen_counter: u32,
+    scope: u32,
+}
+
+impl LeanScopeCache {
+    fn new() -> Self {
+        Self {
+            map: FxHashMap::default(),
+            overflow: FxHashMap::default(),
+            saved: Vec::new(),
+            gen_arena: vec![(0, u32::MAX)],
+            active_gens: vec![0],
+            cur_gen_idx: 0,
+            gen_counter: 0,
+            scope: 0,
+        }
+    }
+
+    #[inline(always)]
+    fn scope(&self) -> u32 {
+        self.scope
+    }
+
+    fn push(&mut self) {
+        self.scope += 1;
+        self.gen_counter += 1;
+        let idx = self.gen_arena.len() as u32;
+        self.gen_arena.push((self.gen_counter, self.cur_gen_idx));
+        self.active_gens.push(idx);
+        self.cur_gen_idx = idx;
+    }
+
+    fn pop(&mut self) {
+        self.scope -= 1;
+        self.active_gens.pop();
+        self.cur_gen_idx = self.gen_arena[self.cur_gen_idx as usize].1;
+    }
+
+    /// Rewind a single entry to the current scope lineage; returns `false` if the entry is stale.
+    fn rewind_entry(
+        gen_arena: &[(u32, u32)],
+        active_gens: &[u32],
+        scope: u32,
+        top: &mut LeanScopeEntry,
+    ) -> bool {
+        if top.result_scope > scope {
+            return false;
+        }
+        while top.scope_level > scope {
+            top.gen_idx = gen_arena[top.gen_idx as usize].1;
+            top.scope_level -= 1;
+        }
+        if top.gen_idx == active_gens[top.scope_level as usize] {
+            return true;
+        }
+        let mut entry_node = top.gen_idx;
+        let mut level = top.scope_level;
+        while level > top.result_scope {
+            entry_node = gen_arena[entry_node as usize].1;
+            level -= 1;
+            if entry_node == active_gens[level as usize] {
+                top.scope_level = level;
+                top.gen_idx = entry_node;
+                return true;
+            }
+        }
+        false
+    }
+
+    #[inline]
+    fn lookup(&mut self, key: (usize, u32), result_scope: &mut u32) -> Option<Obj<lean::Expr>> {
+        let top = self.map.get_mut(&key)?;
+        if top.gen_idx == self.cur_gen_idx {
+            *result_scope = (*result_scope).max(top.result_scope);
+            return Some(top.result.clone());
+        }
+        if top.scope_level < self.scope {
+            return None;
+        }
+        if Self::rewind_entry(&self.gen_arena, &self.active_gens, self.scope, top) {
+            return (top.scope_level == self.scope).then(|| {
+                *result_scope = (*result_scope).max(top.result_scope);
+                top.result.clone()
+            });
+        }
+        self.lookup_pop_overflow(key, result_scope)
+    }
+
+    #[cold]
+    fn lookup_pop_overflow(
+        &mut self,
+        key: (usize, u32),
+        result_scope: &mut u32,
+    ) -> Option<Obj<lean::Expr>> {
+        if let Some(rest) = self.overflow.get_mut(&key) {
+            while let Some(mut cand) = rest.pop() {
+                if Self::rewind_entry(&self.gen_arena, &self.active_gens, self.scope, &mut cand) {
+                    if rest.is_empty() {
+                        self.overflow.remove(&key);
+                    }
+                    let hit = (cand.scope_level == self.scope).then(|| {
+                        *result_scope = (*result_scope).max(cand.result_scope);
+                        cand.result.clone()
+                    });
+                    self.map.insert(key, cand);
+                    return hit;
+                }
+            }
+            self.overflow.remove(&key);
+        }
+        self.map.remove(&key);
+        None
+    }
+
+    #[inline]
+    fn insert(
+        &mut self,
+        key_obj: E,
+        depth: u32,
+        result: Obj<lean::Expr>,
+        result_scope: u32,
+    ) -> Obj<lean::Expr> {
+        use std::collections::hash_map::Entry;
+        let key = (key_obj.addr(), depth);
+        match self.map.entry(key) {
+            Entry::Vacant(v) => {
+                self.saved.push(key_obj.to_owned());
+                v.insert(LeanScopeEntry {
+                    result: result.clone(),
+                    scope_level: self.scope,
+                    gen_idx: self.cur_gen_idx,
+                    result_scope,
+                });
+                result
+            }
+            Entry::Occupied(mut o) => Self::insert_occupied(
+                &self.gen_arena,
+                &self.active_gens,
+                self.cur_gen_idx,
+                self.scope,
+                &mut self.overflow,
+                key,
+                o.get_mut(),
+                result,
+                result_scope,
+            ),
+        }
+    }
+
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn insert_occupied(
+        gen_arena: &[(u32, u32)],
+        active_gens: &[u32],
+        cur_gen_idx: u32,
+        scope: u32,
+        overflow: &mut FxHashMap<(usize, u32), Vec<LeanScopeEntry>>,
+        key: (usize, u32),
+        top: &mut LeanScopeEntry,
+        result: Obj<lean::Expr>,
+        result_scope: u32,
+    ) -> Obj<lean::Expr> {
+        let mut alive = top.gen_idx == cur_gen_idx
+            || Self::rewind_entry(gen_arena, active_gens, scope, top);
+        if !alive
+            && let Some(rest) = overflow.get_mut(&key)
+        {
+            while let Some(mut cand) = rest.pop() {
+                if Self::rewind_entry(gen_arena, active_gens, scope, &mut cand) {
+                    *top = cand;
+                    alive = true;
+                    break;
+                }
+            }
+            if rest.is_empty() {
+                overflow.remove(&key);
+            }
+        }
+        let shared = if alive && top.result_scope == result_scope {
+            top.result.clone()
+        } else {
+            result
+        };
+        let new_entry = LeanScopeEntry {
+            result: shared.clone(),
+            scope_level: scope,
+            gen_idx: cur_gen_idx,
+            result_scope,
+        };
+        if !alive || top.scope_level >= result_scope {
+            if let Some(rest) = overflow.get_mut(&key) {
+                while rest.last().is_some_and(|e| e.scope_level >= result_scope) {
+                    rest.pop();
+                }
+                if rest.is_empty() {
+                    overflow.remove(&key);
+                }
+            }
+            *top = new_entry;
+        } else {
+            let prev = std::mem::replace(top, new_entry);
+            overflow.entry(key).or_default().push(prev);
+        }
+        shared
+    }
+}
+
+/// Pass-lifetime lift cache with origin redirect (`lift_fn` in `src/library/instantiate_mvars.cpp`).
+#[derive(Default)]
+struct LeanLiftCache {
+    cache: FxHashMap<(usize, u32, u32), Obj<lean::Expr>>,
+    origin: FxHashMap<usize, (Obj<lean::Expr>, u32)>,
+    saved: Vec<Obj<lean::Expr>>,
+}
+
+impl LeanLiftCache {
+    fn lift<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, amount: u32) -> R<Obj<lean::Expr>> {
+        if amount == 0 {
+            return Ok(e.to_owned());
+        }
+        self.apply(rt, e, 0, amount)
+    }
+
+    fn apply<C: Core>(
+        &mut self,
+        rt: &mut Rt<H<C>>,
+        e: E,
+        cutoff: u32,
+        amount: u32,
+    ) -> R<Obj<lean::Expr>> {
+        if cutoff >= range(rt, e)? {
+            return Ok(e.to_owned());
+        }
+        if let Some(i) = bvar_index(rt, e)? {
+            let index = i
+                .checked_add(amount)
+                .ok_or_else(|| Trap("too many bound variables".into()))?;
+            return mk_bvar(rt, index as usize);
+        }
+        if e.is_shared()
+            && let Some((orig, s)) = self.origin.get(&e.addr()).cloned()
+            && cutoff <= s
+        {
+            let total = s
+                .checked_add(amount)
+                .ok_or_else(|| Trap("too many bound variables".into()))?;
+            return self.apply(rt, orig.borrow(), 0, total);
+        }
+        let cache_it = cutoff == 0 || e.is_shared();
+        let key = (e.addr(), cutoff, amount);
+        if cache_it && let Some(r) = self.cache.get(&key) {
+            return Ok(r.clone());
+        }
+        let r = match e.view(rt)? {
+            ExprView::Mdata(v) => {
+                let old = v.expr(rt)?;
+                let x = self.apply(rt, old, cutoff, amount)?;
+                if x.borrow().same(old) {
+                    drop(x);
+                    e.to_owned()
+                } else {
+                    let d = v.data(rt)?.to_owned();
+                    mk_mdata(rt, d, x)?
+                }
+            }
+            ExprView::Proj(v) => {
+                let old = v.struct_(rt)?;
+                let x = self.apply(rt, old, cutoff, amount)?;
+                if x.borrow().same(old) {
+                    drop(x);
+                    e.to_owned()
+                } else {
+                    let s = v.type_name(rt)?.to_owned();
+                    let i = v.idx(rt)?.to_owned();
+                    mk_proj(rt, s, i, x)?
+                }
+            }
+            ExprView::App(v) => {
+                let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
+                let a = self.apply(rt, x, cutoff, amount)?;
+                let b = self.apply(rt, y, cutoff, amount)?;
+                if a.borrow().same(x) && b.borrow().same(y) {
+                    drop((a, b));
+                    e.to_owned()
+                } else {
+                    mk_app(rt, a, b)?
+                }
+            }
+            ExprView::Lam(v) => {
+                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                let ty = self.apply(rt, x, cutoff, amount)?;
+                let next_cutoff = cutoff
+                    .checked_add(1)
+                    .ok_or_else(|| Trap("too many bound variables".into()))?;
+                let b = self.apply(rt, y, next_cutoff, amount)?;
+                if ty.borrow().same(x) && b.borrow().same(y) {
+                    drop((ty, b));
+                    e.to_owned()
+                } else {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    mk_binding(rt, LAM, n, ty, b, bi)?
+                }
+            }
+            ExprView::ForallE(v) => {
+                let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
+                let ty = self.apply(rt, x, cutoff, amount)?;
+                let next_cutoff = cutoff
+                    .checked_add(1)
+                    .ok_or_else(|| Trap("too many bound variables".into()))?;
+                let b = self.apply(rt, y, next_cutoff, amount)?;
+                if ty.borrow().same(x) && b.borrow().same(y) {
+                    drop((ty, b));
+                    e.to_owned()
+                } else {
+                    let n = v.binder_name(rt)?.to_owned();
+                    let bi = v.binder_info(rt)?;
+                    mk_binding(rt, FORALL, n, ty, b, bi)?
+                }
+            }
+            ExprView::LetE(v) => {
+                let (x, y, z) = (v.type_(rt)?, v.value(rt)?, v.body(rt)?);
+                let ty = self.apply(rt, x, cutoff, amount)?;
+                let val = self.apply(rt, y, cutoff, amount)?;
+                let next_cutoff = cutoff
+                    .checked_add(1)
+                    .ok_or_else(|| Trap("too many bound variables".into()))?;
+                let b = self.apply(rt, z, next_cutoff, amount)?;
+                if ty.borrow().same(x) && val.borrow().same(y) && b.borrow().same(z) {
+                    drop((ty, val, b));
+                    e.to_owned()
+                } else {
+                    let n = v.decl_name(rt)?.to_owned();
+                    let nd = v.nondep(rt)?;
+                    mk_let(rt, n, ty, val, b, nd)?
+                }
+            }
+            _ => e.to_owned(),
+        };
+        if cache_it {
+            self.saved.push(e.to_owned());
+            self.cache.insert(key, r.clone());
+        }
+        if cutoff == 0 {
+            self.origin
+                .entry(r.borrow().addr())
+                .or_insert_with(|| (e.to_owned(), amount));
+        }
+        Ok(r)
+    }
+}
+
 /// Pass 2 (`instantiate_delayed_fn`) over Lean `Expr` objects, mirroring `meta/inst.rs::DelayedPass2`
-/// for both engine and Lean-context delayed assignments with exact resolvability checks, fused
-/// fvar substitution, inner-mode write-back suppression, and outer-mode write-back.
+/// and stock Lean's `instantiate_mvars.cpp` for both engine and Lean-context delayed assignments
+/// with exact resolvability checks, fused fvar substitution, scope-aware sharing cache,
+/// origin-redirected lift cache, inner-mode write-back suppression, and outer-mode write-back.
 struct LeanDelayedPass2<'a, 'b> {
     p1: &'a mut Pass1Ctx<'b>,
-    fvar_subst: FxHashMap<FVarKey, (u32, Obj<lean::Expr>)>,
+    /// `fvar -> (binder_depth, scope_level, substituted_value)`.
+    fvar_subst: FxHashMap<FVarKey, (u32, u32, Obj<lean::Expr>)>,
     /// `0` = in-progress (cycle guard), `1` = resolvable, `2` = not resolvable.
     resolvable_pending: FxHashMap<MVarKey, u8>,
     resolvable_expr: FxHashMap<usize, (Obj<lean::Expr>, bool)>,
-    outer_cache: FxHashMap<(usize, bool), (Obj<lean::Expr>, Obj<lean::Expr>)>,
-    /// Per-`visit_delayed` scope DAG cache keyed by `(addr, in_app_head, depth)`.
-    inner_cache: FxHashMap<(usize, bool, u32), (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    cache: LeanScopeCache,
+    lift: LeanLiftCache,
     already_normalized: rustc_hash::FxHashSet<MVarKey>,
     depth: u32,
-    force_inner: bool,
+    result_scope: u32,
 }
 
 impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
@@ -3561,17 +3936,17 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             fvar_subst: FxHashMap::default(),
             resolvable_pending: FxHashMap::default(),
             resolvable_expr: FxHashMap::default(),
-            outer_cache: FxHashMap::default(),
-            inner_cache: FxHashMap::default(),
+            cache: LeanScopeCache::new(),
+            lift: LeanLiftCache::default(),
             already_normalized: Default::default(),
             depth: 0,
-            force_inner: false,
+            result_scope: 0,
         }
     }
 
     #[inline]
     fn in_outer_mode(&self) -> bool {
-        !self.force_inner && self.fvar_subst.is_empty()
+        self.cache.scope() == 0
     }
 
     fn lookup_delayed<C: Core>(
@@ -3916,22 +4291,23 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         for &a in args {
             visited_args.push(self.visit(rt, a, false)?);
         }
-        let fvar_count = entry.fvars.len();
-        let saved_force_inner = self.force_inner;
-        self.force_inner = true;
-        let saved_inner_cache = std::mem::take(&mut self.inner_cache);
-        let mut saved_entries = smallvec::SmallVec::<[(FVarKey, Option<(u32, Obj<lean::Expr>)>); 8]>::with_capacity(fvar_count);
-        for (i, &key) in entry.fvars.iter().enumerate() {
-            let old = self.fvar_subst.insert(key, (self.depth, visited_args[i].clone()));
-            saved_entries.push((key, old));
-        }
         let pname = entry.pending_lean_name.as_ref().map(Obj::borrow);
         let pending_val = self
             .pending_assignment(rt, entry.pending_key, pname)?
             .expect("resolvable pending mvar must be assigned");
+        let fvar_count = entry.fvars.len();
+        self.cache.push();
+        let cur_scope = self.cache.scope();
+        let mut saved_entries = smallvec::SmallVec::<[(FVarKey, Option<(u32, u32, Obj<lean::Expr>)>); 8]>::with_capacity(fvar_count);
+        for (i, &key) in entry.fvars.iter().enumerate() {
+            let old = self
+                .fvar_subst
+                .insert(key, (self.depth, cur_scope, visited_args[i].clone()));
+            saved_entries.push((key, old));
+        }
         let val_new = self.visit(rt, pending_val.borrow(), false);
-        self.force_inner = saved_force_inner;
-        self.inner_cache = saved_inner_cache;
+        self.cache.pop();
+        self.result_scope = self.result_scope.min(self.cache.scope());
         for (key, old) in saved_entries.into_iter().rev() {
             match old {
                 Some(prev) => { self.fvar_subst.insert(key, prev); }
@@ -3947,6 +4323,39 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         }
     }
 
+    fn visit_app<C: Core>(
+        &mut self,
+        rt: &mut Rt<H<C>>,
+        e: E,
+        x: E,
+        y: E,
+        expr_mvars: bool,
+        in_app_head: bool,
+    ) -> R<Obj<lean::Expr>> {
+        if expr_mvars && !in_app_head && let Some(h) = head_mvar(rt, e)? {
+            let ExprView::Mvar(mv) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
+            let name = mv.mvar_id(rt)?;
+            if let Some(entry) = self.lookup_delayed(rt, name)? {
+                let args = spine_args(rt, e)?;
+                if entry.fvars.len() <= args.len() {
+                    let pname = entry.pending_lean_name.as_ref().map(Obj::borrow);
+                    if self.is_resolvable_pending(rt, entry.pending_key, pname)? {
+                        return self.visit_delayed(rt, &entry, &args);
+                    }
+                    self.normalize_unresolvable_pending(rt, entry.pending_key, pname)?;
+                }
+            }
+        }
+        let a = self.visit(rt, x, true)?;
+        let b = self.visit(rt, y, false)?;
+        if a.borrow().same(x) && b.borrow().same(y) {
+            drop((a, b));
+            Ok(e.to_owned())
+        } else {
+            mk_app(rt, a, b)
+        }
+    }
+
     fn visit<C: Core>(&mut self, rt: &mut Rt<H<C>>, e: E, in_app_head: bool) -> R<Obj<lean::Expr>> {
         let er = e.erase();
         let flags = if !er.is_external() {
@@ -3959,14 +4368,12 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         if !expr_mvars && (self.fvar_subst.is_empty() || !has_fvars) {
             return Ok(e.to_owned());
         }
-        let outer = self.in_outer_mode();
-        if outer {
-            if let Some((_, r)) = self.outer_cache.get(&(e.addr(), in_app_head)) {
-                return Ok(r.clone());
-            }
-        } else if let Some((_, r)) = self.inner_cache.get(&(e.addr(), in_app_head, self.depth)) {
-            return Ok(r.clone());
+        let shared = e.is_shared();
+        if shared && let Some(r) = self.cache.lookup((e.addr(), self.depth), &mut self.result_scope) {
+            return Ok(r);
         }
+        let saved_result_scope = self.result_scope;
+        self.result_scope = 0;
         let r = match e.view(rt)? {
             ExprView::Fvar(v) => {
                 let fv_name = v.fvar_id(rt)?;
@@ -3975,47 +4382,28 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 } else {
                     fvar_key_of(rt, fv_name)
                 };
-                if let Some(&(entry_depth, ref val)) = self.fvar_subst.get(&key) {
+                let out = if let Some(&(entry_depth, entry_scope, ref val)) = self.fvar_subst.get(&key) {
+                    self.result_scope = self.result_scope.max(entry_scope);
                     let d = self.depth - entry_depth;
                     if d == 0 {
-                        return Ok(val.clone());
+                        val.clone()
                     } else {
-                        return lift(rt, val.borrow(), 0, d);
+                        let val = val.clone();
+                        self.lift.lift(rt, val.borrow(), d)?
                     }
-                }
+                } else {
+                    e.to_owned()
+                };
+                self.result_scope = saved_result_scope.max(self.result_scope);
+                return Ok(out);
+            }
+            ExprView::Mvar(_) => {
+                self.result_scope = saved_result_scope.max(self.result_scope);
                 return Ok(e.to_owned());
             }
-            ExprView::Mvar(_) => return Ok(e.to_owned()),
             ExprView::App(v) => {
-                if expr_mvars && !in_app_head && let Some(h) = head_mvar(rt, e)? {
-                    let ExprView::Mvar(mv) = h.view(rt)? else { unreachable!("head_mvar returns Mvar") };
-                    let name = mv.mvar_id(rt)?;
-                    if let Some(entry) = self.lookup_delayed(rt, name)? {
-                        let args = spine_args(rt, e)?;
-                        if entry.fvars.len() <= args.len() {
-                            let pname = entry.pending_lean_name.as_ref().map(Obj::borrow);
-                            if self.is_resolvable_pending(rt, entry.pending_key, pname)? {
-                                let res = self.visit_delayed(rt, &entry, &args)?;
-                                if outer {
-                                    self.outer_cache.insert((e.addr(), in_app_head), (e.to_owned(), res.clone()));
-                                } else {
-                                    self.inner_cache.insert((e.addr(), in_app_head, self.depth), (e.to_owned(), res.clone()));
-                                }
-                                return Ok(res);
-                            }
-                            self.normalize_unresolvable_pending(rt, entry.pending_key, pname)?;
-                        }
-                    }
-                }
                 let (x, y) = (v.fn_(rt)?, v.arg(rt)?);
-                let a = self.visit(rt, x, true)?;
-                let b = self.visit(rt, y, false)?;
-                if a.borrow().same(x) && b.borrow().same(y) {
-                    drop((a, b));
-                    e.to_owned()
-                } else {
-                    mk_app(rt, a, b)?
-                }
+                self.visit_app(rt, e, x, y, expr_mvars, in_app_head)?
             }
             ExprView::Lam(v) => {
                 let (x, y) = (v.binder_type(rt)?, v.body(rt)?);
@@ -4091,11 +4479,12 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             }
             _ => e.to_owned(),
         };
-        if outer {
-            self.outer_cache.insert((e.addr(), in_app_head), (e.to_owned(), r.clone()));
+        let r = if shared {
+            self.cache.insert(e, self.depth, r, self.result_scope)
         } else {
-            self.inner_cache.insert((e.addr(), in_app_head, self.depth), (e.to_owned(), r.clone()));
-        }
+            r
+        };
+        self.result_scope = saved_result_scope.max(self.result_scope);
         Ok(r)
     }
 }
@@ -6907,7 +7296,228 @@ mod tests {
                 rt.host.hs.lean_assigned_values = prev_lav3;
                 rt.elab().m.restore(snap_5h3);
 
-                // 5h.4: `instantiate_live_mvars` and `instantiate_live_mvars_compress` must
+                // 5h: Cross-scope sharing, depth-2 sharing, shadowing, late-binding, and lift sharing
+                // in `LeanDelayedPass2` (`instantiateMVarsCrossScope`, `instantiateMVarsSharing`,
+                // `instantiateMVarsShadow`).
+                {
+                    rt.host.hs.lean_assigned_values = true;
+                    let empty_us = Obj::list_of(std::iter::empty());
+                    let nat_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat"), empty_us.clone()).unwrap();
+                    let succ_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat.succ"), empty_us.clone()).unwrap();
+                    let pair_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Pair"), empty_us.clone()).unwrap();
+                    let eq_c = constructors::mk_const(rt, Obj::<lean::Name>::of_str("MyEq"), empty_us).unwrap();
+                    let b0 = mk_bvar(rt, 0).unwrap();
+                    let b1 = mk_bvar(rt, 1).unwrap();
+                    let an = Obj::<lean::Name>::of_str("a");
+                    let hn = Obj::<lean::Name>::of_str("h");
+
+                    // 5h.1: Cross-scope sharing (`succ_x` visited at scope 1 as d2's arg and at scope 2 in inner).
+                    let x_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h1.x"));
+                    let z_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h1.z"));
+                    let succ_x = mk_app(rt, succ_c.clone(), x_fv.clone()).unwrap();
+                    let inner_n = Obj::<lean::Name>::of_str("mv.5h1.inner");
+                    let d2_n = Obj::<lean::Name>::of_str("mv.5h1.d2");
+                    let body_n = Obj::<lean::Name>::of_str("mv.5h1.body");
+                    let d1_n = Obj::<lean::Name>::of_str("mv.5h1.d1");
+                    let root_n = Obj::<lean::Name>::of_str("mv.5h1.root");
+
+                    let pair_z = mk_app(rt, pair_c.clone(), z_fv.clone()).unwrap();
+                    let inner_val = mk_app(rt, pair_z, succ_x.clone()).unwrap();
+                    let body_val = mk_app(rt, mk_mvar(d2_n.clone()), succ_x.clone()).unwrap();
+                    let d1_b0 = mk_app(rt, mk_mvar(d1_n.clone()), b0.clone()).unwrap();
+                    let root_val = mk_binding(rt, LAM, an.clone(), nat_c.clone(), d1_b0, 0).unwrap();
+
+                    let mut mc = mctx.clone();
+                    mc = add_e(mc, inner_n.clone(), inner_val);
+                    mc = add_d(mc, d2_n, vec![z_fv], inner_n);
+                    mc = add_e(mc, body_n.clone(), body_val);
+                    mc = add_d(mc, d1_n, vec![x_fv], body_n);
+                    mc = add_e(mc, root_n.clone(), root_val);
+
+                    let root_e = mk_mvar(root_n);
+                    let res_5h1 = instantiate_live_mvars(rt, mc.borrow(), root_e.borrow()).unwrap();
+                    let succ_b0 = mk_app(rt, succ_c.clone(), b0.clone()).unwrap();
+                    let pair_succ_b0 = mk_app(rt, pair_c.clone(), succ_b0.clone()).unwrap();
+                    let exp_body_5h1 = mk_app(rt, pair_succ_b0, succ_b0.clone()).unwrap();
+                    let exp_5h1 = mk_binding(rt, LAM, an.clone(), nat_c.clone(), exp_body_5h1, 0).unwrap();
+                    assert!(eq(rt, res_5h1.borrow(), exp_5h1.borrow(), false).unwrap(),
+                        "5h.1: cross-scope result mismatch");
+                    let ExprView::Lam(lv) = res_5h1.borrow().view(rt).unwrap() else { panic!("5h.1: expected Lam") };
+                    let lam_body = lv.body(rt).unwrap().to_owned();
+                    let ExprView::App(outer_app) = lam_body.borrow().view(rt).unwrap() else { panic!("5h.1: expected outer App") };
+                    let snd = outer_app.arg(rt).unwrap().to_owned();
+                    let fn_part = outer_app.fn_(rt).unwrap().to_owned();
+                    let ExprView::App(inner_app) = fn_part.borrow().view(rt).unwrap() else { panic!("5h.1: expected inner App") };
+                    let fst = inner_app.arg(rt).unwrap().to_owned();
+                    assert!(fst.borrow().same(snd.borrow()),
+                        "5h.1: cross-scope fst and snd must be ptrEq");
+
+                    // 5h.2: Depth-2 cross-scope sharing (`eq_ss` at depth 1 and depth 2 across scope 1 and scope 2).
+                    let s_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h2.s"));
+                    let h_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h2.h"));
+                    let eq_s = mk_app(rt, eq_c.clone(), s_fv.clone()).unwrap();
+                    let eq_ss = mk_app(rt, eq_s, s_fv.clone()).unwrap();
+                    let pair_eq_ss_1 = mk_app(rt, pair_c.clone(), eq_ss.clone()).unwrap();
+                    let pair_eq_ss = mk_app(rt, pair_eq_ss_1, eq_ss.clone()).unwrap();
+                    let left_ty = mk_binding(rt, FORALL, an.clone(), eq_ss.clone(), pair_eq_ss, 0).unwrap();
+
+                    let inner2_n = Obj::<lean::Name>::of_str("mv.5h2.inner");
+                    let left_aux_n = Obj::<lean::Name>::of_str("mv.5h2.leftAux");
+                    let left_n = Obj::<lean::Name>::of_str("mv.5h2.left");
+                    let body2_n = Obj::<lean::Name>::of_str("mv.5h2.body");
+                    let root_aux_n = Obj::<lean::Name>::of_str("mv.5h2.rootAux");
+                    let root2_n = Obj::<lean::Name>::of_str("mv.5h2.root");
+
+                    let inner2_fn = mk_app(rt, pair_c.clone(), eq_ss.clone()).unwrap();
+                    let inner2_val = mk_app(rt, inner2_fn, eq_ss.clone()).unwrap();
+                    let laux_b0 = mk_app(rt, mk_mvar(left_aux_n.clone()), b0.clone()).unwrap();
+                    let left_val = mk_binding(rt, LAM, hn.clone(), eq_ss.clone(), laux_b0, 0).unwrap();
+                    // `Pair (Pair left_ty right_ty) left`
+                    let pair_lt = mk_app(rt, pair_c.clone(), left_ty).unwrap();
+                    let pair_lt_rt = mk_app(rt, pair_lt, eq_ss.clone()).unwrap();
+                    let pair_b2 = mk_app(rt, pair_c.clone(), pair_lt_rt).unwrap();
+                    let body2_val = mk_app(rt, pair_b2, mk_mvar(left_n.clone())).unwrap();
+                    let raux_b0 = mk_app(rt, mk_mvar(root_aux_n.clone()), b0.clone()).unwrap();
+                    let root2_val = mk_binding(rt, LAM, an.clone(), nat_c.clone(), raux_b0, 0).unwrap();
+
+                    let mut mc2 = mctx.clone();
+                    mc2 = add_e(mc2, inner2_n.clone(), inner2_val);
+                    mc2 = add_d(mc2, left_aux_n, vec![h_fv], inner2_n);
+                    mc2 = add_e(mc2, left_n, left_val);
+                    mc2 = add_e(mc2, body2_n.clone(), body2_val);
+                    mc2 = add_d(mc2, root_aux_n, vec![s_fv], body2_n);
+                    mc2 = add_e(mc2, root2_n.clone(), root2_val);
+
+                    let res_5h2 = instantiate_live_mvars(rt, mc2.borrow(), mk_mvar(root2_n).borrow()).unwrap();
+                    let ExprView::Lam(rl) = res_5h2.borrow().view(rt).unwrap() else { panic!("5h.2: expected Lam") };
+                    let ob = rl.body(rt).unwrap().to_owned();
+                    let ExprView::App(oa) = ob.borrow().view(rt).unwrap() else { panic!("5h.2: expected outer Pair") };
+                    let res_left = oa.arg(rt).unwrap().to_owned();
+                    let ofn = oa.fn_(rt).unwrap().to_owned();
+                    let ExprView::App(oa2) = ofn.borrow().view(rt).unwrap() else { panic!("5h.2: expected outer Pair fn") };
+                    let lt_rt = oa2.arg(rt).unwrap().to_owned();
+                    let ExprView::App(lta) = lt_rt.borrow().view(rt).unwrap() else { panic!("5h.2: expected lt_rt") };
+                    let res_right_ty = lta.arg(rt).unwrap().to_owned();
+                    let lt_fn = lta.fn_(rt).unwrap().to_owned();
+                    let ExprView::App(lta2) = lt_fn.borrow().view(rt).unwrap() else { panic!("5h.2: expected lt_rt fn") };
+                    let res_left_ty = lta2.arg(rt).unwrap().to_owned();
+
+                    let ExprView::ForallE(ltv) = res_left_ty.borrow().view(rt).unwrap() else { panic!("5h.2: expected ForallE") };
+                    let lt_dom = ltv.binder_type(rt).unwrap().to_owned();
+                    let lt_body = ltv.body(rt).unwrap().to_owned();
+                    let ExprView::Lam(leftv) = res_left.borrow().view(rt).unwrap() else { panic!("5h.2: expected left Lam") };
+                    let left_dom = leftv.binder_type(rt).unwrap().to_owned();
+                    let inner_body = leftv.body(rt).unwrap().to_owned();
+
+                    assert!(res_right_ty.borrow().same(lt_dom.borrow()), "5h.2: depth-1 rightTy vs leftTy.domain ptrEq");
+                    assert!(res_right_ty.borrow().same(left_dom.borrow()), "5h.2: depth-1 rightTy vs left.domain ptrEq");
+
+                    let ExprView::App(ltba) = lt_body.borrow().view(rt).unwrap() else { panic!("5h.2: expected lt_body App") };
+                    let lt_arg2 = ltba.arg(rt).unwrap().to_owned();
+                    let lt_fn2 = ltba.fn_(rt).unwrap().to_owned();
+                    let ExprView::App(ltba2) = lt_fn2.borrow().view(rt).unwrap() else { panic!("5h.2: expected lt_body fn App") };
+                    let lt_arg1 = ltba2.arg(rt).unwrap().to_owned();
+                    assert!(lt_arg1.borrow().same(lt_arg2.borrow()), "5h.2: depth-2 leftTy body args ptrEq");
+
+                    let ExprView::App(iba) = inner_body.borrow().view(rt).unwrap() else { panic!("5h.2: expected inner App") };
+                    let ib_arg2 = iba.arg(rt).unwrap().to_owned();
+                    let ib_fn2 = iba.fn_(rt).unwrap().to_owned();
+                    let ExprView::App(iba2) = ib_fn2.borrow().view(rt).unwrap() else { panic!("5h.2: expected inner fn App") };
+                    let ib_arg1 = iba2.arg(rt).unwrap().to_owned();
+                    assert!(ib_arg1.borrow().same(ib_arg2.borrow()), "5h.2: depth-2 inner args ptrEq");
+                    assert!(lt_arg2.borrow().same(ib_arg1.borrow()), "5h.2: depth-2 eq_ss must be shared across leftTy and inner");
+
+                    // 5h.3: Shadowing (`x` rebound at scope 2) and late-binding (`y` unbound at scope 1, bound at scope 2).
+                    let sx_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h3.x"));
+                    let succ_sx = mk_app(rt, succ_c.clone(), sx_fv.clone()).unwrap();
+                    let sh_inner = Obj::<lean::Name>::of_str("mv.5h3.inner");
+                    let sh_d2 = Obj::<lean::Name>::of_str("mv.5h3.d2");
+                    let sh_body = Obj::<lean::Name>::of_str("mv.5h3.body");
+                    let sh_d1 = Obj::<lean::Name>::of_str("mv.5h3.d1");
+                    let sh_root = Obj::<lean::Name>::of_str("mv.5h3.root");
+                    let sh_d2_app = mk_app(rt, mk_mvar(sh_d2.clone()), succ_sx.clone()).unwrap();
+                    let sh_pair_1 = mk_app(rt, pair_c.clone(), succ_sx.clone()).unwrap();
+                    let sh_body_val = mk_app(rt, sh_pair_1, sh_d2_app).unwrap();
+                    let sh_d1_b0 = mk_app(rt, mk_mvar(sh_d1.clone()), b0.clone()).unwrap();
+                    let sh_root_val = mk_binding(rt, LAM, an.clone(), nat_c.clone(), sh_d1_b0, 0).unwrap();
+                    let mut mc3 = mctx.clone();
+                    mc3 = add_e(mc3, sh_inner.clone(), succ_sx);
+                    mc3 = add_d(mc3, sh_d2, vec![sx_fv.clone()], sh_inner);
+                    mc3 = add_e(mc3, sh_body.clone(), sh_body_val);
+                    mc3 = add_d(mc3, sh_d1, vec![sx_fv], sh_body);
+                    mc3 = add_e(mc3, sh_root.clone(), sh_root_val);
+                    let res_sh = instantiate_live_mvars(rt, mc3.borrow(), mk_mvar(sh_root).borrow()).unwrap();
+                    let succ_succ_b0 = mk_app(rt, succ_c.clone(), succ_b0.clone()).unwrap();
+                    let exp_sh_pair = mk_app(rt, pair_c.clone(), succ_b0).unwrap();
+                    let exp_sh_body = mk_app(rt, exp_sh_pair, succ_succ_b0).unwrap();
+                    let exp_sh = mk_binding(rt, LAM, an.clone(), nat_c.clone(), exp_sh_body, 0).unwrap();
+                    assert!(eq(rt, res_sh.borrow(), exp_sh.borrow(), false).unwrap(),
+                        "5h.3a: shadowed fvar at scope 2 must not reuse scope 1 result");
+
+                    let lx_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h3b.x"));
+                    let ly_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h3b.y"));
+                    let succ_ly = mk_app(rt, succ_c.clone(), ly_fv.clone()).unwrap();
+                    let lb_inner = Obj::<lean::Name>::of_str("mv.5h3b.inner");
+                    let lb_d2 = Obj::<lean::Name>::of_str("mv.5h3b.d2");
+                    let lb_body = Obj::<lean::Name>::of_str("mv.5h3b.body");
+                    let lb_d1 = Obj::<lean::Name>::of_str("mv.5h3b.d1");
+                    let lb_root = Obj::<lean::Name>::of_str("mv.5h3b.root");
+                    let lb_d2_app = mk_app(rt, mk_mvar(lb_d2.clone()), succ_ly.clone()).unwrap();
+                    let lb_pair_1 = mk_app(rt, pair_c.clone(), succ_ly.clone()).unwrap();
+                    let lb_body_val = mk_app(rt, lb_pair_1, lb_d2_app).unwrap();
+                    let lb_d1_b0 = mk_app(rt, mk_mvar(lb_d1.clone()), b0.clone()).unwrap();
+                    let lb_root_val = mk_binding(rt, LAM, an.clone(), nat_c.clone(), lb_d1_b0, 0).unwrap();
+                    let mut mc3b = mctx.clone();
+                    mc3b = add_e(mc3b, lb_inner.clone(), succ_ly.clone());
+                    mc3b = add_d(mc3b, lb_d2, vec![ly_fv], lb_inner);
+                    mc3b = add_e(mc3b, lb_body.clone(), lb_body_val);
+                    mc3b = add_d(mc3b, lb_d1, vec![lx_fv], lb_body);
+                    mc3b = add_e(mc3b, lb_root.clone(), lb_root_val);
+                    let res_lb = instantiate_live_mvars(rt, mc3b.borrow(), mk_mvar(lb_root).borrow()).unwrap();
+                    let succ_succ_ly = mk_app(rt, succ_c.clone(), succ_ly.clone()).unwrap();
+                    let exp_lb_pair = mk_app(rt, pair_c.clone(), succ_ly).unwrap();
+                    let exp_lb_body = mk_app(rt, exp_lb_pair, succ_succ_ly).unwrap();
+                    let exp_lb = mk_binding(rt, LAM, an.clone(), nat_c.clone(), exp_lb_body, 0).unwrap();
+                    assert!(eq(rt, res_lb.borrow(), exp_lb.borrow(), false).unwrap(),
+                        "5h.3b: late-bound fvar at scope 2 must not reuse unsubstituted scope 1 result");
+
+                    // 5h.4: Lift cache shares repeated lifts of a compound substituted value across sibling occurrences.
+                    let lf_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h4.x"));
+                    let lf_pending = Obj::<lean::Name>::of_str("mv.5h4.p");
+                    let lf_d = Obj::<lean::Name>::of_str("mv.5h4.d");
+                    let lf_root = Obj::<lean::Name>::of_str("mv.5h4.root");
+                    let lf_pair_1 = mk_app(rt, pair_c.clone(), lf_fv.clone()).unwrap();
+                    let lf_pair_inner = mk_app(rt, lf_pair_1, lf_fv.clone()).unwrap();
+                    let lf_inner_lam = mk_binding(rt, LAM, hn, nat_c.clone(), lf_pair_inner, 0).unwrap();
+                    let arg_succ_b0 = mk_app(rt, succ_c.clone(), b0).unwrap();
+                    let lf_d_app = mk_app(rt, mk_mvar(lf_d.clone()), arg_succ_b0).unwrap();
+                    let lf_root_val = mk_binding(rt, LAM, an.clone(), nat_c.clone(), lf_d_app, 0).unwrap();
+                    let mut mc4 = mctx.clone();
+                    mc4 = add_e(mc4, lf_pending.clone(), lf_inner_lam);
+                    mc4 = add_d(mc4, lf_d, vec![lf_fv], lf_pending);
+                    mc4 = add_e(mc4, lf_root.clone(), lf_root_val);
+                    let res_lf = instantiate_live_mvars(rt, mc4.borrow(), mk_mvar(lf_root).borrow()).unwrap();
+                    let succ_b1 = mk_app(rt, succ_c, b1).unwrap();
+                    let exp_lf_pair_1 = mk_app(rt, pair_c, succ_b1.clone()).unwrap();
+                    let exp_lf_pair = mk_app(rt, exp_lf_pair_1, succ_b1).unwrap();
+                    let exp_lf_in = mk_binding(rt, LAM, Obj::<lean::Name>::of_str("h"), nat_c.clone(), exp_lf_pair, 0).unwrap();
+                    let exp_lf = mk_binding(rt, LAM, an, nat_c, exp_lf_in, 0).unwrap();
+                    assert!(eq(rt, res_lf.borrow(), exp_lf.borrow(), false).unwrap(),
+                        "5h.4: lifted compound value mismatch");
+                    let ExprView::Lam(l1) = res_lf.borrow().view(rt).unwrap() else { panic!("5h.4: expected outer Lam") };
+                    let b1_lam = l1.body(rt).unwrap().to_owned();
+                    let ExprView::Lam(l2) = b1_lam.borrow().view(rt).unwrap() else { panic!("5h.4: expected inner Lam") };
+                    let pair_res = l2.body(rt).unwrap().to_owned();
+                    let ExprView::App(pa) = pair_res.borrow().view(rt).unwrap() else { panic!("5h.4: expected Pair App") };
+                    let rhs = pa.arg(rt).unwrap().to_owned();
+                    let pfn = pa.fn_(rt).unwrap().to_owned();
+                    let ExprView::App(pa2) = pfn.borrow().view(rt).unwrap() else { panic!("5h.4: expected Pair fn App") };
+                    let lhs = pa2.arg(rt).unwrap().to_owned();
+                    assert!(lhs.borrow().same(rhs.borrow()),
+                        "5h.4: repeated lift of compound substituted value must be ptrEq");
+                }
+
+                // 5h.5: `instantiate_live_mvars` and `instantiate_live_mvars_compress` must
                 // preserve pointer identity of unchanged non-external Lean subterms both when
                 // `lean_assigned_values == false` and after the enclosing non-external Lean `App`
                 // has crossed to native (`hs.conv`).
@@ -6931,7 +7541,7 @@ mod tests {
                     let ExprView::App(r4a) = r4.borrow().view(rt).unwrap() else { unreachable!() };
                     assert!(
                         r4a.fn_(rt).unwrap().same(sub4_lean.borrow()),
-                        "5h.4 (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
+                        "5h.5 (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
                     );
                     let mut comp4 = Compressed::default();
                     let r4c = instantiate_live_mvars_compress(rt, mctx.borrow(), outer4_lean.borrow(), &mut comp4).unwrap();
@@ -6939,7 +7549,7 @@ mod tests {
                     let ExprView::App(r4ia) = r4oa.arg(rt).unwrap().view(rt).unwrap() else { unreachable!() };
                     assert!(
                         r4ia.fn_(rt).unwrap().same(sub4_lean.borrow()),
-                        "5h.4 compress interior (lean_assigned_values={lean_vals}): converted interior Lean subterm must keep pointer identity"
+                        "5h.5 compress interior (lean_assigned_values={lean_vals}): converted interior Lean subterm must keep pointer identity"
                     );
                 }
                 rt.host.hs.lean_assigned_values = prev_lav4;

@@ -3,21 +3,46 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L026_1
 public import LeapRefinement.Host.ReadsWithin
-public import LeapRefinement.Host.Twin.Reads.L006_3
-public import LeapRefinement.Host.Twin.Reads.L007_2
-public import LeapRefinement.Host.Twin.Reads.L008_1
+public import LeapRefinement.Host.Twin.Reads.L002_2
+public import LeapRefinement.Host.Twin.Reads.L002_3
+public import LeapRefinement.Host.Twin.Reads.L003_5
+public import LeapRefinement.Host.Twin.Reads.L004_6
+public import LeapRefinement.Host.Twin.Reads.L005_0
+public import LeapRefinement.Host.Twin.Reads.L005_6
+public import LeapRefinement.Host.Twin.Reads.L006_2
+public import LeapRefinement.Host.Twin.Reads.L006_4
+public import LeapRefinement.Host.Twin.Reads.L007_3
+public import LeapRefinement.Host.Twin.Reads.L008_2
 public import LeapRefinement.Host.Twin.Reads.L012_0
 public import LeapRefinement.Host.Twin.Reads.L013_0
-public import LeapRefinement.Host.Twin.Reads.L021_1
+public import LeapRefinement.Host.Twin.Reads.L014_0
+public import LeapRefinement.Host.Twin.Reads.L015_0
+public import LeapRefinement.Host.Twin.Reads.L016_0
+public import LeapRefinement.Host.Twin.Reads.L016_1
+public import LeapRefinement.Host.Twin.Reads.L017_0
+public import LeapRefinement.Host.Twin.Reads.L017_1
+public import LeapRefinement.Host.Twin.Reads.L019_0
 public import LeapRefinement.Host.Twin.Reads.L023_1
+public import LeapRefinement.Host.Twin.Reads.L024_1
 public import LeapRefinement.Host.Twin.Reads.L024_2
+public import LeapRefinement.Host.Twin.Reads.L025_0
 public import LeapRefinement.Host.Twin.Reads.L025_1
+public import LeapRefinement.Host.Twin.Reads.L025_2
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.decides_bool
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.fuel_recursion
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.parse.artifact.decls.BlockReader.read_block_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.beq
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.bits_function_schemas
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.ble
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.decides_bool_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.decides_le
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.fix_schemas
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.power
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.shift_left
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.shift_right
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.native.Verifier.sub
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.quotient.check_replayed
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L026_1 Kernel.quotient.declare
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L026_1

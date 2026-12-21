@@ -90,6 +90,7 @@ theorem array_index_usize_getElem? {α : Type} {n : Usize} {a : Std.Array α n} 
 /-- `Storage::view_node`: a binder, `Let` or `Proj` view lists the children of the node the handle's
 term cell holds. -/
 theorem view_node_spec {sc : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
+    (hpwf : ArenaWF sc.packed) (hewf : ArenaWF sc.extra)
     (h : scope_backend.Storage.view_node sc e = ok nv) :
     match nv with
     | .App x y => termCell sc e.val = some (.App x y)
@@ -103,7 +104,7 @@ theorem view_node_spec {sc : scope_backend.Storage} {e : U32} {nv : scope_backen
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hpwf.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   cases hk : p.kind <;> simp only [hk] at h
   case Bound | Free | «Sort» | Const | Nat | Str => cases Result.ok_injective h; trivial
@@ -118,7 +119,7 @@ theorem view_node_spec {sc : scope_backend.Storage} {e : U32} {nv : scope_backen
     unfold scope_backend.Storage.view_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once
       at harr
     simp only [lift, bind_ok] at harr
-    have hx := arenaCell_of_index (a := sc.extra) harr
+    have hx := hewf.arenaCell_of_extra_uncached harr
     rw [cast_usize_val] at hx
     have hv' := array_index_usize_getElem? hv
     have hw' := array_index_usize_getElem? hw
@@ -165,8 +166,8 @@ theorem nodes_equal_loop_spec {s : scope_backend.Storage} {oa ob la : Usize}
       rw [usize_wrapping_add_val _ _ (by rw [hb1]; omega), hb1]
     obtain ⟨x, hx, h⟩ := bind_eq_ok h
     obtain ⟨y, hy, h⟩ := bind_eq_ok h
-    have hcx := arenaCell_of_index (a := s.level_args) hx
-    have hcy := arenaCell_of_index (a := s.level_args) hy
+    have hcx := hwf.arenaCell_of_level_args_uncached hx
+    have hcy := hwf.arenaCell_of_level_args_uncached hy
     rw [ha2] at hcx
     rw [hb2] at hcy
     have hltx := ArenaWF.some_lt hwf hcx
@@ -203,8 +204,8 @@ theorem nodes_equal_true {sc : scope_backend.Storage} (hwf : TermStoreWF sc) {a 
   obtain ⟨pa, hpa, hA⟩ := bind_eq_ok h
   obtain ⟨pb, hpb, hB⟩ := bind_eq_ok hA
   clear h hA
-  have hca := arenaCell_of_index (a := sc.packed) hpa
-  have hcb := arenaCell_of_index (a := sc.packed) hpb
+  have hca := hwf.packed.arenaCell_of_packed_uncached hpa
+  have hcb := hwf.packed.arenaCell_of_packed_uncached hpb
   rw [cast_usize_val] at hca hcb
   rw [termCell_eq, hca, Option.bind_some] at hl
   rw [termCell_eq, hcb, Option.bind_some] at hr
@@ -242,8 +243,8 @@ theorem nodes_equal_true {sc : scope_backend.Storage} (hwf : TermStoreWF sc) {a 
       rw [u32_array_eq] at hE
       have heq := of_decide_eq_true (Result.ok_injective hE)
       subst heq
-      have hc1 := arenaCell_of_index (a := sc.extra) hx1
-      have hc2 := arenaCell_of_index (a := sc.extra) hx2
+      have hc1 := hwf.extra.arenaCell_of_extra_uncached hx1
+      have hc2 := hwf.extra.arenaCell_of_extra_uncached hx2
       rw [cast_usize_val] at hc1 hc2
       rw [hc1] at hl
       rw [hc2] at hr
@@ -314,8 +315,8 @@ theorem nodes_equal_true {sc : scope_backend.Storage} (hwf : TermStoreWF sc) {a 
         obtain ⟨h01, hw1, hoa⟩ := dcl_pooled ht1
         obtain ⟨h02, hw2, hob⟩ := dcl_pooled ht2
         simp only at h01 hw1 hoa h02 hw2 hob
-        have hca := arenaCell_of_index (a := sc.level_args) hi2
-        have hcb := arenaCell_of_index (a := sc.level_args) hi3
+        have hca := hwf.level_args.arenaCell_of_level_args_uncached hi2
+        have hcb := hwf.level_args.arenaCell_of_level_args_uncached hi3
         have hoalt := ArenaWF.some_lt hwf.level_args hca
         have hoblt := ArenaWF.some_lt hwf.level_args hcb
         have cells := nodes_equal_loop_spec hwf.level_args hwf.levelArgsBound _ 0#usize rfl
@@ -349,8 +350,8 @@ theorem same_true (sc : scope_backend.Storage) (hwf : TermStoreWF sc) :
     exact hra.functional hrb
   · obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
     obtain ⟨nv1, hnv1, h⟩ := bind_eq_ok h
-    have hl := view_node_spec hnv
-    have hrc := view_node_spec hnv1
+    have hl := view_node_spec hwf.packed hwf.extra hnv
+    have hrc := view_node_spec hwf.packed hwf.extra hnv1
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     have key : (∃ x y u v, s = .inl (x, y, u, v) ∧
         ((termCell sc a.val = some (.App x y) ∧ termCell sc b.val = some (.App u v)) ∨

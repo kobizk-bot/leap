@@ -736,7 +736,7 @@ theorem fix_functional_live {rows Δ ev} {v : native.Verifier} {u : U32} {over :
   subst hx
   obtain ⟨dm, f⟩ := x
   obtain ⟨ctx, hE⟩ := he
-  obtain ⟨d, val, hints, left, right, -, -, hf, arm⟩ := fix_functional_terms hE call
+  obtain ⟨d, val, hints, left, right, -, -, hf, arm⟩ := fix_functional_terms hv.store.terms.store hE call
   refine ⟨rawTermDenotes_lt hv.store.terms.store hf, fun y hy => ?_⟩
   rcases arm with ⟨-, hn, -⟩ | ⟨-, dom, rd, hd, hrd, -⟩
   · rw [hn] at hy; cases hy
@@ -771,7 +771,7 @@ theorem bitwise_function_live {rows Δ ev} {v : native.Verifier} {op b : U32} {o
       obtain ⟨nv, hnv, call⟩ := bind_eq_ok call
       obtain ⟨raw, hraw, -⟩ := hE.valueClosed op val value hints hrow.symm hk
       obtain ⟨x, hx⟩ := rawTermDenotes_cell hraw
-      have hc := view_node_cell hnv hx
+      have hc := view_node_cell hv.store.terms.store.packed hv.store.terms.store.extra hnv hx
       split at call
       · rename_i head f
         simp only at hc

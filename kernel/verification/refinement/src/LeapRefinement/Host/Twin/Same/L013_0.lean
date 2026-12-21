@@ -4,23 +4,12 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L013_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_0
-public import LeapRefinement.Host.Twin.Same.L001_0
-public import LeapRefinement.Host.Twin.Same.L001_1
 public import LeapRefinement.Host.Twin.Same.L002_0
-public import LeapRefinement.Host.Twin.Same.L002_2
-public import LeapRefinement.Host.Twin.Same.L002_7
+public import LeapRefinement.Host.Twin.Same.L002_6
 public import LeapRefinement.Host.Twin.Same.L003_0
-public import LeapRefinement.Host.Twin.Same.L003_3
-public import LeapRefinement.Host.Twin.Same.L003_5
 public import LeapRefinement.Host.Twin.Same.L004_0
-public import LeapRefinement.Host.Twin.Same.L004_5
-public import LeapRefinement.Host.Twin.Same.L004_7
-public import LeapRefinement.Host.Twin.Same.L005_0
-public import LeapRefinement.Host.Twin.Same.L005_1
-public import LeapRefinement.Host.Twin.Same.L005_3
-public import LeapRefinement.Host.Twin.Same.L006_0
-public import LeapRefinement.Host.Twin.Same.L008_0
+public import LeapRefinement.Host.Twin.Same.L005_6
+public import LeapRefinement.Host.Twin.Same.L006_1
 public import LeapRefinement.Host.Twin.Same.L011_0
 public import LeapRefinement.Host.Twin.Same.L012_0
 public import LeapRefinement.Host.Twin.Same.L012_1
@@ -31,18 +20,14 @@ meta import LeapRefinement.Host.SameCores
 
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.check.Checker.bind_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.check.Checker.named_const
-derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 0
-derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 1
-derive_same_mutual_member Kernel.declaration.identical.Input.identical_redeclaration 2
-derive_same_mutual_finish Kernel.declaration.identical.Input.identical_redeclaration
-derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.declaration.identical.Input.identical_redeclaration Kernel.declaration.identical.Input.identical_mutual_definitions_loop Kernel.declaration.identical.Input.identical_mutual_definitions
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.declaration.identical.Input.identical_block
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.error.Importer.expr_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.inductive.verify_rec_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic.call_mut
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.native.Verifier.c
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.native.Verifier.c1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.nbe.Engine.string_type
-derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.parse.Input.string_literal_support
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.nbe.Engine.impl.string_expansion_supported
+derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.nbe.canonical_string_package
 derive_same_for LeapRefinement.Host.Twin.Bodies.L013_0 Kernel.parse.artifact.Input.rollback_module_artifact
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L013_0

@@ -254,20 +254,15 @@ set_option hygiene false in
 /-- Replay the name-pool lookup shared by projections and constants: a missing name passes the scan state
 through, a present one continues with `next`. -/
 local macro "name_lookup " next:ident : tactic => `(tactic| (
+  obtain ⟨i, castEq, run⟩ := bind_lift_ok run
+  rw [castEq, bind_ok]
   obtain ⟨pool, poolEq, run⟩ := bind_lift_ok run
   have samePool : pool = p.2.2.2.1.env.names := (Result.ok_injective poolEq).symm
   subst samePool
   rw [poolEq, bind_ok]
-  obtain ⟨i, castEq, run⟩ := bind_lift_ok run
-  rw [castEq, bind_ok]
-  obtain ⟨found, _, inspect, run⟩ := bind_body_ok run
-  have source : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-      p.2.2.2.1.env.names i = .ok found :=
-    arena_try_get_transfer .ArcStr wf.names.base legal inspect
-  rw [source, bind_ok]
-  obtain ⟨_, pre⟩ := body_prefix _ _ inspect
-  replace legal := allReplies_suffix (pre ▸ legal)
-  by_cases missing : core.option.Option.is_none found = true
+  obtain ⟨len, lenEq, run⟩ := bind_lift_ok run
+  rw [lenEq, bind_ok]
+  by_cases missing : i ≥ len
   · rw [ite_eq_left missing]
     obtain ⟨done, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos missing).symm.trans run)
     exact ⟨done, legal⟩
@@ -478,7 +473,6 @@ private theorem Uninterp.sourceNode_reads {params : Slice U32} {scope : ScopeMap
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    dsimp only at h
     split at h
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
@@ -505,7 +499,6 @@ private theorem Uninterp.sourceNode_reads {params : Slice U32} {scope : ScopeMap
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     obtain ⟨_, _, h⟩ := bind_eq_ok h
-    dsimp only at h
     split at h
     · obtain ⟨_, _, h⟩ := bind_eq_ok h
       cases Result.ok_injective h

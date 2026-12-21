@@ -1,10 +1,13 @@
 """PR performance gate decisions and missing data handling."""
 from pathlib import Path
+import json
 import runpy
+import tempfile
 import unittest
 
 gate = runpy.run_path(str(Path(__file__).with_name("pr-performance.py")))
-compare, report, check_modules = (gate[name] for name in ("compare", "report", "check_modules"))
+compare, report, check_modules, unsteady, judge, suspects = (
+    gate[name] for name in ("compare", "report", "check_modules", "unsteady", "judge", "suspects"))
 MIB = gate["MIB"]
 
 
@@ -53,6 +56,87 @@ class Comparison(unittest.TestCase):
         self.assertIn("warm memory grew from 200.0 to 250.0 MiB", errors[1])
         self.assertIn("4/4 | Regression", summary)
         self.assertIn("0/4 | Pass", summary)
+
+
+def rows(edit_walls, merge_walls=None, memory=200 * MIB):
+    """Four sample rows whose edit wall times are EDIT_WALLS for the base and MERGE_WALLS (the same) for the merge."""
+    merge_walls = merge_walls or edit_walls
+    case = lambda wall: dict(wall=wall, memory=memory)
+    return [dict(base=dict(edit=case(a), warm=case(100)), merge=dict(edit=case(b), warm=case(100)))
+            for a, b in zip(edit_walls, merge_walls)]
+
+
+class Steadiness(unittest.TestCase):
+    def judged(self, samples, smoke=True):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / "samples.json").write_text(json.dumps(samples))
+            if smoke:
+                (out / "smoke-passed").touch()
+            judge(out, "abc", "def")
+            return json.loads((out / "status.json").read_text())
+
+    def test_a_regression_on_a_varying_runner_is_measured_again(self):
+        # #227's first set: one run four times the others, three pairs over the limits.
+        samples = rows([3284, 697, 693, 795], [3808, 779, 916, 799])
+        self.assertEqual(suspects(samples), ["edit wall of base varied 693–3284 ms (4.7×)"])
+
+    def test_ordinary_variation_without_a_regression_is_judged(self):
+        # #227's evicted run: the merge's edit 698–1068 ms, its base steady, no regression in three pairs.
+        samples = rows([814, 820, 769, 756], [956, 1068, 698, 757])
+        self.assertEqual(suspects(samples), [])
+        self.assertEqual(self.judged(samples)["state"], "success")
+
+    def test_a_varying_warm_command_alone_is_judged(self):
+        samples = rows([700] * 4)
+        for r, wall in zip(samples, (35, 56, 36, 178)):
+            r["merge"]["warm"]["wall"] = wall
+        self.assertEqual(suspects(samples), [])
+        self.assertEqual(self.judged(samples)["state"], "success")
+
+    def test_a_steady_regression_fails(self):
+        samples = rows([700, 710, 690, 705], [900, 910, 905, 895])
+        self.assertEqual(suspects(samples), [])
+        status = self.judged(samples)
+        self.assertEqual(status["state"], "failure")
+        self.assertIn("edit wall", status["description"])
+
+    def test_a_failed_smoke_fails(self):
+        self.assertEqual(self.judged(rows([700] * 4), smoke=False)["state"], "failure")
+
+    def test_a_suspect_replaces_the_whole_first_set(self):
+        # A steady edit regression next to a suspect warm memory one: the second, clean set alone is judged.
+        first = rows([700, 710, 690, 705], [900, 910, 905, 895])
+        for r, memory in zip(first, (260, 260, 260, 400)):
+            r["merge"]["warm"]["memory"] = memory * MIB
+        second = rows([700] * 4)
+        calls = []
+        def rounds(tmp, trees, start, count):
+            calls.append((start, count))
+            return {(2 * gate["ROUNDS"], 1): [], (0, 4): first, (4, 4): second}[start, count]
+        run = gate["run"]
+        run.__globals__["rounds"], original = rounds, run.__globals__["rounds"]
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tmp = Path(tmp)
+                for package in ("root", "dep"):
+                    (tmp / "base/bench/leap-build" / package).mkdir(parents=True)
+                out = tmp / "out"
+                out.mkdir()
+                self.assertEqual(run(tmp, out), 0)
+                self.assertEqual(json.loads((out / "discarded.json").read_text()), first)
+                self.assertEqual(json.loads((out / "samples.json").read_text()), second)
+                (out / "smoke-passed").touch()
+                judge(out, "abc", "def")
+                self.assertEqual(json.loads((out / "status.json").read_text())["state"], "success")
+        finally:
+            run.__globals__["rounds"] = original
+        self.assertEqual(calls, [(8, 1), (0, 4), (4, 4)])
+
+    def test_memory_has_its_own_spread(self):
+        samples = rows([700] * 4)
+        samples[0]["merge"]["warm"]["memory"] = 300 * MIB
+        self.assertEqual([u[:3] for u in unsteady(samples)], [("warm", "memory", "merge")])
 
 
 if __name__ == "__main__":

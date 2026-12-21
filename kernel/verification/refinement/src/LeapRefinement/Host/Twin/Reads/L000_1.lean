@@ -8,7 +8,6 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environment.name_key
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environment.new
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environment.put
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environment.record_new_name
@@ -20,4 +19,5 @@ derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environm
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environment.trim_pass
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.Environment.unknown_constant
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.format_num_display
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L000_1 Kernel.env.format_str_display
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L000_1

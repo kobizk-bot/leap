@@ -1837,7 +1837,7 @@ theorem m6_coarseEntry_handlesBalanced (c : MultiProcess.Call) (a : MultiProcess
   | commitModuleArtifact _ _ _ _ =>
     dsimp only [m6CoarseBody]
     unfold Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.commit_module_artifact
-      Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_hashed_artifact.i39615072.LeapRefinement.Host.Twin.Bodies.L046_0
+      Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_hashed_artifact.i39615072.LeapRefinement.Host.Twin.Bodies.L047_0
       Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
     repeat first
       | exact HandlesBalanced.lift _
@@ -1849,7 +1849,7 @@ theorem m6_coarseEntry_handlesBalanced (c : MultiProcess.Call) (a : MultiProcess
   | importModuleArtifact _ _ _ _ =>
     dsimp only [m6CoarseBody]
     unfold Leap.Host.Twin.Body.Kernel.parse.artifact.io.Input.import_module_artifact
-      Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L046_0
+      Leap.Host.Twin.Body.Kernel.parse.artifact.Input.import_hashed_artifact.i3512048904.LeapRefinement.Host.Twin.Bodies.L047_0
       Leap.Host.Twin.Body.Kernel.parse.artifact.Input.open_module_artifact
       Leap.Host.Twin.Body.Kernel.parse.artifact.Input.commit_artifact_checkpoint
     repeat first

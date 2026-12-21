@@ -1294,7 +1294,7 @@ private theorem workerCheckTyped_key {o : Option InputId}
             split at done <;> cases Result.ok_injective done <;> exact valueKey
           | Err err =>
             cases err with
-            | Unsupported d =>
+            | Unsupported d | Internal d =>
               obtain ⟨done, _⟩ := body_lift_ok nextRun
               cases Result.ok_injective done
               exact valueKey

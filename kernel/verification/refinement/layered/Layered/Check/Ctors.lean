@@ -464,7 +464,7 @@ private theorem ctor_parameter_step_ok
         have hqAB := QuotePost.of_engine hqA.outer hpB
         have hqB := hqA.trans hqAB
         have hpv := slice_index_usize_eq hp
-        obtain ⟨i, o', hcellp, hlocp⟩ := annotation_ok hpt
+        obtain ⟨i, o', hcellp, hlocp⟩ := annotation_ok ho.store.terms.store.packed hpt
         obtain ⟨q, hvq, hgt⟩ := hpar hlt' p hpv
         obtain ⟨added, hadd⟩ := hqB.locals
         refine ⟨p, G2, q, rfl, hqB, hgI.of_eq hgB hqB.xN hqB.xL, .inl hgB,
@@ -639,7 +639,7 @@ private theorem ctor_field_step_ok
         obtain ⟨⟨a1, ckC⟩, hun, h⟩ := bind_eq_ok h
         simp only [Aeneas.Std.uncurry_apply_pair] at h
         obtain ⟨g, rfl, hsomeg, hnoneg, hunr⟩ := unannotated_ok hqB.outer.store.terms.store hun
-        have hgg : GadgetsInv ckB.en.t rows (some g) := gadgets_after hqB.outer.env.table
+        have hgg : GadgetsInv ckB.en.t rows (some g) := gadgets_after hqB.outer.store.terms.store hqB.outer.env.table
           (hgAB hgIA) hsomeg hnoneg
         obtain ⟨⟨x, ckD⟩, hloc, h⟩ := bind_eq_ok h
         simp only [Aeneas.Std.uncurry_apply_pair] at h
@@ -651,10 +651,10 @@ private theorem ctor_field_step_ok
         have hqBD : QuotePost rows GB Δ ckB.en ckD.en GB := hqD
         have cacheB : GadgetsStep ck ckB :=
           GadgetsStep.trans (.inl ((congrArg check.Checker.gadgets hckA).trans rfl)) cacheAB
-            hqAB.xN hqAB.xL hqAB.env hqAB.context
+            hqA.outer.store.terms.store hqB.outer.store.terms.store hqAB.xN hqAB.xL hqAB.env hqAB.context
         have cacheBD : GadgetsStep ckB ckD :=
-          .of_call hsomeg hnoneg hgadD hqBD.xN hqBD.xL hqBD.env hqBD.context
-        have cacheD := cacheB.trans cacheBD hqBD.xN hqBD.xL hqBD.env hqBD.context
+          .of_call hsomeg hnoneg hgadD hqB.outer.store.terms.store hqD.outer.store.terms.store hqBD.xN hqBD.xL hqBD.env hqBD.context
+        have cacheD := cacheB.trans cacheBD hqB.outer.store.terms.store hqD.outer.store.terms.store hqBD.xN hqBD.xL hqBD.env hqBD.context
         have hqAD := hqAB.trans hqBD
         have hqCD := hqA.trans hqAD
         have hlA : ck.en.locals.val.length ≤ ckA.en.locals.val.length := by
@@ -764,7 +764,7 @@ private theorem ctor_field_step_ok
           obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h'
           cases hro
           refine ⟨x, GB, (xi, ra1), rfl, hqDE, hgg.of_eq hgadE (hqBD.xN.trans hqE.xN) (hqBD.xL.trans hqE.xL),
-            cacheD.trans cacheDE hqE.xN hqE.xL hqE.env hqE.context, hrunD.grow hqE.xN hqE.locals, v5, v4, b3, v3, rfl,
+            cacheD.trans cacheDE hqD.outer.store.terms.store hqE.outer.store.terms.store hqE.xN hqE.xL hqE.env hqE.context, hrunD.grow hqE.xN hqE.locals, v5, v4, b3, v3, rfl,
             Layered.Nbe.vec_push hv5, ⟨fun hlt' => absurd hge (Nat.not_le.mpr hlt'),
             fun _ => ⟨hFC hqE, hlenx, ⟨a1, by rw [hadE, List.getElem?_append_left (List.getElem?_eq_some_iff.mp hlocx).1]; exact hlocx⟩,
               ⟨g, hgadE, (hgg g rfl).mono (hqBD.xN.trans hqE.xN) (hqBD.xL.trans hqE.xL), hUn⟩, fun hf => (by cases hf),
@@ -1009,7 +1009,7 @@ theorem ctor_tele_loop_ok :
   simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref, bind_ok] at h
   obtain ⟨nv, hview, h⟩ := bind_eq_ok h
   obtain ⟨n, hcell⟩ := rawTermDenotes_cell hrb
-  have hnv := view_node_cell hview hcell
+  have hnv := view_node_cell ho.store.terms.store.packed ho.store.terms.store.extra hview hcell
   have hdv : (alloc.vec.Vec.deref values).val = values.val := by simp [alloc.vec.Vec.deref]
   have hvargs : List.Forall₂ (RawTermDenotes (termCell self.en.t.scope)) (alloc.vec.Vec.deref values).val
       (qs.map fun q => RawTerm.free q.1) := by
@@ -1116,7 +1116,7 @@ theorem ctor_tele_loop_ok :
           hra.mono hxF.cells, hrd.mono (hq1.xN.trans hqR.xN).cells,
           CtorArg.mono (ck' := self1) ⟨hpar1, hfld1⟩ hqR.wx hqR.ghost.locals hqR.xN hqR.xL hqR.locals (fun _ h => cacheR.keep h)⟩
       refine ⟨GF, x :: xs, qsF, rfF, reflF, shF, bodyF, rbF, (hqS.trans hq1).trans hqR, hgIF,
-        cache1.trans cacheR hqR.xN hqR.xL hqR.env hqR.context, hnF, ?_, hrunF,
+        cache1.trans cacheR hq1.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context, hnF, ?_, hrunF,
         .pi (hxF.cells _ _ hcell) hstep htele, hbF, hrestF, hbkF⟩
       rw [hvsF, hv1v]
       simp
@@ -1379,7 +1379,7 @@ theorem check_ctor_ok {ck ck' : check.Checker} {c : inductive.Ctor}
           rw [hlenv] at hge hcnt
           refine ⟨GF, hq1.trans hqR, hgIF,
             GadgetsStep.trans (.inl ((congrArg check.Checker.gadgets hck1).trans rfl)) cacheR
-              hqR.xN hqR.xL hqR.env hqR.context, i0, xs, qsF, rfF, bodyF, rbF, slice_index_usize_eq hi0,
+              hq1.outer.store.terms.store hqR.outer.store.terms.store hqR.xN hqR.xL hqR.env hqR.context, i0, xs, qsF, rfF, bodyF, rbF, slice_index_usize_eq hi0,
             ⟨τ, u, hR1.mono hqR.wx hqR.ghost.locals, hR2.mono hqR.wx hqR.ghost.locals⟩, by rw [← hxs]; exact hrunF,
             fun y hy => (CtorTele.rf_sub htele y hy).resolve_left (by simp), htele, hbF, idx, indices, ind, _, rfl, hind, hname, hhead, hlen, hpar, hidxs, ⟨ns, hns, ?_⟩, hindep, hge,
             hcnt, hctor⟩
@@ -1447,7 +1447,7 @@ theorem check_ctors_loop_ok (inds : Slice inductive.Ind)
           obtain ⟨hs, r, hr⟩ := hall x (by rw [hcons]; exact List.mem_cons_of_mem _ hx)
           exact ⟨hs, r, hr.mono hq1.xN.cells⟩)
         hq1.inv hq1.outer ul (hq1.lvl hrl) pqs (hps.grow hq1.xN hq1.locals) (hvfp.grow' hps hq1.locals) hgI1
-      refine ⟨G', sh :: shs, hq1.trans hq, hgIF, cache1.trans cache hq.xN hq.xL hq.env hq.context, by rw [hshv, Layered.Nbe.vec_push hsh1]; simp, ?_⟩
+      refine ⟨G', sh :: shs, hq1.trans hq, hgIF, cache1.trans cache hq1.outer.store.terms.store hq.outer.store.terms.store hq.xN hq.xL hq.env hq.context, by rw [hshv, Layered.Nbe.vec_push hsh1]; simp, ?_⟩
       rw [hcons]
       exact .cons ⟨c, rfl, rfl, hcert.mono hq.wx hq.ghost.locals hq.xN hq.xL hq.locals hq.env hq.context (fun _ h => cache.keep h)⟩
         (hfor.imp fun _ _ ⟨ck0, he, hc, hct⟩ => ⟨ck0, he.trans hq1.env, hc.trans hq1.context, hct⟩)

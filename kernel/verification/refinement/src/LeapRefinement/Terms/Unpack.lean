@@ -2,6 +2,7 @@ module
 
 public import LeapRefinement.Decode
 public import LeapRefinement.Fixpoint
+public import LeapRefinement.Terms.ArenaWF
 
 /-!
 # The physical node read is the statement's term cell
@@ -72,6 +73,7 @@ private theorem vec_push_val {α : Type} {v w : alloc.vec.Vec α} {x : α} (h : 
 /-- Under a 64-bit build, the pooled level loop reads, from position `i` on, the run
 `level_args[off + 1 + j]` for `i ≤ j < len`. -/
 theorem levelArgsLoop_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_backend.Storage}
+    (hla : Leap.Refinement.Terms.ArenaWF sc.level_args)
     {off len : Usize} (hoff : off.val < 2 ^ 32) (hlen : len.val < 2 ^ 32) :
     ∀ (k : Nat) (i : Usize) (out res : smallvec.SmallVec (Array U32 4#usize) U32),
       len.val - i.val = k → i.val ≤ len.val →
@@ -98,13 +100,13 @@ theorem levelArgsLoop_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_bac
       rw [this]
       omega
     have hcell : arenaCell sc.level_args (off.val + 1 + i.val) = some x := by
-      rw [← hw]; exact arenaCell_of_index (α := U32) hx
+      rw [← hw]; exact hla.arenaCell_of_level_args_uncached hx
     have hi1 : (Usize.wrapping_add i 1#usize).val = i.val + 1 := by
       simp only [Usize.wrapping_add_val_eq, UScalar.size_UScalarTyUsize, hsize]
       have : (1#usize).val = 1 := rfl
       rw [this]
       omega
-    obtain ⟨tail, htail, hmap⟩ := levelArgsLoop_of_ok w64 hoff hlen k _ out1 res
+    obtain ⟨tail, htail, hmap⟩ := levelArgsLoop_of_ok w64 hla hoff hlen k _ out1 res
       (by rw [hi1]; omega) (by rw [hi1]; omega) h
     have hout1 : out1.data.val = out.data.val ++ [x] := by
       unfold smallvec.SmallVec.push at hpush
@@ -117,6 +119,7 @@ theorem levelArgsLoop_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_bac
     rfl
 
 theorem constLevels_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_backend.Storage}
+    (hla : Leap.Refinement.Terms.ArenaWF sc.level_args)
     {p : scope_backend.PackedNode} {us : smallvec.SmallVec (Array U32 4#usize) U32}
     (h : scope_backend.Storage.const_universe_args_from_packed sc p = ok us) :
     constLevels sc p = some us.data.val := by
@@ -166,10 +169,10 @@ theorem constLevels_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_backe
         have hs : UScalar.size .U32 = 2 ^ 32 := by rw [UScalar.size_def]; rfl
         rw [this, hs]
         omega
-      have hcell := arenaCell_of_index (α := U32) hlen
+      have hcell := hla.arenaCell_of_level_args_uncached hlen
       rw [hoffv] at hcell
       have hlenv : (UScalar.cast .Usize len).val = len.val := cast_usize_val len
-      obtain ⟨tail, htail, hmap⟩ := levelArgsLoop_of_ok w64 (sc := sc)
+      obtain ⟨tail, htail, hmap⟩ := levelArgsLoop_of_ok w64 hla (sc := sc)
         (off := UScalar.cast .Usize (U32.wrapping_sub p.b 1#u32)) (len := UScalar.cast .Usize len)
         (by rw [hoffv]; have : p.b.val < 2 ^ 32 := by scalar_tac
             omega) (by rw [hlenv]; scalar_tac)
@@ -183,13 +186,17 @@ theorem constLevels_of_ok (w64 : System.Platform.numBits = 64) {sc : scope_backe
 /-- Under a 64-bit build, a node `Storage::unpack` returns at handle `e` is the node `termCell`
 reads at `e`. `w64` is the end statement's `ExtractionAndHostPremises.platform64`, the target width of
 the certified image. -/
-theorem termCell_of_unpack (w64 : System.Platform.numBits = 64) {sc : scope_backend.Storage} {e : U32}
+theorem termCell_of_unpack (w64 : System.Platform.numBits = 64) {sc : scope_backend.Storage}
+    (hpk : Leap.Refinement.Terms.ArenaWF sc.packed)
+    (hex : Leap.Refinement.Terms.ArenaWF sc.extra)
+    (hla : Leap.Refinement.Terms.ArenaWF sc.level_args)
+    {e : U32}
     {n : expr_ast.Node} (h : scope_backend.Storage.unpack sc e = ok n) : termCell sc e.val = some n := by
   unfold scope_backend.Storage.unpack at h
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell sc.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hpk.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   unfold termCell
   simp only [hcell, Option.bind_eq_bind, Option.bind_some]
@@ -198,7 +205,7 @@ theorem termCell_of_unpack (w64 : System.Platform.numBits = 64) {sc : scope_back
   case Bound | Free | «Sort» | App | Lam | Pi => cases Result.ok_injective h; rfl
   case Const =>
     obtain ⟨us, hus, h⟩ := bind_eq_ok h
-    rw [constLevels_of_ok w64 hus]
+    rw [constLevels_of_ok w64 hla hus]
     simp only [smallvec.SmallVec.into_vec, bind_ok] at h
     unfold expr_ast.universe_args.UniverseArgs.new at h
     simp only [alloc.vec.Vec.is_empty, bind_ok, lift] at h
@@ -225,7 +232,7 @@ theorem termCell_of_unpack (w64 : System.Platform.numBits = 64) {sc : scope_back
     cases Result.ok_injective h
     unfold scope_backend.Storage.unpack_packed.closure.Insts.CoreOpsFunctionFnOnceTupleU32ArrayU322.call_once at ha
     simp only [lift, bind_ok] at ha
-    have hx := arenaCell_of_index (a := sc.extra) ha
+    have hx := hex.arenaCell_of_extra_uncached ha
     rw [cast_usize_val] at hx
     have h0 := getElem?_of_index_usize hv
     have h1 := getElem?_of_index_usize hb

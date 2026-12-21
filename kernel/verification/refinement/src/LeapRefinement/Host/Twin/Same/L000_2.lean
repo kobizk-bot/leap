@@ -9,8 +9,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.env.format_str_display
-derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnMutTupleUsizeArcStr.call_mut
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.error.duplicate_mutual_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.error.duplicate_universe_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.error.undefined_universe_loop
@@ -21,4 +19,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.inductive.Nested.c
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.inductive.check_ctor.closure_1.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnosticString.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.inductive.dependencies.check_loop8_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.inductive.generation_error_loop1
+derive_same_for LeapRefinement.Host.Twin.Bodies.L000_2 Kernel.inductive.generation_error_loop2
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L000_2

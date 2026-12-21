@@ -17,10 +17,10 @@ private noncomputable abbrev mutualPredicate :=
   declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool
 
 private noncomputable abbrev mutualFilterNext :=
-  Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L013_0
+  Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L014_0
 
 private noncomputable abbrev mutualCountLoop :=
-  Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L013_0
+  Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L014_0
 
 private noncomputable abbrev mutualPredicateBody :=
   Twin.Body.Kernel.declaration.identical.Input.identical_mutual_definitions.closure_1.Insts.CoreOpsFunctionFnMutTupleShared2Shared0MutualDefinitionBool.call_mut
@@ -53,7 +53,7 @@ private theorem mutual_filter_next_src {o : Option InputId} {self : MutualFilter
     StdModel.filterNext (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate self = .ok out ∧
       out.2.predicate = self.predicate := by
   dsimp only [mutualFilterNext] at h
-  rw [Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L013_0.eq_body] at h
+  rw [Twin.Body.StdModel.filterNext.i4070090644.LeapRefinement.Host.Twin.Bodies.L014_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (self : MutualFilter) q
       (out : Option declaration.MutualDefinition × MutualFilter) (_ : Cursor pureSignature) =>
@@ -104,7 +104,7 @@ private theorem mutual_count_loop_src {o : Option InputId} {self : MutualFilter}
     StdModel.countLoop (StdModel.filterIterator (core.iter.traits.iterator.IteratorSliceIter _) mutualPredicate)
       self acc = .ok out := by
   dsimp only [mutualCountLoop] at h
-  rw [Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L013_0.eq_body] at h
+  rw [Twin.Body.StdModel.countLoop.i3493770277.LeapRefinement.Host.Twin.Bodies.L014_0.eq_body] at h
   refine Body.mutual_spec
     (spec := fun (_ : Unit) (p : MutualFilter × Usize) q (out : Usize) (_ : Cursor pureSignature) =>
         (∀ fm, p.1.predicate.env.decls.flat = some fm →

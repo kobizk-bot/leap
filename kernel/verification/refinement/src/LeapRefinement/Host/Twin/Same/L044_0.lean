@@ -4,30 +4,12 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L044_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L000_0
-public import LeapRefinement.Host.Twin.Same.L000_8
-public import LeapRefinement.Host.Twin.Same.L001_1
-public import LeapRefinement.Host.Twin.Same.L003_4
-public import LeapRefinement.Host.Twin.Same.L004_3
-public import LeapRefinement.Host.Twin.Same.L004_6
-public import LeapRefinement.Host.Twin.Same.L005_3
-public import LeapRefinement.Host.Twin.Same.L006_3
-public import LeapRefinement.Host.Twin.Same.L007_0
-public import LeapRefinement.Host.Twin.Same.L009_0
-public import LeapRefinement.Host.Twin.Same.L013_0
-public import LeapRefinement.Host.Twin.Same.L015_1
-public import LeapRefinement.Host.Twin.Same.L022_1
-public import LeapRefinement.Host.Twin.Same.L023_0
-public import LeapRefinement.Host.Twin.Same.L025_1
-public import LeapRefinement.Host.Twin.Same.L031_0
 public import LeapRefinement.Host.Twin.Same.L043_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.declaration.Input.declare_inner
-derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.query.Input.query_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.transaction.Input.checkpoint
-derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.transaction.Input.commit_checkpoint
+derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.inductive.add_typed
+derive_same_for LeapRefinement.Host.Twin.Bodies.L044_0 Kernel.parse.Input.flush
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L044_0
