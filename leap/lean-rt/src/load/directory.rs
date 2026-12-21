@@ -376,6 +376,19 @@ impl MappedRows {
         (arity, is_extern, tag == BINDING_REGISTERED, tag == BINDING_MISSING)
     }
 
+    /// Packed signature slice for row `id` without decoding `Fun<H>` or touching IR image pages.
+    #[inline(always)]
+    pub(crate) fn quick_sig_bytes(&self, id: usize) -> Option<&[u8]> {
+        let base = id * FLAT_ROW_BYTES;
+        let chunk = &self.rows[base..base + FLAT_ROW_BYTES];
+        let decl_region = u32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
+        if !self.is_allowed_region(decl_region) {
+            return None;
+        }
+        let signature = u32::from_le_bytes([chunk[24], chunk[25], chunk[26], chunk[27]]) as usize;
+        Some(&self.signatures[signature..])
+    }
+
     /// Return type code for row `id` without decoding `Fun<H>` or touching IR image pages.
     #[inline(always)]
     pub(crate) fn quick_ret_code(&self, id: usize) -> Option<u8> {
