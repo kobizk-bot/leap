@@ -6535,6 +6535,8 @@ impl Workspace {
                         }
                         Ok(got)
                     })();
+                    // The derived packs' download, whose progress bar may still be drawing, ends before what came is said.
+                    drop(staged);
                     match admitted {
                         Ok(Got::Unpacked { bytes, modules }) => {
                             log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));

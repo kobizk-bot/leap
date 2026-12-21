@@ -319,12 +319,14 @@ struct DerivedFetch {
 
 impl DerivedFetch {
     /// The packs `image` and `snapshot` (their ids) of the manifest at `url`, on the server directory `server`, downloading
-    /// into `staging`, one after the other: one connection carries each whole.
-    fn start(server: &str, url: &str, staging: &Path, image: Option<String>, snapshot: Option<String>, progress: bool) -> Self {
+    /// into `staging`, one after the other: one connection carries each whole. Refused when the thread cannot start.
+    fn start(server: &str, url: &str, staging: &Path, image: Option<String>, snapshot: Option<String>, progress: bool) -> Result<Self, String> {
         let (image_sent, image_received) = image.as_ref().map(|_| std::sync::mpsc::channel()).unzip();
         let (snapshot_sent, snapshot_received) = snapshot.as_ref().map(|_| std::sync::mpsc::channel()).unzip();
+        let refused = |e: std::io::Error| format!("{url}: the download of what the build derived: {e}");
         let (server, url, staging) = (server.to_string(), url.to_string(), staging.to_path_buf());
-        let thread = (image.is_some() || snapshot.is_some()).then(|| std::thread::spawn(move || {
+        let fetching = image.is_some() || snapshot.is_some();
+        let thread = fetching.then(|| std::thread::Builder::new().spawn(move || {
             let fetch = |id: &str, dir: &str, role: Role| -> Result<u64, String> {
                 if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
                 stream_pack(&format!("{server}/{}", pack_path(id)), id, &staging, &staging.join(dir), role, progress).map(|(_, b)| b)
@@ -332,8 +334,8 @@ impl DerivedFetch {
             for (id, sent, dir, role) in [(image, image_sent, "image", Role::Image), (snapshot, snapshot_sent, "snapshot", Role::Snapshot)] {
                 if let (Some(id), Some(sent)) = (id, sent) { let _ = sent.send(fetch(&id, dir, role)); }
             }
-        }));
-        DerivedFetch { image: image_received, snapshot: snapshot_received, thread }
+        })).transpose().map_err(refused)?;
+        Ok(DerivedFetch { image: image_received, snapshot: snapshot_received, thread })
     }
 
     /// The image pack, once its download ended: none when it is not needed.
@@ -688,7 +690,10 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
                     // The snapshot is of one set alone: taken only for a workspace whose dependency modules are the set's.
                     let applies = graph.is_closure_of(&refs.roots);
                     let snapshot = refs.snapshot.clone().filter(|_| applies && !snapshot_present(&root, &set));
-                    DerivedDownload::Staged(refs.clone(), DerivedFetch::start(server, &url, &staging, image, snapshot, progress), marker)
+                    match DerivedFetch::start(server, &url, &staging, image, snapshot, progress) {
+                        Ok(fetch) => DerivedDownload::Staged(refs.clone(), fetch, marker),
+                        Err(e) => DerivedDownload::Failed(e),
+                    }
                 }
             },
         };
@@ -1782,6 +1787,64 @@ pub(super) mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The derived packs download while the package is admitted, into its staging, which stays until their download ends:
+    /// past a refused admission, and past `admit_derived`, which waits for it on every return.
+    #[test]
+    fn the_derived_packs_download_within_their_staging() {
+        let root = std::env::temp_dir().join(format!("leap-dependency-cache-derived-staging-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (from, out) = (root.join("from"), root.join("out"));
+        let hash = super::super::partial::tests::artifact(&from.join("artifacts"), b"records");
+        let artifact = crate::artifact::path(Path::new("artifacts"), &hash);
+        let set = derived_fixture(&from);
+        let (id, _) = write_pack(&from, std::slice::from_ref(&artifact), &out, 2).unwrap();
+        let snapshot_files = derived_files(&from, &set.key).unwrap().snapshot.unwrap();
+        let (snapshot_id, _) = write_pack(&from, &snapshot_files, &out, 2).unwrap();
+        let key = [7; 32];
+        let index_key = [1; 32];
+        let index = [(crate::artifact::hex(&index_key), entry(&hash))].into();
+        let refs = DerivedRefs { set: crate::artifact::hex(&set.key), roots: vec!["B".into()], image: None, snapshot: Some(snapshot_id.clone()) };
+        write_manifest(&key, &Manifest { packs: vec![id], index, derived: Some(refs) }, &out).unwrap();
+        let gate = PathBuf::from(format!("{}.gate", out.join(pack_path(&snapshot_id)).display()));
+        let server = serve(out.clone());
+        let cache = root.join("cache");
+        let staged = || match download_from(&server, &key, &cache, Some(&set_graph()), false, || {}).unwrap() {
+            Fetched::Staged(staged) => staged,
+            _ => panic!("a staged download"),
+        };
+        let held = |thread: &std::thread::JoinHandle<_>| {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            !thread.is_finished()
+        };
+        // Refused: the staging goes once the snapshot's download ends.
+        std::fs::write(&gate, b"").unwrap();
+        let mut refused = staged();
+        let staging = refused.staging.clone();
+        assert!(refused.admit_artifacts(&cache, |_| false).is_err());
+        let dropping = std::thread::spawn(move || drop(refused));
+        assert!(held(&dropping) && staging.is_dir(), "a refused download's staging waits for its derived packs");
+        std::fs::remove_file(&gate).unwrap();
+        dropping.join().unwrap();
+        assert!(!staging.exists());
+        // A set not reconstructed: `admit_derived` returns once the snapshot's download ends, and the staging goes with it.
+        std::fs::write(&gate, b"").unwrap();
+        let mut admitted = staged();
+        let staging = admitted.staging.clone();
+        let into = cache.clone();
+        let admitting = std::thread::spawn(move || {
+            admitted.admit_artifacts(&into, |_| true).unwrap();
+            assert!(matches!(admitted.admit(&into, &[index_key].into()), Ok(Got::Unpacked { .. })));
+            let derived = admitted.admit_derived(&into, |_| Err("no set".into()), || panic!("a toolchain image made"));
+            assert!(matches!(derived, Some(Err(e)) if e.contains("no set")));
+            assert!(admitted.staging.is_dir());
+        });
+        assert!(held(&admitting) && staging.is_dir(), "admit_derived waits for the derived packs");
+        std::fs::remove_file(&gate).unwrap();
+        admitting.join().unwrap();
+        assert!(!staging.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Of packers writing one manifest at once, one writes it and the others are refused.
     #[test]
     fn one_of_racing_packers_writes_a_manifest() {
@@ -1817,6 +1880,9 @@ pub(super) mod tests {
                 }
                 let request = String::from_utf8_lossy(&request).into_owned();
                 let file = dir.join(request.split_whitespace().nth(1).unwrap_or("/").trim_start_matches('/'));
+                // A file with a gate beside it (`FILE.gate`) is answered once the gate is gone.
+                let gate = PathBuf::from(format!("{}.gate", file.display()));
+                while gate.exists() { std::thread::sleep(std::time::Duration::from_millis(10)); }
                 // A range request (`Range: bytes=A-B`) gets those bytes.
                 let range = request.lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("range: bytes=").map(str::to_owned))
                     .and_then(|r| r.split_once('-').map(|(a, b)| (a.trim().parse::<usize>().unwrap(), b.trim().parse::<usize>().unwrap())));
