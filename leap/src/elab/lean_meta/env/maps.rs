@@ -413,7 +413,7 @@ pub(super) fn build_namespaces_state(
 ) -> Obj {
     let n = modules.len().min(entries.array_size());
     let mut capacity = 0usize;
-    for m in 0..n {
+    for m in 0..entries.array_size() {
         capacity += entries.array_get(m).array_size();
     }
     let nbuckets = ((capacity * 4) / 3).max(1).next_power_of_two();

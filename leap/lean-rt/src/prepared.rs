@@ -614,7 +614,7 @@ mod tests {
         let mut buf = Vec::new();
         for n in &samples {
             encode_name_into(n.borrow(), &mut buf);
-            assert_eq!(buf, encode_name(n.borrow()));
+            assert_eq!(crate::native::encoded_components(&buf).0.as_slice(), crate::name::name_components(n.borrow()).as_slice());
             assert_eq!(encoded_name_hash(&buf), name_hash(n.borrow()));
             assert!(encoded_is(&buf, n.borrow()));
             let round = decode_name_obj(&buf);

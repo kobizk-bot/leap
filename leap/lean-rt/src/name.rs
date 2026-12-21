@@ -251,6 +251,7 @@ pub fn cmp(mut a: Ref<'_, Name>, mut b: Ref<'_, Name>) -> std::cmp::Ordering {
 }
 
 /// The components of a name, outermost last.
+#[derive(Debug, PartialEq, Eq)]
 pub enum Comp<'a> {
     Str(&'a str),
     Num(u64),
