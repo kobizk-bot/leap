@@ -14,10 +14,11 @@
 #![forbid(unsafe_code)]
 use crate::interp::{Host, Rt};
 use crate::ir::*;
-use crate::native::encode_name;
+use crate::native::{encode_name, encode_name_into};
 use crate::prog::*;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
+use std::hash::BuildHasher as _;
 
 /// A module's IR image as the runtime loaded it.
 pub struct PreparedImage {
@@ -146,12 +147,38 @@ struct Loaded {
     entries: Vec<((u32, u32), (u32, u32))>,
 }
 
+fn hash_image_name(name: &str) -> u64 {
+    rustc_hash::FxBuildHasher.hash_one(name.as_bytes())
+}
+
+fn ensure_by_name<'a>(
+    by_name: &'a mut Option<hashbrown::HashTable<u32>>,
+    images: &[PreparedImage],
+) -> &'a hashbrown::HashTable<u32> {
+    by_name.get_or_insert_with(|| {
+        let mut table = hashbrown::HashTable::with_capacity(images.len());
+        for (idx, m) in images.iter().enumerate() {
+            let h = hash_image_name(&m.name);
+            table
+                .entry(h, |&j| images[j as usize].name == m.name, |&j| hash_image_name(&images[j as usize].name))
+                .and_modify(|j| *j = idx as u32)
+                .or_insert(idx as u32);
+        }
+        table
+    })
+}
+
+fn find_image_by_name(by_name: &hashbrown::HashTable<u32>, images: &[PreparedImage], name: &str) -> Option<u32> {
+    let h = hash_image_name(name);
+    by_name.find(h, |&j| images[j as usize].name == name).copied()
+}
+
 impl Loaded {
     fn empty() -> Self {
         Self { raw: Vec::new(), begins: Some(Vec::new()), names: Vec::new(), fids: Vec::new(), entries: Vec::new() }
     }
 
-    fn parse(raw: Vec<u8>, by_name: &FxHashMap<String, u32>, images: &[PreparedImage]) -> Option<Self> {
+    fn parse(raw: Vec<u8>, by_name: &hashbrown::HashTable<u32>, images: &[PreparedImage]) -> Option<Self> {
         if raw.get(..4) != Some(FILE_MAGIC.as_slice()) { return None; }
         let mut pos = 4;
         let n_images = read_u32(&raw, &mut pos)? as usize;
@@ -164,9 +191,9 @@ impl Loaded {
             let hash = raw.get(pos..h_end)?;
             pos = h_end;
             if begins_ok {
-                match by_name.get(name) {
+                match find_image_by_name(by_name, images, name) {
                     None => begins.push(None),
-                    Some(&j) if images[j as usize].hash == hash => begins.push(Some(images[j as usize].begin)),
+                    Some(j) if images[j as usize].hash == hash => begins.push(Some(images[j as usize].begin)),
                     Some(_) => begins_ok = false,
                 }
             }
@@ -209,9 +236,10 @@ pub(crate) struct Store {
     fingerprint: [u8; 32],
     /// The loaded images, by address.
     images: Vec<PreparedImage>,
-    /// Populated lazily on the first prepared-file load so builds that never touch prepared files
-    /// (e.g. single-file edits over native toolchain libraries) avoid cloning thousands of module names.
-    by_name: Option<FxHashMap<String, u32>>,
+    /// Populated lazily on the first prepared-file load; indexes `images` by name without cloning module names.
+    by_name: Option<hashbrown::HashTable<u32>>,
+    /// Reusable buffer for encoding lookup function names without per-call heap allocations.
+    name_buf: Vec<u8>,
     /// Each image's file, once read (bounded to [`MAX_OPEN_PREP_FILES`] live buffers).
     files: Vec<Option<Loaded>>,
     /// FIFO eviction queue of image indices currently populated in `files`.
@@ -247,7 +275,7 @@ impl Store {
         std::fs::read(self.path(i)).ok().and_then(|b| File::decode(&b)).unwrap_or_default()
     }
 
-    fn loaded(&mut self, i: u32) -> &mut Loaded {
+    fn loaded_with_key(&mut self, i: u32) -> (&mut Loaded, &[u8]) {
         if self.files[i as usize].is_none() {
             while self.loaded_order.len() >= MAX_OPEN_PREP_FILES {
                 if let Some(evict) = self.loaded_order.pop_front() {
@@ -257,9 +285,7 @@ impl Store {
             let loaded = match std::fs::read(self.path(i)) {
                 Ok(raw) => {
                     let images = &self.images;
-                    let by_name = self.by_name.get_or_insert_with(|| {
-                        images.iter().enumerate().map(|(idx, m)| (m.name.clone(), idx as u32)).collect()
-                    });
+                    let by_name = ensure_by_name(&mut self.by_name, images);
                     Loaded::parse(raw, by_name, images).unwrap_or_else(Loaded::empty)
                 }
                 Err(_) => Loaded::empty(),
@@ -267,7 +293,7 @@ impl Store {
             self.files[i as usize] = Some(loaded);
             self.loaded_order.push_back(i);
         }
-        self.files[i as usize].as_mut().unwrap()
+        (self.files[i as usize].as_mut().unwrap(), &self.name_buf)
     }
 }
 
@@ -280,12 +306,14 @@ fn fid_of(op: &mut Op) -> Option<&mut u32> {
     }
 }
 
-/// The literal words of an operation.
-fn vals_of(op: &mut Op) -> Vec<&mut u64> {
-    match op {
-        Op::Val { v, .. } | Op::ValRet { v } => vec![v],
-        Op::ValPair { first, second, .. } => vec![first, second],
-        _ => vec![],
+/// Patch literal word `w` of `op` in place.
+#[inline(always)]
+fn patch_val(op: &mut Op, w: u8, val: u64) {
+    match (op, w) {
+        (Op::Val { v, .. } | Op::ValRet { v }, 0) => *v = val,
+        (Op::ValPair { first, .. }, 0) => *first = val,
+        (Op::ValPair { second, .. }, 1) => *second = val,
+        _ => unreachable!("invalid prepared literal word index"),
     }
 }
 
@@ -342,7 +370,8 @@ impl<H: Host> Rt<H> {
         images.sort_by_key(|m| m.begin);
         let n = images.len();
         self.prepared = Some(Box::new(Store {
-            dir, fingerprint: *h.finalize().as_bytes(), images, by_name: None, files: (0..n).map(|_| None).collect(),
+            dir, fingerprint: *h.finalize().as_bytes(), images, by_name: None, name_buf: Vec::new(),
+            files: (0..n).map(|_| None).collect(),
             loaded_order: std::collections::VecDeque::with_capacity(MAX_OPEN_PREP_FILES),
             pending: FxHashMap::default(), hits: 0, recorded: 0,
         }));
@@ -351,7 +380,7 @@ impl<H: Host> Rt<H> {
     /// The image of `f`'s declaration.
     fn prepared_image(&self, f: u32) -> Option<u32> {
         let st = self.prepared.as_ref()?;
-        st.image_of(self.fns[f as usize].head.as_ref()?.source_addr())
+        st.image_of(self.fns.quick_decl_addr(f as usize)?)
     }
 
     /// `f`'s code from the store, if it has it for the images loaded.
@@ -360,11 +389,13 @@ impl<H: Host> Rt<H> {
             return None;
         }
         let i = self.prepared_image(f)?;
-        let key = encode_name(self.fns[f as usize].name());
-        let file = self.prepared.as_mut()?.loaded(i);
+        let name = self.fns.imported_name(f as usize);
+        let st = self.prepared.as_mut()?;
+        encode_name_into(name, &mut st.name_buf);
+        let (file, key) = st.loaded_with_key(i);
         let begins = file.begins.as_ref()?;
         let idx = file.entries.binary_search_by(|&(kr, _)| {
-            file.raw[kr.0 as usize..kr.1 as usize].cmp(&key)
+            file.raw[kr.0 as usize..kr.1 as usize].cmp(key)
         }).ok()?;
         let (vs, ve) = file.entries[idx].1;
         if vs == ve { return None; }
@@ -373,7 +404,7 @@ impl<H: Host> Rt<H> {
         let lits: Vec<u64> = e.lits.iter().map(|&(d, off)| begins[d as usize].map(|b| (b + off as usize) as u64)).collect::<Option<_>>()?;
         let mut ops = e.ops;
         for &(k, w, l) in &e.vals {
-            *vals_of(&mut ops[k as usize])[w as usize] = lits[l as usize];
+            patch_val(&mut ops[k as usize], w, lits[l as usize]);
         }
         for op in &mut ops {
             if let Some(g) = fid_of(op) {
@@ -382,8 +413,8 @@ impl<H: Host> Rt<H> {
         }
         for &k in &e.decoded {
             let g = self.prepared_fid(i, k);
-            let callee = &self.fns[g as usize];
-            if callee.kind.is_prim() && callee.head.as_ref().is_some_and(|h| h.is_extern()) {
+            let (_, is_extern, is_prim, _) = self.fns.quick_slot_meta(g as usize);
+            if is_prim && is_extern && self.fns.has_head(g as usize) {
                 self.externs_reached.insert(g);
             }
         }
@@ -393,16 +424,20 @@ impl<H: Host> Rt<H> {
 
     /// The function id of callee `k` of image `i`'s file, resolved on first use.
     fn prepared_fid(&mut self, i: u32, k: u32) -> u32 {
-        let file = self.prepared.as_mut().unwrap().files[i as usize].as_mut().unwrap();
+        let st = self.prepared.as_ref().unwrap();
+        let file = st.files[i as usize].as_ref().unwrap();
         let f = file.fids[k as usize];
         if f != UNRESOLVED {
             return f;
         }
         let (ns, ne) = file.names[k as usize];
-        let n = crate::native::decode_name_obj(&file.raw[ns as usize..ne as usize]);
-        let f = match self.find_name(n.borrow()) {
+        let raw_name = &file.raw[ns as usize..ne as usize];
+        let f = match self.find_encoded(raw_name) {
             Some(f) => f,
-            None => self.fun_id_of(n.borrow()),
+            None => {
+                let n = crate::native::decode_name_obj(raw_name);
+                self.fun_id_of(n.borrow())
+            }
         };
         self.prepared.as_mut().unwrap().files[i as usize].as_mut().unwrap().fids[k as usize] = f;
         f
@@ -432,8 +467,8 @@ impl<H: Host> Rt<H> {
         let st = self.prepared.as_ref().unwrap();
         let mut images: Vec<u32> = vec![i];
         for &g in callees.iter().chain(inlined) {
-            if let Some(h) = &self.fns[g as usize].head
-                && let Some(j) = st.image_of(h.source_addr())
+            if let Some(addr) = self.fns.quick_decl_addr(g as usize)
+                && let Some(j) = st.image_of(addr)
             {
                 index_of(&mut images, j);
             }
@@ -446,15 +481,28 @@ impl<H: Host> Rt<H> {
         let lit_index: FxHashMap<u64, u32> = lits.iter().enumerate().map(|(l, &o)| (o as u64, l as u32)).collect();
         let mut vals = Vec::new();
         for (k, op) in ops.iter_mut().enumerate() {
-            for (w, v) in vals_of(op).into_iter().enumerate() {
-                if let Some(&l) = lit_index.get(v) {
-                    vals.push((k as u32, w as u8, l));
-                    *v = 0;
+            match op {
+                Op::Val { v, .. } | Op::ValRet { v } => {
+                    if let Some(&l) = lit_index.get(v) {
+                        vals.push((k as u32, 0, l));
+                        *v = 0;
+                    }
                 }
+                Op::ValPair { first, second, .. } => {
+                    if let Some(&l) = lit_index.get(first) {
+                        vals.push((k as u32, 0, l));
+                        *first = 0;
+                    }
+                    if let Some(&l) = lit_index.get(second) {
+                        vals.push((k as u32, 1, l));
+                        *second = 0;
+                    }
+                }
+                _ => {}
             }
         }
         let entry = Entry { decoded, lits: lit_rows, vals, ops, args: p.args.clone(), tables: p.tables.clone(), nvars: p.nvars, np: p.np, erased: p.erased };
-        let pending = Pending { name: encode_name(self.fns[f as usize].name()), images, callees, entry };
+        let pending = Pending { name: encode_name(self.fns.imported_name(f as usize)), images, callees, entry };
         let st = self.prepared.as_mut().unwrap();
         st.recorded += 1;
         st.pending.entry(i).or_default().push(pending);
@@ -477,10 +525,8 @@ impl<H: Host> Rt<H> {
             // keeps the entries of the processes that have.
             if !file.images.is_empty() {
                 let images = &st.images;
-                let by_name = st.by_name.get_or_insert_with(|| {
-                    images.iter().enumerate().map(|(idx, m)| (m.name.clone(), idx as u32)).collect()
-                });
-                if file.images.iter().any(|(n, h)| by_name.get(n).is_some_and(|&j| images[j as usize].hash != *h)) {
+                let by_name = ensure_by_name(&mut st.by_name, images);
+                if file.images.iter().any(|(n, h)| find_image_by_name(by_name, images, n).is_some_and(|j| images[j as usize].hash != *h)) {
                     file = File::default();
                 }
             }
@@ -542,4 +588,67 @@ impl<H: Host> Rt<H> {
         self.prepared.as_ref().map(|st| (st.hits, st.recorded))
     }
 
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::name::{hash as name_hash, mk_num, mk_str};
+    use crate::native::{decode_name_obj, encoded_is, encoded_name_hash};
+    use crate::obj::Obj;
+    use crate::views::Name;
+
+    #[test]
+    fn encode_name_into_and_encoded_name_hash_match_lean_name() {
+        let anon = Obj::<Name>::anonymous_impl();
+        let samples = [
+            anon.clone(),
+            mk_str(anon.clone(), ""),
+            mk_str(anon.clone(), "Lean"),
+            mk_num(anon.clone(), 0),
+            mk_num(anon.clone(), 42),
+            mk_num(anon.clone(), u64::MAX),
+            mk_str(mk_num(mk_str(mk_str(anon.clone(), "_private"), "Lean"), 0), "namespacesExt"),
+            mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(mk_str(anon, "A"), "B"), "C"), "D"), "E"), "F"), "G"), "H"), "I"),
+        ];
+        let mut buf = Vec::new();
+        for n in &samples {
+            encode_name_into(n.borrow(), &mut buf);
+            assert_eq!(crate::native::encoded_components(&buf).0.as_slice(), crate::name::name_components(n.borrow()).as_slice());
+            assert_eq!(encoded_name_hash(&buf), name_hash(n.borrow()));
+            assert!(encoded_is(&buf, n.borrow()));
+            let round = decode_name_obj(&buf);
+            assert_eq!(name_hash(round.borrow()), name_hash(n.borrow()));
+            assert!(crate::name::eq(round.borrow(), n.borrow()));
+        }
+    }
+
+    #[test]
+    fn by_name_hash_table_indexes_images_without_cloning() {
+        let images = vec![
+            PreparedImage { name: "Init.Prelude".into(), begin: 0x1000, size: 0x100, hash: [1; 32] },
+            PreparedImage { name: "Lean.Namespace".into(), begin: 0x2000, size: 0x100, hash: [2; 32] },
+            PreparedImage { name: "Mathlib.Algebra.Ring".into(), begin: 0x3000, size: 0x100, hash: [3; 32] },
+        ];
+        let mut table = None;
+        let idx = ensure_by_name(&mut table, &images);
+        assert_eq!(find_image_by_name(idx, &images, "Init.Prelude"), Some(0));
+        assert_eq!(find_image_by_name(idx, &images, "Lean.Namespace"), Some(1));
+        assert_eq!(find_image_by_name(idx, &images, "Mathlib.Algebra.Ring"), Some(2));
+        assert_eq!(find_image_by_name(idx, &images, "Missing"), None);
+    }
+
+    #[test]
+    fn patch_val_updates_all_literal_ops() {
+        let mut v1 = Op::Val { x: 0, v: 0 };
+        patch_val(&mut v1, 0, 111);
+        assert!(matches!(v1, Op::Val { v: 111, .. }));
+        let mut v2 = Op::ValRet { v: 0 };
+        patch_val(&mut v2, 0, 222);
+        assert!(matches!(v2, Op::ValRet { v: 222 }));
+        let mut v3 = Op::ValPair { x: 0, first: 0, y: 1, second: 0 };
+        patch_val(&mut v3, 0, 333);
+        patch_val(&mut v3, 1, 444);
+        assert!(matches!(v3, Op::ValPair { first: 333, second: 444, .. }));
+    }
 }

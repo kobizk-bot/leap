@@ -732,6 +732,40 @@ impl<H: Host> ImportedFunctions<H> {
     }
 
     #[inline(always)]
+    fn quick_code(&self, id: usize) -> Option<&'static crate::prog::Prog> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].code,
+            ImportedStorage::Mapped { chunks, .. } => {
+                chunks[id / FN_CHUNK].get().and_then(|c| c[id % FN_CHUNK].code)
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn quick_return_type(&self, id: usize) -> Option<crate::ir::Ty> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::return_type),
+            ImportedStorage::Mapped { src, .. } => src.quick_ret_code(id).map(crate::ir::ty_of_code),
+        }
+    }
+
+    #[inline(always)]
+    fn quick_arity(&self, id: usize) -> Option<usize> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(Head::params_len),
+            ImportedStorage::Mapped { src, .. } => src.quick_arity(id),
+        }
+    }
+
+    #[inline]
+    fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().and_then(Head::sorry_dep),
+            ImportedStorage::Mapped { src, .. } => src.quick_sorry_dep(id),
+        }
+    }
+
+    #[inline(always)]
     fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
         match &self.storage {
             ImportedStorage::Eager(fns) => fun_slot_meta(&fns[id]),
@@ -890,7 +924,7 @@ impl<H: Host> Functions<H> {
     /// The name of function `id` of the imported directory. While the rest of the imports load over a restored prefix
     /// directory, before [`Functions::finish_imports`], the directory's functions are still added ones.
     #[inline(always)]
-    pub(crate) fn imported_name(&self, id: usize) -> Ref<'static, crate::views::Name> {
+    pub fn imported_name(&self, id: usize) -> Ref<'static, crate::views::Name> {
         let n = self.imported.len();
         if id < n {
             self.imported.name_at(id)
@@ -915,7 +949,7 @@ impl<H: Host> Functions<H> {
     }
 
     #[inline(always)]
-    pub(crate) fn has_head(&self, id: usize) -> bool {
+    pub fn has_head(&self, id: usize) -> bool {
         let n = self.imported.len();
         if id < n {
             if !self.is_changed(id) {
@@ -976,6 +1010,62 @@ impl<H: Host> Functions<H> {
             }
         } else {
             self.added[id - n].native
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn quick_code(&self, id: usize) -> Option<&'static crate::prog::Prog> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_code(id)
+            } else {
+                self.changed[&(id as u32)].code
+            }
+        } else {
+            self.added[id - n].code
+        }
+    }
+
+    #[inline(always)]
+    pub fn quick_return_type(&self, id: usize) -> Option<crate::ir::Ty> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_return_type(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().map(Head::return_type)
+            }
+        } else {
+            self.added[id - n].head.as_ref().map(Head::return_type)
+        }
+    }
+
+    #[inline(always)]
+    pub fn quick_arity(&self, id: usize) -> Option<usize> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_arity(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().map(Head::params_len)
+            }
+        } else {
+            self.added[id - n].head.as_ref().map(Head::params_len)
+        }
+    }
+
+    #[inline]
+    pub fn quick_sorry_dep(&self, id: usize) -> Option<String> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.quick_sorry_dep(id)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().and_then(Head::sorry_dep)
+            }
+        } else {
+            self.added[id - n].head.as_ref().and_then(Head::sorry_dep)
         }
     }
 
@@ -3041,7 +3131,7 @@ impl<H: Host> Rt<H> {
     }
 
     pub fn arity(&self, f: u32) -> Option<usize> {
-        self.fns[f as usize].head.as_ref().map(|h| h.params_len())
+        self.fns.quick_arity(f as usize)
     }
 
     /// Call function `f` with arguments the caller keeps: those `f` takes owned are retained for it.
@@ -3429,7 +3519,7 @@ impl<H: Host> Rt<H> {
         if self.inits.contains_key(&f) {
             return Ok(self.initialized_constant(f)?.map(|v| {
                 // The constant table keeps its own lifetime; initialization returns an owned token.
-                if self.fns[f as usize].head.as_ref().unwrap().ret_is_obj() {
+                if self.fns.quick_return_type(f as usize).unwrap().is_obj() {
                     // SAFETY: the initialized constant's owned return reference.
                     drop(unsafe { Obj::from_word(v) });
                 }
@@ -3509,19 +3599,19 @@ impl<H: Host> Rt<H> {
             }
             // The initializer's `IO α` boxes a scalar `α`; the declaration holds it unboxed, as EmitC's
             // initialization unboxes it.
-            let ret = self.fns[f as usize].head.as_ref().unwrap().return_type();
+            let ret = self.fns.quick_return_type(f as usize).unwrap();
             if ret.is_obj() { a.into_raw() as u64 } else { unbox_scalar_ref(&ret, a.borrow()) }
         } else if !self.trace
-            && let Some(n) = self.fns[f as usize].native.or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
+            && let Some(n) = self.fns.quick_native(f as usize).or_else(|| self.resolve_image_native(f).map(|(n, _)| n))
         {
             self.call_native(n, &[])?
-        } else if let Some(code) = self.fns[f as usize].code {
+        } else if let Some(code) = self.fns.quick_code(f as usize) {
             self.enter(f, code, &[])?
         } else {
             let prog = self.code(f);
             self.enter(f, &prog, &[])?
         };
-        let ret_obj = self.fns[f as usize].head.as_ref().unwrap().ret_is_obj();
+        let ret_obj = self.fns.quick_return_type(f as usize).unwrap().is_obj();
         let mut shared = false;
         if ret_obj && v != 0 && v & 1 == 0 {
             // SAFETY: the constant's non-scalar object value, owned until marked persistent below.

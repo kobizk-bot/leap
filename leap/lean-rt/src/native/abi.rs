@@ -220,25 +220,63 @@ pub struct LitDesc {
 /// A name as bytes: the number of components, then each from the root, as LEB128 numbers: a string's length times two
 /// plus one and its UTF-8 text, or 0 and the number.
 pub fn encode_name(n: Ref<'_, crate::views::Name>) -> Vec<u8> {
-    encode_components(crate::name::name_components(n))
+    let mut out = Vec::new();
+    encode_name_into(n, &mut out);
+    out
 }
 
-fn encode_components(cs: Vec<crate::name::Comp<'_>>) -> Vec<u8> {
-    let mut v = Vec::new();
-    put_uleb(&mut v, cs.len() as u64);
-    for c in cs {
-        match c {
-            crate::name::Comp::Str(s) => {
-                put_uleb(&mut v, 2 * s.len() as u64 + 1);
-                v.extend(s.as_bytes());
+/// Encode `n` in [`encode_name`]'s format into `out`, clearing `out` first without allocating a component `Vec`.
+pub(crate) fn encode_name_into(mut n: Ref<'_, crate::views::Name>, out: &mut Vec<u8>) {
+    use crate::views::NameView;
+    let mut cs: smallvec::SmallVec<[crate::name::Comp<'_>; 8]> = smallvec::SmallVec::new();
+    loop {
+        match n.view() {
+            NameView::Anonymous => break,
+            NameView::Str(x) => {
+                cs.push(crate::name::Comp::Str(x.str().as_str()));
+                n = x.pre();
             }
-            crate::name::Comp::Num(k) => {
-                v.push(0);
-                put_uleb(&mut v, k);
+            NameView::Num(x) => {
+                let k = x.i().small().map_or(u64::MAX, |v| v as u64);
+                cs.push(crate::name::Comp::Num(k));
+                n = x.pre();
             }
         }
     }
-    v
+    out.clear();
+    put_uleb(out, cs.len() as u64);
+    for c in cs.into_iter().rev() {
+        match c {
+            crate::name::Comp::Str(s) => {
+                put_uleb(out, 2 * s.len() as u64 + 1);
+                out.extend_from_slice(s.as_bytes());
+            }
+            crate::name::Comp::Num(k) => {
+                out.push(0);
+                put_uleb(out, k);
+            }
+        }
+    }
+}
+
+/// Lean's `Name.hash` of an [`encode_name`] byte slice without allocating a `Name` or re-checking UTF-8.
+pub(crate) fn encoded_name_hash(bytes: &[u8]) -> u64 {
+    let mut at = 0;
+    let count = get_uleb(bytes, &mut at);
+    let mut h = 1723u64;
+    for _ in 0..count {
+        let tag = get_uleb(bytes, &mut at);
+        let k = if tag & 1 == 1 {
+            let len = (tag >> 1) as usize;
+            let s = &bytes[at..at + len];
+            at += len;
+            crate::name::string_hash(s)
+        } else {
+            get_uleb(bytes, &mut at)
+        };
+        h = crate::name::mix_hash(h, k);
+    }
+    h
 }
 
 fn put_uleb(v: &mut Vec<u8>, mut x: u64) {
