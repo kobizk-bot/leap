@@ -870,8 +870,8 @@ mod tests {
         // Populate memos in first realization so their lazily allocated buffers exist before recycling.
         let r1 = inner.instantiate_mvars(mv);
         assert_eq!(r1, mv);
-        inner.whnf_memo.put(0, (0, 0));
-        inner.infer_memo.put(0, (0, 0));
+        inner.whnf_memo.put(0, Default::default());
+        inner.infer_memo.put(0, Default::default());
         let imv_ptr = inner.imv_memo.slots_ptr();
         let whnf_ptr = inner.whnf_memo.slots_ptr();
         let infer_ptr = inner.infer_memo.slots_ptr();
@@ -894,8 +894,8 @@ mod tests {
         let env = m.realization_environment(false);
         let mut inner = m.fork_realization(&env);
         for k in 0..5000u64 {
-            inner.whnf_memo.put(k, (k as u32, k));
-            inner.infer_memo.put(k, (k as u32, k));
+            inner.whnf_memo.put(k, Default::default());
+            inner.infer_memo.put(k, Default::default());
         }
         let imv_ep = inner.assign_epoch;
         let uep = inner.undo_epoch;

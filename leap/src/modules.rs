@@ -1388,7 +1388,7 @@ fn clear_adopted_bit(bits: &mut Vec<u64>, i: usize) {
 #[derive(Clone, Default)]
 struct ModuleConstIndex {
     dep_ranges: crate::shared::Shared<Vec<Option<(u32, u32)>>>,
-    extra: im::HashMap<u32, crate::shared::AppendVec<u32>, rustc_hash::FxBuildHasher>,
+    extra: crate::shared::LayeredMap<u32, crate::shared::AppendVec<u32>>,
 }
 
 enum ModuleConstIter<'a> {
@@ -1441,7 +1441,7 @@ impl ModuleConstIndex {
         }
         Self {
             dep_ranges: ranges.into(),
-            extra: extra.into_iter().map(|(m, v)| (m, v.into())).collect(),
+            extra: extra.into_iter().map(|(m, v)| (m, v.into())).collect::<FxHashMap<_, _>>().into(),
         }
     }
 
@@ -1476,7 +1476,7 @@ impl ModuleConstIndex {
         if (m as usize) < self.dep_ranges.len() {
             self.materialize(m);
         }
-        self.extra.entry(m).or_default().push(i);
+        self.extra.entry_or_default_mut(m).push(i);
     }
 
     fn remove(&mut self, m: &u32) {
@@ -1516,9 +1516,9 @@ pub struct Modules {
     /// The `module` files that import at the server level: `Elab.inServer` is set in their header-time options
     /// (`processHeaderCore`), or a program imports them at that level (`importModules (level := .server)`).
     server: crate::shared::Shared<rustc_hash::FxHashSet<u32>>,
-    names: crate::shared::Shared<Vec<Name>>,
-    by_name: crate::shared::Shared<FxHashMap<Name, u32>>,
-    imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
+    names: crate::shared::AppendVec<Name>,
+    by_name: crate::shared::LayeredCopyMap<Name, u32>,
+    imports: crate::shared::AppendVec<crate::shared::Shared<Vec<Import>>>,
     /// Whether each module is a `module` file (others export everything).
     is_module: crate::shared::Shared<Vec<bool>>,
     /// The module of each constant, in the environment's order.
@@ -1550,8 +1550,8 @@ pub struct Modules {
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedModules {
     added_names: NameDelta,
-    names: crate::shared::Shared<Vec<Name>>,
-    imports: crate::shared::Shared<Vec<crate::shared::Shared<Vec<Import>>>>,
+    names: crate::shared::AppendVec<Name>,
+    imports: crate::shared::AppendVec<crate::shared::Shared<Vec<Import>>>,
     is_module: crate::shared::Shared<Vec<bool>>,
     of_const: crate::shared::AppendVec<u32>,
     form: crate::shared::AppendVec<Exported>,
@@ -1586,7 +1586,7 @@ impl Modules {
             Ok(bytes) => {
                 let saved: SavedModules = bincode::deserialize(&bytes).expect("dependency module visibility");
                 saved.added_names.restore(names);
-                let by_name: crate::shared::Shared<FxHashMap<Name, u32>> = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect::<FxHashMap<_, _>>().into();
+                let by_name: crate::shared::LayeredCopyMap<Name, u32> = saved.names.iter().enumerate().map(|(i, &n)| (n, i as u32)).collect::<FxHashMap<_, _>>().into();
                 let axioms = Axioms::from_indices(saved.axioms);
                 let by_module = ModuleConstIndex::from_owners(saved.of_const.iter().copied(), saved.names.len());
                 let adopted_bits = build_adopted_bits(&saved.adopted);
@@ -1617,7 +1617,7 @@ impl Modules {
     fn read(dir: &Path, names: &mut Names, env: &Env) -> Modules {
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap_or_else(|e| panic!("{f}: {e}"));
         let module_names: Vec<Name> = read("modules.txt").lines().map(|m| crate::meta::discr::parse_name(names, m)).collect();
-        let by_name = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect();
+        let by_name: crate::shared::LayeredCopyMap<Name, u32> = module_names.iter().enumerate().map(|(i, &m)| (m, i as u32)).collect::<FxHashMap<_, _>>().into();
         let imports: Vec<crate::shared::Shared<Vec<Import>>> = read("imports.txt")
             .lines()
             .map(|l| {
@@ -1686,7 +1686,7 @@ impl Modules {
             Err(_) => false,
         }
     }
-    fn read_lossy_modules(dir: &Path, by_name: &FxHashMap<Name, u32>, names: &mut Names) -> rustc_hash::FxHashSet<u32> {
+    fn read_lossy_modules(dir: &Path, by_name: &crate::shared::LayeredCopyMap<Name, u32>, names: &mut Names) -> rustc_hash::FxHashSet<u32> {
         let Ok(text) = std::fs::read_to_string(dir.join(crate::build::deps::LOSSY_MODULES)) else {
             return Default::default();
         };
@@ -1916,7 +1916,8 @@ impl Modules {
     }
     /// Whether module `m` stands in for an earlier module of its name (`stand_in`).
     pub fn is_stand_in(&self, m: u32) -> bool {
-        self.names[..m as usize].contains(&self.names[m as usize])
+        let target = self.names[m as usize];
+        self.names.iter().take(m as usize).any(|&n| n == target)
     }
     /// Note the environment's `i`-th constant, `c`, just added, as a constant of module `m` that importers not
     /// seeing `m`'s private part see as `export` says.
@@ -2407,6 +2408,8 @@ impl Modules {
     /// Isolate deferred axiom-view materialization and closure cache in a forked lane to avoid CoW.
     pub fn layer_for_lane(&mut self) {
         self.axioms.layer_for_lane();
+        self.by_name.freeze_for_lane();
+        self.by_module.extra.freeze_for_lane();
         std::mem::forget(std::mem::take(&mut self.closures));
         std::mem::forget(std::mem::take(&mut self.headers));
     }

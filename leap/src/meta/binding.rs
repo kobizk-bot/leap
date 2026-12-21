@@ -99,7 +99,7 @@ impl Meta {
                             r = self.st.lower_loose(r, dropped, dropped);
                             dropped = 0;
                         }
-                        let mty = self.mvar_ty(m);
+                        let mty = self.mvar_ty_here(m);
                         let d = self.mvars[m as usize].clone();
                         let t = self.st.head_beta(mty);
                         let t = self.abstract_range(xs, fvars, first_mvar, i, t, &mut cache)?;

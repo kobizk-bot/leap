@@ -1224,13 +1224,18 @@ static TRACE_FLAGS: std::sync::LazyLock<(bool, bool, bool)> = std::sync::LazyLoc
     (on("LEAP_TRACE_TC"), on("LEAP_TRACE_DEFEQ"), on("LEAP_TC_STATS"))
 });
 
-/// The `whnf` results of terms Lean's cache leaves out (free variables, metavariables), by term and transparency: the
-/// result and the metavariable state it holds in.
-pub(super) type WhnfMemo = memo::IdMemo<(u32, u64)>;
+/// A metavariable's type or assignment can mention local declarations that
+/// differ between contexts, even when the input contains no free variables.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) struct MemoResult {
+    expr: Expr,
+    lctx: Ctx,
+    state: u64,
+}
 
-/// The inferred types of terms the inference cache leaves out, by term and whether the transparency is `all`: the type
-/// and the metavariable state it holds in.
-pub(super) type InferMemo = memo::IdMemo<(u32, u64)>;
+/// Results for terms outside the permanent caches, by term and transparency.
+pub(super) type WhnfMemo = memo::IdMemo<MemoResult>;
+pub(super) type InferMemo = memo::IdMemo<MemoResult>;
 
 fn empty_whnf_memo() -> WhnfMemo {
     memo::IdMemo::new()
@@ -3162,8 +3167,6 @@ impl Meta {
         }
     }
 
-    /// Read an open term produced in another local context using this context's
-    /// declarations for the same Lean free variables. Unrelated variables stay free.
     #[inline]
     fn ctx_remap_get(&self, cid: u32) -> Option<(u64, u32, u32)> {
         let e = *self.ctx_remap_ids.get(cid as usize)?;
@@ -3179,9 +3182,11 @@ impl Meta {
         self.ctx_remap_ids[i] = CtxRemapEntry { rel_ver, kid, lo };
     }
 
-    pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
-        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) || ctx == UNDECLARED || ctx.0 == 0 {
-            return e;
+    /// The interned sequence of aliased declarations and the first expression
+    /// that can mention a different declaration of one of their free variables.
+    fn context_remap(&mut self, ctx: Ctx) -> (u32, u32) {
+        if ctx == UNDECLARED || ctx.0 == 0 {
+            return (0, u32::MAX);
         }
         let alias_ver = self.st.fvar_alias_ver;
         if self.ctx_remap_ids.is_empty() || alias_ver.wrapping_sub(self.ctx_remap_base_ver) >= (u32::MAX - 1) as u64 {
@@ -3189,7 +3194,7 @@ impl Meta {
             self.ctx_remap_base_ver = alias_ver;
         }
         let rel_ver = (alias_ver.wrapping_sub(self.ctx_remap_base_ver) as u32) + 1;
-        let (key_id, lower_bound) = if let Some((ver, kid, lo)) = self.ctx_remap_get(ctx.0)
+        if let Some((ver, kid, lo)) = self.ctx_remap_get(ctx.0)
             && self.ctx_remap_still_valid(ctx, ver, alias_ver)
         {
             if ver != alias_ver {
@@ -3224,7 +3229,16 @@ impl Meta {
                 self.ctx_remap_set(cid, rel_ver, kid, lo);
             }
             (kid, lo)
-        };
+        }
+    }
+
+    /// Read an open term produced in another local context using this context's
+    /// declarations for the same Lean free variables. Unrelated variables stay free.
+    pub(crate) fn fvars_in_context(&mut self, ctx: Ctx, e: Expr) -> Expr {
+        if self.st.fvar_alias.is_empty() || !self.st.has_fvar(e) {
+            return e;
+        }
+        let (key_id, lower_bound) = self.context_remap(ctx);
         if key_id == 0 || e.0 < lower_bound {
             return e;
         }
@@ -3554,6 +3568,14 @@ impl Meta {
         self.materialize_mvar_ty(m, ty)
     }
 
+    /// A declaration stores its type in the goal's context. Inspecting that type
+    /// in a different context reads the caller's declarations of its free variables.
+    #[inline]
+    fn mvar_ty_here(&mut self, m: u32) -> Expr {
+        let ty = self.mvar_ty(m);
+        self.fvars_in_context(self.lctx, ty)
+    }
+
     #[inline(never)]
     fn materialize_mvar_ty(&mut self, m: u32, encoded: Expr) -> Expr {
         let entry = self.lazy_mvar_tys.entries[(encoded.0 - LAZY_TY_BASE) as usize];
@@ -3680,6 +3702,13 @@ impl Meta {
     pub fn assignment(&self, m: u32) -> Option<Expr> {
         self.massign[m as usize]
     }
+    /// Reducing an assignment reads its open terms in the caller's context,
+    /// as does substituting it with `instantiate_mvars_in`.
+    #[inline]
+    fn assignment_here(&mut self, m: u32) -> Option<Expr> {
+        let value = self.assignment(m)?;
+        Some(self.fvars_in_context(self.lctx, value))
+    }
     #[inline(always)]
     pub(super) fn imv_epoch(&self) -> u64 {
         self.assign_epoch.wrapping_add(self.delayed_wb_epoch)
@@ -3732,6 +3761,21 @@ impl Meta {
     pub(crate) fn state_id(&self) -> u64 {
         debug_assert_eq!(self.state_ids.len(), self.trail.len() + 1);
         *self.state_ids.last().unwrap()
+    }
+    #[inline]
+    fn memo_result(&self, expr: Expr) -> MemoResult {
+        MemoResult { expr, lctx: self.lctx, state: self.state_id() }
+    }
+    #[inline]
+    fn read_memo(&mut self, entry: Option<MemoResult>) -> Option<Expr> {
+        let value = entry?;
+        if value.state != self.state_id() { return None; }
+        if value.lctx != self.lctx && !self.st.fvar_alias.is_empty()
+            && self.context_remap(value.lctx).0 != self.context_remap(self.lctx).0
+        {
+            return None;
+        }
+        Some(value.expr)
     }
     #[inline]
     pub(super) fn root_state_id(&self) -> u64 {
@@ -6143,7 +6187,7 @@ mod depth_scope_tests {
 
         // Path 1: `restore` (`restore_trail`).
         m.note_zeta(7);
-        m.infer_memo.put(prop.0 as u64, (prop.0, m.state_id()));
+        m.infer_memo.put(prop.0 as u64, m.memo_result(prop));
         m.caches.infer_fvar.insert((prop, m.lctx, false), (prop, m.st.fvar_alias_ver));
         m.restore(base.clone());
         assert!(m.infer_memo.get(prop.0 as u64).is_none());
@@ -6151,7 +6195,7 @@ mod depth_scope_tests {
 
         // Path 2: `goto` (`restore_trail_only`, when no held points sit above `base`).
         m.note_zeta(7);
-        m.infer_memo.put(prop.0 as u64, (prop.0, m.state_id()));
+        m.infer_memo.put(prop.0 as u64, m.memo_result(prop));
         m.caches.infer_fvar.insert((prop, m.lctx, false), (prop, m.st.fvar_alias_ver));
         m.goto(&base, &base_snap);
         assert!(m.infer_memo.get(prop.0 as u64).is_none());
@@ -6326,7 +6370,7 @@ mod fvars_in_context_incremental_tests {
     fn whnf_and_infer_memo_pools_release_oversized_buffers_on_return_and_reset() {
         let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
         let mut small_w = m.take_whnf_memo();
-        small_w.put(1, (2, 3));
+        small_w.put(1, Default::default());
         let w_ptr = small_w.slots_ptr();
         m.return_whnf_memo(small_w);
         assert_eq!(m.free_whnf_memos.len(), 1);
@@ -6335,19 +6379,19 @@ mod fvars_in_context_incremental_tests {
         assert_eq!(reused_w.get(1), None);
 
         let mut big_w = m.take_whnf_memo();
-        for k in 0..5000u64 { big_w.put(k, (k as u32, k)); }
+        for k in 0..5000u64 { big_w.put(k, Default::default()); }
         assert!(big_w.slots_len() > (1 << 12));
         m.return_whnf_memo(big_w);
         assert!(m.free_whnf_memos.is_empty());
 
         let mut big_i = m.take_infer_memo();
-        for k in 0..5000u64 { big_i.put(k, (k as u32, k)); }
+        for k in 0..5000u64 { big_i.put(k, Default::default()); }
         assert!(big_i.slots_len() > (1 << 12));
         m.return_infer_memo(big_i);
         assert!(m.free_infer_memos.is_empty());
 
         let mut small_i = m.take_infer_memo();
-        small_i.put(7, (8, 9));
+        small_i.put(7, Default::default());
         m.return_infer_memo(small_i);
         m.return_whnf_memo(reused_w);
         assert_eq!(m.free_infer_memos.len(), 1);
@@ -6474,6 +6518,25 @@ mod fvars_in_context_incremental_tests {
             }
             m.clear_ctx_membership();
         }
+    }
+
+    #[test]
+    fn memo_entries_follow_aliases_across_local_extensions() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let ty = m.st.prop();
+        let x = m.push_local(Name::ANON, ty, None, BI::Default, false);
+        let root = m.lctx;
+        let cached = m.memo_result(x);
+        m.lctx = Ctx(0);
+        let alias = m.push_local_alias(root, m.fvar_id(x), ty, None, false);
+        let other = m.memo_result(alias);
+        m.push_local(Name::ANON, ty, None, BI::Default, false);
+        assert_eq!(m.read_memo(Some(cached)), None);
+        assert_eq!(m.read_memo(Some(other)), Some(alias));
+        m.lctx = root;
+        m.push_local(Name::ANON, ty, None, BI::Default, false);
+        assert_eq!(m.read_memo(Some(cached)), Some(x));
+        assert_eq!(m.read_memo(Some(other)), None);
     }
 
     #[test]

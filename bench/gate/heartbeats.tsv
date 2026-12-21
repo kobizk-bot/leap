@@ -17,6 +17,7 @@
 # reason: a fold of constants over a mapped expression visits one node per traversal-cache probe, including hits, as for a traversal of an interned expression (lab/ideas/heartbeats.md, rules 3 and 4).
 # reason: rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
 # reason: the frontend formats trace.Elab.info after the command sample, when Lean.Language.Lean reports the finished info tree. In-command traces and diagnostics still count toward elaboration (lab/ideas/heartbeats.md, G2).
+# reason: the borrowed find?, hasMissing and global attribute searches share one SyntaxVisit per syntax node examined, including the match (lab/ideas/heartbeats.md, rules 2–4).
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
 leap/lean-rt/src/externs.rs	table	set		1
@@ -52,7 +53,7 @@ leap/src/elab/lean_meta/handles.rs	kvmap	set	beats	1
 leap/src/elab/lean_meta/handles.rs	uncounted	read		1
 leap/src/elab/lean_meta/handles.rs	uncounted	set	beats	1
 leap/src/elab/lean_meta/precompiled.rs	install	instructions		2
-leap/src/elab/lean_meta/syntax/find.rs	find_kind	unit	crate::units::Path::SyntaxVisit	1
+leap/src/elab/lean_meta/syntax/find.rs	find_first	unit	crate::units::Path::SyntaxVisit	1
 leap/src/elab/lean_meta/terms.rs	eq	unit	crate::units::Path::Eqv	1
 leap/src/elab/lean_meta/traces.rs	with_trace_node	read		1
 leap/src/elab/omega.rs	fourier_motzkin	unit	crate::units::Path::Order	1
