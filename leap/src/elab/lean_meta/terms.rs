@@ -3799,7 +3799,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 && let Some(pname) = pending_lean_name
                 && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
             {
-                let v_new = self.visit(rt, v_lean, false)?;
+                let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+                let v_new = self.visit(rt, v_p1.borrow(), false)?;
                 if !v_new.borrow().same(v_lean)
                     && let Some(comp) = self.p1.compressed.as_deref_mut()
                 {
@@ -3826,53 +3827,54 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 }
             }
             let a_lean = lean_term(rt, a_nat)?;
-            let a_new = self.visit(rt, a_lean.borrow(), false)?;
-            if !a_new.borrow().same(a_lean.borrow())
-                && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
-            {
-                // Keep saved-context normalization isolated from native write-back whenever
-                // `mctx` diverges from the engine's own normalization of `a_nat`. Check
-                // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
-                // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
-                let allow_wb = if self.p1.lean_first
-                    && !self.p1.e_assign_empty
-                    && let Some(mctx) = self.p1.mctx
+            let (a_p1, _) = pass1_direct(rt, a_lean.borrow(), self.p1, false, false)?;
+            let a_new = self.visit(rt, a_p1.borrow(), false)?;
+            if !a_new.borrow().same(a_lean.borrow()) {
+                if let Some(pname) = pending_lean_name
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
                 {
-                    let cov = if self.p1.require_pointer_identity {
-                        None
-                    } else {
-                        self.p1.coverage.as_deref_mut()
-                    };
-                    if native_covers_mctx(
-                        rt,
-                        mctx,
-                        a_nat,
-                        self.p1.e_assign_empty,
-                        self.p1.d_assign_empty,
-                        self.p1.l_assign_empty,
-                        true,
-                        false,
-                        cov,
-                    ) {
-                        true
-                    } else {
-                        let snap = rt.elab().m.save();
-                        let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
-                        rt.elab().m.restore(snap);
-                        a_nat_norm == a_new_nat
-                    }
-                } else {
-                    true
-                };
-                if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
-                    if let Some(pname) = pending_lean_name
-                        && let Some(comp) = self.p1.compressed.as_deref_mut()
+                    comp.exprs.push((pname.to_owned(), a_new.clone()));
+                }
+                if let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())? {
+                    // Keep saved-context normalization isolated from native write-back whenever
+                    // `mctx` diverges from the engine's own normalization of `a_nat`. Check
+                    // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
+                    // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
+                    let allow_wb = if self.p1.lean_first
+                        && !self.p1.e_assign_empty
+                        && let Some(mctx) = self.p1.mctx
                     {
-                        comp.exprs.push((pname.to_owned(), a_new));
-                    }
-                    self.p1.cache.clear();
-                    if let Some(mc) = self.p1.coverage.as_deref_mut() {
-                        mc.clear();
+                        let cov = if self.p1.require_pointer_identity {
+                            None
+                        } else {
+                            self.p1.coverage.as_deref_mut()
+                        };
+                        if native_covers_mctx(
+                            rt,
+                            mctx,
+                            a_nat,
+                            self.p1.e_assign_empty,
+                            self.p1.d_assign_empty,
+                            self.p1.l_assign_empty,
+                            true,
+                            false,
+                            cov,
+                        ) {
+                            true
+                        } else {
+                            let snap = rt.elab().m.save();
+                            let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
+                            rt.elab().m.restore(snap);
+                            a_nat_norm == a_new_nat
+                        }
+                    } else {
+                        true
+                    };
+                    if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
+                        self.p1.cache.clear();
+                        if let Some(mc) = self.p1.coverage.as_deref_mut() {
+                            mc.clear();
+                        }
                     }
                 }
             }
