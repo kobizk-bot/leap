@@ -436,7 +436,7 @@ pub struct PendingModuleColdEntries {
 /// compiler LCNF or LSP/documentation pages.
 ///
 /// This classification is part of the artifact format (`build::format_fixtures::entries` pins one
-/// extension per branch so reclassifying an extension moves `FORMAT_DIGEST`).
+/// extension per branch; add a name here and to the fixture together so changes move `FORMAT_DIGEST`).
 ///
 /// `SPEC_CACHE_EXT` is intentionally excluded: its entries are small `(Expr, Name)` pairs folded
 /// across all private imports by `specCacheExt.getState`, so storing it in `Section::ColdEntries`
