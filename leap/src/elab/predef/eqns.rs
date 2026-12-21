@@ -192,9 +192,17 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
-            if let Some(decl) = self.m.find(name).cloned() {
-                self.warn_if_realization_uses_sorry(&decl)?;
+            if self.m.find(name).is_some() {
+                let warn_names: Vec<Name> = match self.realization_of(name) {
+                    Some(made) => made.iter().copied().filter(|n| !self.branch_realized.contains(n)).collect(),
+                    None => if !self.branch_realized.contains(&name) { vec![name] } else { Vec::new() },
+                };
                 self.replay_found_realization(name);
+                for n in warn_names {
+                    if let Some(decl) = self.m.find(n).cloned() {
+                        self.warn_if_realization_uses_sorry(&decl)?;
+                    }
+                }
                 return Ok(Some(name));
             }
             self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
@@ -666,16 +674,26 @@ impl<C: Core> Elab<C> {
                 self.info.enabled = info_enabled;
                 r?;
                 for &eq in &eqs {
-                    if let Some(made) = self.realization_of(eq) {
+                    let made = self.realization_of(eq);
+                    let warn_names: Vec<Name> = made
+                        .as_deref()
+                        .unwrap_or_default()
+                        .iter()
+                        .copied()
+                        .filter(|n| !self.branch_realized.contains(n))
+                        .collect();
+                    self.replay_realization_of(eq);
+                    for n in warn_names {
+                        if let Some(c) = self.m.find(n).cloned() {
+                            self.warn_if_realization_uses_sorry(&c)?;
+                        }
+                    }
+                    if let Some(made) = made {
                         for &n in made.iter() {
-                            if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
-                                self.warn_if_realization_uses_sorry(&c)?;
-                            }
                             self.note_realized(n);
                             self.replayed.push(n);
                         }
                     }
-                    self.replay_realization_of(eq);
                     self.note_realized(eq);
                     self.aux_name_idx += 1;
                 }

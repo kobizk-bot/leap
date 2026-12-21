@@ -42,6 +42,19 @@ open Lean Meta Simp
     (mkApp2 (mkConst ``instHAdd [0]) (mkConst ``Nat) (mkConst ``instAddNat))
     (toExpr (2 : Nat)) (toExpr (3 : Nat)))
   let (r8, _) ← Simp.main natAdd ctx (methods := methods)
+  -- Operand-level `MData`: `getNatValue?`, `getOfNatValue?`, and `getIntValue?` consume `MData` on operands.
+  let natAddOp := mkApp6 (mkConst ``HAdd.hAdd [0, 0, 0]) (mkConst ``Nat) (mkConst ``Nat) (mkConst ``Nat)
+    (mkApp2 (mkConst ``instHAdd [0]) (mkConst ``Nat) (mkConst ``instAddNat))
+    (toExpr (2 : Nat)) (Expr.mdata m (toExpr (3 : Nat)))
+  let (r9, _) ← Simp.main natAddOp ctx (methods := methods)
+  let usizeOp := mkApp (mkConst ``USize.toNat) (Expr.mdata m (toExpr (5 : USize)))
+  let (r10, _) ← Simp.main usizeOp ctx (methods := methods)
+  let intNegOp := mkApp3 (mkConst ``Neg.neg [0]) (mkConst ``Int) (mkConst ``Int.instNegInt)
+    (Expr.mdata m (toExpr (3 : Int)))
+  let (r11, _) ← Simp.main intNegOp ctx (methods := methods)
+  let intNegZeroOp := mkApp3 (mkConst ``Neg.neg [0]) (mkConst ``Int) (mkConst ``Int.instNegInt)
+    (Expr.mdata m (toExpr (0 : Int)))
+  let (r12, _) ← Simp.main intNegZeroOp ctx (methods := methods)
   IO.println s!"r1={repr r1.expr}"
   IO.println s!"r2={repr r2.expr}"
   IO.println s!"r3_mdata={r3.expr.isMData} r4_mdata={r4.expr.isMData}"
@@ -49,3 +62,7 @@ open Lean Meta Simp
   IO.println s!"r6_mdata={r6.expr.isMData}"
   IO.println s!"r7_mdata={r7.expr.isMData}"
   IO.println s!"r8_mdata={r8.expr.isMData}"
+  IO.println s!"r9={repr r9.expr}"
+  IO.println s!"r10={repr r10.expr}"
+  IO.println s!"r11={repr r11.expr}"
+  IO.println s!"r12={repr r12.expr}"
