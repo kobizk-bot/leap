@@ -1061,6 +1061,28 @@ private theorem l014_apply_false_poll_gen
   exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
     fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
 
+private theorem l014_apply_spine_false_poll_gen
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {f : nbe.V} {sp : U32}
+    {res : core.result.Result nbe.V nbe.Fail} (tok₀ : limits.CancelToken)
+    (hwf : EvalTransferWF en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
+    (run : (Twin.Body.Kernel.nbe.Engine.apply_spine en f sp).eval
+      (Twin.Body.Kernel.nbe.Engine.apply_spine en f sp).entry q = Result.ok ((res, en'), rest)) :
+    nbe.Engine.apply_spine (withToken tok₀ en) f sp = Result.ok (res, withToken tok₀ en') ∧
+      EvalTransferWF en' ∧ EngineStepFrame en en' ∧
+      (∀ strict, HasRecMode strict en → HasRecMode strict en') := by
+  rw [Twin.Body.Kernel.nbe.Engine.apply_spine.eq_body] at run
+  have hst := staticTransferWF_of_evalTransferWF hwf
+  have hte := teuc_of_evalTransferWF hwf
+  have hsim := l014_false_poll_sim own en.t en.env en.context tok₀ hst Engine.apply_spine.index (en, f, sp)
+    q rest (res, en') hleg hfalse ⟨hte, trivial, trivial⟩ run
+  have hrec := (l014_rec_uncond own en.t en.env en.context hst Engine.apply_spine.index (en, f, sp)
+    q (res, en') rest run).2 hleg ⟨hte, trivial, trivial⟩
+  exact ⟨hsim.1, evalTransferWF_of_teuc_from hwf hsim.2.2, engineStepFrame_of_teuc hsim.2.2,
+    fun strict hr => (hrec strict ⟨hr, trivial, trivial⟩).2.2⟩
+
 private theorem l014_instantiate_false_poll_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
     {en en' : nbe.Engine} {p a : nbe.V}
@@ -2041,6 +2063,36 @@ private theorem quote_neutral_proj_case (own : Option InputId) (tok₀ : limits.
       exact ⟨rfl, EvalTransferWF.withTerms hwf0 ht' hu', hfr0.trans ⟨rfl, rfl, hpre'⟩, hrec0⟩
   · quote_neutral_finish
 
+private theorem quote_neutral_let_case (own : Option InputId) (tok₀ : limits.CancelToken)
+    (v : nbe.V) (en : nbe.Engine) (val0 ty0 : nbe.V) (sp : U32) :
+    QuoteValueCase own tok₀ v en (.Neutral (.Let val0 ty0) sp) := by
+  quote_value_observed
+  quote_neutral_prefix
+  · dsimp only
+    obtain ⟨⟨r0, e0⟩, mid2, aRun, hstep⟩ := bind_body_ok hstep
+    obtain ⟨_, pre2⟩ := body_prefix _ _ aRun
+    have hsp2 := allFalsePolls_split hsp1.1 ⟨_, pre2⟩ (member_prefix consumed _ _ hstep)
+    obtain ⟨aSrc, hwf0, hfr0, hrec0⟩ := l014_apply_spine_false_poll_gen tok₀ hwf hleg hsp2.1 aRun
+    rw [aSrc, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    cases r0 with
+    | Err err =>
+      dsimp only
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, hwf0, hfr0, hrec0⟩
+    | Ok applied =>
+      dsimp only
+      obtain ⟨⟨r1, e1⟩, mid3, qRun, hstep⟩ := bind_call_ok hstep
+      obtain ⟨⟨_, pre3⟩, hih3⟩ := ih (0 : Fin 4) (e0, applied) mid2 (r1, e1) mid3 qRun
+      have hsp3 := allFalsePolls_split hsp2.2 ⟨_, pre3⟩ (member_prefix consumed _ _ hstep)
+      obtain ⟨qSrc, hwf1, hfr1, hrec1⟩ := hih3 (allReplies_suffix (pre2 ▸ hleg)) hsp3.1 hwf0
+      rw [qSrc, bind_ok]
+      have fin := (MBody.evalWith_lift_ok hstep).1
+      cases Result.ok_injective fin
+      exact ⟨rfl, hwf1, hfr0.trans hfr1, fun s hr => hrec1 s (hrec0 s hr)⟩
+  · quote_neutral_finish
+
 private theorem quote_neutral_stuck_case (own : Option InputId) (tok₀ : limits.CancelToken)
     (v : nbe.V) (en : nbe.Engine) (f : nbe.V) (sp : U32) :
     QuoteValueCase own tok₀ v en (.Neutral (.Stuck f) sp) := by
@@ -2288,6 +2340,7 @@ private theorem quote_value_step (own : Option InputId) (tok₀ : limits.CancelT
     cases h with
     | Var level payload => exact quote_neutral_var_case own tok₀ v en level payload sp vw hvw hval calls ih q out rest run
     | Local id => exact quote_neutral_local_case own tok₀ v en id sp vw hvw hval calls ih q out rest run
+    | Let val0 ty0 => exact quote_neutral_let_case own tok₀ v en val0 ty0 sp vw hvw hval calls ih q out rest run
     | Proj n i s => exact quote_neutral_proj_case own tok₀ v en n i s sp vw hvw hval calls ih q out rest run
     | Stuck f => exact quote_neutral_stuck_case own tok₀ v en f sp vw hvw hval calls ih q out rest run
     | Const n l c => exact quote_neutral_const_case own tok₀ v en n l c sp vw hvw hval calls ih q out rest run
