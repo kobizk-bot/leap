@@ -1,7 +1,8 @@
 //! Fast Rust implementation of `Lean.Parser.ParserExtension.addEntryImpl`, `SyntaxNodeKindSet.insert`,
 //! and `TokenMap.insert`, matching Lean 4.35 bit-for-bit with in-place FBIP updates when exclusive.
 #![forbid(unsafe_code)]
-use super::{Lend, MetaHost, State};
+use super::{Lend, MetaHost};
+use super::env::State;
 use super::phm::{self, Keys};
 use super::terms::queries::{name_tree_prepend, name_tree_prepend_any};
 use crate::core::Core;
@@ -964,14 +965,14 @@ fn classify_unary_alias<C: Core>(
 ) -> Option<UnaryFt> {
     let mut outs = Vec::with_capacity(4);
     for p in probes {
-        let out = rt.apply_obj(f.clone(), [p.clone()]).ok()?;
+        let out: Obj = rt.apply_obj(f.clone(), [p.clone()]).ok()?;
         let ft = out.borrow().field(0).field(2).downcast::<FirstTokens>().ok()?;
         outs.push(Ft::from_lean(ft)?);
     }
     let inputs = [
         Ft::Epsilon,
         Ft::single("__p"),
-        Ft::OptTokens(SmallVec::from_slice(&["__p".to_owned()])),
+        Ft::OptTokens(smallvec::smallvec!["__p".to_owned()]),
         Ft::Unknown,
     ];
     for rule in [
@@ -1008,18 +1009,18 @@ fn classify_binary_alias<C: Core>(
     let inputs_p = [
         Ft::Epsilon,
         Ft::single("__p"),
-        Ft::OptTokens(SmallVec::from_slice(&["__p".to_owned()])),
+        Ft::OptTokens(smallvec::smallvec!["__p".to_owned()]),
         Ft::Unknown,
     ];
     let inputs_q = [
         Ft::Epsilon,
         Ft::single("__q"),
-        Ft::OptTokens(SmallVec::from_slice(&["__q".to_owned()])),
+        Ft::OptTokens(smallvec::smallvec!["__q".to_owned()]),
         Ft::Unknown,
     ];
     let mut outs = Vec::with_capacity(pairs.len());
     for &(i, j) in &pairs {
-        let out = rt.apply_obj(f.clone(), [probes_p[i].clone(), probes_q[j].clone()]).ok()?;
+        let out: Obj = rt.apply_obj(f.clone(), [probes_p[i].clone(), probes_q[j].clone()]).ok()?;
         let ft = out.borrow().field(0).field(2).downcast::<FirstTokens>().ok()?;
         outs.push(Ft::from_lean(ft)?);
     }
@@ -1071,7 +1072,7 @@ impl FastParserDecoder {
             make_probe_parser(&Ft::Epsilon, lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
             make_probe_parser(&Ft::single("__p"), lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
             make_probe_parser(
-                &Ft::OptTokens(SmallVec::from_slice(&["__p".to_owned()])),
+                &Ft::OptTokens(smallvec::smallvec!["__p".to_owned()]),
                 lazy_parser_fn,
                 lazy_collect_tokens_fn,
                 lazy_collect_kinds_fn,
@@ -1082,7 +1083,7 @@ impl FastParserDecoder {
             make_probe_parser(&Ft::Epsilon, lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
             make_probe_parser(&Ft::single("__q"), lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
             make_probe_parser(
-                &Ft::OptTokens(SmallVec::from_slice(&["__q".to_owned()])),
+                &Ft::OptTokens(smallvec::smallvec!["__q".to_owned()]),
                 lazy_parser_fn,
                 lazy_collect_tokens_fn,
                 lazy_collect_kinds_fn,
@@ -1888,11 +1889,11 @@ mod tests {
         assert_eq!(Ft::single("a").to_optional().seq(Ft::Unknown), Ft::Unknown);
         assert_eq!(
             UnaryFt::Optional.apply(Ft::single("foo")),
-            Ft::OptTokens(SmallVec::from_slice(&["$".to_owned(), "foo".to_owned()]))
+            Ft::OptTokens(smallvec::smallvec!["$".to_owned(), "foo".to_owned()])
         );
         assert_eq!(
             UnaryFt::Optional.apply(Ft::Epsilon),
-            Ft::OptTokens(SmallVec::from_slice(&["$".to_owned(), "?".to_owned()]))
+            Ft::OptTokens(smallvec::smallvec!["$".to_owned(), "?".to_owned()])
         );
         assert_eq!(UnaryFt::Optional.apply(Ft::Unknown), Ft::Unknown);
         assert_eq!(UnaryFt::Many1.apply(Ft::single("foo")), Ft::pair("$", "foo"));
@@ -1903,7 +1904,7 @@ mod tests {
             Ft::Epsilon,
             Ft::Unknown,
             Ft::single("foo"),
-            Ft::OptTokens(SmallVec::from_slice(&["$".to_owned(), "bar".to_owned()])),
+            Ft::OptTokens(smallvec::smallvec!["$".to_owned(), "bar".to_owned()]),
         ] {
             let lean_ft = ft.to_lean();
             assert_eq!(Ft::from_lean(lean_ft.borrow()), Some(ft));

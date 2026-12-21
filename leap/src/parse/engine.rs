@@ -1331,7 +1331,6 @@ pub struct Category {
 }
 
 /// What parsing a command sees of the environment: the token table and the categories.
-#[derive(Clone)]
 /// A scoped parser-extension entry deferred until its namespace is activated in single-module builds.
 #[derive(Clone)]
 pub enum DeferredScoped {
@@ -1340,6 +1339,7 @@ pub enum DeferredScoped {
     Raw(Arc<str>, crate::parse::state::Entry),
 }
 
+#[derive(Clone)]
 pub struct Scope {
     pub tokens: TokenTable,
     pub cats: im::HashMap<Name, Shared<Category>>,
