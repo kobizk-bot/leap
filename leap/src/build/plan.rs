@@ -437,8 +437,8 @@ pub struct Import {
 
 impl Import {
     /// The import's flags as `imports.txt` writes them: `p` public, `a` import all, `m` meta.
-    pub fn flags(&self) -> String {
-        [(self.is_exported, 'p'), (self.import_all, 'a'), (self.is_meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect()
+    pub fn flags(&self) -> &'static str {
+        super::deps::import_flags_str(self.is_exported, self.import_all, self.is_meta)
     }
 }
 
@@ -1549,6 +1549,9 @@ struct ParsedLib<'a> {
     lib: &'a LibMeta,
     roots: Vec<Vec<&'a str>>,
     globs: Vec<(GlobKind, Vec<&'a str>)>,
+    /// Precomputed `clean_lexical_path(cwd, &lib.src_dir)` and its trailing-slash byte prefix when `cwd` is given.
+    clean_src_dir: Option<PathBuf>,
+    clean_src_prefix: Vec<u8>,
 }
 
 /// Split a Lean `Name.toString` into raw component strings (respecting `«...»` escapes so dots inside guillemets stay
@@ -1611,7 +1614,21 @@ impl<'a> ParsedLib<'a> {
             };
             Some((kind, split_lean_name(&g.name)))
         }).collect();
-        Self { lib, roots, globs }
+        Self { lib, roots, globs, clean_src_dir: None, clean_src_prefix: Vec::new() }
+    }
+
+    fn new_in(lib: &'a LibMeta, cwd: &Path) -> Self {
+        let mut parsed = Self::new(lib);
+        let clean = clean_lexical_path(cwd, &lib.src_dir);
+        let bytes = clean.as_os_str().as_encoded_bytes();
+        let mut prefix = Vec::with_capacity(bytes.len() + 1);
+        prefix.extend_from_slice(bytes);
+        if !prefix.is_empty() && *prefix.last().unwrap() != b'/' {
+            prefix.push(b'/');
+        }
+        parsed.clean_src_dir = Some(clean);
+        parsed.clean_src_prefix = prefix;
+        parsed
     }
 
     /// `Lake.LeanLibConfig.isBuildableModule`.
@@ -1624,15 +1641,57 @@ impl<'a> ParsedLib<'a> {
     }
 }
 
+/// Whether raw path bytes are a clean absolute POSIX path (no `//`, `/./`, or trailing `/.`) so byte-prefix
+/// matching against a `clean_lexical_path` directory with trailing `/` matches `Path::strip_prefix` exactly.
+fn is_clean_absolute_bytes(b: &[u8]) -> bool {
+    !b.is_empty()
+        && b[0] == b'/'
+        && !b.windows(2).any(|w| w == b"//")
+        && !b.windows(3).any(|w| w == b"/./")
+        && !b.ends_with(b"/.")
+}
+
 /// Mirror `Workspace.findModuleBySrc?` over `parsed_libs` (already ordered `packages` forward, `pkg.leanLibs.reverse`):
 /// returns the first library index and module components whose `srcDir` + buildable-module rule owns `abs_file`.
 fn find_ws_lib_by_src<'a>(abs_file: &'a Path, parsed_libs: &[ParsedLib<'_>], cwd: &Path) -> Option<(usize, Vec<String>)> {
     if abs_file.extension() != Some(std::ffi::OsStr::new("lean")) {
         return None;
     }
+    let abs_bytes = abs_file.as_os_str().as_encoded_bytes();
+    let abs_clean = is_clean_absolute_bytes(abs_bytes);
     for (li, parsed) in parsed_libs.iter().enumerate() {
-        let src_dir = clean_lexical_path(cwd, &parsed.lib.src_dir);
-        let Ok(rel) = abs_file.strip_prefix(&src_dir) else { continue };
+        if abs_clean && !parsed.clean_src_prefix.is_empty() && parsed.clean_src_prefix[0] == b'/' {
+            let Some(rel_bytes) = abs_bytes.strip_prefix(parsed.clean_src_prefix.as_slice()) else {
+                continue;
+            };
+            let Some(rel_str) = std::str::from_utf8(rel_bytes).ok() else { continue };
+            let Some(stem) = rel_str.strip_suffix(".lean") else { continue };
+            let mut part_refs: smallvec::SmallVec<[&str; 8]> = smallvec::SmallVec::new();
+            let mut ok = true;
+            for seg in stem.split('/') {
+                if seg.is_empty() || seg == "." || seg == ".." {
+                    ok = false;
+                    break;
+                }
+                part_refs.push(seg);
+            }
+            if !ok || part_refs.is_empty() {
+                continue;
+            }
+            if parsed.is_buildable_module(&part_refs) {
+                return Some((li, part_refs.into_iter().map(str::to_owned).collect()));
+            }
+            continue;
+        }
+        let owned_src_dir;
+        let src_dir: &Path = match &parsed.clean_src_dir {
+            Some(d) => d.as_path(),
+            None => {
+                owned_src_dir = clean_lexical_path(cwd, &parsed.lib.src_dir);
+                owned_src_dir.as_path()
+            }
+        };
+        let Ok(rel) = abs_file.strip_prefix(src_dir) else { continue };
         let rel_no_ext = rel.with_extension("");
         let mut parts: Vec<String> = Vec::new();
         let mut ok = true;
@@ -1775,7 +1834,7 @@ fn resolve_from_meta_with_kept(
     let seed_idx: FxHashMap<&str, usize> = meta.seed_modules.iter().enumerate()
         .map(|(i, s)| (s.name.as_str(), i))
         .collect();
-    let parsed_libs: Vec<ParsedLib<'_>> = meta.libs.iter().map(ParsedLib::new).collect();
+    let parsed_libs: Vec<ParsedLib<'_>> = meta.libs.iter().map(|lib| ParsedLib::new_in(lib, cwd)).collect();
     let mut ws_cache: FxHashMap<String, Option<usize>> = FxHashMap::default();
     let mut find_ws_lib = |name: &str| -> Option<usize> {
         if let Some(&cached) = ws_cache.get(name) {
@@ -2722,17 +2781,17 @@ fn canonical(deps: Vec<&Module>) -> Vec<&Module> {
 mod tests {
     use super::parse_imports;
 
-    fn imports(input: &str) -> (bool, Vec<(String, String)>) {
+    fn imports(input: &str) -> (bool, Vec<(String, &'static str)>) {
         let (module, is) = parse_imports(input).unwrap_or_else(|e| panic!("{e:?}"));
         (module, is.iter().map(|i| (i.module.clone(), i.flags())).collect())
     }
 
     #[test]
     fn headers() {
-        let init = || vec![("Init".to_owned(), "p".to_owned()), ("Init".to_owned(), "pm".to_owned())];
-        let with = |more: &[(&str, &str)]| init().into_iter().chain(more.iter().map(|(m, f)| (m.to_string(), f.to_string()))).collect::<Vec<_>>();
+        let init = || vec![("Init".to_owned(), "p"), ("Init".to_owned(), "pm")];
+        let with = |more: &[(&str, &'static str)]| init().into_iter().chain(more.iter().map(|&(m, f)| (m.to_string(), f))).collect::<Vec<_>>();
         assert_eq!(imports("import Lean\nimport Lake.DSL\n\ndef x := 1"), (false, with(&[("Lean", "p"), ("Lake.DSL", "p")])));
-        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p".into())]));
+        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p")]));
         assert_eq!(imports("module\n\npublic import A\nmeta import B.«c d»\nimport all C\npublic meta import «D»"),
             (true, with(&[("A", "p"), ("B.«c d»", "m"), ("C", "a"), ("D", "pm")])));
         assert_eq!(imports("/- a /- nested -/ comment -/ -- line\nimport A /-- doc -/ def f := 1"), (false, with(&[("A", "p")])));
@@ -4477,5 +4536,57 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert!(filtered.contains_key("Ws.Leaf"));
         assert!(!filtered.contains_key("Dep.Native"));
+    }
+
+    #[test]
+    fn find_ws_lib_by_src_fast_prefix_matches_fallback() {
+        use super::{GlobMeta, LibMeta, ParsedLib, find_ws_lib_by_src};
+        use serde_json::value::RawValue;
+        use std::path::{Path, PathBuf};
+
+        let make_lib = |name: &str, src_dir: &str, root: &str| LibMeta {
+            pkg_id: None,
+            pkg_base_name: name.into(),
+            pkg_key_name: name.into(),
+            pkg_pretty_name: name.into(),
+            pkg_dir: "/ws".into(),
+            name: name.into(),
+            src_dir: PathBuf::from(src_dir),
+            roots: vec![root.into()],
+            globs: vec![GlobMeta { kind: "andSubmodules".into(), name: root.into() }],
+            settings: RawValue::from_string("[]".into()).unwrap(),
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            precompile: false,
+            allow_non_modules: true,
+            requires_module_system: false,
+            has_natives: false,
+            elab_only_default: false,
+        };
+        let cwd = Path::new("/ws");
+        let libs = vec![
+            make_lib("pkg", "/ws/pkg", "Pkg"),
+            make_lib("pkg2", "pkg2/./src", "Pkg2"),
+            make_lib("rootlib", "/", "RootMod"),
+        ];
+        let fast: Vec<ParsedLib<'_>> = libs.iter().map(|l| ParsedLib::new_in(l, cwd)).collect();
+        let slow: Vec<ParsedLib<'_>> = libs.iter().map(ParsedLib::new).collect();
+        for p in [
+            "/ws/pkg/Pkg.lean",
+            "/ws/pkg/Pkg/Sub/Mod.lean",
+            "/ws/pkg2/src/Pkg2/A.lean",
+            "/ws/pkg2/Pkg.lean",
+            "/ws/pkg/.lean",
+            "/ws/pkg/Pkg/../Pkg/A.lean",
+            "/ws/pkg//Pkg/A.lean",
+            "/ws/pkg/./Pkg/A.lean",
+            "/RootMod/Top.lean",
+            "/ws/pkg/Other.lean",
+            "/ws/pkg/Pkg.txt",
+        ] {
+            let path = Path::new(p);
+            assert_eq!(find_ws_lib_by_src(path, &fast, cwd), find_ws_lib_by_src(path, &slow, cwd), "path={p}");
+        }
     }
 }

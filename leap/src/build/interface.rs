@@ -176,19 +176,13 @@ const DEP_DIGESTS_RECORD_BYTES: usize = 8 * 32;
 const DEP_DIGESTS_HEADER_BYTES: usize = 8 + 32 + 4;
 
 fn dep_set_digests_cache_key(set: &crate::build::deps::DependencySet, ws_meta_raw: Option<&[u8]>) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap dep set digests cache v1");
+    // Each module's artifact hash (`m.hash`) cryptographically commits to `m.header` (including
+    // `module` and every `direct` import and flag), so hashing the ordered artifact hashes plus
+    // `ws-meta.bin` uniquely identifies all inputs without re-hashing ~40k import strings per start.
+    let mut h = blake3::Hasher::new_derive_key("leap dep set digests cache v2");
     h.update(&(set.modules.len() as u64).to_le_bytes());
     for m in &set.modules {
         h.update(&m.hash);
-        h.update(&(m.header.module.len() as u64).to_le_bytes());
-        h.update(m.header.module.as_bytes());
-        h.update(&(m.header.direct.len() as u32).to_le_bytes());
-        for d in &m.header.direct {
-            h.update(&(d.module.len() as u64).to_le_bytes());
-            h.update(d.module.as_bytes());
-            let flags = u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2);
-            h.update(&[flags]);
-        }
     }
     if let Some(raw) = ws_meta_raw {
         h.update(&[1u8]);

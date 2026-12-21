@@ -269,7 +269,8 @@ fn build_with(
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
     let mut recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
     output::create_dir_all(out);
-    let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
+    let track_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
+    let mut memory = (lanes.is_none() && track_mem).then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
     // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
@@ -671,24 +672,7 @@ fn build_with(
     // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
     let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
         .map(|m| m.header.module.clone()).collect();
-    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> = set.modules.iter().zip(&set_data).map(|(m, d)| {
-        (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
-            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
-            is_module: d.is_module(),
-        })
-    }).collect();
-    for (m, is_mod) in &program_extra {
-        images.push((
-            m.header.module.clone(),
-            crate::elab::lean_meta::DependencyImage {
-                path: m.path.clone(),
-                hash: m.hash,
-                header: m.header.clone(),
-                directory: m.directory.clone(),
-                is_module: *is_mod,
-            },
-        ));
-    }
+    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
     let bundled = started_list.is_bundled();
     let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
         (full_deps..layout.names.len())
@@ -696,8 +680,6 @@ fn build_with(
             .count()
     });
     crate::elab::lean_meta::set_multi_module_build(uncached_build_count >= 16 && !bundled);
-    crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
-    crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
@@ -806,8 +788,30 @@ fn build_with(
     });
     drop(plan);
     // The parser export is the last reader of artifact headers and section directories.
-    // Cache keys and kernel snapshots need only the ordered hashes. Keep the reader lease.
-    drop(set.modules);
+    // Move `set.modules` directly into the meta layer's dependency images instead of cloning every
+    // module's header, direct-import list, and section directory; keep the reader lease.
+    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> =
+        set.modules.into_iter().zip(set_is_module).map(|(m, is_module)| {
+            let name = m.header.module.clone();
+            (name, crate::elab::lean_meta::DependencyImage {
+                path: m.path, hash: m.hash, header: m.header, directory: m.directory,
+                is_module,
+            })
+        }).collect();
+    for (m, is_mod) in &program_extra {
+        images.push((
+            m.header.module.clone(),
+            crate::elab::lean_meta::DependencyImage {
+                path: m.path.clone(),
+                hash: m.hash,
+                header: m.header.clone(),
+                directory: m.directory.clone(),
+                is_module: *is_mod,
+            },
+        ));
+    }
+    crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
+    crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
     if lanes.is_none() {
         set_digests.clear();
         set_digests.shrink_to_fit();
@@ -2505,11 +2509,6 @@ fn deps_snapshot_with_hook(
             }
         }
         startup_phase("cache lazy index & metadata", &mut phase);
-        if let (Some(fa), Some(fi)) = (from_added, from_inst) {
-            info.extend_full_view(fa, fi);
-        } else {
-            info.view(&st.names, |_, _| true);
-        }
         let wf_lazy: Vec<_> = wf_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let structural_lazy: Vec<_> = structural_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let modules_txt: String = set.names().map(|n| format!("{n}\n")).collect();
@@ -2537,9 +2536,9 @@ fn deps_snapshot_with_hook(
             };
             crate::env::save_lazy_deps(temp, &st.names, env_names, &spec)?
         };
-        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format, st));
-        info.save(temp, stamp)?;
-        drop(info);
+        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format));
+        let crate::env::Store { names, .. } = st;
+        info.save_snapshot_view(names, from_added.zip(from_inst), temp, stamp)?;
         if let Some(meta) = &base_prefix_meta {
             write_snapshot_file(
                 temp.join(BASE_PREFIX_META),

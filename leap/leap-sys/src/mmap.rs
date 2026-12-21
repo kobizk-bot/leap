@@ -484,12 +484,20 @@ fn try_validate_str_table(bytes: &[u8], ends: &[u32]) -> bool {
         if end < prev || end > bytes.len() {
             return false;
         }
-        if std::str::from_utf8(&bytes[prev..end]).is_err() {
-            return false;
-        }
         prev = end;
     }
-    prev == bytes.len()
+    if prev != bytes.len() {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    for &end in ends {
+        if !text.is_char_boundary(end as usize) {
+            return false;
+        }
+    }
+    true
 }
 
 fn validate_str_table(bytes: &[u8], ends: &[u32]) {
@@ -497,8 +505,12 @@ fn validate_str_table(bytes: &[u8], ends: &[u32]) {
     for &end in ends {
         let end = end as usize;
         assert!(end >= prev && end <= bytes.len(), "bad string table offsets: {prev}..{end} in {}", bytes.len());
-        assert!(std::str::from_utf8(&bytes[prev..end]).is_ok(), "non-UTF-8 string table entry");
         prev = end;
+    }
+    let used = &bytes[..prev];
+    let text = std::str::from_utf8(used).expect("non-UTF-8 string table entry");
+    for &end in ends {
+        assert!(text.is_char_boundary(end as usize), "non-UTF-8 string table entry");
     }
 }
 
@@ -692,5 +704,40 @@ mod tests {
         slab.truncate(0);
         slab.release_unused();
         assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+    }
+
+    #[test]
+    fn str_table_validation_checks_utf8_and_char_boundaries() {
+        assert!(try_validate_str_table(b"", &[]));
+        assert!(!try_validate_str_table(b"a", &[]));
+        validate_str_table(b"", &[]);
+        validate_str_table(b"trailing", &[]);
+
+        let s = "fooαβ🙂bar";
+        let b = s.as_bytes();
+        let e1 = "foo".len() as u32;
+        let e2 = "fooαβ".len() as u32;
+        let e3 = "fooαβ🙂".len() as u32;
+        let e4 = b.len() as u32;
+        assert!(try_validate_str_table(b, &[e1, e1, e2, e3, e4]));
+        validate_str_table(b, &[e1, e1, e2, e3, e4]);
+
+        // Splitting inside a multi-byte UTF-8 sequence must be rejected.
+        assert!(!try_validate_str_table(b, &[e1 + 1, e4]));
+        assert!(std::panic::catch_unwind(|| validate_str_table(b, &[e1 + 1, e4])).is_err());
+
+        // Non-monotonic or out-of-bounds ends must be rejected.
+        assert!(!try_validate_str_table(b, &[e2, e1, e4]));
+        assert!(!try_validate_str_table(b, &[e4 + 1]));
+        assert!(std::panic::catch_unwind(|| validate_str_table(b, &[e2, e1, e4])).is_err());
+
+        // Invalid UTF-8 bytes must be rejected.
+        let bad = [b'a', 0xff, b'b'];
+        assert!(!try_validate_str_table(&bad, &[1, 3]));
+        assert!(std::panic::catch_unwind(|| validate_str_table(&bad, &[1, 3])).is_err());
+
+        // Trailing bytes past the last offset are rejected by try_validate_str_table, ignored by validate_str_table.
+        assert!(!try_validate_str_table(&bad, &[1]));
+        validate_str_table(&bad, &[1]);
     }
 }

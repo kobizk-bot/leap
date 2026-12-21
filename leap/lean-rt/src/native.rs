@@ -30,6 +30,22 @@ const MAX_MODULES: usize = 1 << 14;
 /// Direct-mapped cache size for `image_ranges` lookups (power of two).
 const RANGE_CACHE_BITS: u32 = 12;
 const RANGE_CACHE_LEN: usize = 1 << RANGE_CACHE_BITS;
+/// Direct-mapped cache size for `(decl_addr -> image native)` lookups (power of two).
+const DECL_CACHE_BITS: u32 = 11;
+const DECL_CACHE_LEN: usize = 1 << DECL_CACHE_BITS;
+
+#[derive(Clone, Copy)]
+struct DeclCacheEntry {
+    decl_addr: usize,
+    module: u32,
+    /// 0 = empty, 1 = miss, 2 = hit (`has_params = false`), 3 = hit (`has_params = true`).
+    state: u8,
+    native: Option<NativeFn>,
+}
+
+impl DeclCacheEntry {
+    const EMPTY: Self = Self { decl_addr: 0, module: 0, state: 0, native: None };
+}
 
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
@@ -213,8 +229,13 @@ pub struct State {
     /// Direct-mapped cache of `partition_point(|r| r.end <= decl_addr)` indices in `image_ranges`
     /// (`u16::MAX` = empty), turning both repeated module hits and non-native module gap misses into O(1) lookups.
     range_cache: Box<[std::cell::Cell<u16>]>,
+    /// Direct-mapped cache of `lookup_image_native_at(decl_addr)` outcomes (both hits — including 0-arity
+    /// functions not cached in `entry_native` — and misses), cleared when new image ranges are loaded.
+    decl_cache: Box<[std::cell::Cell<DeclCacheEntry>]>,
     /// The modules by the address of their initialized table, for the module of a slot.
     by_table: std::collections::BTreeMap<usize, usize>,
+    /// Last-hit `(table_begin, table_end, module_idx)` for `slot_at`/`resolve_slot` (tables never move or shrink).
+    last_table: std::cell::Cell<(usize, usize, usize)>,
     /// Distinct `(prim_name, rule)` pairs already validated for this runtime.
     checked_prims: rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>,
     pub trap: Option<Trap>,
@@ -275,7 +296,9 @@ impl State {
             by_desc: Default::default(),
             image_ranges: Vec::new(),
             range_cache: (0..RANGE_CACHE_LEN).map(|_| std::cell::Cell::new(u16::MAX)).collect(),
+            decl_cache: (0..DECL_CACHE_LEN).map(|_| std::cell::Cell::new(DeclCacheEntry::EMPTY)).collect(),
             by_table: Default::default(),
+            last_table: std::cell::Cell::new((0, 0, 0)),
             checked_prims: Default::default(),
             trap: None,
             pending_named: Default::default(),
@@ -557,6 +580,9 @@ impl<H: Host> Rt<H> {
             for slot in st.range_cache.iter() {
                 slot.set(u16::MAX);
             }
+            for slot in st.decl_cache.iter() {
+                slot.set(DeclCacheEntry::EMPTY);
+            }
         }
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if decl_installed > 0 {
@@ -573,6 +599,15 @@ impl<H: Host> Rt<H> {
         if ranges.is_empty() {
             return None;
         }
+        let dslot = ((decl_addr as u64 >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - DECL_CACHE_BITS)) as usize;
+        let cached_decl = st.decl_cache[dslot].get();
+        if cached_decl.state != 0 && cached_decl.decl_addr == decl_addr {
+            return match cached_decl.state {
+                1 => None,
+                2 => Some((cached_decl.module as usize, cached_decl.native.unwrap(), false)),
+                _ => Some((cached_decl.module as usize, cached_decl.native.unwrap(), true)),
+            };
+        }
         let slot = ((decl_addr as u64 >> 13).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - RANGE_CACHE_BITS)) as usize;
         let cached = st.range_cache[slot].get() as usize;
         let r = if cached != u16::MAX as usize
@@ -586,23 +621,44 @@ impl<H: Host> Rt<H> {
             && (cached == ranges.len() || decl_addr < ranges[cached].begin)
             && (cached == 0 || decl_addr >= ranges[cached - 1].end)
         {
+            st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
             return None;
         } else {
             let i = ranges.partition_point(|r| r.end <= decl_addr);
             if i < u16::MAX as usize {
                 st.range_cache[slot].set(i as u16);
             }
-            let r = ranges.get(i)?;
+            let Some(r) = ranges.get(i) else {
+                st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+                return None;
+            };
             if decl_addr < r.begin {
+                st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
                 return None;
             }
             r
         };
-        let off = u32::try_from(decl_addr - r.begin).ok()?;
+        let Some(off) = u32::try_from(decl_addr - r.begin).ok() else {
+            st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+            return None;
+        };
         let funs = st.modules[r.module].desc.funs();
-        let j = funs.binary_search_by_key(&off, |fd| fd.decl).ok()?;
+        let Ok(j) = funs.binary_search_by_key(&off, |fd| fd.decl) else {
+            st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+            return None;
+        };
         let fd = &funs[j];
-        Some((r.module, fd.native(), fd.nparams > 0))
+        let native = fd.native();
+        let has_params = fd.nparams > 0;
+        if let Ok(module) = u32::try_from(r.module) {
+            st.decl_cache[dslot].set(DeclCacheEntry {
+                decl_addr,
+                module,
+                state: if has_params { 3 } else { 2 },
+                native: Some(native),
+            });
+        }
+        Some((r.module, native, has_params))
     }
 
     /// Lazily initialize the per-thread call/literal table for the module described by `desc_addr` on first use.
@@ -789,10 +845,23 @@ impl<H: Host> Rt<H> {
     }
 
 
+    /// Resolve `(table_begin, module_idx)` for `slot`, using the 1-entry last-table cache before `by_table`.
+    #[inline]
+    fn table_of_slot(st: &State, slot: usize) -> (usize, usize) {
+        let (begin, end, m) = st.last_table.get();
+        if slot >= begin && slot < end {
+            return (begin, m);
+        }
+        let (&at, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
+        let table = st.modules[m].table.as_ref().expect("initialized module table");
+        st.last_table.set((at, at + 8 * table.len(), m));
+        (at, m)
+    }
+
     /// The module and slot word offset of the table word at `slot`.
     fn slot_at(&mut self, slot: usize) -> (&mut Module, usize) {
         let st = self.native.as_mut().expect("native state");
-        let (&at, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
+        let (at, m) = Self::table_of_slot(st, slot);
         let offset = slot - at;
         let table = st.modules[m].table.as_ref().expect("initialized module table");
         debug_assert!(offset % (8 * SLOT_WORDS) == 0 && offset < 8 * table.len());
@@ -805,7 +874,7 @@ impl<H: Host> Rt<H> {
         let f = match name {
             SlotName::Image(offset) => {
                 let st = self.native.as_ref().expect("native state");
-                let (_, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
+                let (_, m) = Self::table_of_slot(st, slot);
                 let name = st.modules[m].image_object(offset).downcast::<crate::views::Name>().expect("a slot's callee name");
                 match self.find_name(name) {
                     Some(f) => f,

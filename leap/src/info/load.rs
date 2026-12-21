@@ -63,6 +63,9 @@ impl Info {
     /// has a private name or not: Lean exports an instance on a private name only at the private level, and a default
     /// instance only when its constant is at the exported level, which an instance is when its name is not private.
     pub fn view(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool) {
+        self.view_inner(names, sees, false);
+    }
+    fn view_inner(&mut self, names: &Names, sees: impl Fn(u32, bool) -> bool, skip_red: bool) {
         self.red.clear();
         self.default_instances.clear();
         self.custom_eliminators.clear();
@@ -76,6 +79,9 @@ impl Info {
         self.aliases.clear();
         self.namespaces.clear();
         for i in 0..self.added.len() {
+            if skip_red && self.added.is_red(i) {
+                continue;
+            }
             let (m, a) = self.added.get_owned(i);
             let private_name = match &a {
                 Added::DefaultInstance { inst, .. } => names.is_private(*inst),
@@ -96,12 +102,30 @@ impl Info {
     /// Incrementally extend an already full-view [`Info`] (such as one loaded by [`Info::read`]) with
     /// newly appended records `from_added..` and instances `from_inst..` before [`Info::save`].
     pub fn extend_full_view(&mut self, from_added: usize, from_inst: usize) {
+        self.extend_full_view_inner(from_added, from_inst, false);
+    }
+    fn extend_full_view_inner(&mut self, from_added: usize, from_inst: usize, skip_red: bool) {
         for i in from_added..self.added.len() {
+            if skip_red && self.added.is_red(i) {
+                continue;
+            }
             let (m, a) = self.added.get_owned(i);
             self.apply(m, a);
         }
         for index in from_inst..self.instances.len() {
             self.register_instance_in_view(index as u32);
+        }
+    }
+    /// Prepare a full dependency-snapshot view immediately before saving via [`Info::save_snapshot_view`].
+    /// When `self.red.entries` is empty, skips inserting `Added::Red` entries into the temporary
+    /// `im::HashMap` that `save_elab` reconstructs directly from `self.added`.
+    pub(super) fn prepare_snapshot_view(&mut self, names: &Names, from: Option<(usize, usize)>) {
+        match from {
+            Some((fa, fi)) => {
+                let skip_red = self.red.entries.is_empty();
+                self.extend_full_view_inner(fa, fi, skip_red);
+            }
+            None => self.view_inner(names, |_, _| true, true),
         }
     }
     /// Take up an entry module `m` added into the maps a declaration seeing it consults.
