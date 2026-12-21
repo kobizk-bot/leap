@@ -2650,7 +2650,7 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
             p2_mvars.push(rt.elab().m.new_mvar(ty, MKind::Natural));
         }
         let id_of = |e: Expr, rt: &Rt<MetaHost<crate::meta::Meta>>| {
-            let E::MVar(id) = rt.elab().m.st.get(e) else { unreachable!() };
+            let E::MVar(id) = rt.host.elab_ref().m.st.get(e) else { unreachable!() };
             id
         };
         let d1_id = id_of(p2_mvars[0], rt);
