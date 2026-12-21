@@ -5968,3 +5968,16 @@ impl Signature for InfoTreeSubstitute {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
 }
 
+/// `Leap.deferInfoReport : BaseIO (Option Lean.Message) → BaseIO Unit`
+pub enum LeapDeferInfoReport {}
+
+impl ParamAt<0> for LeapDeferInfoReport { type T = Any; }
+impl Signature for LeapDeferInfoReport {
+    const NAME: &'static str = "Leap.deferInfoReport";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Any> as Give>::PASS };
+    type Params<'a> = (Obj<Any>, Erased, );
+    type Result = Obj<Any>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+

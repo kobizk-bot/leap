@@ -55,7 +55,7 @@ pub(crate) use messages::StructuredMessage;
 mod registry;
 pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
-pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
+pub(super) use messages::{InfoReport, LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
 mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
@@ -105,7 +105,6 @@ use rustc_hash::FxHashMap;
 /// Lean core's command elaborators the native elaborator leaves to Lean's code.
 #[derive(Default, Clone, Copy)]
 pub struct HostFns {
-    compile_command: u32,
     deriving_command: u32,
     def_deriving_command: u32,
     aux_lemma_cache: [u32; 2],
@@ -288,6 +287,9 @@ pub struct MetaHost<C: Core> {
     realizing: Vec<Option<crate::name::Name>>,
     /// Whether a command elaborator runs: `addDecl` adds the module's constants.
     command: bool,
+    /// Active non-command Lean frames (`run_term`, `run_tactic`, `messages::run_frame`, `do` handlers,
+    /// snapshot forcing): their environment reads select record layers as a Lean command's do.
+    lean_frames: usize,
     /// Where the auxiliary declarations the running command's Lean code has the native elaborator make start.
     command_aux: usize,
     /// The extensions whose entries become records (`LeapMeta.recordExtensions`), on first use.
@@ -478,6 +480,7 @@ struct TaskCalls<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     realizing: Vec<Option<crate::name::Name>>,
     command: bool,
+    lean_frames: usize,
     command_aux: usize,
     branch_view: crate::meta::BranchState,
     adds_native: Option<String>,
@@ -527,6 +530,7 @@ impl<C: Core> TaskContext<C> {
                 info_conv: None,
                 realizing: h.realizing.clone(),
                 command: h.command,
+                lean_frames: h.lean_frames,
                 command_aux: h.command_aux,
                 branch_view: crate::meta::BranchState { view: h.exts.none_hidden(), aux_revision: 0 },
                 adds_native: h.adds_native.clone(),
@@ -577,6 +581,7 @@ impl<C: Core> TaskContext<C> {
         if task && rt.host.sync.versions.is_empty() {
             drop(state::record_base(rt).expect("a task's base context"));
         }
+        rt.elab().m.resume_task_heartbeats();
         (!finished).then(|| {
             next.world = mine;
             next.generation = generation;
@@ -590,7 +595,7 @@ impl<C: Core> TaskContext<C> {
         let h = &mut rt.host;
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
-        fields!(tasks, const_inits, core_depth, in_diagnostic_run, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
+        fields!(tasks, const_inits, core_depth, in_diagnostic_run, simp_runs, parsing, info_conv, realizing, command, lean_frames, command_aux, adds_native, eval_envs,
             eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format,
             unfold_reducible_caches);
         // Native code holds the cell; the task's Lean caller is its value.
@@ -1246,7 +1251,7 @@ pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::St
     let (recent, held) = env::recent_entries(rt, since, env0_root, env::Env::of(env1)?)?;
     let recent = recent.into_obj().downcast().map_err(Trap)?;
     let held = held.into_obj().downcast().map_err(Trap)?;
-    let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names.borrow(), recent, held, lean_rt::typed::Erased)?;
+    let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names, recent, held, lean_rt::typed::Erased)?;
     io_value(rt, out, "the records of Lean code's changes")
 }
 
@@ -2552,6 +2557,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         overlays: Default::default(),
         realizing: Vec::new(),
         command: false,
+        lean_frames: 0,
         command_aux: 0,
         record_exts: None,
         adds_native: None,
@@ -2867,7 +2873,7 @@ impl<C: Core> Meta<C> {
             hash_mvar: fun(&mut rt, "Lean.instHashableMVarId"),
         };
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
-        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+        rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
@@ -3485,7 +3491,7 @@ impl<C: Core> Meta<C> {
         let elab_fn = closure(rt, f).map_err(tr)?;
         let env0 = env::State::of(spec.borrow().env());
         let roots = rt.host.term_states.roots();
-        let r = lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased);
+        let r = layers::in_lean_frame(rt, |rt| lean_rt::calls::run_term(rt, spec, elab_fn, stx, expected, lean_rt::typed::Erased));
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
         let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -3527,7 +3533,7 @@ impl<C: Core> Meta<C> {
         let env0 = env::State::of(spec.borrow().env());
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover;
-        let r = lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased);
+        let r = layers::in_lean_frame(rt, |rt| lean_rt::calls::run_tactic(rt, spec, tac, elaborator, stx, gl, recover, lean_rt::typed::Erased));
         boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))?;
         let mut ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -4645,7 +4651,9 @@ fn diagnostic_command_digest<C: Core>(
         (Some(t0), None) => t0.borrow().len() == 0,
     };
     let info = (e.info.trees.len(), e.info.frames.len(), e.info.frames.last().map_or(0, Vec::len));
-    if !e.messages.extends(&c.before.messages) || !tasks_kept || info != c.before.info {
+    // The digest only covers messages available now. An info report can observe
+    // the file name again when its linter promises resolve.
+    if e.messages.info_report.is_some() || !e.messages.extends(&c.before.messages) || !tasks_kept || info != c.before.info {
         return None;
     }
     let msg_count_before = c.before.messages.len();
@@ -7370,6 +7378,12 @@ impl<C: Core> Elab<C> {
     }
 
     fn compile_batch(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
+        if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
+            return Ok(());
+        }
+        // A non-speculative group has passed addDecl. Its metadata is in force
+        // inside compileDecls, even when compilation precedes the end of the command.
+        if !recovering { self.publish_command_entries(); }
         let start = crate::instr::raw();
         let before = run_instructions::<C>();
         // Under `Elab.async`, `compileDecls` compiles in a snapshot task: its messages come after the command's own, and
@@ -7390,24 +7404,28 @@ impl<C: Core> Elab<C> {
     }
 
     fn lean_meta_compile_go(&mut self, groups: &[super::CompileGroup], inlines: &[(Name, u8, bool)], impls: &[(Name, Name)], recovering: bool) -> R<()> {
-        if (groups.is_empty() && inlines.is_empty() && impls.is_empty()) || !file_build() {
-            return Ok(());
-        }
         let Some(mut meta) = Meta::enter(self) else { return err("compileDecls without the meta layer") };
         let (inlines, impls, arr) = compile_arguments(&mut meta.rt, groups, inlines, impls);
-        let f = if recovering {
-            fun(&mut meta.rt, "Leap.compileRecoveryCommand._boxed")
-        } else {
-            meta.rt.host.fns.compile_command
-        };
-        let fixed = vec![inlines.erase(), impls.erase(), arr.erase()];
-        let cmd = partial(&meta.rt, f, fixed);
+        let mut threw = false;
         let r = meta.run_lean_command(Obj::<lean_rt::views::Syntax>::missing(), |rt, spec| {
-            lean_rt::calls::run_command(rt, spec, cmd.clone(), Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased)
+            let result = lean_rt::calls::run_compile_command(rt, spec, inlines.clone(), impls.clone(), arr.clone(), recovering, lean_rt::typed::Erased)?;
+            let Some(pair) = result.borrow().ok() else { return Ok(result.rethrow()); };
+            threw = pair.fst().unbox() != 0;
+            Ok(Obj::<lean_rt::view::IoResult<CommandOut>>::ok(pair.snd().to_owned()))
         });
         drop(meta);
         match r {
-            Ok(Some(recs)) => self.take_records(recs),
+            Ok(Some(recs)) => {
+                self.take_records(recs)?;
+                if threw {
+                    // runCommand committed the compiler's state and diagnostic. Keep
+                    // its records and the declaration's traces, skipping its continuations.
+                    self.publish_command_entries();
+                    self.retain_meta_traces()?;
+                    return Err(crate::meta::Ex::abort());
+                }
+                Ok(())
+            }
             Ok(None) => err("compileDecls: unsupported syntax"),
             Err(m) => err(m),
         }
@@ -7575,25 +7593,39 @@ impl<C: Core> Elab<C> {
         let stx = &info.stx;
         let in_place = self.lints_in_place();
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
+        let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
         let result = (|| {
-            let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
-            let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
+            let guarded = lean_rt::calls::guarded_command(&mut meta.rt, stx.clone()).map_err(|Trap(t)| t)?;
+            if guarded {
+                let rt = &mut meta.rt;
+                let opts = options::caller(rt).map_err(|Trap(t)| t)?;
+                let collected = lean_rt::calls::collect_guarded_command(rt, stx.clone(), opts, trace_classes(), lean_rt::typed::Erased)
+                    .and_then(|r| io_value(rt, r, "the guarded command's syntax")).map_err(|Trap(t)| t)?;
+                if collected.borrow().unbox() != 0 {
+                    return Ok(Some(Vec::new()));
+                }
+            }
             let outer = (context != LintContext::Deferred).then(|| meta.rt.elab().begin_lint_realized());
             meta.rt.host.in_diagnostic_run += 1;
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
                 let (trees, lazy) = info.linter_input(in_place);
-                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees, lazy, lean_rt::typed::Erased)
+                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), guarded, trees, lazy, lean_rt::typed::Erased)
             });
             meta.rt.host.in_diagnostic_run -= 1;
+            if !matches!(r, Ok(Some(_))) {
+                // A trap can leave the linters' snapshot tasks uncommitted.
+                meta.rt.elab().messages.info_report = None;
+            }
             if let Some(outer) = outer {
                 meta.rt.elab().end_lint_realized(outer);
             }
-            if let Some((start, started)) = timing {
-                meta.rt.host.linter_instructions[1] += crate::instr::count() - start;
-                meta.rt.host.linter_time[1] += started.elapsed();
-            }
             r
         })();
+        if let Some((start, started)) = timing {
+            meta.rt.host.linter_instructions[1] += crate::instr::count() - start;
+            meta.rt.host.linter_time[1] += started.elapsed();
+        }
         drop(meta);
         match result {
             Ok(Some(records)) => {
@@ -7614,6 +7646,15 @@ impl<C: Core> Elab<C> {
         all: Vec<Name>,
         info: CommandInfo,
     ) -> R<PendingCommandLint> {
+        // Freezing the linter's inputs is task setup. Whether it is needed
+        // depends on kernel completion and cannot affect later commands.
+        let hb = self.m.enter_realization_heartbeats();
+        let pending = self.freeze_lint_inputs(top_ref, all, info);
+        self.m.leave_realization_heartbeats(hb);
+        pending
+    }
+
+    fn freeze_lint_inputs(&mut self, top_ref: &crate::syntax::Syntax, all: Vec<Name>, info: CommandInfo) -> R<PendingCommandLint> {
         self.freeze_diagnostics();
         let guard_kind = self.m.n("Lean.guardMsgsCmd");
         let is_guard = syntax_has_kind(top_ref, guard_kind);
@@ -10323,6 +10364,73 @@ mod region_header_cache_tests {
         let mut rejected_ver = FxHashMap::default();
         RegionHeaderCache::decode_into(&wrong_ver, &mut rejected_ver);
         assert!(rejected_ver.is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn task_switch_replay_preserves_fractional_heartbeats() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::meta::{MKind, Meta as Native};
+                use crate::units::{Path, unit};
+
+                let parts = |m: &mut Native| (m.heartbeats(), m.heartbeat_remainder());
+                set_imports(&["Lean".into()]);
+                let mut el = Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), Default::default()));
+                let mut meta = Meta::enter(&mut el).expect("meta layer");
+                let rt = &mut meta.rt;
+                let m = &mut rt.elab().m;
+                let one = m.st.lv.one();
+                let ty = m.st.sort(one);
+                let prop = m.st.prop();
+                let mv = m.new_mvar(ty, MKind::Natural);
+                let crate::expr::E::MVar(id) = m.st.get(mv) else { unreachable!() };
+                let child_value = m.new_mvar(ty, MKind::Natural);
+                let child = Box::new(TaskContext::created(rt));
+
+                // Give each task its own assignment. Returning to either task
+                // must replay its trail after undoing the other assignment.
+                let m = &mut rt.elab().m;
+                m.assign(id, prop);
+                m.set_heartbeats(101);
+                unit(Path::Store);
+                let a = parts(m);
+                assert_ne!(a.1, 0);
+                let parent = TaskContext::switch(rt, Some(child), false, true);
+                let m = &mut rt.elab().m;
+                assert_eq!(m.assignment(id), None);
+                m.assign(id, child_value);
+                m.set_heartbeats(203);
+                for _ in 0..5 { unit(Path::Store); }
+                let b = parts(m);
+                assert_ne!(a.1, b.1);
+
+                // Restore only the whole counter as the runtime does. The
+                // host's resumed fraction must exclude the switch itself.
+                let before = crate::units::by_path()[Path::State as usize];
+                let child = TaskContext::switch(rt, parent, false, false);
+                lean_rt::obj::set_heartbeats(a.0);
+                assert!(crate::units::by_path()[Path::State as usize] > before);
+                assert_eq!(rt.elab().m.assignment(id), Some(prop));
+                assert_eq!(parts(&mut rt.elab().m), a);
+                let before = crate::units::by_path()[Path::State as usize];
+                let parent = TaskContext::switch(rt, child, false, true);
+                lean_rt::obj::set_heartbeats(b.0);
+                assert!(crate::units::by_path()[Path::State as usize] > before);
+                assert_eq!(rt.elab().m.assignment(id), Some(child_value));
+                assert_eq!(parts(&mut rt.elab().m), b);
+                let _ = TaskContext::switch(rt, parent, true, false);
+                lean_rt::obj::set_heartbeats(a.0);
+                let m = &mut rt.elab().m;
+                assert_eq!(m.assignment(id), Some(prop));
+                assert_eq!(parts(m), a);
+                m.set_heartbeats(a.0);
+                assert_eq!(parts(m), (a.0, 0));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 
     #[test]

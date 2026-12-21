@@ -248,10 +248,11 @@ impl<C: Core> Elab<C> {
     }
 
     fn deprecated_syntax_entries(&mut self) -> R<rustc_hash::FxHashMap<Name, Option<Rc<str>>>> {
-        let (reference, lctx) = (self.get_ref().clone(), self.m.lctx());
+        let module = self.module;
         let Some(mut meta) = Meta::enter(self) else { return Ok(Default::default()) };
         let rt = &mut meta.rt;
-        let out = messages::run_frame(rt, &reference, lctx, &[], |rt, spec| lean_rt::calls::deprecated_syntax_entries(rt, spec, lean_rt::typed::Erased))?;
+        let env = env::environment(rt, module).map_err(Ex::trap)?;
+        let out = lean_rt::calls::deprecated_syntax_entries(rt, env.into_obj()).map_err(Ex::trap)?;
         Ok(out.borrow().iter().map(|pair| {
             let text = pair.snd().get().map(|t| Rc::from(t.as_str()));
             (syntax::native_name_ref(&mut rt.host, pair.fst()), text)

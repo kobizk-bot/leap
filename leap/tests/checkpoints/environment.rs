@@ -2145,6 +2145,28 @@ fn deferred_linters_observe_kernel_refusals_and_frozen_env() {
     assert_eq!(clean_msgs, "2:0-2:16: info: ERR_ONLY_LINTER_SAW_ERROR\n");
 }
 
+/// In-place linters keep diagnostics on exceptions, discard their other state, and
+/// leave each guarded command in the module linter's input exactly once.
+#[test]
+fn sync_linters_restore_state_and_keep_guarded_commands() {
+    let project = fixture_failing(&[("Aeneas", include_str!("../fixtures/sync_linters.lean"))]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "Aeneas", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "Aeneas").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join("Aeneas.messages")).unwrap();
+    let actual: Vec<_> = messages.lines().map(|line| line.split_once(": ").unwrap().1).collect();
+    assert_eq!(actual, [
+        "info: elaboration",
+        "info: first linter",
+        "info: second linter",
+        "info: first linter",
+        "error: linter writingLinter failed: diagnostic",
+        "info: second linter",
+        "info: guards: 1",
+    ]);
+}
+
 /// Two modules that declare a theorem of one name whose types differ only in a `let`'s `nonDep` (`have` against `let`):
 /// Lean's import compares the types by `Expr` equality, so a module importing both is refused, naming the module that
 /// declared the name first.
@@ -2633,4 +2655,22 @@ run_cmd do logInfo m!"completed {← observedDecls.get}"
     assert!(expected.0.contains("completed 3"), "{}", expected.0);
     assert!(expected.0.contains("completed 4"), "{}", expected.0);
     assert_eq!(run("worker"), expected);
+}
+
+/// The same inference steps after asynchronous declarations must see the
+/// same fractional starting point whether the kernel or info conversion finishes first.
+#[test]
+fn asynchronous_lint_timing_preserves_heartbeat_reads() {
+    let project = fixture(&[("CompPoly", include_str!("../fixtures/lint_heartbeats.lean"))]);
+    let read = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &log), ["CompPoly"]);
+        let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+        assert!(messages.contains("readings #["), "{messages}");
+        messages
+    };
+    let expected = read("sync");
+    assert_eq!(expected, read("defer"));
+    assert_eq!(expected, read("worker"));
 }

@@ -30,16 +30,18 @@ impl Default for CompilerMemo {
 }
 
 impl CompilerMemo {
+    // A hit reuses the allocated Option.some. A collision must therefore
+    // depend only on the name and extension, even in a different process.
     #[inline(always)]
     fn slot(name: Ref<'_>, ext_and_sig: usize) -> usize {
-        (name.addr() ^ ext_and_sig.wrapping_mul(0x517c_c1b7_2722_0a95))
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (usize::BITS - COMPILER_MEMO_BITS)
+        let key = lean_rt::name::hash_any(name) ^ (ext_and_sig as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - COMPILER_MEMO_BITS)) as usize
     }
 
     #[inline(always)]
     fn get(&self, name: Ref<'_>, ext_and_sig: usize) -> Option<Option<&State>> {
         let e = self.slots[Self::slot(name, ext_and_sig)].as_ref()?;
-        (e.name.ref_handle().same(name) && e.ext_and_sig == ext_and_sig).then_some(e.result.as_ref())
+        (e.ext_and_sig == ext_and_sig && lean_rt::name::eq_any(e.name.ref_handle(), name)).then_some(e.result.as_ref())
     }
 
     fn insert(&mut self, name: Ref<'_>, ext_and_sig: usize, result: Option<State>) {
@@ -1162,6 +1164,28 @@ mod tests {
     use crate::elab::lean_meta::lend::Lend as _;
     use super::*;
     use lean_rt::typed::Value;
+
+    #[test]
+    fn compiler_memo_shares_equal_names_and_checks_hash_collisions() {
+        let name = || lean_rt::name::mk_str(Obj::<lean::Name>::anonymous_impl(), "decl");
+        let (a, b) = (name(), name());
+        assert!(!a.borrow().same(b.borrow()));
+        let collision = Obj::<lean::Name>::str_impl(a.borrow().hash(), Obj::<lean::Name>::anonymous_impl(),
+            Obj::<lean_rt::view::Str>::string_of("other"));
+        let (a, b, collision) = (a.borrow().erase(), b.borrow().erase(), collision.borrow().erase());
+        let mut memo = CompilerMemo::default();
+        let entry = State::from(some_obj(a.to_owned()));
+        memo.insert(a, 2, Some(entry.clone()));
+        assert!(memo.get(b, 2).flatten() == Some(&entry));
+        assert!(memo.get(b, 3).is_none());
+        assert_eq!(CompilerMemo::slot(a, 2), CompilerMemo::slot(collision, 2));
+        assert!(memo.get(collision, 2).is_none());
+        memo.insert(collision, 2, None);
+        assert!(matches!(memo.get(collision, 2), Some(None)));
+        assert!(memo.get(a, 2).is_none());
+        memo.clear();
+        assert!(memo.get(collision, 2).is_none());
+    }
 
     #[test]
     fn simp_entries_cache_upgrade_and_invalidation() {

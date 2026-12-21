@@ -63,7 +63,7 @@ impl<C: Core> Elab<C> {
             let epoch0 = rt.host.exts.newest_epoch();
             let spec = frame::spec(rt, frame::FrameIn { lctx: ctx, roots, ref_stx: stx, command: false }).map_err(trap)?;
             let mark = rt.host.term_states.roots();
-            let out = run(rt, spec.clone());
+            let out = super::layers::in_lean_frame(rt, |rt| run(rt, spec.clone()));
             boundary::end_term_state_roots(rt, mark);
             let env0 = env::State::of(spec.borrow().env().erase());
             let out = out.map_err(trap)?;

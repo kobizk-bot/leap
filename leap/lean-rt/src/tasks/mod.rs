@@ -238,11 +238,14 @@ fn current<H: Host>(rt: &mut Rt<H>) -> usize {
 }
 
 /// Exchange the runtime's state with context `ctx`.
-fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context) {
+fn swap_context<H: Host>(rt: &mut Rt<H>, ctx: &mut Context, saving: bool) {
     std::mem::swap(&mut rt.stack, &mut ctx.stack);
     std::mem::swap(&mut rt.frames, &mut ctx.frames);
-    let beats = H::heartbeats(rt);
-    H::set_heartbeats(rt, ctx.beats);
+    let beats = if saving { H::heartbeats(rt) } else { 0 };
+    // The host swaps each fiber's fractional work with its registers.
+    // Only the whole counter is thread-local. IO.setNumHeartbeats would
+    // also discard the fraction of the task that is about to resume.
+    crate::obj::set_heartbeats(ctx.beats);
     ctx.beats = beats;
     let streams = rt.io.take_streams();
     rt.io.set_streams(std::mem::replace(&mut ctx.streams, streams));
@@ -258,11 +261,11 @@ fn switch_to<H: Host>(rt: &mut Rt<H>, next: usize) {
     let mut next_ctx = std::mem::replace(&mut rt.tasks.sched.fibers[next].as_mut().unwrap().ctx, Context::new(crate::interp::Stack::none()));
     // `ctx` holds an empty state; exchanging it takes the running fiber's out of the runtime, and exchanging the next
     // fiber's puts it in.
-    swap_context(rt, &mut ctx);
+    swap_context(rt, &mut ctx, true);
     let finished = rt.tasks.sched.finished == Some(cur);
     H::switch_task(rt, &mut ctx.host, &mut next_ctx.host, finished, next_top);
     std::mem::swap(&mut ctx, &mut next_ctx);
-    swap_context(rt, &mut ctx);
+    swap_context(rt, &mut ctx, false);
     // `next_ctx` is the running fiber's state now; `ctx` is the empty one the next fiber's took the place of.
     rt.tasks.sched.fibers[cur].as_mut().unwrap().ctx = next_ctx;
     drop(ctx);

@@ -381,9 +381,19 @@ impl<C: Core> Elab<C> {
             });
             self.m.opts_mut().elab_async = async_;
             self.command.scope.options = scope;
-            if let Ok(r) = attempt { return Ok(r); }
-            self.restore_elab(&saved);
-            self.m.set_lctx(lctx);
+            match attempt {
+                Ok(r) => return Ok(r),
+                // Core.tryCatch lets runtime limits and interrupts escape. A compiler
+                // abort carries a diagnostic already logged by the command runner.
+                Err(ex) if ex.is_runtime() || ex.is_abort() => {
+                    self.m.set_lctx(lctx);
+                    return Err(ex);
+                }
+                Err(_) => {
+                    self.restore_elab(&saved);
+                    self.m.set_lctx(lctx);
+                }
+            }
         }
         let attempt = (|| -> R<_> {
             let mut out = None;
@@ -398,6 +408,10 @@ impl<C: Core> Elab<C> {
         })();
         match attempt {
             Ok(out) => Ok(out),
+            Err(ex) if ex.is_runtime() || ex.is_abort() => {
+                self.m.set_lctx(lctx);
+                Err(ex)
+            }
             Err(_) => {
                 self.restore_elab(&saved);
                 self.m.set_lctx(lctx);

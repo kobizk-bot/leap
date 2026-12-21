@@ -4040,18 +4040,19 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 // same reader in source order. A non-declaring command
                 // then has the same kernel prerequisite as its predecessor.
                 let pending_reader = concurrent && (!pending_lints.is_empty() || !lints.running.is_empty());
-                let can_defer = !lint_in_place
-                    && !profiling
+                let async_lint = !lint_in_place
+                    && (pending_reader || !all.is_empty())
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
                     && !e.has_pending_lean_tasks()
-                    && e.m.kernel.is_some()
-                    && (pending_reader || !all.is_empty() && (!e.m.kernel_pending.is_empty()
-                        || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked())));
+                    && e.m.kernel.is_some();
+                let can_defer = async_lint && !profiling
+                    && (pending_reader || !e.m.kernel_pending.is_empty()
+                        || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 stages.elaborated(i0, meta0, workers0);
                 let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
-                if can_defer {
+                if async_lint {
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
                     if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -4076,6 +4077,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
                         let ready = match lint_mode.as_deref() {
+                            _ if !can_defer => Ok(true),
                             Ok("defer") => Ok(false),
                             Ok("sync") => kernel.finish().map(|()| true),
                             _ if concurrent => Ok(false),
@@ -4115,9 +4117,16 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
+                    // Command.runLintersAsync uses a task even when the kernel is
+                    // already done. Its counter is independent of the command's,
+                    // just as when run_deferred_lint completes the same work.
+                    let hb = matches!(input, crate::elab::lean_meta::LintInput::Frozen(_)).then(|| e.m.enter_realization_heartbeats());
                     let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true, drop) {
                         Ok(l) => (l.linted, l.later, l.later_packed),
-                        Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                        Err(reason) => {
+                            if let Some(hb) = hb { e.m.leave_realization_heartbeats(hb); }
+                            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                        }
                     };
                     let linted = linted.and_then(|()| {
                         let mut cmd_consts = std::mem::take(&mut e.effects.consts);
@@ -4137,12 +4146,19 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     });
                     // Match stock's sample immediately after elabCommandAtFrontend. The status needs
                     // the rendered errors, but rendering the final log is the frontend's work.
-                    let sample = |meta: &mut crate::meta::Meta| profiling.then(|| profile_command(meta));
+                    let sample = |meta: &mut crate::meta::Meta| profiling.then(|| {
+                        let mut end = profile_command(meta);
+                        if let Some(hb) = &hb { end.heartbeats = hb.beats; }
+                        end
+                    });
                     let end;
                     if linted.is_ok() {
                         (errors, end) = e.report_command(sample);
                     } else {
                         end = sample(&mut e.m);
+                    }
+                    if let Some(hb) = hb {
+                        e.m.leave_realization_heartbeats(hb);
                     }
                     stages.elaborated(i0, meta0, workers0);
                     if let Some(end) = end { end.emit(m, cmd_line, k, Boundary::Last(&errors)); }

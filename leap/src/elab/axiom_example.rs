@@ -183,13 +183,10 @@ impl<C: Core> Elab<C> {
                 // own elaboration errors already has its diagnostic (and avoids surfacing unrelated
                 // kernel refusals on error-recovered bodies, e.g. indexed projections in `invalidProjection`).
                 let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
-                r.and_then(|()| {
-                    if !check || me.has_errors()? {
-                        Ok(())
-                    } else {
-                        me.report_command_kernel_refusals(0)
-                    }
-                })
+                if check && (r.is_ok() || r.as_ref().is_err_and(|e| e.is_abort())) && !me.has_errors()? {
+                    me.report_command_kernel_refusals(0)?;
+                }
+                r
             })
         })
     }
@@ -197,7 +194,11 @@ impl<C: Core> Elab<C> {
     /// Run a branch whose native and Lean environments are discarded at its end. A result that refers to branch
     /// terms or Lean objects must be transported into an owned packet before `f` returns.
     pub(super) fn with_discarded_environment<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
-        let entries = self.new_entries.len();
+        // The branch can publish during compilation. Give it its own pending log,
+        // and restore namespace membership even for entries already published.
+        let entries = std::mem::take(&mut self.new_entries);
+        let namespaces = std::mem::take(&mut self.new_namespaces);
+        let file_namespaces = self.command.file_namespaces.clone();
         let effects = std::mem::take(&mut self.effects);
         let realized = self.command.async_realized.clone();
         let branch_realized = self.branch_realized.clone();
@@ -210,7 +211,6 @@ impl<C: Core> Elab<C> {
         let aux_lemmas = self.module_aux_lemmas.len();
         let aux_restore = self.aux_restore.len();
         let marked_meta = self.command.marked_meta.len();
-        let namespaces = self.new_namespaces.len();
         let scope = self.command.scope.clone();
         scope.sync(&mut self.m);
         // An example's constants, metadata and native caches live in a discarded environment branch.
@@ -243,7 +243,9 @@ impl<C: Core> Elab<C> {
         }
         super::lean_meta::forget_terms::<C>();
         self.command.scope = scope;
-        self.new_entries.truncate(entries);
+        self.new_entries = entries;
+        self.new_namespaces = namespaces;
+        self.command.file_namespaces = file_namespaces;
         self.effects = effects;
         self.command.async_realized = realized;
         self.branch_realized = branch_realized;
@@ -254,10 +256,6 @@ impl<C: Core> Elab<C> {
         self.module_aux_lemmas.truncate(aux_lemmas);
         self.aux_restore.truncate(aux_restore);
         self.command.marked_meta.truncate(marked_meta);
-        // The namespaces its auxiliary declarations registered go with it (those already exported stay visible).
-        for ns in self.new_namespaces.drain(namespaces..) {
-            self.command.file_namespaces.remove(&ns);
-        }
         self.aux_decls.clear();
         r.and_then(|value| retracted.and(retired).map(|()| value))
     }

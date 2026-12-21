@@ -1152,3 +1152,42 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
         });
     }).unwrap().join().unwrap();
 }
+fn level_input_fixture(test: impl FnOnce(&mut Rt<MetaHost<crate::meta::Meta>>) + Send + 'static) {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            test(rt);
+            rt.host.sync.end_declaration();
+        });
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn trace_projections_share_only_the_same_universe_assignment() {
+    level_input_fixture(|rt| {
+        use super::super::{handles, phm};
+        let u = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let id = handles::lmvar_name(&mut rt.host, i);
+        let mut projection = TraceProjection::default();
+        let variables = |assignment| crate::meta::projection::Metavariables {
+            depth: 0,
+            level_assign_depth: 0,
+            exprs: vec![],
+            levels: vec![(i, 0, assignment)],
+            fvar_assignments: Default::default(),
+        };
+        let first = projection.capture(rt, variables(None)).unwrap();
+        let second = projection.capture(rt, variables(None)).unwrap();
+        assert!(first.borrow().same(second.borrow()));
+        let assigned = projection.capture(rt, variables(Some(crate::level::Level(0)))).unwrap();
+        assert!(phm::id_value(assigned.borrow().l_assignment(), id.borrow()).is_some());
+        assert!(phm::id_value(first.borrow().l_assignment(), id.borrow()).is_none());
+        let restored = projection.capture(rt, variables(None)).unwrap();
+        assert!(phm::id_value(restored.borrow().l_assignment(), id.borrow()).is_none());
+    });
+}
