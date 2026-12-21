@@ -2421,7 +2421,7 @@ fn deps_snapshot_with_hook(
             let mut info = crate::info::Info::default();
             {
                 let mut scratch = crate::name::Names::new();
-                let pairs: Vec<_> = super::deps::renames(&set_data, &mut scratch).into_iter().flatten().collect();
+                let pairs = set_data.all_renames(&mut scratch);
                 let renaming = super::equiv::RecordRenaming::new(&scratch, &pairs);
                 let head = std::fs::read_to_string(set.dir.join("head.jsonl")).expect("the set's head.jsonl");
                 let head: String = head

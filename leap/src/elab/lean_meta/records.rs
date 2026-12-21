@@ -354,7 +354,7 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, r: &Record) -> R<
             // Native declarations register the cleaned definitions in the persistent store before publishing this
             // record; their argument packer stays with the file's recursion information.
             let wf_info = rt.elab().m.env().tables.wf.get(name).cloned();
-            let eqns = rt.elab_mut().rec_eqn_info(*name);
+            let eqns = rt.elab().rec_eqn_info(*name);
             let (Some(info), Some(eqns)) = (wf_info, eqns) else {
                 return trap(format!("a well-founded recursion record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
             };

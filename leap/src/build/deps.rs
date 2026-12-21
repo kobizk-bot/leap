@@ -1845,6 +1845,22 @@ impl SetDataBin {
         out
     }
 
+    /// Intern all auxiliary rename pairs in module order.
+    pub(crate) fn all_renames(&self, names: &mut crate::name::Names) -> Vec<(crate::name::Name, crate::name::Name)> {
+        let mut out = Vec::new();
+        for (_, n_pairs, payload) in &self.renames {
+            let mut cur = payload.as_slice();
+            for _ in 0..*n_pairs {
+                let stock = crate::elab::predef::fun_ind::decode_name_into(names, &mut cur)
+                    .expect("validated rename stock name");
+                let ours = crate::elab::predef::fun_ind::decode_name_into(names, &mut cur)
+                    .expect("validated rename target name");
+                out.push((stock, ours));
+            }
+        }
+        out
+    }
+
     /// Convert the snapshot's recursion section into a shared lazy [`BaseRecEqnIndex`] in O(1).
     pub(crate) fn into_base_recursion(self) -> Option<std::sync::Arc<crate::elab::predef::fun_ind::BaseRecEqnIndex>> {
         if self.index_count == 0 {
@@ -1860,6 +1876,13 @@ impl SetDataBin {
             ),
         ))
     }
+}
+
+/// Each module's renames of stock's auxiliary declarations to its own (`data`, its module data's checked pairs), in build
+/// order: stock data that names a set module's declarations (the parser export's builtin state, `head.jsonl`, stock's
+/// terms and records of the modules over the set) names stock's.
+pub(crate) fn renames(data: &[SetModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
+    data.iter().map(|d| d.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()).collect()
 }
 
 impl Module {
