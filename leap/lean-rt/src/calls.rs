@@ -3492,7 +3492,7 @@ pub fn collect_guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, opts: 
 /// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
 #[inline(always)]
 pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
-    rt.call_stub(579, (descr, field1, ))
+    rt.call_stub(580, (descr, field1, ))
 }
 
 /// Each function's name and signature, by its index.
