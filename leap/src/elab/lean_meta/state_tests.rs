@@ -2910,3 +2910,40 @@ fn hidden_assignments_survive_derived_and_restored_contexts() {
         assert!(again.borrow().same(out.borrow()));
     });
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn compression_distinguishes_open_variables_from_unpublished_assignments() {
+    for pending in [false, true] {
+        level_input_fixture(move |rt| {
+            let m = &mut rt.elab().m;
+            let u = m.new_lmvar();
+            let v = m.new_lmvar();
+            let LNode::MVar(i) = m.st.lv.get(u) else { unreachable!() };
+            let LNode::MVar(j) = m.st.lv.get(v) else { unreachable!() };
+            let sort = m.st.sort(u);
+            let one = m.st.lv.succ(crate::level::Level(0));
+            let ty = m.st.sort(one);
+            let x = m.new_mvar(ty, MKind::Natural);
+            let E::MVar(k) = m.st.get(x) else { unreachable!() };
+            m.lassign_set(i, v);
+            m.lassign_set(j, one);
+            let entry = initial(rt, &[sort, x]).unwrap();
+            let name = mvar_name(&mut rt.host, k);
+            if pending {
+                let prop = rt.elab().m.st.prop();
+                rt.elab().m.assign(k, prop);
+            }
+            let before = rt.elab().m.trail_len();
+            assert_eq!(rt.elab().m.instantiate_level(u), one);
+            assert!(rt.elab().m.trail_len() > before);
+            let out = record_compression(rt, entry.clone(), before, super::super::terms::Compressed::default()).unwrap();
+            assert!(!entry.borrow().same(out.borrow()));
+            let version = rt.host.sync.versions.last().unwrap();
+            assert!(version.open.contains(&k));
+            assert_eq!(version.scan_open, pending);
+            let written = write_back(rt, out, &[]).unwrap();
+            assert_eq!(super::super::phm::id_value(written.borrow().e_assignment(), name.borrow()).is_some(), pending);
+        });
+    }
+}

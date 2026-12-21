@@ -4263,6 +4263,12 @@ impl Meta {
             self.undone.1.set_span(span);
         }
     }
+    /// The trail still contains `p` and no assignment has been added or removed since.
+    /// Path compression rewrites existing assignments without changing the state ID.
+    pub(crate) fn assignments_unchanged(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none() && self.floor_since(s) == s.trail && self.state_ids[s.trail] == self.state_id()
+    }
     /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
     pub fn at_point(&self, p: &Point) -> bool {
         let s = &p.saved;
