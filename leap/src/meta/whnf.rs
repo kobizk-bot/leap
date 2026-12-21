@@ -127,7 +127,7 @@ impl Meta {
         let c = self.find(n)?;
         let t = c.ty;
         if c.lparams.is_empty() {
-            return Some(t);
+            return self.st.lv.list_get(us).is_empty().then_some(t);
         }
         let key = (n, us);
         if let Some(&r) = self.syntactic.const_type.get(&key) {

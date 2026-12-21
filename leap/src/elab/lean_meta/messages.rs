@@ -213,17 +213,19 @@ impl StructuredMessage {
         Self(Rc::new(std::cell::RefCell::new(Diagnostic::Native(Rc::new(ctx), msg))))
     }
 
+    pub(super) fn native_throw(&self) -> Option<(Rc<crate::meta::projection::DiagnosticReader>, crate::meta::Msg)> {
+        let current = self.0.borrow();
+        let Diagnostic::Native(ctx, msg) = &*current else { return None };
+        Some((ctx.clone(), msg.clone()))
+    }
+
     /// Complete the reader at the native Meta to Elab boundary. The inference telescope and
     /// the reachable assignments come from the exception even if inference has unwound.
     pub(super) fn bind<C: Core>(
         &self, rt: &mut Rt<MetaHost<C>>, reference: &crate::syntax::Syntax,
     ) -> RuntimeResult<()> {
-        let (context, action) = {
-            let current = self.0.borrow();
-            let Diagnostic::Native(ctx, msg) = &*current else { return Ok(()) };
-            (ctx.clone(), NativeAction::Throw(msg.clone()))
-        };
-        let pending = Self::reader(rt, reference.clone(), context, action)?;
+        let Some((context, msg)) = self.native_throw() else { return Ok(()) };
+        let pending = Self::reader(rt, reference.clone(), context, NativeAction::Throw(msg))?;
         *self.0.borrow_mut() = Diagnostic::Deferred(Rc::new(pending));
         rt.elab().pending_diagnostics.record(self);
         Ok(())

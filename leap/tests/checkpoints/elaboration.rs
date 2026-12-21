@@ -888,3 +888,8 @@ fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
 fn inference_shares_deep_arguments_and_respects_disabled_caching() {
     check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
 }
+
+#[test]
+fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
+}
