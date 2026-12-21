@@ -4903,6 +4903,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
 {
     let mod_name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     let ours = cx.e.m.modules.as_ref().expect("the build's modules").index(mod_name).expect("a project module");
+    let revision = cx.e.m.env.revision();
     let stand_in_mod = enter_stand_in(cx, m, start);
     let attempt = (|| -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError> {
         let files = crate::elab::lean_meta::StockFiles::of(olean).map_err(OleanError::retryable)?;
@@ -4959,8 +4960,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     let retryable = matches!(attempt, Err(OleanError::Retryable { .. }));
     if retryable || (attempt.is_ok() && rollback_after_store) {
         crate::elab::lean_meta::drop_records(m);
-        forget_since(&mut cx.e.m, start);
-        cx.e.m.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in_mod, ours, start);
+        rollback_olean(&mut cx.e.m, revision, start, stand_in_mod, ours);
         if retryable {
             enter_module(cx, m);
         }
@@ -4971,6 +4971,19 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
         cx.e.m.entries_changed();
     }
     attempt
+}
+
+/// A conversion may shadow a realization in an unrelated module. Restore the exact
+/// index the lane inherited so the next sibling can adopt its imports' realizations.
+/// `install_stand_in` restores the recursion tables separately.
+fn rollback_olean(meta: &mut crate::meta::Meta, revision: usize, start: usize, stand_in: u32, ours: u32) {
+    meta.env.select(revision);
+    for i in start..meta.env.len() {
+        let n = meta.env.name_at(i);
+        meta.env.unlist(n, |j| j < start);
+    }
+    meta.kernel_pending.clear();
+    meta.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in, ours, start);
 }
 
 fn olean_fault_matches(phase: &str, module: &str) -> bool {
@@ -6150,6 +6163,46 @@ mod tests {
     use crate::expr::{BI, Base, E, Expr, Exprs, KVal};
     use crate::level::LevelStore;
     use crate::name::{Name, Names};
+
+    #[test]
+    fn rolling_back_a_sibling_preserves_imported_realizations() {
+        use crate::modules::{Exported, Modules};
+        let mut meta = crate::meta::Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
+        let provider = meta.st.names.of("Provider");
+        let sibling = meta.st.names.of("Sibling");
+        let consumer = meta.st.names.of("Consumer");
+        let mut modules = Modules::empty();
+        let base = modules.add_module(provider, &[], true);
+        let ours = modules.add_module(sibling, &[], true);
+        modules.add_module(consumer, &[(base, true, true, false)], true);
+        meta.modules = Some(modules);
+
+        let eq = Const { name: name(&mut meta.st, "f.eq_1"), lparams: vec![], ty: meta.st.prop(),
+            kind: Kind::Thm { value: meta.st.prop().into(), all: Block::Alone }, unsafe_: false };
+        meta.enter_module_for_stand_in(provider);
+        meta.add_const(eq.clone(), Exported::AsIs);
+        let original = meta.env.index_of(eq.name).unwrap();
+
+        // One conversion lane processes two independent modules. Only the second imports Provider.
+        let start = meta.env.len();
+        let revision = meta.env.revision();
+        meta.enter_module_for_stand_in(sibling);
+        let stand_in = meta.modules.as_mut().unwrap().stand_in(ours);
+        meta.modules.as_mut().unwrap().current = Some(stand_in);
+        meta.enter_stand_in_view();
+        assert!(meta.adopt_stand_in_const(&eq, Exported::AsIs, false).unwrap().is_none());
+        meta.add_const(eq.clone(), Exported::AsIs);
+        let local = meta.st.names.of("SiblingOnly");
+        meta.add_const(Const { name: local, ..eq.clone() }, Exported::AsIs);
+        assert_ne!(meta.env.index_of(eq.name), Some(original));
+        super::rollback_olean(&mut meta, revision, start, stand_in, ours);
+        assert!(meta.env.index_of(local).is_none());
+        assert!(!meta.env.is_repeated(eq.name));
+
+        meta.enter_module_for_stand_in(consumer);
+        let adopted = meta.adopt_stand_in_const(&eq, Exported::AsIs, false).unwrap().expect("the imported realization");
+        assert_eq!(adopted.index, original);
+    }
 
     #[test]
     fn settings_share_identical_bytes_only() {
