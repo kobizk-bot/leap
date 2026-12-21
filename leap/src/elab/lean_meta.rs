@@ -8469,7 +8469,7 @@ impl<C: Core> Elab<C> {
         let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
-            self.command.mod_uses.record((module, exported, meta), self.async_proof);
+            self.command.mod_uses.record((module, exported, meta), self.async_proof, self.effects.entries.layer);
         }
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
@@ -9611,7 +9611,7 @@ impl<C: Core> Elab<C> {
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if !self.realizing.is_empty() { return; }
-        self.command.mod_uses.record((module, exported, meta), self.async_proof);
+        self.command.mod_uses.record((module, exported, meta), self.async_proof, self.effects.entries.layer);
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);

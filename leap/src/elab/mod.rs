@@ -1214,6 +1214,7 @@ impl<C: Core> Elab<C> {
 
     /// Select the registrations in force from the engine journal and from uncommitted auxiliaries.
     fn select_native_layers(&mut self, visibility: &dyn Fn(RecordLayer) -> Option<bool>) {
+        self.command.mod_uses.select_layers(visibility);
         if self.aux_restore.is_empty() {
             self.m.select_record_layers(visibility);
             return;
