@@ -265,4 +265,5 @@ Lean.ModuleHeader
 Lean.Meta.SimpModuleSummary as SimpModuleSummary
 Lean.Meta.InstanceModuleSummary as InstanceModuleSummary
 Std.Format as Format
+String.Slice as StringSlice
 Lean.Syntax.Traverser as SyntaxTraverser

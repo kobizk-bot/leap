@@ -6411,6 +6411,32 @@ impl Signature for MkAppB {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
+/// `String.Slice.trimAscii : String.Slice → String.Slice`
+pub enum TrimAscii {}
+
+impl ParamAt<0> for TrimAscii { type T = StringSlice; }
+impl Signature for TrimAscii {
+    const NAME: &'static str = "String.Slice.trimAscii";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<StringSlice> as Param>::PASS], result: <Obj<StringSlice> as Give>::PASS };
+    type Params<'a> = (Obj<StringSlice>, );
+    type Result = Obj<StringSlice>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+
+/// `Lean.registerPersistentEnvExtensionUnsafe._redArg`, of `Lean.registerPersistentEnvExtensionUnsafe : {α β σ : Type} → [Inhabited σ] → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
+pub enum RegisterPersistentExtension {}
+
+impl ParamAt<0> for RegisterPersistentExtension { type T = Any; }
+impl Signature for RegisterPersistentExtension {
+    const NAME: &'static str = "Lean.registerPersistentEnvExtensionUnsafe._redArg";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Give>::PASS };
+    type Params<'a> = (Obj<Any>, Erased, );
+    type Result = Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), ) }
+}
+
 /// `Lean.Syntax.Traverser.left : Lean.Syntax.Traverser → Lean.Syntax.Traverser`
 pub enum SyntaxLeft {}
 

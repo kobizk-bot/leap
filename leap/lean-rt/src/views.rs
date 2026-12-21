@@ -41596,6 +41596,88 @@ impl Obj<Format> {
     }
 }
 
+/// `String.Slice`
+pub enum StringSlice {}
+
+impl Shape for StringSlice {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Str>(o, 0); todo.push::<Nat>(o, 1); todo.push::<Nat>(o, 2); Ok(()) }
+            c => Err(crate::verified::bad_shape("a String.Slice", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, StringSlice> {
+    /// `str : String`
+    #[inline(always)]
+    pub fn str(self) -> Ref<'a, Str> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `start_inclusive : str.Pos`
+    #[inline(always)]
+    pub fn start_inclusive(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `end_exclusive : str.Pos`
+    #[inline(always)]
+    pub fn end_exclusive(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<StringSlice> {
+    /// `String.Slice.mk`
+    pub fn new(str: Obj<Str>, start_inclusive: Obj<Nat>, end_exclusive: Obj<Nat>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [str.erase(), start_inclusive.erase(), end_exclusive.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `String.Slice.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct StringSliceMut(Obj<StringSlice>);
+
+impl StringSliceMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, StringSlice> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<StringSlice> { self.0 }
+    /// `str : String`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_str(&mut self, v: Obj<Str>) -> Obj<Str> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `str : String`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_str(&mut self, f: impl FnOnce(Obj<Str>) -> Obj<Str>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `str : String`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_str<E>(mut self, f: impl FnOnce(Obj<Str>) -> Result<Obj<Str>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_str(&mut self, v: Obj<Str>) { self.0.set_field(0, v.erase()) }
+    /// `start_inclusive : str.Pos`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_start_inclusive(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(1, v.erase()).cast() } }
+    /// `start_inclusive : str.Pos`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_start_inclusive(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(1, |old| f(old.cast()).erase()) } }
+    /// `start_inclusive : str.Pos`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_start_inclusive<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(1, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_start_inclusive(&mut self, v: Obj<Nat>) { self.0.set_field(1, v.erase()) }
+    /// `end_exclusive : str.Pos`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_end_exclusive(&mut self, v: Obj<Nat>) -> Obj<Nat> { unsafe { self.0.replace_field(2, v.erase()).cast() } }
+    /// `end_exclusive : str.Pos`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_end_exclusive(&mut self, f: impl FnOnce(Obj<Nat>) -> Obj<Nat>) { unsafe { self.0.update_field(2, |old| f(old.cast()).erase()) } }
+    /// `end_exclusive : str.Pos`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_end_exclusive<E>(mut self, f: impl FnOnce(Obj<Nat>) -> Result<Obj<Nat>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(2, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_end_exclusive(&mut self, v: Obj<Nat>) { self.0.set_field(2, v.erase()) }
+}
+
+impl Obj<StringSlice> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> StringSliceMut { StringSliceMut(self.unshared_obj()) }
+}
+
 /// `Lean.Syntax.Traverser`
 pub enum SyntaxTraverser {}
 
@@ -42268,5 +42350,6 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Std.Format.append", cidx: 5, size: 2, usize: 0, ssize: 0 },
     Layout { name: "Std.Format.group", cidx: 6, size: 1, usize: 0, ssize: 1 },
     Layout { name: "Std.Format.tag", cidx: 7, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "String.Slice.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
     Layout { name: "Lean.Syntax.Traverser.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
 ];

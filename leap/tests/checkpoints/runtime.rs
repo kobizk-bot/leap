@@ -696,6 +696,11 @@ fn task_thunk_sharing() {
 }
 
 #[test]
+fn trim_ascii_preserves_slice_offsets_and_shared_input() {
+    check_project(&[("Aeneas", include_str!("../fixtures/slice_trim_ascii.lean"))]);
+}
+
+#[test]
 fn syntax_left_preserves_edits_and_shared_parents() {
     check_project(&[("Aeneas", include_str!("../fixtures/syntax_left.lean"))]);
 }
