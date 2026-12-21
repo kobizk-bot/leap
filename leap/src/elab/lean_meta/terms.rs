@@ -4855,12 +4855,11 @@ pub(super) fn collect_prior_expr_compressions<C: Core>(
                 }
                 NE::Const(_, us) => {
                     if check_l && rt.elab().m.st_ref().lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
-                        let mut cur = us;
-                        while let Some((u, rest)) = rt.elab().m.st_ref().lv.uncons(cur) {
-                            if rt.elab().m.st_ref().lv.has_mvar(u) {
+                        let lv = &rt.elab().m.st_ref().lv;
+                        for &u in lv.list_get(us) {
+                            if lv.has_mvar(u) {
                                 todo_levels.push(u);
                             }
-                            cur = rest;
                         }
                     }
                 }
@@ -4880,7 +4879,7 @@ pub(super) fn collect_prior_expr_compressions<C: Core>(
                 NE::MData(_, b) | NE::Proj(_, _, b) => {
                     todo_native.push(b);
                 }
-                NE::BVar(_) | NE::FVar(_) | NE::Lit(_) => {}
+                NE::BVar(_) | NE::FVar(_) | NE::Nat(_) | NE::BigNat(_) | NE::Str(_) => {}
             }
             continue;
         }
