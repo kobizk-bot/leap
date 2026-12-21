@@ -20,9 +20,12 @@ case $1 in
     core=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
     format=$(cat "$set/format")
     read -r tag lean < <(tail -1 release/tags.txt)
-    id=$(curl -fsS "$server/$lean/$format/producers/main.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["buildId"])') || exit 0
-    curl -fsS "$server/$lean/$format/producers/$id.json" -o /tmp/baseline-producer.json || exit 0
-    curl -fsSL "$releases/$tag/metadata.json" -o /tmp/baseline-release.json || exit 0
+    # A merge of another Lean version than the latest release's (next's, before its series ships) takes none.
+    [ "$(sed -n 's/.*:v//p' leap/lean-meta/lean-toolchain)" = "$lean" ] || exit 0
+    # Each request bounded: a stalled connection falls back to the shared data's sets well within the runner's wait.
+    id=$(curl -fsS --max-time 30 "$server/$lean/$format/producers/main.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["buildId"])') || exit 0
+    curl -fsS --max-time 30 "$server/$lean/$format/producers/$id.json" -o /tmp/baseline-producer.json || exit 0
+    curl -fsSL --max-time 30 "$releases/$tag/metadata.json" -o /tmp/baseline-release.json || exit 0
     python3 - "$core" "$format" /tmp/baseline-producer.json /tmp/baseline-release.json <<'PY' || exit 0
 import json, sys
 core, format, producer, release = sys.argv[1], sys.argv[2], json.load(open(sys.argv[3])), json.load(open(sys.argv[4]))
@@ -34,7 +37,7 @@ PY
     id=$2 tag=$3
     home=$HOME/.ci/release
     rm -rf "$home" && mkdir -p "$home"
-    HOME=$home sh install.sh "$tag" > "$home.install.log" 2>&1 || { cat "$home.install.log"; exit 1; }
+    HOME=$home ELAN_HOME=$home/.elan sh install.sh "$tag" > "$home.install.log" 2>&1 || { cat "$home.install.log"; exit 1; }
     leap=$home/.leap/bin/leap
     pids=()
     for p in $PROJECTS; do
@@ -55,7 +58,7 @@ for p in json.load(open(os.path.join(dir, 'lake-manifest.json')))['packages']:
     git('fetch', '-q', '--depth', '1', 'origin', p['rev'])
     git('checkout', '-q', '--detach', 'FETCH_HEAD')
 PY
-        cd "$dir" && HOME=$home "$leap" cache get --baseline="$id"
+        cd "$dir" && HOME=$home ELAN_HOME=$home/.elan "$leap" cache get --baseline="$id"
       ) > "$HOME/.ci/baseline-${p//\//-}.log" 2>&1 &
       pids+=($!)
     done
