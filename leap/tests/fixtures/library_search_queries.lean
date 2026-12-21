@@ -57,4 +57,27 @@ run_meta do
   guard (after.any (·.1 == `LibrarySearchTest.witness.checked))
   guard ((after.filter (·.1 != `LibrarySearchTest.witness.checked)) == before)
 
+run_meta do
+  let imported := #[``False.elim, ``Or.elim, ``id, ``Eq.refl, ``Eq.symm, ``Eq.trans]
+  let stars := (← getStarLemmas).map Prod.fst
+  guard (stars.filter imported.contains == imported)
+  guard (!stars.contains ``Bool.noConfusion)
+  let eq ← mkEq (mkConst ``Bool.true) (mkConst ``Bool.false)
+  let before ← libSearchFindDecls eq
+  guard (before.contains (``Bool.eq_false_iff, .mpr))
+  let arrow ← mkEq (mkConst ``Nat.succ) (mkConst ``Nat.pred)
+  guard ((← libSearchFindDecls arrow).contains (``funext, .none))
+  let proof ← mkEq (mkConst ``True.intro) (mkConst ``True.intro)
+  guard (← libSearchFindDecls proof).isEmpty
+  guard (before == (← libSearchFindDecls eq))
+
+run_meta do
+  let parsers ← libSearchFindDecls (mkConst ``Lean.TrailingParserDescr)
+  guard (!parsers.isEmpty && parsers == (← libSearchFindDecls (mkConst ``Lean.ParserDescr)))
+  let io ← libSearchFindDecls (mkApp (mkConst ``IO) (mkConst ``Unit))
+  guard (io.contains (``IO.FS.Handle.rewind, .none))
+  let arrow ← libSearchFindDecls (mkConst ``Lean.PrettyPrinter.Unexpander)
+  guard (arrow.contains (`unexpandProdMk, .none))
+  guard (parsers == (← libSearchFindDecls (mkConst ``Lean.TrailingParserDescr)))
+
 end LibrarySearchTest

@@ -579,3 +579,6 @@ Leap.declValueInfo as decl_value_info
 Leap.guardedCommand as guarded_command
 Leap.collectGuardedCommand as collect_guarded_command
 Leap.registerPersistentExtension._redArg as register_persistent_extension
+Lean.Meta.LazyDiscrTree.blacklistInsertion as lazy_discr_blacklist
+Lean.Linter.isDeprecated as library_deprecated
+Lean.Meta.LazyDiscrTree.PreDiscrTree.push as lazy_discr_pre_push
