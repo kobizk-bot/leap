@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 use super::directory::{Location, Regions, encode_binding, encode_flat_row};
 use crate::images::{Images, Module};
-use crate::interp::{Host, Kind, Rt};
+use crate::interp::{Host, Kind, Registry, Rt};
 use crate::obj::Ref;
 use crate::region::Error;
 use crate::views::{IrDeclView, Name};
@@ -12,24 +12,26 @@ use rustc_hash::{FxBuildHasher, FxHashSet};
 use std::hash::BuildHasher;
 
 /// A declaration as read: its name's hash (as [`super::FunctionIndex`] hashes it), the locations of its name and of
-/// itself, where its packed signature starts in its module's, and whether it is an `extern` one.
-struct Decl {
+/// itself, where its packed signature starts in its module's, whether it is an `extern` one, and its function's kind
+/// and host flag should it be the name's first declaration.
+struct Decl<H: Host> {
     hash: u64,
     name: Location,
     decl: Location,
     sig: u32,
     ext: bool,
+    kind: Kind<H>,
+    host: bool,
 }
 
 /// A module's declarations as read, and their packed signatures one after the other.
-#[derive(Default)]
-struct Scan {
-    decls: Vec<Decl>,
+struct Scan<H: Host> {
+    decls: Vec<Decl<H>>,
     sigs: Vec<u8>,
 }
 
-fn scan_module(regions: &Regions, m: &Module) -> Result<Scan, Error> {
-    let mut out = Scan::default();
+fn scan_module<H: Host>(regions: &Regions, registry: &Registry<'_, H>, m: &Module) -> Result<Scan<H>, Error> {
+    let mut out = Scan { decls: Vec::new(), sigs: Vec::new() };
     let Some(ds) = Images::ir_decls(m) else { return Ok(out) };
     out.decls.reserve(ds.len());
     for d in ds.iter() {
@@ -42,16 +44,19 @@ fn scan_module(regions: &Regions, m: &Module) -> Result<Scan, Error> {
         };
         let sig = u32::try_from(out.sigs.len()).expect("packed signatures below 4 GiB");
         crate::ir::pack_signature(d, &mut out.sigs);
-        out.decls.push(Decl { hash: FxBuildHasher.hash_one(crate::name::hash(name)), name: name_loc, decl: decl_loc, sig, ext });
+        // As `add_ir_decl_checked`: runtime primitives apply to externs; host replacements to both kinds.
+        let (mut kind, host) = registry.kind(name);
+        if !host && !ext { kind = Kind::Ir; }
+        out.decls.push(Decl { hash: FxBuildHasher.hash_one(crate::name::hash(name)), name: name_loc, decl: decl_loc, sig, ext, kind, host });
     }
     Ok(out)
 }
 
 /// Read the declarations of `modules`, each module's apart, on as many threads as the machine has.
-fn scan(im: &Images, modules: &[Module]) -> Result<Vec<Scan>, Error> {
+fn scan<H: Host>(im: &Images, registry: &Registry<'_, H>, modules: &[Module]) -> Result<Vec<Scan<H>>, Error> {
     let workers = std::thread::available_parallelism().map_or(1, usize::from).clamp(1, 16).min(modules.len().max(1));
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let mut scans: Vec<Option<Result<Scan, Error>>> = (0..modules.len()).map(|_| None).collect();
+    let mut scans: Vec<Option<Result<Scan<H>, Error>>> = (0..modules.len()).map(|_| None).collect();
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..workers)
             .map(|_| {
@@ -61,7 +66,7 @@ fn scan(im: &Images, modules: &[Module]) -> Result<Vec<Scan>, Error> {
                     loop {
                         let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let Some(m) = modules.get(i) else { break };
-                        done.push((i, scan_module(&regions, m)));
+                        done.push((i, scan_module(&regions, registry, m)));
                     }
                     done
                 })
@@ -96,7 +101,7 @@ pub(super) fn link<H: Host>(
     rt: &mut Rt<H>, im: &Images, first: &[bool], start_mod: usize, sig_base: usize, regions: &Regions,
     dup_collisions: &mut FxHashSet<(u32, u32)>,
 ) -> Result<Scanned<H>, Error> {
-    let scans = scan(im, &im.modules()[start_mod..])?;
+    let scans = scan(im, &rt.registry(), &im.modules()[start_mod..])?;
     let total: usize = scans.iter().map(|s| s.decls.len()).sum();
     let start_fn = rt.fns.len();
     let mut out = Scanned {
@@ -130,9 +135,7 @@ pub(super) fn link<H: Host>(
                     continue;
                 }
                 let id = u32::try_from(start_fn + names.len()).expect("IR function count");
-                // As `add_ir_decl_checked`: runtime primitives apply to externs; host replacements to both kinds.
-                let (mut kind, host) = rt.registered_kind(name);
-                if !host && !d.ext { kind = Kind::Ir; }
+                let (kind, host) = (d.kind.clone(), d.host);
                 let sig_end = s.decls.get(j + 1).map_or(s.sigs.len(), |n| n.sig as usize);
                 let sig = &s.sigs[d.sig as usize..sig_end];
                 if let Kind::PrimTyped(b) = &kind
