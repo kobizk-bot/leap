@@ -1245,7 +1245,6 @@ mod tests {
             mk_wrap("T.push", "Array.push", &[(false, erased()), (false, obj()), (false, obj())], obj()),
             mk_wrap("T.uset", "Array.uset", &[(false, erased()), (false, obj()), (false, uszt()), (false, obj()), (false, erased())], obj()),
             mk_wrap("T.set", "Array.set", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj()), (false, erased())], obj()),
-            mk_wrap("T.setIfInBounds", "Array.setIfInBounds", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj())], obj()),
             mk_wrap("T.setBang", "Array.set!", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj())], obj()),
         ];
 
@@ -1331,11 +1330,11 @@ mod tests {
         assert_ne!(arr_nat_set.borrow().addr(), hold2.borrow().addr());
         assert!(arr_nat_set.borrow().array_get(0).same(z.borrow()));
 
-        // setIfInBounds: out-of-bounds and big-Nat indices fall back to slot and return unchanged array.
+        // set: out-of-bounds and big-Nat indices fall back to slot (`a_fset`) and return unchanged array.
         let big_idx = Obj::<Nat>::of_big(num_bigint::BigInt::from(1u128 << 64));
-        let arr_oob = call(&mut rt, "T.setIfInBounds", vec![er(), vo(arr_nat_set), vo(big_idx.clone().erase()), vo(x.clone())]);
+        let arr_oob = call(&mut rt, "T.set", vec![er(), vo(arr_nat_set), vo(big_idx.clone().erase()), vo(x.clone()), er()]);
         assert_eq!(arr_oob.borrow().array_size(), 3);
-        let arr_oob2 = call(&mut rt, "T.setIfInBounds", vec![er(), vo(arr_oob), vo(Obj::<Nat>::small(99).erase()), vo(x.clone())]);
+        let arr_oob2 = call(&mut rt, "T.set", vec![er(), vo(arr_oob), vo(Obj::<Nat>::small(99).erase()), vo(x.clone()), er()]);
         assert_eq!(arr_oob2.borrow().array_size(), 3);
 
         // set!: in-bounds succeeds via inline/ARRAY_SET, while out-of-bounds reaches `a_set`'s `eprintln` slow path.
