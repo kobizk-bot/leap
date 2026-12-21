@@ -950,7 +950,7 @@ impl<C: Core> Elab<C> {
         }
         if kind == self.k.end_local_scope {
             let num = syntax.arg(1);
-            let depth = if num.node_kind() == Some(self.k.num) {
+            let depth = if num.kind() == self.k.num {
                 num.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0)
             } else {
                 0
