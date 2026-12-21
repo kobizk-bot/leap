@@ -741,7 +741,8 @@ fn key_name_bytes(mut n: Ref<'_, Name>) -> Vec<u8> {
                 n = x.pre();
             }
             lean_rt::views::NameView::Num(x) => {
-                segs.push(RawSeg::Num(x.i().to_string()));
+                let s = x.i().to_machine::<u64>().map_or_else(|| x.i().big().to_string(), |v| v.to_string());
+                segs.push(RawSeg::Num(s));
                 n = x.pre();
             }
         }
@@ -1996,7 +1997,7 @@ impl FastParserDecoder {
                     && self.cache_path.is_some()
                 {
                     let mut entry_consts = local_consts.clone();
-                    entry_consts.retain(|&idx| idx != const_idx);
+                    entry_consts.retain(|idx| *idx != const_idx);
                     self.disk_cache.insert(
                         const_idx,
                         DiskFtEntry {
