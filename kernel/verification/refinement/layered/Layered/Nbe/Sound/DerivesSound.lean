@@ -123,8 +123,8 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | convNatZero h1 h2 => exact sound_convNatZero h1 h2
   | convNatPred h1 h2 _ _ ih1 ih2 => exact sound_convNatPred h1 h2 ih1 ih2
   | convProof _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 => exact sound_convProof ih1 ih2 ih3 ih4 ih5
-  | convEta _ _ h3 _ _ _ _ h8 h9 _ h11 _ _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 => exact sound_convEta ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h11 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 _ h11 _ _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 => exact sound_convEtaR ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h11 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14
+  | convEta _ _ h3 _ _ _ _ h8 h9 _ h11 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 => exact sound_convEta ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h11 ih7 ih8 ih9 ih10
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 _ h11 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 => exact sound_convEtaR ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h11 ih7 ih8 ih9 ih10
   | convNatL h1 _ ih => exact sound_convNatL h1 ih
   | convNatR h1 _ ih => exact sound_convNatR h1 ih
   | convStrL _ _ _ ih1 ih2 ih3 => exact sound_convStrL ih1 ih2 ih3

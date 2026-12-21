@@ -1162,7 +1162,7 @@ fn snapshot_with_captured(
                 if recorded.is_some_and(|r| matches!(r.read.get(i), Some(Content::Header(_))))
                     || sources.contains(path.as_path())
                     || std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
-                Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
+                Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::lake_imports))),
             Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
             Err(_) => Content::Kind(kind(std::fs::metadata(path))),
         };
@@ -1416,7 +1416,7 @@ fn validate_settled_with_bg<T: Send>(
             match expected {
                 Content::Header(rec_hdr) => {
                     let Ok(bytes) = std::fs::read(path) else { return false };
-                    let cur = format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports));
+                    let cur = format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::lake_imports));
                     cur == *rec_hdr
                 }
                 Content::Hash(rec_hash) => {
@@ -3343,7 +3343,7 @@ mod tests {
         let s1 = stamp(&src);
         let bytes = std::fs::read(&src).unwrap();
         let s2 = stamp(&src);
-        let parsed = std::str::from_utf8(&bytes).map(super::super::plan::parse_imports);
+        let parsed = std::str::from_utf8(&bytes).map(super::super::plan::lake_imports);
         let mut captured = CapturedObs::default();
         captured.read.insert(
             src.clone(),

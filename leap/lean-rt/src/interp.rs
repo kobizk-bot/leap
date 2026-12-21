@@ -910,7 +910,6 @@ impl<H: Host> Functions<H> {
     }
 
     fn install_mapped(&mut self, src: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
-        debug_assert!(self.is_empty() || self.len() == src.len());
         let n = src.len();
         let nchunks = n.div_ceil(FN_CHUNK);
         let chunks = (0..nchunks).map(|_| std::sync::OnceLock::new()).collect();
@@ -1343,6 +1342,67 @@ impl<H: Host> ByText<H> {
     }
 }
 
+/// A runtime's registered primitives and overrides ([`Rt::registry`]).
+pub(crate) struct Registry<'a, H: Host> {
+    suffixes: &'a rustc_hash::FxHashSet<u64>,
+    prims: &'a ByText<H>,
+    overrides: &'a ByText<H>,
+    specialized: &'a ByText<H>,
+}
+
+impl<H: Host> Registry<'_, H> {
+    /// The implementation registered for function `name`, and whether it replaces the function (host override).
+    pub(crate) fn kind(&self, name: Ref<'_, crate::views::Name>) -> (Kind<H>, bool) {
+        if !self.may_be_registered(name) {
+            return (Kind::Missing, false);
+        }
+        let mut prefixes = smallvec::SmallVec::new();
+        let h = text_hashes(name, &mut prefixes);
+        let over = self.override_of(name, h, &prefixes);
+        let kind = match over.or_else(|| self.prims.get(h, name)) {
+            Some((p, o)) => Kind::prim(p, o),
+            None => Kind::Missing,
+        };
+        (kind, over.is_some())
+    }
+
+    /// Whether `name` can be a registered primitive, override or specialization of one (`registered_suffixes`), so
+    /// that most names skip hashing their whole text.
+    fn may_be_registered(&self, name: Ref<'_, crate::views::Name>) -> bool {
+        let registered = |n: Ref<'_, crate::views::Name>| {
+            matches!(n.view(), NameView::Anonymous) || self.suffixes.contains(&component_hash(n))
+        };
+        if registered(name) {
+            return true;
+        }
+        let mut n = name;
+        while let Some(pre) = prefix(n.view()) {
+            if let Some((c, parent)) = str_part(n) && (c == b"_at_" || c.starts_with(b"spec_")) && registered(parent) {
+                return true;
+            }
+            n = pre;
+        }
+        false
+    }
+
+    /// The override of function `name`: its own, or that of the function it specializes.
+    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64, prefixes: &[(Ref<'_, crate::views::Name>, u64)]) -> Option<(Prim<H>, Own)> {
+        if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
+            return Some(o);
+        }
+        // A specialization can name several enclosing specializations. Prefer the narrowest
+        // registered seam, including the owner just before its `spec_i` suffix.
+        for (i, &(n, _)) in prefixes.iter().enumerate() {
+            if let Some((component, _)) = str_part(n) && (component == b"_at_" || component.starts_with(b"spec_")) {
+                let (parent, hash) = prefixes.get(i + 1).copied()
+                    .unwrap_or((crate::name::anonymous(), 0xcbf29ce484222325));
+                if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
+            }
+        }
+        None
+    }
+}
+
 /// The text of a name's last component as `name_string` prints it: a string's bytes, or a number in decimal (one too
 /// large for a word printed as `u64::MAX`).
 fn component<'d>(n: NameView<'d>, digits: &'d mut [u8; 20]) -> &'d [u8] {
@@ -1597,7 +1657,7 @@ pub enum SharedRefRole { Owner, Reader }
 pub struct Rt<H: Host> {
     pub fns: Functions<H>,
     /// Typed primitives whose signatures disagree with the declarations added since [`Rt::refuse_signature_errors`].
-    signature_errors: Vec<String>,
+    pub(crate) signature_errors: Vec<String>,
     /// The functions of [`crate::calls::CALLS`], by index: each one's id here, or [`UNRESOLVED`] ([`Rt::resolve_calls`]).
     pub(crate) calls: Vec<u32>,
     linked: std::cell::OnceCell<LinkDirectory>,
@@ -2370,25 +2430,6 @@ impl<H: Host> Rt<H> {
         }
     }
 
-    /// Whether `name` can be a registered primitive, override or specialization of one (`registered_suffixes`), so
-    /// that most names skip hashing their whole text.
-    fn may_be_registered(&self, name: Ref<'_, crate::views::Name>) -> bool {
-        let registered = |n: Ref<'_, crate::views::Name>| {
-            matches!(n.view(), NameView::Anonymous) || self.registered_suffixes.contains(&component_hash(n))
-        };
-        if registered(name) {
-            return true;
-        }
-        let mut n = name;
-        while let Some(pre) = prefix(n.view()) {
-            if let Some((c, parent)) = str_part(n) && (c == b"_at_" || c.starts_with(b"spec_")) && registered(parent) {
-                return true;
-            }
-            n = pre;
-        }
-        false
-    }
-
     /// Replace the function `name`, whatever its IR, by a primitive (the host's boundary), before the IR
     /// is added. With [`Own::Borrow`] the interpreter releases the owned arguments after the primitive returns, so a
     /// primitive that runs the replaced IR for arguments it does not serve does so with [`Rt::fallback`]: a plain
@@ -2442,22 +2483,6 @@ impl<H: Host> Rt<H> {
         out
     }
 
-    /// The override of function `name`: its own, or that of the function it specializes.
-    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64, prefixes: &[(Ref<'_, crate::views::Name>, u64)]) -> Option<(Prim<H>, Own)> {
-        if let Some(o) = self.overrides.get(h, name).or_else(|| self.specialized.get(h, name)) {
-            return Some(o);
-        }
-        // A specialization can name several enclosing specializations. Prefer the narrowest
-        // registered seam, including the owner just before its `spec_i` suffix.
-        for (i, &(n, _)) in prefixes.iter().enumerate() {
-            if let Some((component, _)) = str_part(n) && (component == b"_at_" || component.starts_with(b"spec_")) {
-                let (parent, hash) = prefixes.get(i + 1).copied()
-                    .unwrap_or((crate::name::anonymous(), 0xcbf29ce484222325));
-                if let Some(o) = self.specialized.get(hash, parent) { return Some(o); }
-            }
-        }
-        None
-    }
 
     /// The arguments `args`, as function `f` takes them, that are not erased: what a function of `f`'s relevant
     /// parameters takes (an extern's `@[export]` implementation, as stock's `emitSimpleExternalCall` passes them; a
@@ -2838,18 +2863,19 @@ impl<H: Host> Rt<H> {
         })
     }
 
-    pub(crate) fn registered_kind(&mut self, name: Ref<'_, crate::views::Name>) -> (Kind<H>, bool) {
-        if !self.may_be_registered(name) {
-            return (Kind::Missing, false);
-        }
-        let mut prefixes = smallvec::SmallVec::new();
-        let h = text_hashes(name, &mut prefixes);
-        let over = self.override_of(name, h, &prefixes);
-        let kind = match over.or_else(|| self.prims.get(h, name)) {
-            Some((p, o)) => Kind::prim(p, o),
-            None => Kind::Missing,
-        };
-        (kind, over.is_some())
+    /// The implementation registered for function `name`, and whether it replaces the function (host override).
+    pub(crate) fn registered_kind(&self, name: Ref<'_, crate::views::Name>) -> (Kind<H>, bool) {
+        self.registry().kind(name)
+    }
+
+    /// The registrations, for threads to read together.
+    pub(crate) fn registry(&self) -> Registry<'_, H> {
+        Registry { suffixes: &self.registered_suffixes, prims: &self.prims, overrides: &self.overrides, specialized: &self.specialized }
+    }
+
+    #[cfg(test)]
+    fn override_of(&self, name: Ref<'_, crate::views::Name>, h: u64, prefixes: &[(Ref<'_, crate::views::Name>, u64)]) -> Option<(Prim<H>, Own)> {
+        self.registry().override_of(name, h, prefixes)
     }
 
     pub(crate) fn install_head(&mut self, name: Ref<'static, crate::views::Name>, head: Option<Head>, kind: Kind<H>, host: bool) {
@@ -2872,9 +2898,35 @@ impl<H: Host> Rt<H> {
         registered: FxHashMap<u32, (Kind<H>, bool)>,
     ) {
         debug_assert!(self.fns.is_empty() || self.fns.len() == rows.len());
+        self.install_mapped_imports_unchecked(rows, registered);
+    }
+
+    fn install_mapped_imports_unchecked(&mut self, rows: crate::load::MappedRows, registered: FxHashMap<u32, (Kind<H>, bool)>) {
         self.by_name = Default::default();
         self.entry.resize_slow(rows.len());
         self.fns.install_mapped(rows, registered);
+    }
+
+    /// Install a lazy directory that extends the one installed, whose functions keep their IDs: nothing has changed
+    /// or added a function since.
+    pub(crate) fn extend_mapped_imports(
+        &mut self,
+        rows: crate::load::MappedRows,
+        registered: FxHashMap<u32, (Kind<H>, bool)>,
+    ) {
+        assert!(self.fns.added.is_empty() && self.fns.changed.is_empty() && self.fns.len() <= rows.len(),
+            "extending an imported directory that changed");
+        self.install_mapped_imports_unchecked(rows, registered);
+    }
+
+    /// Whether the imports can link into a directory without a function of their own each ([`crate::load::load`]): no
+    /// function is registered yet, and adding a declaration has no effect beyond its function (no native code waits for
+    /// one by name, and this process learns none).
+    pub(crate) fn links_directory_privately(&self) -> bool {
+        self.fns.added.is_empty() && self.fns.changed.is_empty() && self.by_name.is_empty()
+            && self.inherited_by_name.is_empty() && self.linked.get().is_none() && self.learning.is_none()
+            && self.signature_errors.is_empty()
+            && self.native.as_ref().is_none_or(|st| st.pending_named.is_empty())
     }
 
     /// Keep the names registered so far as the inherited ones, which a forked process reads but does not write: its

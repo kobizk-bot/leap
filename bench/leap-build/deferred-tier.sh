@@ -31,7 +31,9 @@ leap=$repo/leap/target/release/leap-elab
 name=$(cd "$repo" && python3 -B bench/leapmeta-key.py dir HEAD)
 toolchain=$scratch/deps/leap/$name
 [ -s "$toolchain/format" ] || { echo "deferred-tier: no artifact toolchain set $toolchain" >&2; exit 2; }
-work=$(mktemp -d)
+# The homes beside the toolchain set, on its filesystem: each dependency set a build places there links the set's
+# artifacts, which another filesystem would copy (2 GB a set).
+work=$(mktemp -d "$scratch/.deferred-tier.XXXXXX")
 server=
 cleanup() { [ -z "$server" ] || kill "$server" 2> /dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
@@ -124,7 +126,7 @@ for f in $(cd "$work/served-again" && find . -path '*/packs/*.tar.zst'); do
 done
 
 # consumer NAME: a fresh home and copy of the workspace, its dependency downloaded partial; HOME and the working
-# directory its.
+# directory its. The previous consumer's home and workspace go, each about 2 GB of what its builds derived.
 # settle: the background completion that a build of the current consumer started (`leap cache complete`, its pid in
 # .lake/leap/completion.pid) has ended, so that it sends no request while another consumer counts them.
 settle() {
@@ -132,8 +134,13 @@ settle() {
   local pid; pid=$(cat .lake/leap/completion.pid)
   while kill -0 "$pid" 2> /dev/null; do sleep 0.2; done
 }
+consumer=
 consumer() {
   [ ! -d .lake/leap ] || settle
+  cd "$work"
+  # A language server's worker may still be writing the previous home's cache: what it keeps goes with $work.
+  [ -z "$consumer" ] || rm -rf "$work/$consumer" "$work/$consumer-ws" 2> /dev/null || true
+  consumer=$1
   export HOME=$work/$1
   home "$HOME"
   # The workspace's sources and packages, without the producer's builds (its dependency set holds the toolchain's).
