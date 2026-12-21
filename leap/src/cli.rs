@@ -4822,7 +4822,6 @@ impl Workspace {
                         reason: None,
                     };
                     dep_failed.extend(emit_status_row_ref_to_writers(
-                        &self.dir,
                         &mut |name| {
                             files
                                 .get(name)
@@ -5127,6 +5126,7 @@ impl Workspace {
             let original_oleans = is_deps.then(|| {
                 plan.modules.iter_mut().map(|m| m.olean.take()).collect::<Vec<_>>()
             });
+            let saved_source_hash = plan.source_hash.take();
             plan.modules = Vec::new();
             release_loaded_sets();
             self.flush_plan_store();
@@ -5154,6 +5154,7 @@ impl Workspace {
                 for (module, olean) in plan.modules.iter_mut().zip(oleans) {
                     module.olean = olean;
                 }
+                plan.source_hash = saved_source_hash;
                 *native_keys = plan.native_fingerprints(run_plan.native_files.as_deref().expect("the run plan's native files"), verified_natives);
             }
             drop(run_plan_guard);
@@ -6319,6 +6320,14 @@ impl Workspace {
             && let Some(ref b) = prefetched_bin
             && b.fast_key == Some(fk)
         {
+            #[cfg(any(debug_assertions, test))]
+            {
+                let expected = dep_memo_inputs(plan, &self.base, native_keys, leap_only, check_stock_oleans, evictions);
+                assert_eq!(
+                    b.inputs, expected,
+                    "dependency-set fast_key hit diverged from full inputs (stale Plan::source_hash?)"
+                );
+            }
             if validate_memo_stamps(&b.set, b.taken, &b.files, &b.lstats, &b.missing) {
                 let b = prefetched_bin.take().expect("checked above");
                 return DependencySetMatch::Complete(PackedDeps { dir: b.set, messages: b.messages });
@@ -6327,28 +6336,7 @@ impl Workspace {
             prefetched_bin = None;
             default_memo_failed_stamps = true;
         }
-        let mut sorted_deps = plan.dependencies_unordered();
-        sorted_deps.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-        let mut inputs = blake3::Hasher::new();
-        inputs.update(env!("LEAP_BUILD_ID").as_bytes()).update(self.base.as_os_str().as_encoded_bytes()).update(b"\0");
-        inputs.update(&[u8::from(leap_only)]);
-        plan.for_each_settings(&sorted_deps, |m, settings_str| {
-            for part in [m.name.as_bytes(), m.file.as_os_str().as_encoded_bytes(), settings_str.as_bytes()] {
-                inputs.update(&(part.len() as u64).to_le_bytes()).update(part);
-            }
-            if let Some(nk) = native_keys.get(&m.name) {
-                inputs.update(&[1u8]).update(&(nk.len() as u64).to_le_bytes()).update(nk.as_bytes());
-                if check_stock_oleans && nk.starts_with("u:") {
-                    inputs.update(&[u8::from(m.olean.is_some())]);
-                }
-            } else {
-                inputs.update(&[0u8]);
-            }
-            for i in &m.imports { inputs.update(i.module.as_bytes()).update(i.flags().as_bytes()).update(b"\0"); }
-            inputs.update(&[u8::from(m.module)]);
-        });
-        inputs.update(&evictions.to_le_bytes());
-        let inputs = inputs.finalize().to_hex().to_string();
+        let inputs = dep_memo_inputs(plan, &self.base, native_keys, leap_only, check_stock_oleans, evictions);
         let load_memo = |path: &Path, existing_bin: Option<MemoBin>| -> Option<PackedDeps> {
             let (m, from_bin, bin_fast_key) = if let Some(b) = existing_bin.or_else(|| read_memo_bin(path)) {
                 let bfk = b.fast_key;
@@ -8095,7 +8083,6 @@ fn emit_status_row_to_writers(
         reason: row["reason"].as_str(),
     };
     emit_status_row_ref_to_writers(
-        display_root,
         &mut |stripped| {
             files
                 .get(stripped)
@@ -8117,7 +8104,6 @@ fn emit_status_row_to_writers(
 
 #[allow(clippy::too_many_arguments)]
 fn emit_status_row_ref_to_writers(
-    _display_root: &Path,
     file_of: &mut dyn FnMut(&str) -> String,
     plan_warnings: &rustc_hash::FxHashMap<&str, &[String]>,
     row: StatusRowRef<'_>,
@@ -8355,6 +8341,35 @@ fn report_cached_build_rows(
     is_deps: bool,
     scope: &ReportScope<'_, '_>,
 ) -> Vec<String> {
+    let mut stdout = std::io::stdout().lock();
+    let mut stderr = std::io::stderr().lock();
+    report_cached_build_rows_to_writers(
+        display_root,
+        plan,
+        hits,
+        index_offset,
+        total,
+        cfg,
+        is_deps,
+        scope,
+        &mut stdout,
+        &mut stderr,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn report_cached_build_rows_to_writers(
+    display_root: &Path,
+    plan: &Plan,
+    hits: &[(String, crate::build::user_cache::Entry, bool)],
+    index_offset: usize,
+    total: usize,
+    cfg: BuildCfg,
+    is_deps: bool,
+    scope: &ReportScope<'_, '_>,
+    stdout_w: &mut dyn std::io::Write,
+    stderr_w: &mut dyn std::io::Write,
+) -> Vec<String> {
     let mut files: Option<rustc_hash::FxHashMap<&str, &Path>> = None;
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
         .modules
@@ -8363,8 +8378,6 @@ fn report_cached_build_rows(
         .map(|m| (m.name.as_str(), m.warnings.as_slice()))
         .collect();
     let total = total.max(index_offset + hits.len());
-    let mut stdout = std::io::stdout().lock();
-    let mut stderr = std::io::stderr().lock();
     let mut failed = Vec::new();
     for (i, (m, entry, _)) in hits.iter().enumerate() {
         let row = StatusRowRef {
@@ -8376,7 +8389,6 @@ fn report_cached_build_rows(
             reason: None,
         };
         failed.extend(emit_status_row_ref_to_writers(
-            display_root,
             &mut |stripped| {
                 let map = files.get_or_insert_with(|| {
                     plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect()
@@ -8393,8 +8405,8 @@ fn report_cached_build_rows(
             cfg,
             is_deps,
             scope,
-            &mut stdout,
-            &mut stderr,
+            stdout_w,
+            stderr_w,
         ));
     }
     failed
@@ -8403,7 +8415,7 @@ fn report_cached_build_rows(
 /// Emit all rows already present in `out/status.jsonl` (test reference for [`report_cached_build_rows`]).
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-fn report_build_rows(
+fn report_build_rows_to_writers(
     display_root: &Path,
     plan: &Plan,
     out: &Path,
@@ -8412,6 +8424,8 @@ fn report_build_rows(
     cfg: BuildCfg,
     is_deps: bool,
     scope: &ReportScope<'_, '_>,
+    stdout_w: &mut dyn std::io::Write,
+    stderr_w: &mut dyn std::io::Write,
 ) -> Vec<String> {
     let files: rustc_hash::FxHashMap<&str, &Path> = plan.modules.iter().map(|m| (m.name.as_str(), m.file.as_path())).collect();
     let plan_warnings: rustc_hash::FxHashMap<&str, &[String]> = plan
@@ -8427,7 +8441,22 @@ fn report_build_rows(
     let total = total.max(index_offset + rows.len());
     let mut failed = Vec::new();
     for (i, row) in rows.iter().enumerate() {
-        failed.extend(emit_status_row(display_root, &files, &plan_warnings, out, row, index_offset + i + 1, total, cfg, is_deps, scope));
+        let Some(m) = row["module"].as_str() else { continue };
+        let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
+        failed.extend(emit_status_row_to_writers(
+            display_root,
+            &files,
+            &plan_warnings,
+            row,
+            &messages,
+            index_offset + i + 1,
+            total,
+            cfg,
+            is_deps,
+            scope,
+            stdout_w,
+            stderr_w,
+        ));
     }
     failed
 }
@@ -9368,6 +9397,39 @@ fn cached_build(
     }
     let file = out.join("status.jsonl");
     std::fs::write(&file, status).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+}
+
+/// Full dependency-memo input digest over every dependency module's settings, native keys, and imports.
+fn dep_memo_inputs(
+    plan: &Plan,
+    base: &Path,
+    native_keys: &std::collections::HashMap<String, String>,
+    leap_only: bool,
+    check_stock_oleans: bool,
+    evictions: u64,
+) -> String {
+    let mut sorted_deps = plan.dependencies_unordered();
+    sorted_deps.sort_unstable_by(|a, b| a.name.cmp(&b.name));
+    let mut inputs = blake3::Hasher::new();
+    inputs.update(env!("LEAP_BUILD_ID").as_bytes()).update(base.as_os_str().as_encoded_bytes()).update(b"\0");
+    inputs.update(&[u8::from(leap_only)]);
+    plan.for_each_settings(&sorted_deps, |m, settings_str| {
+        for part in [m.name.as_bytes(), m.file.as_os_str().as_encoded_bytes(), settings_str.as_bytes()] {
+            inputs.update(&(part.len() as u64).to_le_bytes()).update(part);
+        }
+        if let Some(nk) = native_keys.get(&m.name) {
+            inputs.update(&[1u8]).update(&(nk.len() as u64).to_le_bytes()).update(nk.as_bytes());
+            if check_stock_oleans && nk.starts_with("u:") {
+                inputs.update(&[u8::from(m.olean.is_some())]);
+            }
+        } else {
+            inputs.update(&[0u8]);
+        }
+        for i in &m.imports { inputs.update(i.module.as_bytes()).update(i.flags().as_bytes()).update(b"\0"); }
+        inputs.update(&[u8::from(m.module)]);
+    });
+    inputs.update(&evictions.to_le_bytes());
+    inputs.finalize().to_hex().to_string()
 }
 
 /// Fast key for `dependency-set.bin` (`LDSB0002`) when `plan` came unmodified from a serialized plan
@@ -15300,5 +15362,229 @@ package dep
         plan2.source_hash = Some([9u8; 32]);
         super::restrict_plan_to_module(&mut plan2, "Root", true);
         assert!(plan2.source_hash.is_none(), "restrict_plan_to_module must clear source_hash");
+    }
+
+    #[test]
+    fn report_cached_build_rows_matches_status_jsonl_reference() {
+        let dir = std::env::temp_dir().join(format!("leap-cached-report-parity-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store_dir = dir.join("store");
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&store_dir).unwrap();
+        let cache = crate::build::user_cache::UserCache::open_in(dir.join("ucache"), None);
+
+        let store_art = |module: &str, origin: crate::artifact::Origin, payload: &[u8]| {
+            let hdr = crate::artifact::Header {
+                module: module.to_owned(),
+                origin,
+                base: [0; 32],
+                direct: Vec::new(),
+            };
+            crate::artifact::store(cache.store(), &hdr, &[], &[(crate::artifact::Section::Constants, payload)])
+                .expect("store artifact")
+        };
+        let mk_mod = |name: &str, warnings: &[&str]| crate::build::plan::Module {
+            name: name.to_owned(),
+            file: dir.join(format!("{name}.lean")),
+            package: Some("ws".into()),
+            module: false,
+            imports: Vec::new(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: warnings.iter().map(|s| (*s).to_owned()).collect(),
+            olean: None,
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            skip_stock_olean: false,
+            cli_defines: Vec::new(),
+            raw_lean: false,
+            by_src_owner: false,
+        };
+        let mk_entry = |artifact: crate::artifact::Hash, stand_in: Option<bool>, messages: &str| {
+            crate::build::user_cache::Entry {
+                artifact,
+                messages: messages.to_owned(),
+                reads: Vec::new(),
+                missing_reads: Vec::new(),
+                stock_files: Vec::new(),
+                path_dependent: false,
+                has_external_abs: false,
+                stand_in,
+                self_digests: None,
+            }
+        };
+
+        let h_clean = store_art("Clean", crate::artifact::Origin::Built, b"clean");
+        let h_msg = store_art("WithMsg", crate::artifact::Origin::Built, b"msg");
+        let h_si = store_art("StandIn", crate::artifact::Origin::StandIn, b"si");
+        let plan = super::Plan {
+            root: Some("ws".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk_mod("Clean", &[]),
+                mk_mod("WithMsg", &["warning: plan-level warning"]),
+                mk_mod("StandIn", &[]),
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+            source_hash: None,
+        };
+        let msg_json = r#"{"severity":"warning","pos":{"line":2,"column":4},"endPos":{"line":2,"column":8},"data":"unused variable"}"#;
+        let hits = vec![
+            ("Clean".into(), mk_entry(h_clean, Some(false), ""), false),
+            ("WithMsg".into(), mk_entry(h_msg, Some(false), msg_json), false),
+            ("StandIn".into(), mk_entry(h_si, Some(true), ""), false),
+        ];
+        super::cached_build(&cache, &plan, &out_dir, &hits);
+
+        let targets = vec!["Clean".to_owned(), "WithMsg".to_owned(), "StandIn".to_owned()];
+        let scope = super::ReportScope::new(&plan, &targets, None);
+
+        let mut lake_cfg = super::BuildCfg::new(super::LogStream::Build, &super::CliOptions::default());
+        lake_cfg.verbosity = super::Verbosity::Verbose;
+        lake_cfg.use_ansi = false;
+        let mut raw_cfg = super::BuildCfg::new(super::LogStream::Build, &super::CliOptions::default());
+        raw_cfg.output = super::OutputMode::RawLean { include_end_pos: true };
+        raw_cfg.replay_deps = false;
+        raw_cfg.use_ansi = false;
+
+        for cfg in [lake_cfg, raw_cfg] {
+            let (mut out_mem, mut err_mem) = (Vec::new(), Vec::new());
+            let failed_mem = super::report_cached_build_rows_to_writers(
+                &dir, &plan, &hits, 0, hits.len(), cfg, false, &scope, &mut out_mem, &mut err_mem,
+            );
+            let (mut out_disk, mut err_disk) = (Vec::new(), Vec::new());
+            let failed_disk = super::report_build_rows_to_writers(
+                &dir, &plan, &out_dir, 0, hits.len(), cfg, false, &scope, &mut out_disk, &mut err_disk,
+            );
+            assert_eq!(failed_mem, failed_disk);
+            assert_eq!(out_mem, out_disk);
+            assert_eq!(err_mem, err_disk);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dependency_set_match_fast_key_hit_refresh_and_stale_crosscheck() {
+        let tmp = super::TempDir::new("leap-dep-fast-key-test");
+        let ws_dir = tmp.path().join("ws");
+        let state = ws_dir.join(".lake/leap");
+        let set_dir = tmp.path().join("complete-set");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(set_dir.join("artifacts")).unwrap();
+        std::fs::write(set_dir.join("format"), crate::artifact::hex(&crate::artifact::toolchain())).unwrap();
+        std::fs::write(set_dir.join("modules.txt"), "").unwrap();
+        std::fs::write(set_dir.join("head.jsonl"), "").unwrap();
+        std::fs::write(set_dir.join(crate::build::deps::BUILTIN_PARSER), "").unwrap();
+
+        let dep_file = ws_dir.join("Dep.lean");
+        std::fs::write(&dep_file, "def dep := 1\n").unwrap();
+        let (ls, st) = crate::build::plan_cache::file_stamps(&dep_file).unwrap();
+        // Mark `taken` 10 s (in ns) past `now()` so `settled(taken)` holds immediately without sleeping.
+        let taken = crate::build::plan_cache::now() + 10_000_000_000;
+
+        let ws = super::Workspace {
+            dir: ws_dir.clone(),
+            state: state.clone(),
+            base: tmp.path().join("base"),
+            prefix: tmp.path().join("prefix"),
+            cached_plan: std::cell::Cell::new(false),
+            inline_natives: std::cell::RefCell::new(None),
+            inline_stock: std::cell::RefCell::new(None),
+            plan_entry: std::cell::RefCell::new(None),
+            plan_store: std::cell::RefCell::new(super::JoinOnDrop(None)),
+            pack_prewarm: std::cell::RefCell::new(super::JoinOnDrop(None)),
+            _query_scope: super::plan_cache::QueryScope::enter(),
+        };
+        let mut plan = super::Plan {
+            root: Some("ws".into()),
+            targets: Vec::new(),
+            modules: vec![crate::build::plan::Module {
+                name: "Dep".into(),
+                file: dep_file.clone(),
+                package: Some("dep".into()),
+                module: false,
+                imports: Vec::new(),
+                settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+                precompile: false,
+                warnings: Vec::new(),
+                olean: None,
+                lean_args: Vec::new(),
+                weak_lean_args: Vec::new(),
+                server_options: None,
+                skip_stock_olean: false,
+                cli_defines: Vec::new(),
+                raw_lean: false,
+                by_src_owner: false,
+            }],
+            env: Vec::new(),
+            natives: Vec::new(),
+            leap_only: false,
+            olean_only: false,
+            custom_targets: Vec::new(),
+            elab_only_targets: Vec::new(),
+            native_files: None,
+            root_lean_options: None,
+            root_lean_args: Vec::new(),
+            more_global_server_args: Vec::new(),
+            root_server_options: None,
+            source_hash: Some([11u8; 32]),
+        };
+        let native_keys = std::collections::HashMap::new();
+        let evictions = crate::build::partial::evictions(&crate::elab::lean_meta::cache_dir());
+        let inputs = super::dep_memo_inputs(&plan, &ws.base, &native_keys, false, true, evictions);
+        // Write a valid `dependency-set.json` with 64 entries so `load_memo` upgrades it to `LDSB0002` `dependency-set.bin`.
+        let files: Vec<_> = (0..64).map(|_| (dep_file.clone(), st)).collect();
+        let lstats: Vec<_> = (0..64).map(|_| ls).collect();
+        let memo_json = serde_json::json!({
+            "inputs": inputs,
+            "set": set_dir,
+            "taken": taken,
+            "files": files,
+            "lstats": lstats,
+            "missing": [],
+            "messages": [],
+        });
+        std::fs::write(state.join("dependency-set.json"), serde_json::to_vec(&memo_json).unwrap()).unwrap();
+
+        // 1. First lookup hits JSON and writes `LDSB0002` `dependency-set.bin` with `fast_key` for `[11; 32]`.
+        assert!(matches!(
+            ws.dependency_set_match(&plan, &native_keys, false, true, false),
+            super::DependencySetMatch::Complete(ref p) if p.dir == set_dir
+        ));
+        let bin_bytes = std::fs::read(state.join("dependency-set.bin")).expect("dependency-set.bin created");
+        assert!(bin_bytes.starts_with(b"LDSB0002"));
+
+        // 2. Second lookup takes the `fast_key` hit path and passes the `#[cfg(any(debug_assertions, test))]` cross-check.
+        assert!(matches!(
+            ws.dependency_set_match(&plan, &native_keys, false, true, false),
+            super::DependencySetMatch::Complete(ref p) if p.dir == set_dir
+        ));
+
+        // 3. Different `source_hash` with identical deps misses `fast_key`, falls back to full `inputs`, and refreshes `.bin`.
+        plan.source_hash = Some([22u8; 32]);
+        assert!(matches!(
+            ws.dependency_set_match(&plan, &native_keys, false, true, false),
+            super::DependencySetMatch::Complete(ref p) if p.dir == set_dir
+        ));
+        let bin_bytes_2 = std::fs::read(state.join("dependency-set.bin")).expect("dependency-set.bin refreshed");
+        assert_ne!(bin_bytes, bin_bytes_2, "dependency-set.bin must refresh fast_key on new source_hash");
+
+        // 4. Simulated stale `source_hash` (mutated dependency without clearing `source_hash`) must trip the cross-check.
+        plan.modules[0].precompile = true;
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ws.dependency_set_match(&plan, &native_keys, false, true, false)
+        }));
+        assert!(caught.is_err(), "stale source_hash on fast_key hit must panic in test/debug cross-check");
     }
 }

@@ -2791,6 +2791,7 @@ impl<C: Core> Meta<C> {
             rt.host.pending_at_start = replay.pending_at_start;
         }
         let mod_names = mod_names.unwrap_or_else(|| im.modules().iter().map(|m| name_string(m.name)).collect());
+        assert_eq!(mod_names.len(), im.modules().len(), "module name table length matches loaded images");
         if fresh && let Some((direct_names, reachable_names)) = DIRECT_IMPORTS.with(|d| d.borrow().clone()) {
             let runs_ref = &startup_runs;
             let in_scope: Vec<bool> = (0..im.modules().len())
