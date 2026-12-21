@@ -56,6 +56,8 @@ const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
 const FILE_NAME_PTR: u32 = std::mem::offset_of!(NativeCtx, file_name_ptr) as u32;
 const FILE_NAME_OBSERVED: u32 = std::mem::offset_of!(NativeCtx, file_name_observed) as u32;
 const INIT_TABLE: u32 = std::mem::offset_of!(NativeCtx, init_table) as u32;
+const ARRAY_SET: u32 = std::mem::offset_of!(NativeCtx, array_set) as u32;
+const ARRAY_PUSH: u32 = std::mem::offset_of!(NativeCtx, array_push) as u32;
 
 /// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): the same code, inline
 /// forms, counting and allocation included, with an object's liveness checked before native code changes its count,
@@ -1700,6 +1702,86 @@ impl Fun<'_> {
                 self.begin(&done);
                 return self.phi((&w, &fast), (&s, &slow_end));
             }
+            Form::Push => {
+                let (arr, val) = (&vs[1], &vs[2]);
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                let rc = self.load_rc(arr);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
+                let n = self.load("i64", arr, layout::ARRAY_SIZE);
+                let cap = self.load("i64", arr, layout::ARRAY_CAPACITY);
+                let room = self.t();
+                self.line(&format!("{room} = icmp ult i64 {n}, {cap}"));
+                let c = self.t();
+                self.line(&format!("{c} = and i1 {e}, {room}"));
+                self.line(&format!("br i1 {c}, label %{fast}, label %{slow}, !prof !2"));
+                self.begin(&fast);
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {n}, 3"));
+                let base = self.at(arr, layout::ARRAY_DATA);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                self.line(&format!("store i64 {val}, ptr {p}"));
+                let n1 = self.t();
+                self.line(&format!("{n1} = add i64 {n}, 1"));
+                self.store("i64", arr, layout::ARRAY_SIZE, &n1);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let f = self.rt_fn(ARRAY_PUSH);
+                let s = self.t();
+                self.line(&format!("{s} = call i64 {f}(i64 {arr}, i64 {val})"));
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((arr, &fast_end), (&s, &slow_end));
+            }
+            Form::Set { usize } => {
+                let (arr, idx, val) = (&vs[1], &vs[2], &vs[3]);
+                let (check_inb, inbounds, fast, shared, oob, done) =
+                    (self.l(), self.l(), self.l(), self.l(), self.l(), self.l());
+                if !usize {
+                    let sc = self.is_scalar(idx);
+                    self.line(&format!("br i1 {sc}, label %{check_inb}, label %{oob}, !prof !2"));
+                    self.begin(&check_inb);
+                }
+                let i = if usize { idx.clone() } else { self.unbx(idx) };
+                let n = self.load("i64", arr, layout::ARRAY_SIZE);
+                let inb = self.t();
+                self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
+                self.line(&format!("br i1 {inb}, label %{inbounds}, label %{oob}, !prof !2"));
+                self.begin(&inbounds);
+                let rc = self.load_rc(arr);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
+                self.line(&format!("br i1 {e}, label %{fast}, label %{shared}"));
+                self.begin(&fast);
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {i}, 3"));
+                let base = self.at(arr, layout::ARRAY_DATA);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.dec_obj(&old);
+                self.line(&format!("store i64 {val}, ptr {p}"));
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&shared);
+                let f = self.rt_fn(ARRAY_SET);
+                let sh = self.t();
+                self.line(&format!("{sh} = call i64 {f}(i64 {arr}, i64 {i}, i64 {val})"));
+                let shared_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&oob);
+                let sl = self.call_slot(k, vs, false);
+                let oob_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let res = self.t();
+                self.line(&format!("{res} = phi i64 [ {arr}, %{fast_end} ], [ {sh}, %{shared_end} ], [ {sl}, %{oob_end} ]"));
+                return res;
+            }
             Form::ArrayPop => {
                 let a = &vs[1];
                 let (fast, nonempty, slow, done) = (self.l(), self.l(), self.l(), self.l());
@@ -1934,36 +2016,6 @@ impl Fun<'_> {
                 self.line(&format!("{r} = icmp ult i64 {i}, {n}"));
                 r
             }
-            Form::Push => {
-                let rc = self.load_rc(&vs[1]);
-                let e = self.t();
-                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
-                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
-                let cap = self.load("i64", &vs[1], layout::ARRAY_CAPACITY);
-                let room = self.t();
-                self.line(&format!("{room} = icmp ult i64 {n}, {cap}"));
-                let c = self.t();
-                self.line(&format!("{c} = and i1 {e}, {room}"));
-                c
-            }
-            Form::Set { usize } => {
-                let ok = self.l();
-                if !usize {
-                    let s = self.is_scalar(&vs[2]);
-                    self.line(&format!("br i1 {s}, label %{ok}, label %{slow}"));
-                    self.begin(&ok);
-                }
-                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
-                let rc = self.load_rc(&vs[1]);
-                let e = self.t();
-                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
-                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
-                let inb = self.t();
-                self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
-                let c = self.t();
-                self.line(&format!("{c} = and i1 {e}, {inb}"));
-                c
-            }
             Form::RefGet | Form::RefTake => {
                 let rc = self.load_rc(&vs[2]);
                 let local = self.t();
@@ -2041,32 +2093,6 @@ impl Fun<'_> {
                 self.line(&format!("{x} = load i64, ptr {p}"));
                 if owned { self.inc_n(&x, 1); }
                 x
-            }
-            Form::Push => {
-                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
-                let off = self.t();
-                self.line(&format!("{off} = shl i64 {n}, 3"));
-                let base = self.at(&vs[1], layout::ARRAY_DATA);
-                let p = self.t();
-                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
-                self.line(&format!("store i64 {}, ptr {p}", vs[2]));
-                let n1 = self.t();
-                self.line(&format!("{n1} = add i64 {n}, 1"));
-                self.store("i64", &vs[1], layout::ARRAY_SIZE, &n1);
-                vs[1].clone()
-            }
-            Form::Set { usize } => {
-                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
-                let off = self.t();
-                self.line(&format!("{off} = shl i64 {i}, 3"));
-                let base = self.at(&vs[1], layout::ARRAY_DATA);
-                let p = self.t();
-                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
-                let old = self.t();
-                self.line(&format!("{old} = load i64, ptr {p}"));
-                self.dec_obj(&old);
-                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
-                vs[1].clone()
             }
             Form::ArraySwap => {
                 let i = self.unbx(&vs[2]);

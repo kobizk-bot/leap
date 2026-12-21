@@ -263,6 +263,8 @@ impl State {
             file_name_ptr: std::cell::Cell::new(0),
             file_name_observed: std::cell::Cell::new(0),
             init_table: n_init_table::<H>,
+            array_set: n_array_set,
+            array_push: n_array_push,
         });
         Box::new(State {
             ctx,

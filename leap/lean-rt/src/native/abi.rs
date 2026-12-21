@@ -22,7 +22,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 24;
+pub const VERSION: u64 = 25;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -111,6 +111,10 @@ pub struct NativeCtx {
     pub file_name_observed: std::cell::Cell<u64>,
     /// `init_table(ctx, desc)`: initialize the module's per-thread table on first use and return its pointer.
     pub init_table: unsafe extern "C" fn(*mut NativeCtx, *const Desc) -> *mut u64,
+    /// `array_set(arr, i, v)`: `Array.set`/`Array.uset` on a shared in-bounds array, bypassing `call_slot`/`n_call`.
+    pub array_set: extern "C" fn(Obj<crate::view::Array<Any>>, u64, Obj) -> Obj<crate::view::Array<Any>>,
+    /// `array_push(arr, v)`: `Array.push` when shared or at capacity, bypassing `call_slot`/`n_call`.
+    pub array_push: extern "C" fn(Obj<crate::view::Array<Any>>, Obj) -> Obj<crate::view::Array<Any>>,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -797,6 +801,14 @@ pub(super) extern "C" fn n_name_eq(a: Ref<'_, Name>, b: Ref<'_, Name>) -> u64 {
 
 pub(super) extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
     crate::prog::expr_app_data(f, a)
+}
+
+pub(super) extern "C" fn n_array_set(arr: Obj<crate::view::Array<Any>>, i: u64, v: Obj) -> Obj<crate::view::Array<Any>> {
+    arr.set(i as usize, v)
+}
+
+pub(super) extern "C" fn n_array_push(arr: Obj<crate::view::Array<Any>>, v: Obj) -> Obj<crate::view::Array<Any>> {
+    arr.push(v)
 }
 
 impl<H: Host> Rt<H> {

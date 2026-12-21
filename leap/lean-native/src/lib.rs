@@ -1230,5 +1230,138 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn native_inline_array_set_and_push_handle_exclusive_shared_and_oob() {
+        let dir = std::env::temp_dir().join(format!("leap-native-array-ops-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+
+        let mk_wrap = |name: &str, callee: &str, params: &[(bool, Obj<IrType>)], ret_ty: Obj<IrType>| -> Obj<IrDecl> {
+            let ps: Vec<_> = params.iter().enumerate()
+                .map(|(i, (borrow, ty))| Obj::<IrParam>::new(Obj::<Nat>::small(i), *borrow, ty.clone()).erase())
+                .collect();
+            let xs: Obj<Array<IrParam>> = Obj::array(ps.into_iter()).downcast().unwrap();
+            let args: Vec<_> = (0..params.len())
+                .map(|i| Obj::<IrArg>::var(Obj::<Nat>::small(i)).erase())
+                .collect();
+            let ys: Obj<Array<IrArg>> = Obj::array(args.into_iter()).downcast().unwrap();
+            let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+            let res_var = Obj::<Nat>::small(params.len());
+            let body = Obj::<IrFnBody>::vdecl(
+                res_var.clone(),
+                ret_ty.clone(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(res_var)),
+            );
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, ret_ty, body, info)
+        };
+
+        let obj = || Obj::<IrType>::object();
+        let tobj = || Obj::<IrType>::tobject();
+        let uszt = || Obj::<IrType>::usize();
+        let erased = || Obj::<IrType>::erased();
+        let decls = vec![
+            mk_wrap("T.push", "Array.push", &[(false, erased()), (false, obj()), (false, obj())], obj()),
+            mk_wrap("T.uset", "Array.uset", &[(false, erased()), (false, obj()), (false, uszt()), (false, obj()), (false, erased())], obj()),
+            mk_wrap("T.set", "Array.set", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj()), (false, erased())], obj()),
+            mk_wrap("T.setBang", "Array.set!", &[(false, erased()), (false, obj()), (true, tobj()), (false, obj())], obj()),
+        ];
+
+        let min_addr = decls.iter().map(|d| d.borrow().addr()).min().unwrap();
+        let max_addr = decls.iter().map(|d| d.borrow().addr()).max().unwrap();
+        let img = (min_addr, max_addr - min_addr + 64, [55u8; 32]);
+        let layout = emit::Layout { profile: true, indirect: Default::default(), exported: Default::default() };
+        let refs: Vec<Ref<'_, IrDecl>> = decls.iter().map(Obj::borrow).collect();
+        let emitted = emit::emit_module(
+            Obj::<Name>::of_str("ModArrayOps").borrow(),
+            &img.2,
+            emit::Source::Image(img.0, img.1),
+            &refs,
+            "leap_desc_array_ops",
+            &layout,
+        );
+
+        let bin = tools();
+        let ll_path = dir.join("work/mod.ll");
+        let obj_path = dir.join("work/mod.o");
+        std::fs::write(&ll_path, emitted.ll).unwrap();
+        compile(&bin, &ll_path, &obj_path, false).unwrap();
+        let lib = dir.join("test_array_ops.so");
+        link(&bin, &dir.join("work"), &["leap_desc_array_ops".into()], &emitted.prims, &[obj_path], &lib, false).unwrap();
+
+        let mut rt = Rt::new(TestHost);
+        lean_rt::externs::register(&mut rt);
+        for d in &decls {
+            rt.add_ir_decl(d.borrow());
+        }
+        rt.finish_imports();
+        let mut src = |n: Ref<'_, Name>| match lean_rt::name::to_string(n).as_str() {
+            "ModArrayOps" => Some(ModuleSource::Image(Image { hash: img.2, begin: img.0, size: img.1 })),
+            _ => None,
+        };
+        rt.load_native(&lib, &mut src).unwrap();
+
+        let call = |rt: &mut Rt<TestHost>, name: &str, args: Vec<lean_rt::typed::Value>| -> Obj {
+            let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+            rt.call_values(f, args).unwrap()
+        };
+        let vo = lean_rt::typed::Value::Obj;
+        let vs = lean_rt::typed::Value::Scalar;
+        let er = || vo(Obj::scalar(0));
+
+        let x = Obj::ctor(0, [Obj::scalar(10)], 0);
+        let y = Obj::ctor(0, [Obj::scalar(20)], 0);
+        let z = Obj::ctor(0, [Obj::scalar(30)], 0);
+
+        // Push: grow from empty -> in-place -> shared copy.
+        let mut arr = Obj::<Array<Any>>::empty_with_capacity(0).erase();
+        arr = call(&mut rt, "T.push", vec![er(), vo(arr), vo(x.clone())]);
+        let arr_grown = call(&mut rt, "T.push", vec![er(), vo(arr), vo(y.clone())]);
+        let shared = arr_grown.clone();
+        let arr_shared = call(&mut rt, "T.push", vec![er(), vo(arr_grown), vo(z.clone())]);
+        assert_ne!(arr_shared.borrow().addr(), shared.borrow().addr());
+        assert_eq!(shared.borrow().array_size(), 2);
+        assert_eq!(arr_shared.borrow().array_size(), 3);
+
+        // uset: exclusive in-place + shared direct ARRAY_SET helper.
+        let excl_addr = arr_shared.borrow().addr();
+        let arr_excl = call(&mut rt, "T.uset", vec![er(), vo(arr_shared), vs(1), vo(z.clone()), er()]);
+        assert_eq!(arr_excl.borrow().addr(), excl_addr);
+        assert!(arr_excl.borrow().array_get(1).same(z.borrow()));
+
+        let hold = arr_excl.clone();
+        let y_rc_before = y.borrow().ref_count();
+        let z_rc_before = z.borrow().ref_count();
+        let arr_sh_set = call(&mut rt, "T.uset", vec![er(), vo(arr_excl), vs(1), vo(y.clone()), er()]);
+        assert_ne!(arr_sh_set.borrow().addr(), hold.borrow().addr());
+        assert!(arr_sh_set.borrow().array_get(1).same(y.borrow()));
+        assert!(hold.borrow().array_get(1).same(z.borrow()));
+        assert_eq!(y.borrow().ref_count(), y_rc_before + 1);
+        assert_eq!(z.borrow().ref_count(), z_rc_before);
+
+        // set (Nat index): shared in-bounds + exclusive in-bounds.
+        let hold2 = arr_sh_set.clone();
+        let arr_nat_set = call(&mut rt, "T.set", vec![er(), vo(arr_sh_set), vo(Obj::<Nat>::small(0).erase()), vo(z.clone()), er()]);
+        assert_ne!(arr_nat_set.borrow().addr(), hold2.borrow().addr());
+        assert!(arr_nat_set.borrow().array_get(0).same(z.borrow()));
+
+        // set!: out-of-bounds falls back to slot (does not crash, returns unchanged array).
+        let big_idx = Obj::<Nat>::of_big(num_bigint::BigInt::from(1u128 << 64));
+        let arr_oob = call(&mut rt, "T.setBang", vec![er(), vo(arr_nat_set), vo(big_idx.erase()), vo(x.clone())]);
+        assert_eq!(arr_oob.borrow().array_size(), 3);
+        let arr_oob2 = call(&mut rt, "T.setBang", vec![er(), vo(arr_oob), vo(Obj::<Nat>::small(99).erase()), vo(x.clone())]);
+        assert_eq!(arr_oob2.borrow().array_size(), 3);
+
+        drop((shared, hold, hold2, arr_oob2));
+        assert_eq!(x.borrow().ref_count(), 1);
+        assert_eq!(y.borrow().ref_count(), 1);
+        assert_eq!(z.borrow().ref_count(), 1);
+        assert_eq!(rt.native_ran().len(), decls.len());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
