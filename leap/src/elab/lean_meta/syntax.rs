@@ -18,6 +18,130 @@ use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
 const NO_INFO: usize = 2;
 
 lean_rt::prim! {
+    /// `String.Slice.trimAscii` trims the start first, so an all-whitespace slice
+    /// ends up empty at its original end. All four whitespace characters are single bytes.
+    fn trim_ascii[C: Core](rt: MetaHost<C>) for lean_rt::overrides::TrimAscii => (s) -> Obj<lean::StringSlice> {
+        use crate::parse::chars::is_whitespace;
+        let slice = s.borrow();
+        rt.observe_str(slice.str().addr());
+        let bytes = slice.str().bytes();
+        let start = slice.start_inclusive().small().expect("slice start fits the string");
+        let end = slice.end_exclusive().small().expect("slice end fits the string");
+        let (mut lo, mut hi) = (start, end);
+        while lo < hi && is_whitespace(char::from(bytes[lo])) {
+            lo += 1;
+        }
+        while lo < hi && is_whitespace(char::from(bytes[hi - 1])) {
+            hi -= 1;
+        }
+        if (lo, hi) == (start, end) {
+            return Ok(s);
+        }
+        let mut s = s.into_mut();
+        s.set_start_inclusive(Obj::small(lo));
+        s.set_end_exclusive(Obj::small(hi));
+        Ok(s.into_obj())
+    }
+}
+
+lean_rt::prim! {
+    /// `Syntax.Traverser.left` is `t.up.down (i - 1)`. The formatter and
+    /// parenthesizer visit siblings right to left, leaving a hole at the focus.
+    fn syntax_left[C: Core](rt: MetaHost<C>) for lean_rt::overrides::SyntaxLeft => (t) -> Obj<lean::SyntaxTraverser> {
+        let Some(parent) = t.borrow().parents().as_slice().last() else { return Ok(t) };
+        let Some(i) = t.borrow().idxs().as_slice().last().and_then(|n| n.small()) else {
+            // An empty index stack panics in back!, and indices are unbounded Nats.
+            return rt.fallback_fn((t,));
+        };
+        let SyntaxView::Node(node) = parent.view() else { return rt.fallback_fn((t,)) };
+        // Preserve Array.markLinear diagnostics when Lean copies any of the arrays.
+        if i >= node.args().len() || node.args().is_marked_linear()
+            || t.borrow().parents().is_marked_linear() || t.borrow().idxs().is_marked_linear()
+        {
+            return rt.fallback_fn((t,));
+        }
+        // Nat subtraction saturates. Restoring and then taking the same
+        // child leaves the traverser unchanged if that slot is already missing.
+        if i == 0 && matches!(node.args().as_slice()[0].view(), SyntaxView::Missing) {
+            return Ok(t);
+        }
+        let j = i.saturating_sub(1);
+        let mut t = t.into_mut();
+        let mut cur = t.replace_cur(Obj::<lean::Syntax>::missing());
+        t.update_parents(|mut parents| {
+            let slot = parents.make_mut().last_mut().expect("nonempty parent stack");
+            let parent = std::mem::replace(slot, Obj::<lean::Syntax>::missing());
+            let lean::SyntaxMut::Node(mut node) = parent.into_mut() else { unreachable!() };
+            node.update_args(|mut args| {
+                let children = args.make_mut();
+                std::mem::swap(&mut children[i], &mut cur);
+                cur = std::mem::replace(&mut children[j], Obj::<lean::Syntax>::missing());
+                args
+            });
+            *slot = node.into_obj();
+            parents
+        });
+        t.set_cur(cur);
+        t.update_idxs(|mut idxs| {
+            *idxs.make_mut().last_mut().expect("nonempty index stack") = Obj::small(j);
+            idxs
+        });
+        Ok(t.into_obj())
+    }
+}
+
+/// `Formatter.concat` folds the documents pushed after `start` in stack order,
+/// prepending each to the accumulated document. Even an empty suffix produces
+/// one document. A formatter can replace the stack with a shorter one.
+fn concat_stack(mut stack: Obj<Array<lean::Format>>, start: usize) -> Obj<Array<lean::Format>> {
+    let len = stack.borrow().len();
+    if len == start + 1 && !stack.borrow().is_marked_linear() {
+        return stack;
+    }
+    let mut doc = Obj::<lean::Format>::nil();
+    for piece in stack.borrow().as_slice().iter().skip(start) {
+        doc = if matches!(doc.borrow().view(), lean::FormatView::Nil) {
+            (*piece).to_owned()
+        } else {
+            Obj::<lean::Format>::append((*piece).to_owned(), doc)
+        };
+    }
+    for _ in start..len {
+        stack = stack.pop();
+    }
+    stack.push(doc)
+}
+
+lean_rt::prim! {
+    /// Fold directly over the formatter stack, without extracting a temporary array.
+    fn formatter_concat[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatterConcat => (x, ctx, state, core, cs, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
+        let start = state.with_value(rt, |s| s.stack().len());
+        let out: Obj<lean::EstOut<Any, Any, Any>> = rt.apply_obj(x, [
+            ctx.to_owned(), state.erase().to_owned(), core.erase().to_owned(), cs.erase().to_owned(), Obj::scalar(0),
+        ])?;
+        if out.borrow().error().is_some() {
+            return Ok(out);
+        }
+        // Keep getStack and setStack separate for concurrent readers and preserve
+        // Array.markLinear diagnostics when the stack has a linearity mark.
+        let prepared = state.with_value(rt, |s| {
+            let stack = s.stack();
+            (state.erase().is_shared_cell() || stack.is_marked_linear()).then(|| concat_stack(stack.to_owned(), start))
+        });
+        state.modify(rt, |s| {
+            let mut s = s.into_mut();
+            if let Some(stack) = prepared {
+                s.set_stack(stack);
+            } else {
+                s.update_stack(|stack| concat_stack(stack, start));
+            }
+            (s.into_obj(), ())
+        })?;
+        Ok(out)
+    }
+}
+
+lean_rt::prim! {
     /// `FileMap.ofString (s)`.
     fn file_map[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FileMapOfString => (s) -> Obj<lean::FileMap> {
         Ok(file_map_of(s))
@@ -26,6 +150,9 @@ lean_rt::prim! {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(file_map::<C>());
+    rt.over_sig(trim_ascii::<C>());
+    rt.over_sig(syntax_left::<C>());
+    rt.over_sig(formatter_concat::<C>());
 }
 
 /// The `FileMap` of `source`. Lean strings contain UTF-8: every newline byte is a complete character, and its
