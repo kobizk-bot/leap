@@ -442,8 +442,8 @@ impl Meta {
                     }
                 } else if bits == 0 && self.can_unfold_custom.is_none() {
                     let memo_key = s.e.0 as u64 | (self.transparency as u64) << 32;
-                    if let Some((r, state)) = self.whnf_memo.get(memo_key) && state == self.state_id() {
-                        return Ok(self.project_core(Expr(r), i)?.map(Val::closed));
+                    if let Some(r) = self.read_memo(self.whnf_memo.get(memo_key)) {
+                        return Ok(self.project_core(r, i)?.map(Val::closed));
                     }
                 }
             }
@@ -514,7 +514,7 @@ impl Meta {
                         val = Val::closed(v);
                     }
                     E::MVar(m) => {
-                        if let Some(v) = self.assignment(m) {
+                        if let Some(v) = self.assignment_here(m) {
                             orig = None;
                             head_reduced = true;
                             val = Val::closed(v);
