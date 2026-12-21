@@ -21,6 +21,9 @@ BOUNDS = {"wall": (10, 50), "memory": LIMITS["memory"]}
 # floor (BOUNDS). A comparison that finds a regression on a runner that varied more (one run several times slower than
 # the others) measures its four pairs again once, and the second set is judged.
 SPREAD = {"wall": 1.5, "memory": 1.25}
+# The warm build's peak memory takes one of two levels from trial to trial, whichever the arm (about 42 and 67 MiB, in
+# 28 of 60 runs' arms): it is reported, not judged.
+UNJUDGED = {("warm", "memory")}
 
 
 def check_modules(rows, edit):
@@ -104,14 +107,14 @@ def metrics(samples):
         for metric in BOUNDS:
             pairs = [(r["base"][case][metric], r["merge"][case][metric]) for r in samples]
             a, b, hits, failed = compare(pairs, metric)
-            yield case, metric, a, b, hits, failed
+            yield case, metric, a, b, hits, failed and (case, metric) not in UNJUDGED
 
 
 def changed(samples):
     """Each metric whose medians changed in either direction by what a regression must: the status line's changes."""
     for case, metric, a, b, _, failed in metrics(samples):
         reversed_pairs = [(r["merge"][case][metric], r["base"][case][metric]) for r in samples]
-        if failed or compare(reversed_pairs, metric)[-1]:
+        if failed or (case, metric) not in UNJUDGED and compare(reversed_pairs, metric)[-1]:
             yield case, metric, a, b
 
 
@@ -141,7 +144,7 @@ def report(samples, base, merge):
         percent, floor = BOUNDS[metric]
         unit, scale = ("ms", 1) if metric == "wall" else ("MiB", MIB)
         delta = f"{(b / a - 1) * 100:+.1f}%"
-        result = "Regression" if failed else "Pass"
+        result = "Regression" if failed else "Not judged" if (case, metric) in UNJUDGED else "Pass"
         if (case, metric) in unstable:
             result += " (the runner varied)"
         if failed:
@@ -156,6 +159,7 @@ def report(samples, base, merge):
               f"{SPREAD['memory']}× (memory) over its rounds, and by more than the metric's floor, measures its four pairs "
               "again once, and the second set is judged.",
               "", "A regression must exceed both limits in the medians and at least three pairs. "
+              "The warm build's memory is not judged: it takes one of two levels from trial to trial in either arm. "
               f"Wall time uses {BOUNDS['wall'][0]}% and {BOUNDS['wall'][1]} ms. "
               f"Memory uses {BOUNDS['memory'][0]}% and {BOUNDS['memory'][1] / MIB:g} MiB.",
               "", "<details><summary>Raw pairs (ms and bytes)</summary>", "", "```json",
