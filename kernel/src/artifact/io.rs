@@ -4,7 +4,11 @@ use super::{Digest, Input, Module, ModuleCheckpoint, Provenance, Section, Sectio
 use crate::check::Result;
 
 mod bootstrap;
-pub(crate) use self::bootstrap::{decode_bootstrap_registry, encode_bootstrap_registry};
+pub(crate) use self::bootstrap::{
+    decode_bootstrap_registry, encode_bootstrap_registry_head, stream_bootstrap_modules,
+};
+#[cfg(test)]
+pub(crate) use self::bootstrap::materialize_bootstrap_registry_reference;
 
 struct Blake3;
 

@@ -275,8 +275,9 @@ pub fn name_components<'a>(mut n: Ref<'a, Name>) -> Vec<Comp<'a>> {
     v
 }
 
-/// The name as Lean prints it without escaping: components joined by dots.
-pub fn to_string(n: Ref<'_, Name>) -> String {
+/// Write the unescaped dot-joined UTF-8 bytes of `n` (identical to [`to_string`]) into `buf`, clearing it first.
+pub fn write_to_buf(n: Ref<'_, Name>, buf: &mut Vec<u8>) {
+    buf.clear();
     let mut size = 0;
     let mut node = n;
     loop {
@@ -286,10 +287,13 @@ pub fn to_string(n: Ref<'_, Name>) -> String {
             NameView::Num(x) => { size += 1 + num_component(x.i()).max(1).ilog10() as usize + 1; node = x.pre(); }
         }
     }
-    if size <= 1 { return "[anonymous]".into(); }
+    if size <= 1 {
+        buf.extend_from_slice(b"[anonymous]");
+        return;
+    }
     // Names link from the last component to the first. Fill one allocation in that order.
-    let mut bytes = vec![0; size - 1];
-    let mut end = bytes.len();
+    buf.resize(size - 1, 0);
+    let mut end = buf.len();
     node = n;
     loop {
         node = match node.view() {
@@ -297,22 +301,28 @@ pub fn to_string(n: Ref<'_, Name>) -> String {
             NameView::Str(x) => {
                 let part = x.str().bytes();
                 end -= part.len();
-                bytes[end..end + part.len()].copy_from_slice(part);
+                buf[end..end + part.len()].copy_from_slice(part);
                 x.pre()
             }
             NameView::Num(x) => {
                 let mut k = num_component(x.i());
                 loop {
                     end -= 1;
-                    bytes[end] = b'0' + (k % 10) as u8;
+                    buf[end] = b'0' + (k % 10) as u8;
                     k /= 10;
                     if k == 0 { break; }
                 }
                 x.pre()
             }
         };
-        if !node.is_scalar() { end -= 1; bytes[end] = b'.'; }
+        if !node.is_scalar() { end -= 1; buf[end] = b'.'; }
     }
+}
+
+/// The name as Lean prints it without escaping: components joined by dots.
+pub fn to_string(n: Ref<'_, Name>) -> String {
+    let mut bytes = Vec::new();
+    write_to_buf(n, &mut bytes);
     String::from_utf8(bytes).expect("components are UTF-8 strings or decimal numerals, separated by ASCII dots")
 }
 

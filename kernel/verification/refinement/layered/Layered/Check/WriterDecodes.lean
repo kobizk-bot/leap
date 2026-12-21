@@ -8,9 +8,10 @@ import LeapRefinement.Image.DirCounts
 Specifies that the flat-image encoder (`snapshot::encode::encode`) — on both the fresh branch
 (`shared_base_image = none`) and the extending branch (`shared_base_image = some baseImg`), and
 with both an empty bootstrap section (`formatOf`) and a non-empty registry produced by
-`parse::artifact::io::bootstrap::encode_bootstrap_registry` (`snapshot::write_bootstrap`,
+`parse::artifact::io::bootstrap::encode_bootstrap_registry_head` followed by
+`parse::artifact::io::bootstrap::stream_bootstrap_modules` (`snapshot::write_bootstrap`,
 `formatOfWith true snapshot.BOOTSTRAP_SOURCE fp`) — produces a stream that `Leap.Image.decode`
-accepts and decodes to `WriterRowsWith input reg r`.
+accepts and decodes to `WriterRowsWith input (reg ++ tailBytes) r`.
 
 ## `Arc::ptr_eq` reply parameterization (C2)
 
@@ -232,7 +233,8 @@ noncomputable def sharedBaseImageReply (r : PtrEqReplies) (input : parse.Input) 
 `Arc::ptr_eq` calls). -/
 noncomputable def encodeBody {W : Type} (coreiowriteWriteInst : core.io.write.Write W)
     (coreioseekSeekInst : core.io.seek.Seek W) (input : parse.Input)
-    (bootstrap : Slice Std.U8) (source : (Std.U64 × Std.U64))
+    (bootstrap : Slice Std.U8) (sections : Slice (Std.U32 × Array Std.U8 32#usize))
+    (source : (Std.U64 × Std.U64))
     (val : flat.writer.Writer W) (base_img : Option (alloc.sync.Arc flat.Image)) :
     Result (core.result.Result W core.io.error.Error) := do
   let pool ←
@@ -462,10 +464,19 @@ noncomputable def encodeBody {W : Type} (coreiowriteWriteInst : core.io.write.Wr
                                               flat.BOOTSTRAP bootstrap
                                           match r18 with
                                           | core.result.Result.Ok _ =>
-                                            flat.writer.Writer.finish
-                                              coreiowriteWriteInst
-                                              coreioseekSeekInst out11
-                                              input.count source
+                                            let (r19, out12) ←
+                                              parse.artifact.io.bootstrap.stream_bootstrap_modules
+                                                coreiowriteWriteInst
+                                                coreioseekSeekInst out11
+                                                input sections
+                                            match r19 with
+                                            | core.result.Result.Ok _ =>
+                                              flat.writer.Writer.finish
+                                                coreiowriteWriteInst
+                                                coreioseekSeekInst out12
+                                                input.count source
+                                            | core.result.Result.Err e =>
+                                              Result.ok (core.result.Result.Err e)
                                           | core.result.Result.Err e =>
                                             Result.ok (core.result.Result.Err e)
                                         | core.result.Result.Err e =>
@@ -500,13 +511,15 @@ noncomputable def encodeBody {W : Type} (coreiowriteWriteInst : core.io.write.Wr
 /-- Reply-parametric unfolding of `snapshot.encode.encode'` over `r : PtrEqReplies`. -/
 noncomputable def encodeReply {W : Type} (r : PtrEqReplies)
     (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
-    (input : parse.Input) (bootstrap : Slice Std.U8) (source : U64 × U64) (w : W) :
+    (input : parse.Input) (bootstrap : Slice Std.U8)
+    (sections : Slice (Std.U32 × Array Std.U8 32#usize))
+    (source : U64 × U64) (w : W) :
     Result (core.result.Result W core.io.error.Error) := do
   let res ← flat.writer.Writer.new wi si w
   match res with
   | .Ok val =>
     let base_img ← sharedBaseImageReply r input
-    encodeBody wi si input bootstrap source val base_img
+    encodeBody wi si input bootstrap sections source val base_img
   | .Err e => Result.ok (.Err e)
 
 /-- Unconditional source pin for `image_prefix_all`: any returning call agrees with
@@ -742,10 +755,11 @@ theorem shared_base_image_eq_some_reply (input : parse.Input)
 /-- Unconditional source pin for `snapshot.encode.encode'`: any returning call is realized by
 `encodeReply r` for some `r : PtrEqReplies`, with zero assumptions on `Arc::ptr_eq`. -/
 theorem encode_eq_some_reply {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
-    (input : parse.Input) (bootstrap : Slice Std.U8) (source : U64 × U64) (w : W)
+    (input : parse.Input) (bootstrap : Slice Std.U8)
+    (sections : Slice (Std.U32 × Array Std.U8 32#usize)) (source : U64 × U64) (w : W)
     (res : core.result.Result W core.io.error.Error)
-    (h : snapshot.encode.encode' wi si input bootstrap source w = Result.ok res) :
-    ∃ r : PtrEqReplies, encodeReply r wi si input bootstrap source w = Result.ok res := by
+    (h : snapshot.encode.encode' wi si input bootstrap sections source w = Result.ok res) :
+    ∃ r : PtrEqReplies, encodeReply r wi si input bootstrap sections source w = Result.ok res := by
   unfold snapshot.encode.encode' at h
   obtain ⟨rw, hrw, h⟩ := bind_eq_ok h
   cases rw with
@@ -843,7 +857,7 @@ structure WriterStoreOK (input : parse.Input) : Prop where
 /-! ### 4. Bootstrap registry invariants and specification -/
 
 /-- Exact lookup in `input.views.artifacts` (`storage.Map.get` matching `Map::index` in
-`encode_bootstrap_registry`). -/
+`encode_bootstrap_registry_head` and `stream_bootstrap_modules`). -/
 noncomputable def lookupArtifactInMap (m : storage.Map U32 (alloc.sync.Arc parse.artifact.Installed)) (k : U32) :
     Result (Option (alloc.sync.Arc parse.artifact.Installed)) :=
   storage.Map.get U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
@@ -909,8 +923,8 @@ structure BootstrapViewsOK (input : parse.Input)
   /-- Every level cell that reads lies below the level arena's length. -/
   levelsBelow : ∀ (i : Nat) (u : level_ast.Univ), arenaCell input.t.u.levels i = some u → i < arenaLen input.t.u.levels
 
-/-- The decoded `RegistryProjection` `R` is the exact registry `encode_bootstrap_registry` encodes
-from `input`, `sections`, and `toolchain`. -/
+/-- The decoded `RegistryProjection` `R` is the exact registry `encode_bootstrap_registry_head`
+and `stream_bootstrap_modules` encode from `input`, `sections`, and `toolchain`. -/
 structure BootstrapRegistryOf (input : parse.Input)
     (sections : Slice (U32 × Array U8 32#usize)) (toolchain : Array U8 32#usize)
     (R : RegistryProjection) : Prop where
@@ -929,21 +943,53 @@ structure BootstrapRegistryOf (input : parse.Input)
       R.identities[ord]? = some ⟨p.1.val, u8ListToUInt8 p.2.val, provenanceByte inst.provenance⟩ ∧
       R.modules[ord]? = some ⟨nmStr, inst.direct.val.map (·.val), names, levels, terms, rows⟩
 
-/-- Specification of `encode_bootstrap_registry` (orthogonal to fresh vs extending image encoding):
-under `BootstrapViewsOK`, a returning call encodes a byte buffer that `decodeRegistry` decodes to
-`R` satisfying `BootstrapRegistryOf`, and for any `ImageProjection` `V` matching `input`'s levels
-and ascending declaration table, `RegistryOwnership V R` and `RegistryLevelsClosed V R` hold. -/
+/-- Little-endian bytes of a `u32` value. -/
+def le32 (n : Nat) : List UInt8 :=
+  [UInt8.ofNat (n % 256), UInt8.ofNat (n / 256 % 256), UInt8.ofNat (n / 65536 % 256),
+    UInt8.ofNat (n / 16777216 % 256)]
+
+/-- `Writer::count` then the entries of a `u32` table. -/
+def encU32Table (xs : List Nat) : List UInt8 := le32 xs.length ++ xs.flatMap le32
+
+/-- `Writer::blob`: a counted byte string. -/
+def encBlob (bs : List UInt8) : List UInt8 := le32 bs.length ++ bs
+
+/-- One section's module: its name, its direct dependencies, and its encoded tables. -/
+def encModule (nm : List UInt8) (direct : List Nat) (tables : List UInt8) : List UInt8 :=
+  encBlob nm ++ encU32Table direct ++ tables
+
+/-- The streamed per-module tail `stream_bootstrap_modules` appends after the registry head. -/
+def StreamModulesTail (input : parse.Input)
+    (sections : Slice (U32 × Array U8 32#usize)) (tailBytes : List U8) : Prop :=
+  ∃ modules : List (List UInt8),
+    u8ListToUInt8 tailBytes = modules.flatten ∧
+    modules.length = sections.val.length ∧
+    ∀ (ord : Nat) (hord : ord < sections.val.length),
+      let p := sections.val[ord]'hord
+      ∃ (inst : parse.artifact.Installed) (nmStr : String) (tblBytes : Slice U8),
+        lookupArtifactInMap input.views.artifacts p.1 = Result.ok (some inst) ∧
+        displayView inst.«name» = some nmStr ∧
+        storage.packed.MappedArtifactRows.encoded_tables inst.rows = Result.ok tblBytes ∧
+        modules[ord]? = some (encModule nmStr.toUTF8.toList (inst.direct.val.map (·.val))
+          (u8ListToUInt8 tblBytes.val))
+
+/-- Specification of the combined bootstrap registry (`encode_bootstrap_registry_head` followed by
+`stream_bootstrap_modules` appending `tailBytes` matching `StreamModulesTail`): under
+`BootstrapViewsOK`, the concatenated bytes decode to `R` satisfying `BootstrapRegistryOf`, and for
+any `ImageProjection` `V` matching `input`'s levels and ascending declaration table,
+`RegistryOwnership V R` and `RegistryLevelsClosed V R` hold. -/
 def EncodeBootstrapRegistrySpec : Prop :=
   Leap.Statement.SortUnstableByKeyLaw →
   ∀ (input : parse.Input) (sections : Slice (U32 × Array U8 32#usize))
-    (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8),
+    (toolchain : Array U8 32#usize) (reg : alloc.vec.Vec U8) (tailBytes : List U8),
     BootstrapViewsOK input sections →
-    parse.artifact.io.bootstrap.encode_bootstrap_registry input sections toolchain = Result.ok (.Ok reg) →
+    parse.artifact.io.bootstrap.encode_bootstrap_registry_head input sections toolchain = Result.ok (.Ok reg) →
+    StreamModulesTail input sections tailBytes →
     ∀ (declCount : Nat),
       (∃ ds : List U32, ds.Nodup ∧ ds.length = declCount ∧
         ∀ k : U32, k ∈ ds ↔ ∃ d, lookupDeclInMap input.env.decls k = Result.ok (some d)) →
       ∃ R : RegistryProjection,
-        decodeRegistry (u8ListToUInt8 reg.val) declCount (arenaLen input.env.names) = some R ∧
+        decodeRegistry (u8ListToUInt8 (reg.val ++ tailBytes)) declCount (arenaLen input.env.names) = some R ∧
         BootstrapRegistryOf input sections toolchain R ∧
         ∀ V : ImageProjection,
           WriterRowsWith input (some R) V.rows →
@@ -1188,22 +1234,29 @@ structure WriterSectionsAgree (input : parse.Input) (b : ByteArray) (dir : Direc
 /-! ### 6. Modular encoder specifications -/
 
 /-- Branch-level specification of `encodeBody` for `base_img = none` (fresh branch) over any
-`bootstrap` slice and expected `reg : Option RegistryProjection`. -/
+`bootstrap` prefix slice, streamed `sections`, and expected `reg : Option RegistryProjection`. -/
 def FreshWriterDecodes : Prop :=
   Leap.Statement.SortUnstableByKeyLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
-    (input : parse.Input) (bootstrap : Slice U8) (source : U64 × U64)
+    (input : parse.Input) (bootstrap : Slice U8)
+    (sections : Slice (U32 × Array U8 32#usize)) (tailBytes : List U8) (source : U64 × U64)
     (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
     (reg : Option RegistryProjection),
     SinkFollows wi si abs →
     _root_.flat.fingerprint = Result.ok fp →
     WriterStoreOK input →
     flat.writer.Writer.new wi si w0 = Result.ok (.Ok val) →
-    encodeBody wi si input bootstrap source val none = Result.ok (.Ok w) →
+    encodeBody wi si input bootstrap sections source val none = Result.ok (.Ok w) →
+    (∀ (x19 x20 : flat.writer.Writer W) d19 c19,
+      WriterAt abs x19 d19 c19 →
+      parse.artifact.io.bootstrap.stream_bootstrap_modules wi si x19 input sections = Result.ok (.Ok (), x20) →
+      ∃ dF cF, WriterAt abs x20 dF cF ∧
+        ∀ j, secView dF cF j =
+          if j = flat.BOOTSTRAP.val - 1 then secView d19 c19 j ++ tailBytes else secView d19 c19 j) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     (match boot, reg with
-      | false, none => bootstrap.val = []
+      | false, none => bootstrap.val ++ tailBytes = []
       | true, some R =>
         ∀ (d : Directory) (V : ImageProjection),
           loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = .ok d →
@@ -1211,7 +1264,7 @@ def FreshWriterDecodes : Prop :=
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
           d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
           (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
-          decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
+          decodeRegistry (u8ListToUInt8 (bootstrap.val ++ tailBytes)) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
     ∃ d V,
@@ -1220,14 +1273,15 @@ def FreshWriterDecodes : Prop :=
       DerivedAgree (formatOfWith boot source fp) (bytesOfL (abs w).bytes) V ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input reg V.rows ∧
-      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val)
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 (bootstrap.val ++ tailBytes))
 
 /-- Branch-level specification of `encodeBody` for `base_img = some baseImg` (extending branch) over
-any `bootstrap` slice and expected `reg : Option RegistryProjection`. -/
+any `bootstrap` prefix slice, streamed `sections`, and expected `reg : Option RegistryProjection`. -/
 def ExtendingWriterDecodes : Prop :=
   Leap.Statement.SortUnstableByKeyLaw → Leap.Statement.SortUnstableByLaw →
   ∀ {W : Type} (wi : core.io.write.Write W) (si : core.io.seek.Seek W) (abs : W → FileSink)
     (input : parse.Input) (baseImg : alloc.sync.Arc flat.Image) (bootstrap : Slice U8)
+    (sections : Slice (U32 × Array U8 32#usize)) (tailBytes : List U8)
     (source : U64 × U64) (w0 w : W) (val : flat.writer.Writer W) {fp : U64} (boot : Bool)
     (reg : Option RegistryProjection),
     SinkFollows wi si abs →
@@ -1235,11 +1289,17 @@ def ExtendingWriterDecodes : Prop :=
     WriterStoreOK input →
     ExtendingBaseOK input baseImg →
     flat.writer.Writer.new wi si w0 = Result.ok (.Ok val) →
-    encodeBody wi si input bootstrap source val (some baseImg) = Result.ok (.Ok w) →
+    encodeBody wi si input bootstrap sections source val (some baseImg) = Result.ok (.Ok w) →
+    (∀ (x19 x20 : flat.writer.Writer W) d19 c19,
+      WriterAt abs x19 d19 c19 →
+      parse.artifact.io.bootstrap.stream_bootstrap_modules wi si x19 input sections = Result.ok (.Ok (), x20) →
+      ∃ dF cF, WriterAt abs x20 dF cF ∧
+        ∀ j, secView dF cF j =
+          if j = flat.BOOTSTRAP.val - 1 then secView d19 c19 j ++ tailBytes else secView d19 c19 j) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     (match boot, reg with
-      | false, none => bootstrap.val = []
+      | false, none => bootstrap.val ++ tailBytes = []
       | true, some R =>
         ∀ (d : Directory) (V : ImageProjection),
           loadDirectory (formatOfWith true source fp) (bytesOfL (abs w).bytes) = .ok d →
@@ -1247,7 +1307,7 @@ def ExtendingWriterDecodes : Prop :=
           V.decls.toList.Pairwise (fun a b => a.name < b.name) →
           d.countOf DECLS = V.decls.size → d.countOf NAMES = V.display.size →
           (∀ row ∈ V.decls, row.name < 2 ^ 32) → (∀ row ∈ V.decls, (declK row).isSome) →
-          decodeRegistry (u8ListToUInt8 bootstrap.val) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
+          decodeRegistry (u8ListToUInt8 (bootstrap.val ++ tailBytes)) (d.countOf DECLS) (d.countOf NAMES) = some R ∧
           RegistryOwnership V R ∧ RegistryLevelsClosed V R
       | _, _ => False) →
     ∃ d V,
@@ -1256,11 +1316,12 @@ def ExtendingWriterDecodes : Prop :=
       DerivedAgree (formatOfWith boot source fp) (bytesOfL (abs w).bytes) V ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input reg V.rows ∧
-      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 bootstrap.val)
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 (bootstrap.val ++ tailBytes))
 
-/-- Top-level `snapshot::write_bootstrap` pipeline theorem (`encode_bootstrap_registry` followed by
-`encodeReply r` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH fresh and extending branches,
-universally quantified over all `PtrEqReplies`, carrying `EncoderTablesOK` inductively. -/
+/-- Top-level `snapshot::write_bootstrap` pipeline theorem (`encode_bootstrap_registry_head`
+followed by `encodeReply r` streaming `sections` at `snapshot.BOOTSTRAP_SOURCE`), covering BOTH
+fresh and extending branches, universally quantified over all `PtrEqReplies`, carrying
+`EncoderTablesOK` inductively. -/
 def WriteBootstrapDecodes : Prop :=
   Leap.Statement.SortUnstableByKeyLaw → Leap.Statement.SortUnstableByLaw →
   ∀ {W : Type} (r : PtrEqReplies) (wi : core.io.write.Write W) (si : core.io.seek.Seek W)
@@ -1273,18 +1334,19 @@ def WriteBootstrapDecodes : Prop :=
     BootstrapViewsOK input sections →
     (∃ baseOpt, SingleBaseImageCoherent input baseOpt ∧
       ∀ img, baseOpt = some img → ExtendingBaseOK input img) →
-    parse.artifact.io.bootstrap.encode_bootstrap_registry input sections toolchain = Result.ok (.Ok reg) →
-    encodeReply r wi si input (alloc.vec.Vec.deref reg) snapshot.BOOTSTRAP_SOURCE w0 = Result.ok (.Ok w) →
+    parse.artifact.io.bootstrap.encode_bootstrap_registry_head input sections toolchain = Result.ok (.Ok reg) →
+    encodeReply r wi si input (alloc.vec.Vec.deref reg) sections snapshot.BOOTSTRAP_SOURCE w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp snapshot.BOOTSTRAP_SOURCE c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
-    ∃ d V R,
+    ∃ d V R, ∃ tailBytes : List U8,
       loadDirectory (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = .ok d ∧
       decodeProjection (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = some V ∧
       DerivedAgree (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) V ∧
       Leap.Image.decode (formatOfWith true snapshot.BOOTSTRAP_SOURCE fp) (bytesOfL (abs w).bytes) = some V.rows ∧
       EncoderTablesOK (bytesOfL (abs w).bytes) d V ∧
       WriterRowsWith input (some R) V.rows ∧
-      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 reg.val) ∧
-      BootstrapRegistryOf input sections toolchain R
+      WriterSectionsAgree input (bytesOfL (abs w).bytes) d (u8ListToUInt8 (reg.val ++ tailBytes)) ∧
+      BootstrapRegistryOf input sections toolchain R ∧
+      StreamModulesTail input sections tailBytes
 
 end Layered.Check

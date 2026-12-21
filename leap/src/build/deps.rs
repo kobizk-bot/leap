@@ -231,27 +231,28 @@ fn try_read_stand_in_sidecar(
     if lines.next()? != crate::artifact::hex(manifest_hash) {
         return None;
     }
-    let mut parsed: Vec<(&str, Hash)> = Vec::new();
+    let mut parsed: Vec<(&str, &str, Hash)> = Vec::new();
     for line in lines {
         if line.is_empty() {
             continue;
         }
         let (module, hex) = line.split_once(' ')?;
         let hash = crate::artifact::of_hex(hex).ok()?;
-        parsed.push((module, hash));
+        parsed.push((module, hex, hash));
     }
     if parsed.is_empty() {
         return Some(rustc_hash::FxHashMap::default());
     }
-    let mut manifest_map: rustc_hash::FxHashMap<&str, Hash> = Default::default();
+    let mut manifest_map: rustc_hash::FxHashMap<&str, &str> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(parsed.len(), Default::default());
     for line in manifest.lines() {
         let (module, hex) = line.split_once(' ')?;
-        let hash = crate::artifact::of_hex(hex).ok()?;
-        manifest_map.insert(module, hash);
+        manifest_map.insert(module, hex);
     }
     let mut out = rustc_hash::FxHashMap::with_capacity_and_hasher(parsed.len(), Default::default());
-    for (module, hash) in parsed {
-        if manifest_map.get(module) != Some(&hash) {
+    for (module, hex, hash) in parsed {
+        let &m_hex = manifest_map.get(module)?;
+        if m_hex != hex && crate::artifact::of_hex(m_hex).ok() != Some(hash) {
             return None;
         }
         out.insert(module.to_owned(), hash);
@@ -477,7 +478,7 @@ impl DependencySet {
         // `lossy-modules.txt`) is read consistently and any artifacts named by `modules.txt` remain unpruned while
         // `reader_lease` lives.
         let reader_lease = acquire_reader_lease(dir);
-        let (format, manifest, layers, raw_lossy, cached_idx) = {
+        let (format, manifest, manifest_hash, layers, raw_lossy, cached_idx) = {
             let _update_guard = lock_update(dir, false);
             let format = std::fs::read_to_string(dir.join("format")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
             let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
@@ -493,12 +494,11 @@ impl DependencySet {
             } else {
                 None
             };
-            (format, manifest, layers, raw_lossy, cached_idx)
+            (format, manifest, manifest_hash, layers, raw_lossy, cached_idx)
         };
         let toolchain = crate::artifact::toolchain();
         let ours = crate::artifact::hex(&toolchain);
         assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
-        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
         let store = dir.join("artifacts");
         let lines: Vec<&str> = manifest.lines().collect();
         if let Some(idx) = cached_idx {
@@ -1117,22 +1117,38 @@ impl DependencySet {
         let Ok(head_bytes) = std::fs::read(head) else { return false };
 
         let mut base_names = rustc_hash::FxHashSet::default();
-        let mut base_first_hash: Option<Hash> = None;
-        let mut base_last_hash: Option<Hash> = None;
+        let mut base_first_hex: Option<&str> = None;
+        let mut base_last_hex: Option<&str> = None;
         let mut base_len = 0usize;
         for line in base_manifest.lines() {
             if line.is_empty() {
                 continue;
             }
             let Some((name, hex_hash)) = line.split_once(' ') else { return false };
-            let Ok(hash) = crate::artifact::of_hex(hex_hash) else { return false };
-            if base_first_hash.is_none() {
-                base_first_hash = Some(hash);
+            if hex_hash.len() != 64 {
+                return false;
             }
-            base_last_hash = Some(hash);
+            if base_first_hex.is_none() {
+                base_first_hex = Some(hex_hash);
+            }
+            base_last_hex = Some(hex_hash);
             base_names.insert(name);
             base_len += 1;
         }
+        let base_first_hash = match base_first_hex {
+            Some(h) => {
+                let Ok(hash) = crate::artifact::of_hex(h) else { return false };
+                Some(hash)
+            }
+            None => None,
+        };
+        let base_last_hash = match base_last_hex {
+            Some(h) => {
+                let Ok(hash) = crate::artifact::of_hex(h) else { return false };
+                Some(hash)
+            }
+            None => None,
+        };
         let base_toolchain = base_layers.map_or(base_len, |l| l.toolchain);
         if base_toolchain > base_len {
             return false;
