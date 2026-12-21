@@ -805,10 +805,14 @@ type PageGroup = Shared<Vec<NodePage>>;
 /// Trie nodes have stable, consecutive numbers. Only the last page and group can be short.
 /// A snapshot shares all three levels. An edit copies the directory, group and page on its path
 /// the first time that path is written.
-#[inline]
-fn node_override_mask(n: u32) -> u64 {
-    let x = (n as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    (1u64 << (x & 63)) | (1u64 << ((x >> 6) & 63))
+#[derive(Clone, Default)]
+struct LaneNodes {
+    /// Exact 1-bit-per-node bitmap over inherited nodes (`0..frozen_len`) present in `overrides`.
+    edited_bits: Shared<Vec<u64>>,
+    /// Lane-local copies of edited inherited nodes (`n < frozen_len`).
+    overrides: im::HashMap<u32, Rc<Node>, rustc_hash::FxBuildHasher>,
+    /// Lane-local appended nodes (`n >= frozen_len`), kept out of inherited `groups`.
+    tail: Shared<Vec<NodePage>>,
 }
 
 #[derive(Clone, Default)]
@@ -817,12 +821,8 @@ struct Nodes {
     len: usize,
     /// Inherited zygote node count kept read-only in a forked lane (`0` outside a lane).
     frozen_len: usize,
-    /// Bloom filter over keys in `overrides`.
-    override_bloom: u64,
-    /// Lane-local copies of edited inherited nodes (`n < frozen_len`).
-    overrides: im::HashMap<u32, Rc<Node>, rustc_hash::FxBuildHasher>,
-    /// Lane-local appended nodes (`n >= frozen_len`), kept out of inherited `groups`.
-    tail: Shared<Vec<NodePage>>,
+    /// Lazily allocated on the first lane mutation so read-only frozen tries pay zero lookup/clone overhead.
+    lane: Option<Shared<LaneNodes>>,
 }
 
 impl Nodes {
@@ -835,27 +835,24 @@ impl Nodes {
     #[inline]
     fn get(&self, n: u32) -> &Node {
         let i = n as usize;
-        if self.frozen_len == 0 {
-            return &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN];
+        if let Some(lane) = &self.lane {
+            return self.get_layered(lane, i);
         }
-        self.get_layered(i)
+        &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN]
     }
 
     #[inline]
-    fn get_layered(&self, i: usize) -> &Node {
+    fn get_layered<'a>(&'a self, lane: &'a LaneNodes, i: usize) -> &'a Node {
         if i < self.frozen_len {
-            if self.override_bloom != 0 {
-                let mask = node_override_mask(i as u32);
-                if (self.override_bloom & mask) == mask
-                    && let Some(node) = self.overrides.get(&(i as u32))
-                {
-                    return node;
-                }
+            if let Some(&word) = lane.edited_bits.get(i >> 6)
+                && (word & (1u64 << (i & 63))) != 0
+            {
+                return lane.overrides.get(&(i as u32)).expect("edited_bits matches overrides");
             }
             &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN]
         } else {
             let j = i - self.frozen_len;
-            &self.tail[j / PAGE_LEN][j % PAGE_LEN]
+            &lane.tail[j / PAGE_LEN][j % PAGE_LEN]
         }
     }
 
@@ -864,17 +861,25 @@ impl Nodes {
         if self.frozen_len == 0 {
             return &mut self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN];
         }
+        let lane = self.lane.get_or_insert_with(Shared::default);
         if i < self.frozen_len {
-            if !self.overrides.contains_key(&n) {
+            let w = i >> 6;
+            let bit = 1u64 << (i & 63);
+            let edited = lane.edited_bits.get(w).copied().unwrap_or(0) & bit != 0;
+            if !edited {
                 let orig = &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN];
                 let copy = orig.clone_for_lane_edit();
-                self.override_bloom |= node_override_mask(n);
-                self.overrides.insert(n, Rc::new(copy));
+                let words = self.frozen_len.div_ceil(64);
+                if lane.edited_bits.len() < words {
+                    lane.edited_bits.resize(words, 0);
+                }
+                lane.edited_bits[w] |= bit;
+                lane.overrides.insert(n, Rc::new(copy));
             }
-            return Rc::make_mut(self.overrides.get_mut(&n).expect("override node just inserted"));
+            return Rc::make_mut(lane.overrides.get_mut(&n).expect("override node just inserted"));
         }
         let j = i - self.frozen_len;
-        &mut self.tail[j / PAGE_LEN][j % PAGE_LEN]
+        &mut lane.tail[j / PAGE_LEN][j % PAGE_LEN]
     }
 
     fn push(&mut self, node: Node) {
@@ -890,11 +895,12 @@ impl Nodes {
             self.len += 1;
             return;
         }
+        let lane = self.lane.get_or_insert_with(Shared::default);
         let j = self.len - self.frozen_len;
         if j.is_multiple_of(PAGE_LEN) {
-            self.tail.push(NodePage::default());
+            lane.tail.push(NodePage::default());
         }
-        self.tail.last_mut().unwrap().push(node);
+        lane.tail.last_mut().unwrap().push(node);
         self.len += 1;
     }
 
