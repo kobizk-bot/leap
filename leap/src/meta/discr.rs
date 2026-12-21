@@ -2561,7 +2561,7 @@ mod tests {
         for (i, label) in ["a", "b"].into_iter().enumerate() {
             let name = m.n(label);
             m.info.instances.push(InstEntry {
-                name, class, prio: 1000.into(), synth_order: Rc::new(Vec::new()), scope: None, module: i as u32,
+                name, class, prio: 1000.into(), synth_order: Arc::new(Vec::new()), scope: None, module: i as u32,
             });
             let mut trie = InstTrie::new();
             trie.insert(&[Key::Star], i as u32);
