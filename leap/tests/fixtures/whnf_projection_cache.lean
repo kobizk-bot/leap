@@ -50,15 +50,20 @@ run_meta do
   guard fail
   guard ((← whnf (.proj ``Prod 0 call)).isConstOf ``Bool.true)
 
--- Even a constructor target needs its own recursion frame.
+-- Even a constructor target needs its own recursion frame. A failure there
+-- must not reduce the field or record a let unfolding.
 run_meta do
-  let target ← whnf (mkApp (mkConst ``flags) (mkNatLit 1))
-  let field := mkProj ``Prod 0 target
-  let fail ← tryCatchRuntimeEx (do
-    discard <| withRecDepth ((← getMaxRecDepth) - 1) <| whnf field
-    pure false) (fun ex => pure ex.isMaxRecDepth)
-  guard fail
-  guard ((← whnf field).isConstOf ``Bool.true)
+  let nat := mkConst ``Nat
+  withLetDecl `x nat (mkNatLit 0) fun x => withTrackingZetaDelta do
+    let pair := mkApp4 (mkConst ``Prod.mk [1, 1]) nat nat x x
+    let field := mkProj ``Prod 0 pair
+    let fail ← tryCatchRuntimeEx (do
+      discard <| withRecDepth ((← getMaxRecDepth) - 1) <| whnf field
+      pure false) (fun ex => pure ex.isMaxRecDepth)
+    unless fail do throwError "expected the target to require a recursion frame"
+    if (← getZetaDeltaFVarIds).contains x.fvarId! then throwError "reduced a field after hitting the recursion limit"
+    discard <| whnf field
+    unless (← getZetaDeltaFVarIds).contains x.fvarId! do throwError "retry did not reduce the field"
 
 -- A hit at default transparency cannot authorize more restrictive reductions.
 run_meta do

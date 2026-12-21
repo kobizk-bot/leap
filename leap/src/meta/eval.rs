@@ -435,6 +435,9 @@ impl Meta {
             return Ok(field.map(Val::closed));
         }
         let out = self.eval_loop(s, Spine::new(), s.is_closed().then_some(s.e), None)?;
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+            return Ok(None);
+        }
         if let Some(v) = self.eval_extract_ctor_field(&out, i) {
             return Ok(Some(v));
         }
@@ -914,42 +917,38 @@ impl Meta {
                 let us_len = self.st.lv.list_get(actual_us).len();
                 let nparams = p.nparams as usize;
                 if unfoldable {
-                    if !spine.is_empty()
+                    let field = if !spine.is_empty()
                         && self.opts.reducible_class_field
                         && self.transparency == T::Reducible
                         && spine.len() > nparams
                         && let Some(proj_i) = self.eval_direct_proj(c, nparams, us_len)
                     {
                         let target_v = spine[spine.len() - 1 - nparams];
-                        if let Some(field_val) = self.eval_project_val(target_v, proj_i, Some(T::Instances))? {
-                            spine.truncate(spine.len() - (nparams + 1));
-                            self.record_unfold(c);
-                            let out = self.eval_loop(field_val, spine, None, None)?;
-                            val = out.val;
-                            spine = out.spine;
-                            orig = out.orig;
-                            let E::Const(c2, _) = self.st.get(val.e) else { return Ok(None) };
-                            if c2 == target {
-                                return Ok(Some(self.quote_val_spine(val, &spine, orig)));
-                            }
-                            c = c2;
-                            continue;
+                        let field = self.eval_project_val(target_v, proj_i, Some(T::Instances))?;
+                        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+                            return Ok(None);
                         }
-                    }
-                    let Some(ci) = self.find(c) else { return Ok(None) };
-                    if ci.lparams.len() != us_len {
-                        return Ok(None);
-                    }
-                    let Some(body) = self.env.value(&self.st, ci) else { return Ok(None) };
-                    let lenv = if ci.lparams.is_empty() || (self.st.ex.flags(body) & F_LPARAM) == 0 {
-                        LEnv::EMPTY
+                        field
+                    } else { None };
+                    let next_val = if let Some(field) = field {
+                        spine.truncate(spine.len() - (nparams + 1));
+                        field
                     } else {
-                        let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
-                        let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(actual_us));
-                        self.eval_arena.push_lenv(&ps, &usv)
+                        let Some(ci) = self.find(c) else { return Ok(None) };
+                        if ci.lparams.len() != us_len {
+                            return Ok(None);
+                        }
+                        let Some(body) = self.env.value(&self.st, ci) else { return Ok(None) };
+                        let lenv = if ci.lparams.is_empty() || (self.st.ex.flags(body) & F_LPARAM) == 0 {
+                            LEnv::EMPTY
+                        } else {
+                            let ps: SmallVec<[Name; 8]> = SmallVec::from_slice(&ci.lparams);
+                            let usv: SmallVec<[Level; 8]> = SmallVec::from_slice(self.st.lv.list_get(actual_us));
+                            self.eval_arena.push_lenv(&ps, &usv)
+                        };
+                        self.make_val(body, BEnv::EMPTY, lenv)
                     };
                     self.record_unfold(c);
-                    let next_val = self.make_val(body, BEnv::EMPTY, lenv);
                     let out = self.eval_loop(next_val, spine, None, None)?;
                     val = out.val;
                     spine = out.spine;
@@ -979,6 +978,9 @@ impl Meta {
                         orig = out.orig;
                     }
                 } else {
+                    return Ok(None);
+                }
+                if self.hb.timeout == Some(super::Timeout::RecDepth) {
                     return Ok(None);
                 }
                 let E::Const(c2, _) = self.st.get(val.e) else { return Ok(None) };
