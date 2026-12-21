@@ -8888,7 +8888,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
 /// another, its initial state.
 
 /// Incrementally fold a `source_map` extension (`classExtension`, `Match.Extension`) over `dependency_layer`
-/// collapsed by non-empty image entry arrays (`entry_key`), so lanes reuse zygote checkpoints across views
+/// collapsed by non-empty image entry arrays (`nonempty_entry_key`), so lanes reuse zygote checkpoints across views
 /// that only differ in images without entries for this extension.
 fn source_map_dep_state<C: Core>(
     rt: &mut Rt<H<C>>, p: Ref<'_>, i: usize, name: &str, image_table: &ImageEntryTable, ctx: Ref<'_>,
