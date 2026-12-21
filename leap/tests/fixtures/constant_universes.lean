@@ -144,4 +144,47 @@ run_elab do
       guard (ctx.opts.getBool `pp.universes false)
       guard ((← data.toString) == "Unknown identifier `notInScope`")
 
+-- A lazy message can capture a term returned by inference. Formatting it
+-- has its own metavariable state but the term keeps its caller's names.
+run_meta do
+  let nat := mkConst ``Nat
+  let α ← mkFreshExprMVar (mkSort 1)
+  let u ← mkFreshLevelMVar
+  let type := mkApp2 (mkConst ``Prod [0, u]) α (mkSort u)
+  let t ← withLocalDeclD `g (← mkArrow nat type) fun g =>
+    inferType (mkApp g (mkNatLit 0))
+  let m := α.mvarId!
+  let l := u.mvarId!
+  let valid := fun (e : Expr) => Id.run do
+    let .app (.app _ (.mvar a)) (.sort (.mvar b)) := e | return false
+    return a == m && b == l
+  let saved ← addMessageContext <| .lazy fun _ => pure m!"{valid t}"
+  m.assign nat
+  assignLevelMVar l .zero
+  for _ in [:2] do
+    guard ((← saved.toString) == "true")
+    guard (valid t)
+    guard ((← instantiateMVars α) == nat)
+    guard ((← instantiateLevelMVars u) == .zero)
+
+-- A failed application has a private universe in its diagnostic. Neither
+-- constructing the error nor formatting it can declare it in the caller.
+axiom box.{u} (_ : Type u) : Nat
+
+run_meta do
+  let count := fun (m : MetavarContext) => m.lDecls.foldl (init := 0) fun n _ _ => n + 1
+  let before ← getMCtx
+  let saved ← try
+    discard <| mkAppM ``box #[mkNatLit 0]
+    pure MessageData.nil
+  catch ex => pure ex.toMessageData
+  let caught ← getMCtx
+  guard (count caught == count before)
+  for i in [:2] do
+    guard (!(← saved.toString).isEmpty)
+    discard <| inferType (mkApp (mkConst ``Nat.succ) (mkNatLit i))
+    let after ← getMCtx
+    guard (count after == count caught)
+    guard (after.lmvarCounter == caught.lmvarCounter)
+
 end UniverseArguments
