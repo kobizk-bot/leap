@@ -846,7 +846,7 @@ impl<'a> ConstHasher<'a> {
                 }
                 Kind::Thm { value, all } => {
                     h.update(&[2]);
-                    let vh = self.expr_hash(env.thm_value(self.st, value));
+                    let vh = self.expr_hash(env.thm_value(self.st, value).expect("completed theorem in artifact"));
                     h.update(&vh);
                     self.hash_block(&mut h, all);
                 }

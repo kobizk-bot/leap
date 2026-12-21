@@ -1331,14 +1331,22 @@ pub struct Category {
 }
 
 /// What parsing a command sees of the environment: the token table and the categories.
+/// A scoped parser-extension entry deferred until its namespace is activated in single-module builds.
+#[derive(Clone)]
+pub enum DeferredScoped {
+    Flat(super::flat_parsers::FlatScoped),
+    Decoded(Scoped),
+    Raw(Arc<str>, crate::parse::state::Entry),
+}
+
 #[derive(Clone)]
 pub struct Scope {
     pub tokens: TokenTable,
     pub cats: im::HashMap<Name, Shared<Category>>,
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
-    /// Uncompiled scoped entries deferred until their namespace is activated in single-module builds.
-    pub deferred_scoped: im::HashMap<Name, Arc<Vec<(Arc<str>, crate::parse::state::Entry)>>>,
+    /// Scoped entries deferred until their namespace is activated in single-module builds.
+    pub deferred_scoped: im::HashMap<Name, Arc<Vec<DeferredScoped>>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
     pub kinds: crate::name::NameSet,

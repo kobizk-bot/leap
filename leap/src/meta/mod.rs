@@ -2521,7 +2521,8 @@ impl Meta {
         if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
             return entry.get(self.exported_lookup).is_some();
         }
-        !self.is_hidden(n) && self.seen_form::<true>(n).is_some()
+        !self.is_hidden(n) && (self.seen_form::<true>(n).is_some()
+            || self.pending_nested(n, self.exported_lookup).is_some())
     }
 
     /// What [`Meta::find`] of `n` finds, decided without decoding it, noting the lookup as `find` does.
@@ -2572,9 +2573,34 @@ impl Meta {
             }
             return None;
         }
-        let (i, axiom) = self.seen_form::<KERNEL>(n)?;
-        self.note_find(n);
-        Some(Resolved::Indexed { i, axiom })
+        if let Some((i, axiom)) = self.seen_form::<KERNEL>(n) {
+            self.note_find(n);
+            return Some(Resolved::Indexed { i, axiom });
+        }
+        self.pending_nested(n, self.exported_lookup).map(Resolved::Aux)
+    }
+
+    /// Nested constants are part of the proof's installation. An earlier
+    /// command or a branch hiding that installation cannot see them.
+    pub(super) fn pending_nested(&self, n: Name, public: bool) -> Option<&crate::env::Const> {
+        if !self.env.has_pending_theorems() { return None; }
+        let public = public && self.is_export_module();
+        let (parent, i, realized) = if let Some((parent, i)) = self.env.proof_parent(&self.st, n, |p| self.branch_installation(p)) {
+            (parent, i, None)
+        } else {
+            let (parent, i, c) = self.env.proof_realization(n, public, |p| self.branch_installation(p))?;
+            (parent, i, Some(c))
+        };
+        if self.is_hidden(parent)
+            || self.seen_form::<false>(parent)?.0 != i
+            || public && realized.is_none() && !self.contains_public(parent)
+        {
+            return None;
+        }
+        let c = realized.or_else(|| self.env.nested_constant(&self.st, i, n, public))?;
+        if self.searching > 0 { self.searched_hidden.set(true); }
+        self.found.borrow_mut().aux = true;
+        Some(c)
     }
 
     #[inline(always)]
@@ -2619,7 +2645,9 @@ impl Meta {
             }
             return None;
         }
-        let (_, tag, _) = self.seen_form_with_kind::<false>(n)?;
+        let Some((_, tag, _)) = self.seen_form_with_kind::<false>(n) else {
+            return self.pending_nested(n, self.exported_lookup).map(|c| c.kind.tag());
+        };
         self.note_find(n);
         Some(tag)
     }
