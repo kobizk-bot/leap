@@ -316,54 +316,12 @@ impl<C: Core> Elab<C> {
             } else if ik == self.k.val_config_item {
                 let name = self.plain_field_name(&item.arg(1))?;
                 let val = item.arg(3);
-                if name == "config" {
-                    self.parse_config_struct_literal(&mut cfg, kind, &val)?;
-                } else {
-                    self.set_val_config(&mut cfg, kind, &name, &val)?;
-                }
+                self.set_val_config(&mut cfg, kind, &name, &val)?;
             } else {
                 return None;
             }
         }
         Some(cfg)
-    }
-
-    fn parse_config_struct_literal(&self, cfg: &mut SolveByElimConfig, kind: ConfigKind, val: &Syntax) -> Option<()> {
-        if val.kind() != self.k.struct_inst {
-            return None;
-        }
-        // Reject `{ s with ... }`, `..`, or `{ ... : T }` so Lean handles them.
-        if val.arg(1).nargs() > 0 || val.arg(3).arg(0).nargs() > 0 || val.arg(4).nargs() > 0 {
-            return None;
-        }
-        // `(config := { ... })` replaces the whole config (matching `Config.lean`'s `{valSrc, source with}`).
-        *cfg = match kind {
-            ConfigKind::SolveByElim => SolveByElimConfig::solve_by_elim_default(),
-            ConfigKind::ApplyRules => SolveByElimConfig::apply_rules_default(),
-        };
-        let fields = val.arg(2).arg(0);
-        for f in fields.args().iter().step_by(2) {
-            if f.kind() != self.k.struct_inst_field {
-                return None;
-            }
-            let lval = f.arg(0);
-            // Simple identifier lval with no nested projections/indices.
-            if lval.nargs() < 2 || lval.arg(1).nargs() > 0 {
-                return None;
-            }
-            let field_name = self.plain_field_name(&lval.arg(0))?;
-            let opt_def = f.arg(1);
-            if opt_def.nargs() < 3 || opt_def.arg(0).nargs() > 0 || opt_def.arg(1).nargs() > 0 {
-                return None;
-            }
-            let fdef = opt_def.arg(2);
-            if fdef.kind() != self.k.struct_inst_field_def || fdef.nargs() < 3 {
-                return None;
-            }
-            let rhs = fdef.arg(2);
-            self.set_val_config(cfg, kind, &field_name, &rhs)?;
-        }
-        Some(())
     }
 
     fn plain_field_name(&self, stx: &Syntax) -> Option<String> {
@@ -400,8 +358,9 @@ impl<C: Core> Elab<C> {
                 cfg.max_depth = s.parse::<usize>().ok()?;
             }
             "transparency" => {
-                // Accept only scope-independent forms (`.ctor` or fully qualified); bare/partial names depend on
-                // open namespaces or resolve to other constants (e.g. `default` -> `Inhabited.default`).
+                // Match `Lean.Elab.ConfigEval.EvalTerm.resolveAtomicNameForConstNamespace`:
+                // bare atomic names, `.ctor`, and fully qualified names resolve independently of open namespaces;
+                // partially qualified names depend on scope and fall back to Lean.
                 let (is_dot, s) = self.ctor_name_with_dot(val)?;
                 cfg.transparency = if is_dot {
                     match s.as_str() {
@@ -415,12 +374,12 @@ impl<C: Core> Elab<C> {
                     }
                 } else {
                     match s.as_str() {
-                        "Lean.Meta.TransparencyMode.all" => T::All,
-                        "Lean.Meta.TransparencyMode.default" => T::Default,
-                        "Lean.Meta.TransparencyMode.reducible" => T::Reducible,
-                        "Lean.Meta.TransparencyMode.instances" => T::Instances,
-                        "Lean.Meta.TransparencyMode.none" => T::None,
-                        "Lean.Meta.TransparencyMode.implicit" => T::Implicit,
+                        "all" | "Lean.Meta.TransparencyMode.all" => T::All,
+                        "default" | "Lean.Meta.TransparencyMode.default" => T::Default,
+                        "reducible" | "Lean.Meta.TransparencyMode.reducible" => T::Reducible,
+                        "instances" | "Lean.Meta.TransparencyMode.instances" => T::Instances,
+                        "none" | "Lean.Meta.TransparencyMode.none" => T::None,
+                        "implicit" | "Lean.Meta.TransparencyMode.implicit" => T::Implicit,
                         _ => return None,
                     }
                 };
@@ -436,9 +395,9 @@ impl<C: Core> Elab<C> {
                     }
                 } else {
                     match s.as_str() {
-                        "Lean.Meta.ApplyNewGoals.nonDependentFirst" => ApplyNewGoals::NonDependentFirst,
-                        "Lean.Meta.ApplyNewGoals.nonDependentOnly" => ApplyNewGoals::NonDependentOnly,
-                        "Lean.Meta.ApplyNewGoals.all" => ApplyNewGoals::All,
+                        "nonDependentFirst" | "Lean.Meta.ApplyNewGoals.nonDependentFirst" => ApplyNewGoals::NonDependentFirst,
+                        "nonDependentOnly" | "Lean.Meta.ApplyNewGoals.nonDependentOnly" => ApplyNewGoals::NonDependentOnly,
+                        "all" | "Lean.Meta.ApplyNewGoals.all" => ApplyNewGoals::All,
                         _ => return None,
                     }
                 };
@@ -1398,49 +1357,8 @@ mod tests {
         let opt_bad = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![bad])]);
         assert!(el.parse_solve_by_elim_config(&opt_bad, ConfigKind::ApplyRules).is_none());
 
-        // `(config := { maxDepth := 3 })` after `-symm` resets `symm` back to default (`true`).
-        let mk_field = |el: &mut Elab<Meta>, name: &str, rhs: Syntax| {
-            let lval = Syntax::node(el.k.null, vec![Syntax::ident(el.m.n(name)), Syntax::node(el.k.null, vec![])]);
-            let fdef = Syntax::node(el.k.struct_inst_field_def, vec![Syntax::atom(":="), Syntax::node(el.k.null, vec![]), rhs]);
-            let opt_def = Syntax::node(el.k.null, vec![Syntax::node(el.k.null, vec![]), Syntax::node(el.k.null, vec![]), fdef]);
-            Syntax::node(el.k.struct_inst_field, vec![lval, opt_def])
-        };
-        let num3 = Syntax::node(el.k.num, vec![Syntax::atom("3")]);
-        let depth3 = mk_field(&mut el, "maxDepth", num3);
-        let struct_lit = Syntax::node(
-            el.k.struct_inst,
-            vec![
-                Syntax::atom("{"),
-                Syntax::node(el.k.null, vec![]),
-                Syntax::node(el.k.struct_inst_fields, vec![Syntax::node(el.k.null, vec![depth3])]),
-                Syntax::node(el.k.opt_ellipsis, vec![Syntax::node(el.k.null, vec![])]),
-                Syntax::node(el.k.null, vec![]),
-                Syntax::atom("}"),
-            ],
-        );
-        let cfg_item = Syntax::node(
-            el.k.config_item,
-            vec![Syntax::node(
-                el.k.val_config_item,
-                vec![
-                    Syntax::atom("("),
-                    Syntax::ident(el.m.n("config")),
-                    Syntax::atom(":="),
-                    struct_lit,
-                    Syntax::atom(")"),
-                ],
-            )],
-        );
-        let opt_reset = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![no_symm.clone(), cfg_item.clone()])]);
-        let cfg_reset = el.parse_solve_by_elim_config(&opt_reset, ConfigKind::SolveByElim).expect("should parse");
-        assert_eq!(cfg_reset.max_depth, 3);
-        assert!(cfg_reset.symm, "(config := ...) must reset earlier -symm");
-        let opt_after = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![cfg_item, no_symm])]);
-        let cfg_after = el.parse_solve_by_elim_config(&opt_after, ConfigKind::SolveByElim).expect("should parse");
-        assert_eq!(cfg_after.max_depth, 3);
-        assert!(!cfg_after.symm);
-
-        // Scope-dependent bare/partial enum names fall back (`None`); `.ctor` and fully qualified names parse.
+        // `(config := { ... })` is rejected by Lean 4.36's `declare_config_elab ... where omit ...`,
+        // so it must fall back (`None`) for Lean's `Invalid configuration option` diagnostic.
         let mk_val = |el: &mut Elab<Meta>, field: &str, val: Syntax| {
             let item = Syntax::node(
                 el.k.val_config_item,
@@ -1448,11 +1366,23 @@ mod tests {
             );
             Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![Syntax::node(el.k.config_item, vec![item])])])
         };
-        for bare in ["default", "all", "none", "reducible", "TransparencyMode.reducible"] {
-            let v = Syntax::ident(el.m.n(bare));
-            let opt_b = mk_val(&mut el, "transparency", v);
-            assert!(el.parse_solve_by_elim_config(&opt_b, ConfigKind::SolveByElim).is_none(), "bare/partial {bare} must fall back");
+        let empty_struct = Syntax::node(el.k.struct_inst, vec![Syntax::atom("{"), Syntax::atom("}")]);
+        let opt_cfg = mk_val(&mut el, "config", empty_struct);
+        assert!(el.parse_solve_by_elim_config(&opt_cfg, ConfigKind::SolveByElim).is_none());
+
+        // Partially qualified enum names depend on open namespaces and fall back (`None`);
+        // bare atomic names, `.ctor`, and fully qualified names match `ConfigEval`.
+        for partial in ["TransparencyMode.reducible", "Meta.TransparencyMode.default"] {
+            let v = Syntax::ident(el.m.n(partial));
+            let opt_p = mk_val(&mut el, "transparency", v);
+            assert!(el.parse_solve_by_elim_config(&opt_p, ConfigKind::SolveByElim).is_none(), "partial {partial} must fall back");
         }
+        let bare_def = Syntax::ident(el.m.n("default"));
+        let opt_bare_def = mk_val(&mut el, "transparency", bare_def);
+        assert_eq!(el.parse_solve_by_elim_config(&opt_bare_def, ConfigKind::SolveByElim).unwrap().transparency, T::Default);
+        let bare_red = Syntax::ident(el.m.n("reducible"));
+        let opt_bare_red = mk_val(&mut el, "transparency", bare_red);
+        assert_eq!(el.parse_solve_by_elim_config(&opt_bare_red, ConfigKind::SolveByElim).unwrap().transparency, T::Reducible);
         let dot_red = Syntax::node(el.k.dot_ident, vec![Syntax::atom("."), Syntax::ident(el.m.n("reducible"))]);
         let opt_dot = mk_val(&mut el, "transparency", dot_red);
         assert_eq!(el.parse_solve_by_elim_config(&opt_dot, ConfigKind::SolveByElim).unwrap().transparency, T::Reducible);

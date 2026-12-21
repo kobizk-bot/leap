@@ -6,28 +6,31 @@ import Lean.Elab.Tactic.SolveByElim
 example (P : Prop) : P := by
   solve_by_elim [noSuchLemma]
 
--- 2a. `(config := { ... })` replaces earlier options (`-symm` is reset back to `true`).
-attribute [symm] Eq.symm
-
+-- 2a. Lean 4.36's `declare_config_elab ... where omit ...` rejects `(config := ...)`.
+/--
+error: Invalid configuration option `config` for `Lean.Meta.SolveByElim.SolveByElimConfig`
+---
+error: failed
+-/
+#guard_msgs in
 example {a b : Nat} (h : b = a) : a = b := by
   solve_by_elim -symm (config := { maxDepth := 3 })
 
-example {a b : Nat} (h : b = a) : a = b := by
-  fail_if_success solve_by_elim (config := { maxDepth := 3 }) -symm
-  solve_by_elim
-
--- 2b. Bare `default` is `Inhabited.default : TransparencyMode` (`.all`), not `.default`;
--- bare `reducible` is an unknown identifier unless the namespace is open.
+-- 2b. `ConfigEval` resolves bare enum names in `TransparencyMode`, while partial qualified names
+-- depend on open namespaces.
 @[irreducible] def SbeIrredTrue : Prop := True
 
 example : SbeIrredTrue := by
-  fail_if_success solve_by_elim (transparency := .default) only [trivial]
-  solve_by_elim (transparency := default) only [trivial]
+  fail_if_success solve_by_elim (transparency := default) only [trivial]
+  solve_by_elim (transparency := all) only [trivial]
 
-/-- error: Unknown identifier `reducible` -/
-#guard_msgs in
 example (h : Nat) : Nat := by
   solve_by_elim (transparency := reducible)
+
+/-- error: Unknown constant `TransparencyMode.reducible` -/
+#guard_msgs in
+example (h : Nat) : Nat := by
+  solve_by_elim (transparency := TransparencyMode.reducible)
 
 -- 3. Two `@[symm]` lemmas on the same relation preserve stock's candidate order.
 inductive SbeSymmRel : Nat → Nat → Type where
