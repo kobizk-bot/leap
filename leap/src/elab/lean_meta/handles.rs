@@ -872,7 +872,7 @@ impl Handles {
     /// Saved Lean values own their handles independently of the cache. Release unread projected fields
     /// when a module ends, following newly unreferenced children without revisiting retained graphs.
     pub(super) fn collect_lasting(&mut self) {
-        self.collect_lasting_from(0);
+        self.collect_lasting_from(self.zygote_entries_len);
         self.lasting_live = self.entries[self.zygote_entries_len..].iter().filter(|e| e.is_some()).count();
         self.lasting_since_sweep = 0;
     }
@@ -907,7 +907,7 @@ impl Handles {
                     while let Some(child) = children_to_release.pop() {
                         if child.is_scalar() { continue; }
                         match kind_of(child) {
-                            Some((K_EXPR | K_LEVEL, HandleSlot::Global(j))) if j >= start => todo.push(j),
+                            Some((K_EXPR | K_LEVEL, slot)) => if let HandleSlot::Global(j) = slot && j >= start { todo.push(j); },
                             _ if child.is_sole_reference() => children_to_release.extend(child.children()),
                             _ => {}
                         }
