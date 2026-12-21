@@ -311,10 +311,12 @@ pub(super) struct CallbackCheckpoint {
 }
 
 /// A compressed `MetavarContext` built by `compress_unsynced` from a tracked context without
-/// rolling back the engine. Retained only while Lean still holds `out`; if `sync_go` later sees
-/// `out`, it restores `base`'s version and replays the compressed reassignments onto the engine.
+/// rolling back the engine. Retained only while Lean still holds `out`; if `sync_go` or `base_of`
+/// later sees `out` (or a Lean-side extension of `out`), it restores `base`'s version and replays
+/// the compressed reassignments onto the engine.
 #[derive(Clone)]
 struct CompressedAlias {
+    seq: u64,
     out: Obj<lean::MetavarContext>,
     base: Obj<lean::MetavarContext>,
     exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
@@ -398,6 +400,10 @@ pub struct Sync<C: Core> {
     held: FxHashMap<usize, Version<C::Point>>,
     /// Unsynced path-compressed copies of tracked contexts, keyed by the compressed context's address.
     compressed: FxHashMap<usize, CompressedAlias>,
+    /// Monotonic sequence number for `compressed` entries (newest-first search in `base_of`).
+    alias_seq: u64,
+    /// Threshold at which `compress_unsynced` prunes unreferenced `compressed` entries.
+    compressed_prune_at: usize,
     /// The native simp runs whose Lean callbacks run, innermost last.
     runs: Vec<RunContext<C::Point>>,
     /// The next version's `seq`.
@@ -759,6 +765,8 @@ impl<C: Core> Sync<C> {
             live_versions: Vec::new(),
             held: FxHashMap::default(),
             compressed: FxHashMap::default(),
+            alias_seq: 0,
+            compressed_prune_at: 64,
             runs: Vec::new(),
             seq: 0,
             until_collection: 0,
@@ -823,6 +831,8 @@ impl<C: Core> Sync<C> {
             .filter(|(_, a)| !clamped_addrs.contains(&a.base.borrow().addr()))
             .map(|(&k, v)| (k, v.clone()))
             .collect();
+        s.alias_seq = self.alias_seq;
+        s.compressed_prune_at = (s.compressed.len() * 2).max(64);
         s.seq = self.seq;
         s.until_collection = self.until_collection;
         s.depth = self.depth;
@@ -871,6 +881,7 @@ impl<C: Core> Sync<C> {
         self.live_versions = caller.live_versions;
         self.held = caller.held;
         self.compressed = caller.compressed;
+        self.compressed_prune_at = (self.compressed.len() * 2).max(64);
         self.level_extensions = caller.level_extensions;
         self.depth = caller.depth;
         self.base_floor = caller.base_floor;
@@ -920,6 +931,7 @@ impl<C: Core> Sync<C> {
         self.live_versions.clear();
         self.held.clear();
         self.compressed.clear();
+        self.compressed_prune_at = 64;
         self.level_extensions.clear();
         self.base_floor = 0;
         self.base_watermark = 0;
@@ -1062,6 +1074,7 @@ impl<C: Core> Sync<C> {
     /// Keep the base, current context, active call floors, and contexts Lean can still restore.
     fn collect_versions(&mut self) {
         self.compressed.retain(|_, a| held(a.out.borrow().erase()));
+        self.compressed_prune_at = (self.compressed.len() * 2).max(64);
         let last = self.versions.len().saturating_sub(1);
         let base_floor = self.base_floor;
         let floors = &self.floors;
@@ -3008,6 +3021,94 @@ enum Base<'m> {
     Reconcile(usize, Added<'m>, Removed),
 }
 
+/// Whether `base_addr` is restorable at or above the active `(floor, watermark)`.
+fn alias_base_restorable<C: Core>(sync: &Sync<C>, base_addr: usize, top: usize, floor: usize, watermark: u64) -> bool {
+    sync.versions[top].addr() == base_addr
+        || sync.find_version_by_addr(base_addr).is_some_and(|i| i >= floor)
+        || sync.held.get(&base_addr).is_some_and(|v| v.seq >= watermark)
+}
+
+/// If `addr` is a live `CompressedAlias` whose `base` is at or above `(floor, watermark)`, restore
+/// `base`, replay the compressed reassignments onto the engine, and record the compressed context
+/// as the new top `Version`.
+fn restore_compressed_alias<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    addr: usize,
+    floor: usize,
+    watermark: u64,
+) -> R<bool> {
+    let Some(alias) = rt.host.sync.compressed.get(&addr).cloned() else {
+        return Ok(false);
+    };
+    let top = rt.host.sync.versions.len() - 1;
+    let base_addr = alias.base.borrow().addr();
+    let restored = if rt.host.sync.versions[top].addr() == base_addr {
+        true
+    } else if let Some(i) = rt.host.sync.find_version_by_addr(base_addr).filter(|&i| i >= floor) {
+        with_postponed(rt, |rt| restore_version(rt, i));
+        true
+    } else if rt.host.sync.held.get(&base_addr).is_some_and(|v| v.seq >= watermark) {
+        let v = rt.host.sync.held.remove(&base_addr).expect("a held version");
+        with_postponed(rt, |rt| restore_held(rt, v));
+        true
+    } else {
+        false
+    };
+    if !restored {
+        return Ok(false);
+    }
+    for (name, new_val) in &alias.exprs {
+        if !new_val.borrow().is_external() {
+            rt.host.hs.lean_assigned_values = true;
+        }
+        if let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(name.borrow()))
+            && rt.elab().m.assignment(j).is_some()
+        {
+            let ctx = rt.elab().m.mdecl(j).lctx;
+            let x = to_expr_in(rt, ctx, new_val.borrow().erase())?;
+            if rt.elab().m.assignment(j) != Some(x) {
+                rt.elab().m.reassign_pub(j, x);
+            }
+        }
+    }
+    for (id, new_lvl) in &alias.levels {
+        if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(id.borrow()))
+            && rt.elab().m.lassignment(j).is_some()
+        {
+            let lv = super::handles::to_level(&mut rt.host, new_lvl.borrow().erase())?;
+            if rt.elab().m.lassignment(j) != Some(lv) {
+                rt.elab().m.lreassign_pub(j, lv);
+            }
+        }
+    }
+    rt.host.sync.compressed.remove(&addr);
+    if let Some(last) = rt.host.sync.versions.last() {
+        let open = last.open.clone();
+        let lmvars = last.lmvars.clone();
+        let lopen = last.lopen.clone();
+        let depth = last.depth;
+        let declared = last.declared.clone();
+        let point = rt.elab().m.point();
+        let mvars = rt.elab().m.num_mvars();
+        let renamed = rt.host.hs.renames();
+        rt.host.sync.record(Version {
+            obj: Some(alias.out),
+            point: Some(point),
+            seq: 0,
+            mvars,
+            open,
+            lmvars,
+            lopen,
+            depth,
+            declared,
+            renamed,
+            clamped: false,
+        });
+        rt.host.sync.scanned_revision = None;
+    }
+    Ok(true)
+}
+
 /// Find the version `m` (borrowed) continues from, bounded below by the active floor `(floor, watermark)`.
 /// Restores only versions at or above `floor` (and held versions with `seq >= watermark`).
 fn base_of<'m, C: Core>(
@@ -3017,8 +3118,10 @@ fn base_of<'m, C: Core>(
     floor: usize,
     watermark: u64,
 ) -> R<Base<'m>> {
+    const MAX_ALIAS_BASE_PROBES: usize = 16;
     let floor_maps_empty = maps_empty(rt.host.sync.versions[floor].context());
     let mut sibling = false;
+    let mut checked_aliases = false;
     let mut live_pos = rt.host.sync.live_versions.len();
     while live_pos > 0 {
         live_pos -= 1;
@@ -3033,11 +3136,47 @@ fn base_of<'m, C: Core>(
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
         // Every context extends an empty one: skip detached empty versions above the floor.
         if i > floor && is_empty(base.borrow()) { continue; }
-        let Some(mut a) = extension(base.borrow(), m) else { continue };
-        if !a.reassigns() || equal_reassignments(rt, &mut a)? {
-            return Ok(Base::Extend(i, a));
+        if let Some(mut a) = extension(base.borrow(), m) {
+            if !a.reassigns() || equal_reassignments(rt, &mut a)? {
+                return Ok(Base::Extend(i, a));
+            }
+            sibling = true;
         }
-        sibling = true;
+        // After checking `top`, try newest live compressed aliases before rolling back to an
+        // older ancestor or falling through to `Reconcile` on a Lean-side extension of an alias.
+        if i == top && !checked_aliases && !rt.host.sync.compressed.is_empty() {
+            checked_aliases = true;
+            let mut aliases: Vec<(u64, usize)> = rt.host.sync.compressed.iter()
+                .filter(|(_, a)| alias_base_restorable(&rt.host.sync, a.base.borrow().addr(), top, floor, watermark))
+                .map(|(&k, a)| (a.seq, k))
+                .collect();
+            aliases.sort_unstable_by(|a, b| b.cmp(a));
+            for (_, k) in aliases.into_iter().take(MAX_ALIAS_BASE_PROBES) {
+                let alias_out = rt.host.sync.compressed[&k].out.clone();
+                let Some(mut a) = extension(alias_out.borrow(), m) else { continue };
+                if !a.reassigns() || equal_reassignments(rt, &mut a)? {
+                    if restore_compressed_alias(rt, k, floor, watermark)? {
+                        return Ok(Base::Extend(rt.host.sync.versions.len() - 1, a));
+                    }
+                }
+            }
+        }
+    }
+    if !checked_aliases && !rt.host.sync.compressed.is_empty() {
+        let mut aliases: Vec<(u64, usize)> = rt.host.sync.compressed.iter()
+            .filter(|(_, a)| alias_base_restorable(&rt.host.sync, a.base.borrow().addr(), top, floor, watermark))
+            .map(|(&k, a)| (a.seq, k))
+            .collect();
+        aliases.sort_unstable_by(|a, b| b.cmp(a));
+        for (_, k) in aliases.into_iter().take(MAX_ALIAS_BASE_PROBES) {
+            let alias_out = rt.host.sync.compressed[&k].out.clone();
+            let Some(mut a) = extension(alias_out.borrow(), m) else { continue };
+            if !a.reassigns() || equal_reassignments(rt, &mut a)? {
+                if restore_compressed_alias(rt, k, floor, watermark)? {
+                    return Ok(Base::Extend(rt.host.sync.versions.len() - 1, a));
+                }
+            }
+        }
     }
     if sibling {
         let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter()
@@ -3142,72 +3281,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         with_postponed(rt, |rt| restore_held(rt, v));
         return Ok(());
     }
-    if let Some(alias) = rt.host.sync.compressed.get(&addr).cloned() {
-        let base_addr = alias.base.borrow().addr();
-        let restored = if rt.host.sync.versions[top].addr() == base_addr {
-            true
-        } else if let Some(i) = rt.host.sync.find_version_by_addr(base_addr).filter(|&i| i >= floor) {
-            with_postponed(rt, |rt| restore_version(rt, i));
-            true
-        } else if rt.host.sync.held.get(&base_addr).is_some_and(|v| v.seq >= watermark) {
-            let v = rt.host.sync.held.remove(&base_addr).expect("a held version");
-            with_postponed(rt, |rt| restore_held(rt, v));
-            true
-        } else {
-            false
-        };
-        if restored {
-            rt.host.sync.compressed.remove(&addr);
-            for (name, new_val) in &alias.exprs {
-                if !new_val.borrow().is_external() {
-                    rt.host.hs.lean_assigned_values = true;
-                }
-                if let Some(&j) = rt.host.hs.mvar_bindings().get(&NameRef(name.borrow()))
-                    && rt.elab().m.assignment(j).is_some()
-                {
-                    let ctx = rt.elab().m.mdecl(j).lctx;
-                    let x = to_expr_in(rt, ctx, new_val.borrow().erase())?;
-                    if rt.elab().m.assignment(j) != Some(x) {
-                        rt.elab().m.reassign_pub(j, x);
-                    }
-                }
-            }
-            for (id, new_lvl) in &alias.levels {
-                if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(id.borrow()))
-                    && rt.elab().m.lassignment(j).is_some()
-                {
-                    let lv = super::handles::to_level(&mut rt.host, new_lvl.borrow().erase())?;
-                    if rt.elab().m.lassignment(j) != Some(lv) {
-                        rt.elab().m.lreassign_pub(j, lv);
-                    }
-                }
-            }
-            if let Some(last) = rt.host.sync.versions.last() {
-                let open = last.open.clone();
-                let lmvars = last.lmvars.clone();
-                let lopen = last.lopen.clone();
-                let depth = last.depth;
-                let declared = last.declared.clone();
-                let point = rt.elab().m.point();
-                let mvars = rt.elab().m.num_mvars();
-                let renamed = rt.host.hs.renames();
-                rt.host.sync.record(Version {
-                    obj: Some(mc.to_owned()),
-                    point: Some(point),
-                    seq: 0,
-                    mvars,
-                    open,
-                    lmvars,
-                    lopen,
-                    depth,
-                    declared,
-                    renamed,
-                    clamped: false,
-                });
-                rt.host.sync.scanned_revision = None;
-            }
-            return Ok(());
-        }
+    if restore_compressed_alias(rt, addr, floor, watermark)? {
+        return Ok(());
     }
     let clamped =
         rt.host.sync.versions[..floor].iter().any(|v| v.obj.as_ref().is_some_and(|o| o.borrow().addr() == addr))
@@ -3834,6 +3909,8 @@ pub(super) fn compress_unsynced<C: Core>(
     comp: super::terms::Compressed,
 ) -> Obj<lean::MetavarContext> {
     let mut m = orig.to_owned();
+    // Reverse so later pass-2 (delayed-expansion) compressions supersede earlier pass-1 entries
+    // for the same metavariable.
     let mut applied_e: Vec<(Obj<lean::Name>, Obj<lean::Expr>)> = Vec::new();
     let mut seen_e: NameSet = NameSet::default();
     for (name, new_val) in comp.exprs.into_iter().rev() {
@@ -3861,34 +3938,46 @@ pub(super) fn compress_unsynced<C: Core>(
     }
     let orig_addr = orig.addr();
     let out_addr = m.borrow().addr();
-    if let Some(prev) = rt.host.sync.compressed.get(&orig_addr).cloned() {
-        let mut exprs = applied_e;
-        for (name, val) in prev.exprs {
-            if seen_e.insert(NameKey::of(name.borrow())) {
-                exprs.push((name, val));
-            }
+    let prev = rt.host.sync.compressed.get(&orig_addr).cloned();
+    let tracked = prev.is_some()
+        || rt.host.sync.held.contains_key(&orig_addr)
+        || rt.host.sync.find_version_by_addr(orig_addr).is_some();
+    if tracked {
+        if rt.host.sync.compressed.len() >= rt.host.sync.compressed_prune_at {
+            rt.host.sync.compressed.retain(|_, a| held(a.out.borrow().erase()));
+            rt.host.sync.compressed_prune_at = (rt.host.sync.compressed.len() * 2).max(64);
         }
-        let mut levels = applied_l;
-        for (id, lvl) in prev.levels {
-            if seen_l.insert(NameKey::of(id.borrow())) {
-                levels.push((id, lvl));
+        rt.host.sync.alias_seq += 1;
+        let seq = rt.host.sync.alias_seq;
+        if let Some(prev) = prev {
+            let mut exprs = applied_e;
+            for (name, val) in prev.exprs {
+                if seen_e.insert(NameKey::of(name.borrow())) {
+                    exprs.push((name, val));
+                }
             }
+            let mut levels = applied_l;
+            for (id, lvl) in prev.levels {
+                if seen_l.insert(NameKey::of(id.borrow())) {
+                    levels.push((id, lvl));
+                }
+            }
+            rt.host.sync.compressed.insert(out_addr, CompressedAlias {
+                seq,
+                out: m.clone(),
+                base: prev.base,
+                exprs,
+                levels,
+            });
+        } else {
+            rt.host.sync.compressed.insert(out_addr, CompressedAlias {
+                seq,
+                out: m.clone(),
+                base: orig.to_owned(),
+                exprs: applied_e,
+                levels: applied_l,
+            });
         }
-        rt.host.sync.compressed.insert(out_addr, CompressedAlias {
-            out: m.clone(),
-            base: prev.base,
-            exprs,
-            levels,
-        });
-    } else if rt.host.sync.held.contains_key(&orig_addr)
-        || rt.host.sync.find_version_by_addr(orig_addr).is_some()
-    {
-        rt.host.sync.compressed.insert(out_addr, CompressedAlias {
-            out: m.clone(),
-            base: orig.to_owned(),
-            exprs: applied_e,
-            levels: applied_l,
-        });
     }
     m
 }
@@ -3908,7 +3997,9 @@ pub(super) fn record_compression<C: Core>(
     let mut seen_l: NameSet = NameSet::default();
     let mut updated_e: IdSet = IdSet::default();
     let mut updated_l: IdSet = IdSet::default();
-    for (name, new_val) in comp.exprs {
+    // Reverse so later pass-2 (delayed-expansion) compressions supersede earlier pass-1 entries
+    // for the same metavariable, matching `compress_unsynced`.
+    for (name, new_val) in comp.exprs.into_iter().rev() {
         if !seen_e.insert(NameKey::of(name.borrow())) {
             continue;
         }
@@ -3927,7 +4018,7 @@ pub(super) fn record_compression<C: Core>(
             }
         }
     }
-    for (id, new_lvl) in comp.levels {
+    for (id, new_lvl) in comp.levels.into_iter().rev() {
         if !seen_l.insert(NameKey::of(id.borrow())) {
             continue;
         }

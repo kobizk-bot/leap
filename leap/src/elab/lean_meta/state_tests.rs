@@ -2515,11 +2515,13 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let E::MVar(b_del_id) = rt.elab().m.st.get(b_mvars[1]) else { unreachable!() };
         let E::MVar(b_pend_id) = rt.elab().m.st.get(b_mvars[2]) else { unreachable!() };
         let E::MVar(b_chain_id) = rt.elab().m.st.get(b_mvars[3]) else { unreachable!() };
+        let E::MVar(b_chain2_id) = rt.elab().m.st.get(b_mvars[4]) else { unreachable!() };
         let fv = rt.elab().m.st.fvar(42);
         let fv_name = handles::fvar_name(&mut rt.host, 42);
         let fv_lean = lean_rt::calls::expr_fvar(rt, fv_name).unwrap();
         rt.elab().m.assign(b_assn_id, prop);
         rt.elab().m.assign(b_chain_id, b_mvars[0]);
+        rt.elab().m.assign(b_chain2_id, b_mvars[0]);
         rt.elab().m.assign_delayed(b_del_id, vec![42], b_pend_id);
         rt.elab().m.assign(b_pend_id, fv);
         let b_lu = rt.elab().m.new_lmvar();
@@ -2596,12 +2598,29 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let orig_val = phm::id_value(ctx_b.borrow().e_assignment(), b_chain_name.borrow()).unwrap();
         assert!(matches!(orig_val.view(rt).unwrap(), lean::ExprView::Mvar(_)), "original tracked ctx_b must not be mutated");
 
-        // Syncing `out_comp_mctx` restores `ctx_b`'s tracked version via `CompressedAlias` and replays compression.
-        sync(rt, out_comp_mctx.borrow()).unwrap();
-        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), out_comp_mctx.borrow().addr());
-        assert_eq!(rt.elab().m.assignment(b_chain_id), Some(prop), "replayed compression must update engine assignment");
-        assert_eq!(rt.elab().m.assignment(b_hidden_id), Some(prop), "replayed alias must restore branch-B unexported native state");
-        assert_eq!(rt.elab().m.assignment(outer_id), Some(prop), "replayed alias must preserve outer unexported native state");
+        // 3c. Lean-side edit extending a compressed alias (`out_comp_mctx -> out_comp_edited`)
+        // resolves via `base_of` alias matching (no Reconcile) and preserves branch-B unexported state.
+        let E::MVar(b_extra_id) = rt.elab().m.st.get(b_mvars[5]) else { unreachable!() };
+        let b_extra_name = handles::mvar_name(&mut rt.host, b_extra_id);
+        let out_comp_edited = assign_expr(out_comp_mctx.clone(), b_extra_name.borrow(), prop_lean.clone());
+        sync(rt, out_comp_edited.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), out_comp_edited.borrow().addr());
+        assert_eq!(rt.elab().m.assignment(b_chain_id), Some(prop), "extended alias must replay compression");
+        assert_eq!(rt.elab().m.assignment(b_extra_id), Some(prop), "extended alias must apply Lean-side edit");
+        assert_eq!(rt.elab().m.assignment(b_hidden_id), Some(prop), "extended alias must preserve branch-B unexported state");
+        // Move back to `ctx_a` on top and verify direct alias sync (`sync_go`) on a second chained mvar.
+        sync(rt, ctx_a.borrow()).unwrap();
+        assert_eq!(rt.elab().m.assignment(b_hidden_id), None, "branch A must not see branch-B unexported state");
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
+        let b_chain2_name = handles::mvar_name(&mut rt.host, b_chain2_id);
+        let b_chain2_e = lean_rt::calls::expr_mvar(rt, b_chain2_name).unwrap();
+        let (out_comp_mctx2, _) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), b_chain2_e.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
+        sync(rt, out_comp_mctx2.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), out_comp_mctx2.borrow().addr());
+        assert_eq!(rt.elab().m.assignment(b_chain2_id), Some(prop), "direct alias sync must update engine assignment");
+        assert_eq!(rt.elab().m.assignment(b_hidden_id), Some(prop), "direct alias sync must restore branch-B unexported state");
+        assert_eq!(rt.elab().m.assignment(outer_id), Some(prop), "direct alias sync must preserve outer unexported state");
         // Move back to `ctx_a` on top before testing `needs_sync` fallback on `ctx_b`.
         sync(rt, ctx_a.borrow()).unwrap();
         assert_eq!(rt.elab().m.assignment(b_hidden_id), None, "branch A must not see branch-B unexported state");
