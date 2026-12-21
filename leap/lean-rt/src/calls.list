@@ -564,3 +564,6 @@ Lean.NameSet.ofArray as name_set_of_array
 Leap.scopeExposes as scope_exposes
 Leap.guardedCommand as guarded_command
 Leap.collectGuardedCommand as collect_guarded_command
+Lean.Meta.LazyDiscrTree.blacklistInsertion as lazy_discr_blacklist
+Lean.Linter.isDeprecated as library_deprecated
+Lean.Meta.LazyDiscrTree.PreDiscrTree.push as lazy_discr_pre_push

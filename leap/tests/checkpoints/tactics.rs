@@ -780,3 +780,13 @@ fn solve_by_elim_edge_cases_match_stock() {
 fn wrapper_builtins_match_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/wrapper_builtins.lean"))]);
 }
+
+/// The first search opens imported telescopes in the scope that initialized the tree.
+/// A hidden binder type fails even if the result is a single wildcard.
+#[test]
+fn library_search_checks_binder_visibility_when_exporting() {
+    check_project(&[
+        ("CompPoly.Fields.BN254", include_str!("../fixtures/library_search_visibility_import.lean")),
+        ("CompPoly", include_str!("../fixtures/library_search_visibility.lean")),
+    ]);
+}
