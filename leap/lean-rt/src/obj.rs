@@ -4512,45 +4512,6 @@ impl<E: crate::containers::Elem> Obj<crate::containers::ScalarArray<E>> {
         // SAFETY: `buf[..n]` holds `n` initialized elements of `E`.
         unsafe { std::slice::from_raw_parts_mut(buf.as_mut_ptr() as *mut E, n) }
     }
-    /// Replace element `i` with `v` when `i < len`, copying only the other elements if the array is shared
-    /// (avoiding a redundant retain+drop on the overwritten element and any temporary `empty_array` swap).
-    #[inline]
-    pub(crate) fn array_set(mut self, i: usize, v: Obj<T>) -> Self {
-        let r = self.borrow().erase();
-        let (ah, elems) = r.array_parts().expect("an array");
-        let n = ah.size;
-        if i >= n {
-            return self;
-        }
-        let marked = ah.header.other & LINEAR_MARK != 0;
-        if self.is_exclusive() {
-            let (_, init, _) = self.array_parts_mut();
-            let old = std::mem::replace(&mut init[i], v.into_raw());
-            drop(Obj::<T>(old, std::marker::PhantomData));
-            self
-        } else {
-            if marked {
-                report_nonlinear("array marked by `Array.markLinear`");
-            }
-            let mut dst = Self::array_with_capacity(n);
-            {
-                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
-                if marked { dst_ah.header.other |= LINEAR_MARK; }
-                for (slot, &e) in dst_spare[..i].iter_mut().zip(&elems[..i]) {
-                    e.retain_n(1);
-                    slot.write(e.0);
-                }
-                dst_spare[i].write(v.into_raw());
-                for (slot, &e) in dst_spare[i + 1..n].iter_mut().zip(&elems[i + 1..n]) {
-                    e.retain_n(1);
-                    slot.write(e.0);
-                }
-                dst_ah.size = n;
-            }
-            drop(self);
-            dst
-        }
-    }
     /// Append `v` in place when exclusive.
     pub(crate) fn sarray_push(self, v: E) -> Self {
         let mut a = self.sarray_reserve(1);
