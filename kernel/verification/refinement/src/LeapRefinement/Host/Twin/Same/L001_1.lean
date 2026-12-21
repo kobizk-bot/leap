@@ -5,23 +5,23 @@ public import LeapRefinement.Host.Twin.Bodies.L001_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_1
-public import LeapRefinement.Host.Twin.Same.L000_10
 public import LeapRefinement.Host.Twin.Same.L000_2
+public import LeapRefinement.Host.Twin.Same.L000_3
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.insert_arc
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.intern_name_in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.num_name_in_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.str_name_in_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.env.Environment.taken
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.Diagnostic.attach.closure.Insts.CoreOpsFunctionFnOnceTupleUsizeArcStr.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.duplicate_mutual
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.duplicate_universe
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.error.undefined_universe
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.flat.Image.from_mapped
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.Nested.constructor_origin
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.fresh_universe.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.literal_has_occ
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_1 Kernel.inductive.offset
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_1

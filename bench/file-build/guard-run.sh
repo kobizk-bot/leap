@@ -36,7 +36,7 @@ guard_inputs() {
     printf '%s\n' "$scratch"
     return
   fi
-  local view=$work/$side-inputs exporter=$checkout/bench/term-elab/export paths
+  local view=$work/$side-inputs exporter=$checkout/bench/term-elab/export paths lean
   local -a roots
   mkdir -p "$view"
   for paths in "$scratch"/*; do
@@ -54,6 +54,7 @@ guard_inputs() {
   fi
   mkdir -p "$view/verif-elab"
   if [ "${want%/*}" != "${have%/*}" ]; then (cd "$exporter" && lake build -q leapexport) >&2; fi
+  if [ "${want#*/}" != "${have#*/}" ]; then lean=$(cd "$exporter" && elan which lean); fi
   for project in comppoly compstark aeneas; do
     envdir=$view/verif-elab/$project-env
     mkdir "$envdir"
@@ -68,7 +69,7 @@ guard_inputs() {
     if [ "${want#*/}" = "${have#*/}" ]; then
       ln -s "$scratch/verif-elab/$project-env/meta" "$envdir/meta"
     else
-      LEAN_PATH=$paths LEAN_NUM_THREADS=2 lean --run "$exporter/../TermElab.lean" meta "$envdir/meta" "${roots[@]}" >&2
+      LEAN_PATH=$paths LEAN_NUM_THREADS=2 "$lean" --run "$exporter/../TermElab.lean" meta "$envdir/meta" "${roots[@]}" >&2
       printf '%s\n' "${want#*/}" > "$envdir/meta/export-format"
     fi
     cmp "$envdir/modules/modules.txt" "$envdir/meta/modules.txt" >&2

@@ -1200,19 +1200,34 @@ private theorem maskRow_of_fresh_name {k : Model.KM} {v : Model.View} {model : M
   · rfl
 
 private theorem protected_name_grown {s out : parse.Input} {key : U32} {nm : Model.Name}
-    (namesOK : NameTablesOK s.env) (denoted : DenotesName s key nm)
+    (namesOK : NameTablesOK s.env) (outNamesWF : ArenaWF out.env.names) (denoted : DenotesName s key nm)
     (growth : ArenasExtend s out) :
     synthetic.is_protected out.env key = synthetic.is_protected s.env key := by
   have lt : key.val < arenaLen s.env.names := by
     rw [namesOK.2.2.1]
     cases denoted <;> exact namesOK.2.1.some_lt ‹_›
   obtain ⟨text, atName⟩ := namesOK.1.cells _ lt
-  have indexed {inp : parse.Input} (cell : arenaCell inp.env.names key.val = some text) :
-      verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-        inp.env.names (UScalar.cast .Usize key) = .ok (some text) :=
-    (arena_cell_try_get (i := UScalar.cast .Usize key)).mp (by rwa [cast_usize_val])
+  have hcast : (UScalar.cast .Usize key : Usize).val = key.val := cast_usize_val key
+  have atName' : arenaCell out.env.names key.val = some text := growth.2.2.2.2.1 _ _ atName
+  have ltOut : key.val < arenaLen out.env.names := outNamesWF.some_lt atName'
+  obtain ⟨er1, her1, hasRef1⟩ := namesOK.1.get_uncached_of_arenaCell (i := UScalar.cast .Usize key) (by rwa [hcast])
+  obtain ⟨er2, her2, hasRef2⟩ := outNamesWF.get_uncached_of_arenaCell (i := UScalar.cast .Usize key) (by rwa [hcast])
+  let nlen1 : Usize := s.env.names.base.len.wrapping_add s.env.names.tail.len
+  have hnlen1 : verified_arena.Arena.len s.env.names = .ok nlen1 := by
+    simp [nlen1, verified_arena.Arena.len, storage.Base.impl.len, alloc.sync.Arc.deref, lift, bind_ok]
+  have hnlenVal1 : nlen1.val = arenaLen s.env.names := arena_len_of_bounded namesOK.1.bounded hnlen1
+  let nlen2 : Usize := out.env.names.base.len.wrapping_add out.env.names.tail.len
+  have hnlen2 : verified_arena.Arena.len out.env.names = .ok nlen2 := by
+    simp [nlen2, verified_arena.Arena.len, storage.Base.impl.len, alloc.sync.Arc.deref, lift, bind_ok]
+  have hnlenVal2 : nlen2.val = arenaLen out.env.names := arena_len_of_bounded outNamesWF.bounded hnlen2
+  have hnotGe1 : ¬ (UScalar.cast .Usize key ≥ nlen1) := by
+    rw [ge_iff_le, UScalar.le_equiv, hnlenVal1, hcast]; omega
+  have hnotGe2 : ¬ (UScalar.cast .Usize key ≥ nlen2) := by
+    rw [ge_iff_le, UScalar.le_equiv, hnlenVal2, hcast]; omega
   unfold synthetic.is_protected env.Environment.impl.names
-  simp only [lift, bind_ok, indexed atName, indexed (growth.2.2.2.2.1 _ _ atName)]
+  simp only [lift, bind_ok, hnlen1, hnlen2, hnotGe1, hnotGe2, ↓reduceIte]
+  erw [her1, her2]
+  simp only [bind_ok, hasRef1, hasRef2]
 
 private theorem quotient_type_nonroot_inner_success {blake3 : List UInt8 → Model.Digest}
     {s before out : parse.Input} {k : Model.KM} {g : RepGhost} {ctr : Nat} {raw : declaration.Signature}
@@ -2156,13 +2171,14 @@ private theorem quotient_family_walk {s : parse.Input} {rows : U32 → Option en
         unfold scope_backend.Storage.view_node at run
         simp only [lift, bind_ok] at run
         obtain ⟨p, read, _⟩ := bind_eq_ok run
-        have hc := arenaCell_of_index (α := scope_backend.PackedNode) read
+        have hc := packed.terms.phys.store.terms.store.packed.arenaCell_of_packed_uncached read
         rw [cast_usize_val] at hc
         exact packed.terms.phys.store.terms.store.packed.some_lt hc
       obtain ⟨raw, decoded⟩ := packed.terms.phys.store.terms.decodes e stored
       obtain ⟨node, cell⟩ : ∃ node, termCell s.t.scope e.val = some node := by
         cases decoded <;> exact ⟨_, ‹_›⟩
-      have decoded := view_node_cell atView cell
+      have decoded := view_node_cell packed.terms.phys.store.terms.store.packed
+        packed.terms.phys.store.terms.store.extra atView cell
       cases view
       case Const n ls =>
         obtain ⟨_, _, us, _, _, _, rfl, _⟩ := decoded
@@ -3815,14 +3831,19 @@ private theorem unprotected_model_name {s : parse.Input} {key : U32} {nm : Model
     have same : written = spelling :=
       Slice.ext _ _ (List.map_injective_iff.mpr (fun x y h => UScalar.eq_of_val_eq h) (bytes.trans eq.symm))
     subst written
-    have view : verified_arena.Arena.try_get alloc.sync.ArcStr.Insts.Leap_kernelStoragePageRecord
-        s.env.names (UScalar.cast .Usize key) = .ok (some spelling) := by
-      apply (arena_cell_try_get (i := UScalar.cast .Usize key)).mp
-      rwa [cast_usize_val]
+    have hcast : (UScalar.cast .Usize key : Usize).val = key.val := cast_usize_val key
+    have hlt : key.val < arenaLen s.env.names := namesOK.1.some_lt atName
+    obtain ⟨er, her, hasRef⟩ := namesOK.1.get_uncached_of_arenaCell (i := UScalar.cast .Usize key) (by rwa [hcast])
+    let nlen : Usize := s.env.names.base.len.wrapping_add s.env.names.tail.len
+    have hnlen : verified_arena.Arena.len s.env.names = .ok nlen := by
+      simp [nlen, verified_arena.Arena.len, storage.Base.impl.len, alloc.sync.Arc.deref, lift, bind_ok]
+    have hnlenVal : nlen.val = arenaLen s.env.names := arena_len_of_bounded namesOK.1.bounded hnlen
+    have hnotGe : ¬ (UScalar.cast .Usize key ≥ nlen) := by
+      rw [ge_iff_le, UScalar.le_equiv, hnlenVal, hcast]; omega
     unfold synthetic.is_protected env.Environment.impl.names at call
-    simp only [lift, bind_ok, view, core.option.Option.is_some_and,
-      synthetic.is_protected.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once,
-      alloc.sync.Arc.as_ref] at call
+    simp only [lift, bind_ok, hnlen, hnotGe, ↓reduceIte] at call
+    erw [her] at call
+    simp only [bind_ok, hasRef, alloc.sync.Arc.as_ref] at call
     obtain ⟨fixed, run, next⟩ := bind_eq_ok call
     cases fixed
     case true =>
@@ -4022,7 +4043,7 @@ private theorem quotient_member_root_inner_success {blake3 : List UInt8 → Mode
     have absent : lookupDeclInMap s.env.decls raw.name = .ok none := by
       rw [← rawName, ← declsEq, checkedRep.packed.envRows.map, vacant]
     have allowedChecked : synthetic.is_protected checked.env row.name = .ok false := by
-      rw [protected_name_grown arenas.keys.tables sigAt.1 grows, rawName]
+      rw [protected_name_grown arenas.keys.tables checkedRep.packed.keys.keys.tables.1 sigAt.1 grows, rawName]
       exact quotient_root_gate_unprotected rep.packed.envRows root absent named htaken hroot
     have hprefixSafe : PrefixSafeRowRefs (k.toK.entries ++ [entry.toEntry]) :=
       checkedRep.prefixSafeRowRefs.append_non_former_ctor fun r hr _ _ hkind => by
@@ -4306,7 +4327,7 @@ private theorem quotient_type_root_inner_success {blake3 : List UInt8 → Model.
     have noMask : Model.maskRow k.masked model = model := maskRow_of_fresh_name inv view actualFresh.2.1
     have owned : entry.owner = some v.module := by simp [entry, view]
     have allowedChecked : synthetic.is_protected checked.env row.name = .ok false := by
-      rw [protected_name_grown arenas.keys.tables sigAt.1 grows, rawName]
+      rw [protected_name_grown arenas.keys.tables checkedRep.packed.keys.keys.tables.1 sigAt.1 grows, rawName]
       exact unprotected
     obtain ⟨afterGrow, route, post⟩ := register_checked_single entry checkedRep inv view modelRow
       (fun _ _ _ _ _ kind other => (other (noMember out _ _ _ kind)).elim)
@@ -8535,11 +8556,11 @@ private theorem declare_names_any_src {it : core.slice.iter.Iter U32} {ev : env.
     (hdecls : ∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
       FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries)
     (hq : AllReplies (LegalReply pureClosures own) q)
-    (h : (Twin.Body.StdModel.any.i703758602.LeapRefinement.Host.Twin.Bodies.L045_0 it ev).eval
-      (Twin.Body.StdModel.any.i703758602.LeapRefinement.Host.Twin.Bodies.L045_0 it ev).entry q = .ok (r, rest)) :
+    (h : (Twin.Body.StdModel.any.i703758602.LeapRefinement.Host.Twin.Bodies.L046_0 it ev).eval
+      (Twin.Body.StdModel.any.i703758602.LeapRefinement.Host.Twin.Bodies.L046_0 it ev).entry q = .ok (r, rest)) :
     core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.any
       declaration.Input.declare.closure.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool it ev = .ok r := by
-  rw [Twin.Body.StdModel.any.i703758602.LeapRefinement.Host.Twin.Bodies.L045_0.eq_body] at h
+  rw [Twin.Body.StdModel.any.i703758602.LeapRefinement.Host.Twin.Bodies.L046_0.eq_body] at h
   have hmain : (∀ fm, (alloc.sync.Arc.deref ev.decls).flat = some fm →
         FlatBaseOK PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord (alloc.sync.Arc.deref fm).entries) →
       AllReplies (LegalReply pureClosures own) q →

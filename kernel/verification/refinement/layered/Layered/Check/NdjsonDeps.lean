@@ -225,11 +225,11 @@ theorem depB_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     unfold scope_backend.Storage.view_node at hnv'
     simp only [lift, bind_ok] at hnv'
     obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
-    have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have hc' := wf.packed.arenaCell_of_packed_uncached hp
     rw [cast_usize_val] at hc'
     exact wf.packed.some_lt hc'
   obtain ⟨nd, hcell⟩ := hcells e.val hlt
-  have hv := view_node_cell hnv hcell
+  have hv := view_node_cell wf.packed wf.extra hnv hcell
   obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
   obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
   cases nv with
@@ -896,11 +896,11 @@ theorem depS_loop_induct {out : core.result.Result Unit (error_ast.Error error.D
     unfold scope_backend.Storage.view_node at hnv'
     simp only [lift, bind_ok] at hnv'
     obtain ⟨p, hp, -⟩ := bind_eq_ok hnv'
-    have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have hc' := wf.packed.arenaCell_of_packed_uncached hp
     rw [cast_usize_val] at hc'
     exact wf.packed.some_lt hc'
   obtain ⟨nd, hcell⟩ := hcells e.val hlt
-  have hv := view_node_cell hnv hcell
+  have hv := view_node_cell wf.packed wf.extra hnv hcell
   obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
   obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
   cases nv with

@@ -26,18 +26,16 @@ private theorem try_meta_at_src {s : scope_backend.Storage} {e : U32}
   rw [scope_backend.Storage.try_meta_at.eq_def]
   obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok run
   obtain ⟨node, mid, readRun, afterRead⟩ := body_bind_ok afterCast
-  have sourceRead : verified_arena.Arena.try_get
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed i = ok node :=
-    arena_try_get_transfer .PackedNode wf.packed.base legal readRun
+  have sourceRead : scope_backend.Storage.try_packed_uncached s i = ok node :=
+    scope_backend.Storage.try_packed_uncached_src wf.packed.base legal readRun
   have legalMid : AllReplies (LegalReply pureSessionProgram.closures o) mid := by
     obtain ⟨_, rfl⟩ := body_prefix _ _ readRun
     exact allReplies_suffix legal
-  obtain ⟨copied, copyRun, afterCopy⟩ := body_bind_lift_ok afterRead
-  rw [castRun, bind_ok, sourceRead, bind_ok, copyRun, bind_ok]
-  cases copied with
-  | none => exact (body_lift_ok afterCopy).1
+  rw [castRun, bind_ok, sourceRead, bind_ok]
+  cases node with
+  | none => exact (body_lift_ok afterRead).1
   | some node =>
-    obtain ⟨_, _, viewRun, finish⟩ := body_bind_ok afterCopy
+    obtain ⟨_, _, viewRun, finish⟩ := body_bind_ok afterRead
     have result :=
       scope_backend.Storage.try_meta_at.closure.Insts.CoreOpsFunctionFnOnceTuplePackedNodeMeta.call_once_src
         wf.packed wf.free_bounds wf.wide_masks legalMid viewRun
@@ -187,17 +185,14 @@ theorem declaration.Signature.into_decl_loop_flat_src {s : parse.Input} {sig : d
         declaration.Input.valid_expr_flat_src packed extra wide free legal valid, bind_ok]
       exact (MBody.evalWith_lift_ok finish).1
   | some param =>
-    obtain ⟨valid, mid, validRun, finish⟩ := bind_body_ok afterIter
+    obtain ⟨valid, validRun, finish⟩ := bind_lift_ok afterIter
     dsimp only
-    rw [declaration.Input.valid_name_src names legal validRun, bind_ok]
+    rw [validRun, bind_ok]
     cases valid with
     | Err _ => exact (MBody.evalWith_lift_ok finish).1
     | Ok _ =>
-      have legalMid : AllReplies (LegalReply pureClosures own) mid := by
-        obtain ⟨_, rfl⟩ := body_prefix _ _ validRun
-        exact allReplies_suffix legal
       exact ih () (it, sig, s, unsafety, partialFlag) _ _ _ (MBody.evalWith_call_ok finish)
-        names packed extra wide free legalMid
+        names packed extra wide free legal
 
 /-- Replay signature lowering from the backing of the arenas it reads. -/
 theorem declaration.Signature.into_decl_flat_src {s : parse.Input} {sig : declaration.Signature}
@@ -216,19 +211,16 @@ theorem declaration.Signature.into_decl_flat_src {s : parse.Input} {sig : declar
     sig.into_decl s kind unsafety partialFlag = .ok out := by
   rw [Twin.Body.Kernel.declaration.Signature.into_decl.eq_body] at run
   rw [declaration.Signature.into_decl.eq_def]
-  obtain ⟨valid, mid, validRun, afterValid⟩ := body_bind_ok run
-  rw [declaration.Input.valid_name_src names legal validRun, bind_ok]
+  obtain ⟨valid, validRun, afterValid⟩ := body_bind_lift_ok run
+  rw [validRun, bind_ok]
   cases valid with
   | Err _ => exact (body_lift_ok afterValid).1
   | Ok _ =>
-    have legalMid : AllReplies (LegalReply pureClosures own) mid := by
-      obtain ⟨_, rfl⟩ := body_prefix _ _ validRun
-      exact allReplies_suffix legal
     obtain ⟨_, iterRun, afterIter⟩ := body_bind_lift_ok afterValid
     obtain ⟨_, _, lower, finish⟩ := body_bind_ok afterIter
     dsimp only
     rw [iterRun, bind_ok,
-      declaration.Signature.into_decl_loop_flat_src names packed extra wide free legalMid lower, bind_ok]
+      declaration.Signature.into_decl_loop_flat_src names packed extra wide free legal lower, bind_ok]
     exact (body_lift_ok finish).1
 
 private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
@@ -241,9 +233,8 @@ private theorem has_free_at_src {s : scope_backend.Storage} {root : U32}
   unfold scope_backend.Storage.has_free_at
   obtain ⟨i, castRun, afterCast⟩ := body_bind_lift_ok run
   obtain ⟨node, _, nodeRead, finish⟩ := body_bind_ok afterCast
-  have sourceNode : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed i = ok node :=
-    arena_index_transfer .PackedNode packed.base legal nodeRead
+  have sourceNode : scope_backend.Storage.packed_uncached s i = ok node :=
+    scope_backend.Storage.packed_uncached_src packed.base legal nodeRead
   rw [castRun, bind_ok, sourceNode, bind_ok]
   exact (body_lift_ok finish).1
 
@@ -335,9 +326,8 @@ theorem scope_backend.Storage.polymorphic_at_src {s : scope_backend.Storage} {ro
   rw [scope_backend.Storage.polymorphic_at.eq_def]
   obtain ⟨index, castRun, run⟩ := body_bind_lift_ok run
   obtain ⟨node, _, nodeRun, run⟩ := body_bind_ok run
-  have source : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index
-      scope_backend.PackedNode.Insts.Leap_kernelStoragePageRecord s.packed index = ok node :=
-    arena_index_transfer .PackedNode packed.base legal nodeRun
+  have source : scope_backend.Storage.packed_uncached s index = ok node :=
+    scope_backend.Storage.packed_uncached_src packed.base legal nodeRun
   rw [castRun, bind_ok, source, bind_ok]
   exact (body_lift_ok run).1
 

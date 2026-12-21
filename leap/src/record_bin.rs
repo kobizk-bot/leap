@@ -294,6 +294,9 @@ impl<'a> Encoder<'a> {
             Record::GrindFunCC { set, fun_cc, scope } => {
                 self.body.push(39); self.name(*set); self.name(*fun_cc); self.opt_name(*scope);
             }
+            Record::MethodSpecs { name, class, private_specs } => {
+                self.body.push(41); self.name(*name); self.name(*class); self.bool(*private_specs);
+            }
         }
     }
 }
@@ -547,6 +550,7 @@ impl<'a> Decoder<'a> {
                 name: self.name()?, class: self.opt_name()?, priority: self.instance_priority()?,
                 synth_order: self.u32s()?, scope: self.opt_name()?, keys: self.strings()?,
             },
+            41 => Record::MethodSpecs { name: self.name()?, class: self.name()?, private_specs: self.bool()? },
             k => return Err(format!("unknown binary record kind {k}")),
         })
     }
@@ -681,5 +685,23 @@ mod tests {
         let decoded = decode(&mut names2, &encoded).expect("decode deeply nested record json");
         assert_eq!(decoded.len(), 1);
         assert_eq!(records[0].to_json(&names), decoded[0].to_json(&names2));
+    }
+
+    #[test]
+    fn method_specs_record_round_trips_through_binary() {
+        let mut names = Names::new();
+        let inst = names.of("instBEqBranchTag");
+        let cls = names.of("BEq");
+        let records = vec![
+            Record::MethodSpecs { name: inst, class: cls, private_specs: false },
+            Record::MethodSpecs { name: inst, class: cls, private_specs: true },
+        ];
+        let encoded = encode(&names, &records);
+        let mut names2 = Names::new();
+        let decoded = decode(&mut names2, &encoded).expect("decode methodSpecs records");
+        assert_eq!(decoded.len(), 2);
+        for (a, b) in records.iter().zip(&decoded) {
+            assert_eq!(a.to_json(&names), b.to_json(&names2));
+        }
     }
 }

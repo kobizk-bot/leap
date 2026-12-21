@@ -474,7 +474,7 @@ theorem checker_pi_step {rows : U32 → Option env.Decl} {ck ck' : check.Checker
       exact (Result.ok_injective hs).symm
     subst hss
     obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
-    have hspec := view_node_spec hnv
+    have hspec := view_node_spec hs1.1.terms.terms.store.terms.store.packed hs1.1.terms.terms.store.terms.store.extra hnv
     cases nv with
     | Pi a b =>
       cases Result.ok_injective h
@@ -560,9 +560,9 @@ theorem checker_telescope_loop_core {rows : U32 → Option env.Decl} {T1 : Type}
     exact (Result.ok_injective hs).symm
   subst hss
   obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
-  have hspec := view_node_spec hnv
   have ht := hp.terms.terms
   have hn := hp.names.tNames
+  have hspec := view_node_spec ht.store.terms.store.packed ht.store.terms.store.extra hnv
   cases nv with
   | Pi a b =>
     obtain ⟨ha, hbb⟩ := pi_children_lt ht hb hspec

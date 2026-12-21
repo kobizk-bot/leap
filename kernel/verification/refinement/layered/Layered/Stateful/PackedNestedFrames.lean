@@ -876,7 +876,7 @@ private theorem instantiateParamsLoopCore (rows : U32 → Option env.Decl) :
     | Pi domain body =>
       obtain ⟨⟨value, next⟩, subst, call⟩ := bind_eq_ok call
       have bodyIn : body.val < termLen s.t.scope :=
-        (children_lt_of_storeOK phys.terms.store (view_node_spec read)).2
+        (children_lt_of_storeOK phys.terms.store (view_node_spec phys.terms.store.terms.store.packed phys.terms.store.terms.store.extra read)).2
       have argMem : arg ∈ sliceRest it := List.mem_of_mem_head? head.symm
       obtain ⟨grow, phys', frame, valueIn⟩ := termsSubstOneCore phys bodyIn (argsIn arg argMem) subst
       have termsLe := arenaLen_le_of_extends phys.terms.store.terms.store.packed
@@ -1206,12 +1206,12 @@ private theorem copyConstNameIn {s : parse.Input} {rows : U32 → Option env.Dec
     unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed at read
     simp only [lift, bind_ok] at read
     obtain ⟨p, index, _⟩ := bind_eq_ok read
-    have cell := arenaCell_of_index index
+    have cell := phys.terms.store.terms.store.packed.arenaCell_of_packed_uncached index
     rw [cast_usize_val] at cell
     exact phys.terms.store.terms.store.packed.some_lt cell
   obtain ⟨raw, decoded⟩ := phys.terms.store.terms.decodes e inside
   obtain ⟨node, readCell⟩ := rawTermDenotes_cell decoded
-  obtain ⟨_, _, us, _, _, _, rfl, _⟩ := view_node_cell read readCell
+  obtain ⟨_, _, us, _, _, _, rfl, _⟩ := view_node_cell phys.terms.store.terms.store.packed phys.terms.store.terms.store.extra read readCell
   exact phys.termNames.nodes e.val (.Const c us) readCell
 
 private theorem copyExprGrowth :
@@ -1267,7 +1267,7 @@ private theorem copyExprGrowth :
         refine ⟨ih _ _ _ _ _ arg, ?_⟩
         intro s rows eq phys
         rw [← eq] at read
-        exact phys.termNames.nodes e.val (.Proj n i a) (view_node_spec read)
+        exact phys.termNames.nodes e.val (.Proj n i a) (view_node_spec phys.terms.store.terms.store.packed phys.terms.store.terms.store.extra read)
       | _ =>
         cases Result.ok_injective select
         exact CopyGrowth.refl _

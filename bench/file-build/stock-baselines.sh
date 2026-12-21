@@ -4,10 +4,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 s=${SCRATCH:-$HOME/code/leap-scratch}
-"$here/baseline.sh" "$s/projects/CompPoly" comppoly "$1"
-"$here/baseline.sh" "$s/projects/CompStark" compstark "$1"
-"$here/baseline.sh" "$s/aeneas-lib/backends/lean" aeneas "$1"
+"$here/baseline.sh" "$s/projects/CompPoly" comppoly "$s/verif-elab/comppoly-env/modules" "$1"
+"$here/baseline.sh" "$s/projects/CompStark" compstark "$s/verif-elab/compstark-env/modules" "$1"
+"$here/baseline.sh" "$s/aeneas-lib/backends/lean" aeneas "$s/verif-elab/aeneas-env/modules" "$1"
 for p in strata veil; do
   "$here/../stock-deps.sh" "$p"
-  "$here/baseline.sh" "$HOME/stock-builds/$p" "$p" "$1"
+  "$here/baseline.sh" "$HOME/stock-builds/$p" "$p" "$s/verif-elab/$p-env/modules" "$1"
 done

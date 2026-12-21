@@ -62,13 +62,13 @@ private theorem localNameInsert {m : storage.Map env.NameKey U32} {key : env.Nam
 private theorem localTextInsert {m : storage.Map (alloc.sync.Arc Str) U32} {key : alloc.sync.Arc Str} {v : U32}
     {q rest : Cursor pureSignature} {out : storage.Map (alloc.sync.Arc Str) U32}
     (hf : m.flat = none) (hu : m.undo = none)
-    (h : runInputBody (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_1 m key v) q
+    (h : runInputBody (Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 m key v) q
       = Result.ok (out, rest)) :
     storage.Map.insert (alloc.sync.Arc.Insts.CoreHashHash alloc.alloc.Global Str.Insts.CoreHashHash)
       (alloc.sync.Arc.Insts.CoreCmpEq alloc.alloc.Global Str.Insts.CoreCmpEq)
       alloc.sync.ArcStr.Insts.Leap_kernelStorageStableHash (core.clone.CloneArc Str)
       PairArcStrU32.Insts.Leap_kernelStoragePageRecord m key v = Result.ok out ∧ rest = q := by
-  unfold Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_1 at h
+  unfold Twin.Body.Kernel.storage.Map.insert.i3505436252.LeapRefinement.Host.Twin.Bodies.L000_6 at h
   obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
   unfold storage.Map.insert
   simp only [hf, hu, core.option.Option.is_none, Option.isNone, ↓reduceIte] at ha
@@ -120,10 +120,10 @@ private theorem levelExclusiveSource {q rest : Cursor pureSignature}
       alloc.sync.Arc (storage.Map level_ast.Univ U32))}
     {cl : PureClosures} {owner : Option InputId}
     (hleg : AllReplies (LegalReply cl owner) q)
-    (h : runInputBody (Twin.Body.Kernel.verified_exclusive.arc_exclusive_mut.i780701875.LeapRefinement.Host.Twin.Bodies.L000_11 a) q
+    (h : runInputBody (Twin.Body.Kernel.verified_exclusive.arc_exclusive_mut.i780701875.LeapRefinement.Host.Twin.Bodies.L000_10 a) q
       = Result.ok (out, rest)) :
     verified_exclusive.arc_exclusive_mut a = Result.ok out := by
-  unfold Twin.Body.Kernel.verified_exclusive.arc_exclusive_mut.i780701875.LeapRefinement.Host.Twin.Bodies.L000_11 at h
+  unfold Twin.Body.Kernel.verified_exclusive.arc_exclusive_mut.i780701875.LeapRefinement.Host.Twin.Bodies.L000_10 at h
   obtain ⟨⟨o, back⟩, mid, hread, h⟩ := body_bind_ok h
   obtain ⟨ticket, hr⟩ := Leap.Host.PureRun.body_read_ok hread
   have legal := hleg _ (hr.symm ▸ List.mem_cons_self ..)
@@ -150,12 +150,12 @@ private theorem levelExclusiveSource {q rest : Cursor pureSignature}
 private theorem localLevelInsert {m : storage.Map level_ast.Univ U32} {key : level_ast.Univ} {v : U32}
     {q rest : Cursor pureSignature} {out : storage.Map level_ast.Univ U32}
     (hf : m.flat = none) (hu : m.undo = none)
-    (h : runInputBody (Twin.Body.Kernel.storage.Map.insert.i3060476890.LeapRefinement.Host.Twin.Bodies.L000_12 m key v) q
+    (h : runInputBody (Twin.Body.Kernel.storage.Map.insert.i3060476890.LeapRefinement.Host.Twin.Bodies.L000_10 m key v) q
       = Result.ok (out, rest)) :
     storage.Map.insert level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
       level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
       PairUnivU32.Insts.Leap_kernelStoragePageRecord m key v = Result.ok out ∧ rest = q := by
-  unfold Twin.Body.Kernel.storage.Map.insert.i3060476890.LeapRefinement.Host.Twin.Bodies.L000_12 at h
+  unfold Twin.Body.Kernel.storage.Map.insert.i3060476890.LeapRefinement.Host.Twin.Bodies.L000_10 at h
   obtain ⟨a, ha, h⟩ := body_bind_lift_ok h
   unfold storage.Map.insert
   simp only [hf, hu, core.option.Option.is_none, Option.isNone, ↓reduceIte] at ha
@@ -192,14 +192,14 @@ private theorem defaultLevelInternerFields {i : verified_interner.Interner level
 private theorem defaultLevelInternerGet {i : verified_interner.Interner level_ast.Univ U32}
     {key : level_ast.Univ} {q rest : Cursor pureSignature} {out : Option U32}
     (hi : verified_interner.Interner.Insts.CoreDefaultDefault.default level_ast.Univ U32 = Result.ok i)
-    (h : runInputBody (Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_12 i key) q
+    (h : runInputBody (Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_10 i key) q
       = Result.ok (out, rest)) :
     out = none ∧ rest = q ∧
       verified_interner.Interner.get level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
         level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
         PairUnivU32.Insts.Leap_kernelStoragePageRecord i key = Result.ok none := by
   obtain ⟨_, _, ht, hf, _, hl⟩ := defaultLevelInternerFields hi
-  unfold Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_12 at h
+  unfold Twin.Body.Kernel.verified_interner.Interner.get.i3107731869.LeapRefinement.Host.Twin.Bodies.L000_10 at h
   obtain ⟨value, hv, afterTail⟩ := body_bind_lift_ok h
   simp [std.collections.hash.map.HashMap.get, ht, KernelModel.FiniteMap.search, bind_ok] at hv
   subst value
@@ -207,7 +207,7 @@ private theorem defaultLevelInternerGet {i : verified_interner.Interner level_as
   obtain ⟨m, hm, afterDeref⟩ := body_bind_lift_ok afterTail
   change Result.ok i.base = Result.ok m at hm
   cases Result.ok_injective hm
-  unfold Twin.Body.Kernel.storage.Map.get.i3831598900.LeapRefinement.Host.Twin.Bodies.L000_12 at afterDeref
+  unfold Twin.Body.Kernel.storage.Map.get.i3831598900.LeapRefinement.Host.Twin.Bodies.L000_10 at afterDeref
   obtain ⟨value, hv, afterLocal⟩ := body_bind_lift_ok afterDeref
   simp [std.collections.hash.map.HashMap.get, hl, KernelModel.FiniteMap.search, bind_ok] at hv
   subst value
@@ -223,13 +223,13 @@ private theorem defaultLevelInternerInsert {i out : verified_interner.Interner l
     {closures : PureClosures} {owner : Option InputId}
     (hi : verified_interner.Interner.Insts.CoreDefaultDefault.default level_ast.Univ U32 = Result.ok i)
     (hq : AllReplies (LegalReply closures owner) q)
-    (h : runInputBody (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 i key v) q
+    (h : runInputBody (Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_10 i key v) q
       = Result.ok (out, rest)) :
     verified_interner.Interner.insert level_ast.Univ.Insts.CoreHashHash level_ast.Univ.Insts.CoreCmpEq
       level_ast.Univ.Insts.Leap_kernelStorageStableHash level_ast.Univ.Insts.CoreCloneClone
       PairUnivU32.Insts.Leap_kernelStoragePageRecord i key v = Result.ok out := by
   obtain ⟨hp, hl, ht, hflat, hundo, _⟩ := defaultLevelInternerFields hi
-  unfold Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_12 at h
+  unfold Twin.Body.Kernel.verified_interner.Interner.insert.i1971364621.LeapRefinement.Host.Twin.Bodies.L000_10 at h
   have notPrivate : ¬ i.private = true := by simp [hp]
   replace h := (body_dite_neg notPrivate).symm.trans h
   obtain ⟨empty, he, next⟩ := body_bind_lift_ok h

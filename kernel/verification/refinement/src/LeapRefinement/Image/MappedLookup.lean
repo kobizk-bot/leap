@@ -163,19 +163,24 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   have hmax := usize_max_64 w64
   have hcD : (d.rangeOf DECLS).2 = (d.rangeOf DECLS).1 + d.countOf DECLS * 32 := by
     simp only [Directory.rangeOf]; rfl
-  have hwrap : iu.val / 64 * 64 + 64 ≤ Usize.max := by omega
+  have hwrap : iu.val / 4 * 4 + 4 ≤ Usize.max := by omega
+  have hdeclPage : DeclInst.PAGE = Result.ok 4#usize := by
+    change Result.ok Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.PAGE = Result.ok 4#usize
+    simp [Kernel.PairU32ArcDecl.Insts.Leap_kernelStoragePageRecord.PAGE]
+  have h4val : (4#usize : Usize).val = 4 := by decide
   obtain ⟨hret, hreads⟩ := hpages n pages hn
-  have hiff := get_eq_ok_iff (hret hp) (hreads hp) iu hin hwrap
+  have hiff := get_eq_ok_iff hdeclPage (by rw [h4val]; omega) (hret hp) (hreads hp) iu hin
+    (by rw [h4val]; exact hwrap)
   -- every record of the page decodes exactly when the reading's page does
-  have hpage : (∃ vs, pageValues DeclInst img n.val iu.val = Result.ok vs) ↔
-      ((List.range (min (d.countOf DECLS) (iu.val / pageSize * pageSize + pageSize) -
-        iu.val / pageSize * pageSize)).all fun j =>
-          (decodeDecl (bytesOf all) d (iu.val / pageSize * pageSize + j)).isSome) = true := by
-    simp only [pageValues, pageRecords, pageSize, ← hnv, List.all_eq_true, List.mem_range]
+  have hpage : (∃ vs, pageValues DeclInst (4#usize : Usize).val img n.val iu.val = Result.ok vs) ↔
+      ((List.range (min (d.countOf DECLS) (iu.val / 4 * 4 + 4) -
+        iu.val / 4 * 4)).all fun j =>
+          (decodeDecl (bytesOf all) d (iu.val / 4 * 4 + j)).isSome) = true := by
+    simp only [pageValues, pageRecords, h4val, ← hnv, List.all_eq_true, List.mem_range]
     constructor
     · rintro ⟨vs, hvs⟩ j hj
-      obtain ⟨y, hy⟩ := ok_of_mapM hvs (iu.val / 64 * 64 + j) (List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩)
-      have hb : iu.val / 64 * 64 + j < 2 ^ UScalarTy.Usize.numBits := by
+      obtain ⟨y, hy⟩ := ok_of_mapM hvs (iu.val / 4 * 4 + j) (List.mem_map.mpr ⟨j, List.mem_range.mpr hj, rfl⟩)
+      have hb : iu.val / 4 * 4 + j < 2 ^ UScalarTy.Usize.numBits := by
         simp only [UScalarTy.numBits, w64]; omega
       rw [dite_eq_left hb] at hy
       have := (decode_ok_iff w64 hL (UScalar.ofNatCore _ hb)).mp ⟨y, hy⟩
@@ -185,15 +190,15 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
       intro x hx
       obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hx
       rw [List.mem_range] at hj
-      have hb : iu.val / 64 * 64 + j < 2 ^ UScalarTy.Usize.numBits := by
+      have hb : iu.val / 4 * 4 + j < 2 ^ UScalarTy.Usize.numBits := by
         simp only [UScalarTy.numBits, w64]; omega
       rw [dite_eq_left hb]
       apply (decode_ok_iff w64 hL (UScalar.ofNatCore _ hb)).mpr
       rw [UScalar.ofNatCore_val_eq]
       exact hall j hj
-  by_cases hall : ((List.range (min (d.countOf DECLS) (iu.val / pageSize * pageSize + pageSize) -
-      iu.val / pageSize * pageSize)).all fun j =>
-        (decodeDecl (bytesOf all) d (iu.val / pageSize * pageSize + j)).isSome) = true
+  by_cases hall : ((List.range (min (d.countOf DECLS) (iu.val / 4 * 4 + 4) -
+      iu.val / 4 * 4)).all fun j =>
+        (decodeDecl (bytesOf all) d (iu.val / 4 * 4 + j)).isSome) = true
   swap
   · rw [ite_eq_right hall]
     apply observe_nonreturn
@@ -205,10 +210,10 @@ theorem decls_lookup (w64 : System.Platform.numBits = 64) {all : Slice U8} {d : 
   rw [ite_eq_left hall]
   -- the record itself
   have hsome : (decodeDecl (bytesOf all) d iu.val).isSome := by
-    have hj := (List.all_eq_true.mp hall) (iu.val % pageSize) (by
-      rw [List.mem_range]; simp only [pageSize]; omega)
-    have : iu.val / pageSize * pageSize + iu.val % pageSize = iu.val := by
-      simp only [pageSize]; omega
+    have hj := (List.all_eq_true.mp hall) (iu.val % 4) (by
+      rw [List.mem_range]; omega)
+    have : iu.val / 4 * 4 + iu.val % 4 = iu.val := by
+      omega
     rwa [this] at hj
   obtain ⟨⟨k', row⟩, hkr⟩ := Option.isSome_iff_exists.mp hsome
   obtain ⟨dk, hdk⟩ := (declK_total w64 _ d _).holds _ hkr

@@ -871,7 +871,7 @@ impl Core for Meta {
         if let Some((_, sections)) = &self.root_kernels.sources.image
             && let Some(&(i, ..)) = imports.iter().find(|&&(i, ..)| {
                 !sections.iter().any(|&(k, _)| k == self.root_kernels.sources.image_index(i))
-                    && !self.root_kernels.sources.imported.iter().any(|(m, _)| m.index == i)
+                    && !self.root_kernels.sources.imported.iter().any(|(m, _, _)| m.index == i)
             })
         {
             return Err(ImportRootError::NotLoaded(modules.name(i)));
@@ -883,9 +883,9 @@ impl Core for Meta {
         let sources = &self.root_kernels.sources;
         let partial_axioms = crate::build::artifacts::seen_as_axioms(&sources.partial_axioms, modules, &visible);
         let imports: Vec<u32> = imports.iter().map(|&(i, ..)| i).collect();
-        let sections = sources.closure(&imports).into_iter().map(|(module, at)| {
+        let sections = sources.closure(&imports).into_iter().map(|(module, at, from_user_cache)| {
             let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
-            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone(), *from_user_cache)
         }).collect();
         let (expose_all, expose_private_of) = modules.body_visibility(r);
         self.root_kernels.add_root(r, crate::meta::realize::Root {

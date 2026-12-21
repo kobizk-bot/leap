@@ -6,16 +6,14 @@ public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_0
 public import LeapRefinement.Host.Twin.Same.L000_1
-public import LeapRefinement.Host.Twin.Same.L000_11
 public import LeapRefinement.Host.Twin.Same.L000_6
-public import LeapRefinement.Host.Twin.Same.L000_8
+public import LeapRefinement.Host.Twin.Same.L000_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.builtins.ctors_match
-derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.check.declaration_error
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.Input.declare.closure.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnMutTupleShared2Shared0U32Bool.call_mut
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.declaration.identical.Equal.level
@@ -26,4 +24,5 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.ap
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.append_after_loop1
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.get.closure.Insts.CoreOpsFunctionFnOnceTupleErrorDiagnostic.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.has_root
+derive_same_for LeapRefinement.Host.Twin.Bodies.L001_0 Kernel.env.Environment.insert_arc
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L001_0

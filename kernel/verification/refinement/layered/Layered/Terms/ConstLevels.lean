@@ -90,7 +90,7 @@ theorem level_args_loop_spec {s : scope_backend.Storage} {off len : Usize} {ls :
       Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
     have h2 : (Usize.wrapping_add (Usize.wrapping_add off 1#usize) i).val = off.val + 1 + i.val := by
       rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [h1]; omega), h1]
-    have hx' := arenaCell_of_index (a := s.level_args) hx
+    have hx' := hw.arenaCell_of_level_args_uncached hx
     rw [h2, hc] at hx'
     cases hx'
     have hi4 : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
@@ -127,7 +127,7 @@ theorem const_universe_args_spec {s : scope_backend.Storage} {p : scope_backend.
     obtain ⟨n0, hn0, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
     obtain ⟨out, hout, h⟩ := bind_eq_ok h
-    have hc0 := arenaCell_of_index (a := s.level_args) hn0
+    have hc0 := hw.arenaCell_of_level_args_uncached hn0
     simp only [constLevels, h0, hz, ↓reduceIte, ne_eq, not_true_eq_false, Option.bind_eq_bind,
       Option.bind_eq_some_iff] at hcl
     obtain ⟨len, hlenc, hmap⟩ := hcl
@@ -153,7 +153,7 @@ theorem with_const_universe_args_spec {R F : Type} {inst : core.ops.function.FnO
   unfold scope_backend.Storage.with_const_universe_args at h
   simp only [lift, bind_ok] at h
   obtain ⟨p', hp', h⟩ := bind_eq_ok h
-  have hPacked := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+  have hPacked := hw.packed.arenaCell_of_packed_uncached hp'
   rw [cast_usize_val, hp] at hPacked
   cases hPacked
   unfold scope_backend.Storage.with_const_universe_args_from_packed at h
@@ -183,6 +183,7 @@ theorem with_const_universe_args_spec {R F : Type} {inst : core.ops.function.FnO
 
 /-- Scalar views decode without reading a side arena. -/
 theorem view_node_scalar_cell {s : scope_backend.Storage} {e : U32} {view : scope_backend.NodeView}
+    (hp : ArenaWF s.packed)
     (h : scope_backend.Storage.view_node s e = Result.ok view) :
     match view with
     | .Bound i => termCell s e.val = some (.Bound i)
@@ -191,8 +192,8 @@ theorem view_node_scalar_cell {s : scope_backend.Storage} {e : U32} {view : scop
     | _ => True := by
   unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed scope_backend.PackedNode.decode_view at h
   simp only [lift, bind_ok] at h
-  obtain ⟨p, hp, h⟩ := bind_eq_ok h
-  have hcell := arenaCell_of_index (α := scope_backend.PackedNode) hp
+  obtain ⟨p, hp', h⟩ := bind_eq_ok h
+  have hcell := hp.arenaCell_of_packed_uncached hp'
   rw [cast_usize_val] at hcell
   cases hk : p.kind <;> simp only [hk] at h
   case Bound | Free | «Sort» =>
@@ -233,7 +234,7 @@ private theorem level_args_loop_of_ok {s : scope_backend.Storage} {off len : Usi
     have index : (Usize.wrapping_add (Usize.wrapping_add off 1#usize) i).val = off.val + 1 + i.val := by
       rw [Leap.Refinement.Models.usize_wrapping_add_val _ _ (by rw [start]; omega), start]
     have cell : arenaCell s.level_args (off.val + 1 + i.val) = some x :=
-      index ▸ arenaCell_of_index (α := U32) read
+      index ▸ hw.arenaCell_of_level_args_uncached read
     have hit := hw.some_lt cell
     have next : (Usize.wrapping_add i 1#usize).val = i.val + 1 :=
       Leap.Refinement.Models.usize_wrapping_add_val _ _ (by omega)
@@ -271,7 +272,7 @@ theorem const_universe_args_of_ok {s : scope_backend.Storage} {p : scope_backend
     obtain ⟨len, lengthRead, run⟩ := bind_eq_ok run
     simp only [lift, bind_ok] at run
     obtain ⟨out, capacity, run⟩ := bind_eq_ok run
-    have read := arenaCell_of_index (a := s.level_args) lengthRead
+    have read := hw.arenaCell_of_level_args_uncached lengthRead
     have inRange := hw.some_lt read
     obtain ⟨tail, dataEq, cells⟩ := level_args_loop_of_ok hw bounded
       (len := UScalar.cast .Usize len) _ 0#usize out sv rfl (by simp)

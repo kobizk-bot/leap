@@ -182,6 +182,10 @@ impl<C: Core> Elab<C> {
         if self.unfold_eqn_for(c, true)?.is_none() { return Ok(None); }
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
+            if self.m.find(name).is_some() {
+                self.replay_found_realization(name);
+                return Ok(Some(name));
+            }
             self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
                 let pointwise = me.unfold_eqn_for(c, true)?.expect("unfolding equation in its realization context");
                 let info = me.m.find(pointwise).cloned().ok_or_else(|| crate::meta::Ex::error("missing unfolding equation"))?;
@@ -641,6 +645,7 @@ impl<C: Core> Elab<C> {
                 // Lean 4.37 `mkEqns` realizes all equations in a single `realizeConst declName eq1`.
                 // A proof branch that realizes them again receives the first realization's diagnostics
                 // and replays its memo (including `c.eq_def`, matchers, and `eq_1..eq_n`).
+                self.replay_realization_of(eq1);
                 if let Some(made) = self.realization_of(eq1) {
                     for &n in made.iter() {
                         if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
