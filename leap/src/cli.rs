@@ -9715,6 +9715,9 @@ pub fn cache_identity_command() -> i32 {
 /// tarballs so first-run `leap build` and `lake serve` do not compile them from source.
 pub fn bundle_programs_command(args: &[String]) -> i32 {
     let [out] = args else { fail("expected `bundle-programs DIR`") };
+    // Capture against the bundle's own caches, even when the caller overrides HOME's defaults.
+    leap_sys::process::remove_env_var("LEAP_RUN_CACHE_DIR");
+    leap_sys::process::remove_env_var("LEAP_BUILD_CACHE");
     let out = std::path::absolute(out).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
     // Remove a partial bundle only when this invocation created the output directory.
     if let Some(parent) = out.parent() {
@@ -9746,8 +9749,9 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             ("HOME", work.path().display().to_string()),
             (crate::build::startup_files::CAPTURE, capture.display().to_string()),
         ];
-        let stage = TempPath::new(crate::build::deps::sibling_temp(&out.join(kind), "capture"));
-        let set_dir = build_program_set(&base_set, stage.path(), module, source, &env).unwrap_or_else(|e| e.exit());
+        let stage = TempPath::new(crate::build::deps::sibling_temp(&out.join("helpers"), "capture"));
+        let dir = stage.path().join(kind).join("program");
+        let set_dir = build_program_set(&base_set, &dir, module, source, &env).unwrap_or_else(|e| e.exit());
         captures.push(capture);
         let built_set = crate::build::deps::DependencySet::load(&set_dir);
         let key = program_set_key(&base_set, module, source);
@@ -9789,7 +9793,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on);
         }
     }
-    crate::build::startup_files::bundle(&base_set, &out, &captures);
+    crate::build::startup_files::bundle(&base, &out, base_set.key(), &captures);
     if let Some(mut guard) = cleanup { guard.disarm(); }
     0
 }

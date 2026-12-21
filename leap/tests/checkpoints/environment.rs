@@ -2426,8 +2426,11 @@ fn disk_full_cleans_up_dependency_sets_and_bundle_outputs() {
     assert_eq!(std::fs::read(marker).unwrap(), b"keep");
     run(&bundle, "bundle-copy", ".oleap");
     let cache = dir.join(".cache/leap");
-    assert!(std::fs::read_dir(cache.join("lsp-server")).unwrap().next().is_none());
-    assert!(std::fs::read_dir(cache.join("resolver")).unwrap().any(|e| e.unwrap().path().join("set/modules.txt").is_file()));
+    assert!(!cache.join("lsp-server").exists());
+    assert!(!cache.join("resolver").exists());
+    run(&["bundle-programs", "existing"], "bundle-copy", ".oleap");
+    assert_eq!(std::fs::read(dir.join("existing/keep")).unwrap(), b"keep");
+    assert!(!std::fs::read_dir(dir.join("existing")).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"helpers.capture.")));
 }
 
 #[test]
