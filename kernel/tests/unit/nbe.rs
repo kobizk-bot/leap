@@ -3516,6 +3516,202 @@ mod tests {
     }
 
     #[test]
+    fn store_nats_bytes_tracks_dedup_clear_release_and_saturation() {
+        let mut t = Terms::new();
+        let env = Environment::new();
+        t.freeze();
+        let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
+            t,
+            None,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let base_live = Store::default().live_size();
+        assert_eq!(en.s.nats_bytes, 0);
+        assert_eq!(en.s.expected_nats_bytes(), 0);
+        assert_eq!(en.s.live_size(), en.s.table_live_size());
+
+        // Zero charges 8 bytes; 2^1024 has 1025 bits -> 17 limbs -> 136 bytes.
+        let z0 = en.nat(BigUint::zero());
+        assert_eq!(en.s.nats_bytes, 8);
+        assert_eq!(en.s.expected_nats_bytes(), 8);
+        let big = BigUint::one() << 1024usize;
+        let b0 = en.nat(big.clone());
+        assert_eq!(en.s.nats_bytes, 8 + 136);
+        assert_eq!(en.s.expected_nats_bytes(), 144);
+        assert_eq!(en.s.live_size(), en.s.table_live_size() + 144);
+        assert!(en.s.size() >= en.s.live_size());
+
+        // Deduplicated hits do not double-charge.
+        assert_eq!(en.nat(BigUint::zero()), z0);
+        assert_eq!(en.nat(big), b0);
+        assert_eq!(en.s.nats_bytes, 144);
+        assert_eq!(en.s.expected_nats_bytes(), 144);
+
+        // Saturation cannot wrap `nats_bytes`, `size()`, or `live_size()`.
+        en.s.nats_bytes = usize::MAX - 4;
+        let _ = en.nat(BigUint::from(7u32));
+        assert_eq!(en.s.nats_bytes, usize::MAX);
+        assert_eq!(en.s.live_size(), usize::MAX);
+        assert_eq!(en.s.size(), usize::MAX);
+
+        // `clear()` resets `nats_bytes` and `live_size()` to baseline.
+        en.s.clear();
+        assert_eq!(en.s.nats_bytes, 0);
+        assert_eq!(en.s.expected_nats_bytes(), 0);
+        assert_eq!(en.s.live_size(), base_live);
+
+        // `release_values()` and `for_context()` (new generation) also reset `nats_bytes`.
+        let _ = en.nat(BigUint::one() << 2048usize);
+        assert_eq!(en.s.nats_bytes, 264);
+        en.s.release_values();
+        assert_eq!(en.s.nats_bytes, 0);
+        assert_eq!(en.s.expected_nats_bytes(), 0);
+        assert_eq!(en.s.live_size(), base_live);
+
+        let _ = en.nat(BigUint::one() << 2048usize);
+        assert_eq!(en.s.nats_bytes, 264);
+        let ctx1 =
+            crate::synthetic::Context::new(1, [None; crate::synthetic::SPELLINGS.len()], None);
+        let ctx2 =
+            crate::synthetic::Context::new(2, [None; crate::synthetic::SPELLINGS.len()], None);
+        let kept = std::mem::take(&mut en.s).for_context(&ctx1);
+        assert_eq!(kept.nats_bytes, 264);
+        let fresh = kept.for_context(&ctx2);
+        assert_eq!(fresh.nats_bytes, 0);
+        assert_eq!(fresh.expected_nats_bytes(), 0);
+        assert_eq!(fresh.live_size(), base_live);
+    }
+
+    #[test]
+    fn store_nats_bytes_restores_across_checkpoint_and_regions() {
+        let mut t = Terms::new();
+        let env = Environment::new();
+        t.freeze();
+        let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
+            t,
+            None,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        let pre_val = BigUint::one() << 512usize; // 9 limbs -> 72 B
+        let pre = en.nat(pre_val.clone());
+        assert_eq!(en.s.nats_bytes, 72);
+
+        // ReductionCheckpoint rollback restores exact `nats_bytes`.
+        let cp = reduction::ReductionCheckpoint::new(&en);
+        let _ = en.nat(BigUint::one() << 4096usize); // 65 limbs -> 520 B
+        let _ = en.nat(BigUint::one() << 8192usize); // 129 limbs -> 1032 B
+        assert_eq!(en.s.nats_bytes, 72 + 520 + 1032);
+        cp.restore(&mut en, pre, pre);
+        assert_eq!(en.s.nats_bytes, 72);
+        assert_eq!(en.s.expected_nats_bytes(), 72);
+
+        // Region checkpoint drops dead scratch numerals, deduplicates survivors across repeated
+        // checkpoints, and leaves exact `nats_bytes` on exit.
+        en.open_region();
+        let surv_big = BigUint::one() << 2048usize; // 33 limbs -> 264 B
+        let dead_big = BigUint::one() << 4096usize; // 65 limbs -> 520 B
+        let pre_hit = en.nat(pre_val.clone());
+        assert_eq!(pre_hit, pre);
+        assert_eq!(en.s.nats_bytes, 72);
+        let surv = en.nat(surv_big.clone());
+        let surv_dup = en.nat(surv_big.clone());
+        assert_eq!(surv, surv_dup);
+        let _dead = en.nat(dead_big.clone());
+        assert_eq!(en.s.nats_bytes, 72 + 264 + 520);
+        en.assert_region_roots();
+
+        // First checkpoint: dead scratch numeral is dropped; survivor counted once.
+        let roots = en.checkpoint_region(&[surv, surv_dup, pre]);
+        assert_eq!(en.s.nats_bytes, 72 + 264);
+        assert_eq!(en.s.expected_nats_bytes(), 72 + 264);
+        en.assert_region_roots();
+
+        // Second checkpoint with another dead scratch numeral + survivor dedup.
+        let _dead2 = en.nat(BigUint::one() << 8192usize);
+        let surv_again = en.nat(surv_big);
+        assert_eq!(surv_again, roots[0]);
+        assert_eq!(en.s.nats_bytes, 72 + 264 + 1032);
+        let roots = en.checkpoint_region(&roots);
+        assert_eq!(en.s.nats_bytes, 72 + 264);
+        assert_eq!(en.s.expected_nats_bytes(), 72 + 264);
+        en.assert_region_roots();
+
+        // Region exit reinstalls surviving root and drops any scratch tail.
+        let _dead3 = en.nat(dead_big);
+        assert_eq!(en.s.nats_bytes, 72 + 264 + 520);
+        let out = en.exit_whnf_region(Ok(roots[0]), &[]).unwrap();
+        assert_eq!(en.view().nat_value(out), Some(&(BigUint::one() << 2048usize)));
+        assert_eq!(en.s.nats_bytes, 72 + 264);
+        assert_eq!(en.s.expected_nats_bytes(), 72 + 264);
+        en.assert_region_roots();
+    }
+
+    #[test]
+    fn observe_whnf_100mb_guard_uses_table_live_size_on_finite_path() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        let l1 = t.succ(0);
+        let type0 = t.node(Node::Sort(l1));
+        let head = env.str_name(0, "c");
+        env.insert(Decl {
+            name: head,
+            params: vec![],
+            ty: type0,
+            kind: Kind::Definition { value: prop, hints: Hints::Regular(1) },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        t.freeze();
+        let mut en = Engine::new(
+            crate::limits::Config::DEFAULT,
+            t,
+            None,
+            &env,
+            &crate::synthetic::Context::LIVE,
+            Store::default(),
+            vec![],
+            false,
+            false,
+        );
+        // Finite heartbeat attempt: push `nats_bytes` past 100 MiB using 800 distinct ~128 KiB numerals.
+        en.start_attempt(crate::limits::Budget::fixed(1_000_000));
+        let seed = BigUint::one() << (128 * 1024 * 8); // 128 KiB + 8 B per numeral
+        for k in 0u32..800 {
+            let _ = en.nat(&seed + k);
+        }
+        assert!(en.s.nats_bytes > 100 * 1024 * 1024);
+        assert!(en.s.live_size() > 100 * 1024 * 1024);
+        // Table-only live size stays far below 100 MiB, so `observe_whnf` keeps its exact
+        // pre-change admission decision on finite checks and still enters `scoped_whnf`.
+        assert!(en.s.table_live_size() < 100 * 1024 * 1024);
+        let target = en.named(head, &[]);
+        en.admission.head = Some(head);
+        en.admission.observe_at = 0;
+        en.in_whnf = true;
+        let out = en.observe_whnf(target, head, 128 * 1024).unwrap();
+        en.in_whnf = false;
+        assert!(matches!(en.s.vals[out.0 as usize].val, Val::Sort(0)));
+        // Entering `scoped_whnf` saw `can_reclaim == false` (0 new values) and cleared `admission.head`.
+        assert_eq!(en.admission.head, None);
+        assert_eq!(en.s.nats_bytes, en.s.expected_nats_bytes());
+    }
+
+    #[test]
     fn nbe_result_stays_compact() {
         assert_eq!(std::mem::size_of::<Fail>(), 0);
         assert_eq!(std::mem::size_of::<Result<V>>(), 8);

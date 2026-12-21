@@ -4,9 +4,9 @@
 [generated_stamp]
 patches none
 mode whole
-sources 0797ac6ee13e8ba69d19ef7e58c2e7c8fd7da7ac99015729ce29b7844c6d96bb
+sources 4f2b9395620c2710df1518b9afe9fd59ca3cf0b5200368fdb6897cd63fe564c0
 translate f84fa51c626f659242298fe108f05ca4b9df1686727a66d3194772742743a297
-generated bbe0de0e779cc460e24cb09d47e2954b6b4feddf33ad8b23548845ae7d21eb8e
+generated ceb9eb120b50cb01e9fda2be8860536f40b14c7354e2bb17961387fb8f8e269d
 charon 0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)
 aeneas 9197b3f6
 lean leanprover/lean4:v4.36.0
@@ -16,8 +16,8 @@ EXCLUSION	M1_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.na
 EXCLUSION	M1_M3_CALLBACKS	Kernel.native.reference	Kernel.native.Reference	Kernel.native.authorized.mutual -> Kernel.native.Verifier.op
 
 [counts]
-template.types=52  template.funs=589  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=4  m1_m3.callsites=4746  unclassified=0
-callsites.m1_m3: total=4746  D=4466  H=273  I=0  O=7  U=0
+template.types=52  template.funs=589  template.closure_mono=0  model.internal_axioms=2  model.internal_opaques=4  m1_m3.callsites=4747  unclassified=0
+callsites.m1_m3: total=4747  D=4467  H=273  I=0  O=7  U=0
 closure.m1_public:
   type          reachable= 36  D= 34  H=  2  I=  0  O=  0  U=  0
   fun           reachable=321  D=286  H= 30  I=  0  O=  5  U=  0
@@ -38,16 +38,16 @@ closure.m1_m3_callbacks:
   lib_opaque    reachable= 51  D= 12  H= 37  I=  0  O=  2  U=  0
 
 [sha256]
-8db93d97bca1e70db4f197e03d78f8534647db9e74297d1ee1dd1a7fc6a444ba  generated/Kernel/Funs.lean
-da58ef9d2d3940705fd2ac1eaf858275791a9594436d5fea565fb04de75c93c5  generated/Kernel/FunsExternal.lean
+cca3e181edd3ad1730110d79e778224ece127be60e82f81c9917a670bae37185  generated/Kernel/Funs.lean
+9f3a420b9718159058fce435326ac809e56e9bd883313b1183890938cfe59030  generated/Kernel/FunsExternal.lean
 18c0c461e761ace0c2a5c55251a77674cfe69813332f9de20f8fba665b90bee4  generated/Kernel/FunsExternal_Template.lean
-ee3021fb6a55f8e3dfcde55b64e4a724f070239ce8b35168aee4a101d57414e1  generated/Kernel/Generated.stamp
+ea3d531fa29d2365ec8dc7189af311b1766287fc3bb658d0979dfa47260696fc  generated/Kernel/Generated.stamp
 dfe12bcb2e966db7a5d5dd135560ecd5a0abaa4227070281a328c9add7c17845  generated/Kernel/Monotonicity.lean
-d1d3808033780587cc399e13dadd894e32daf76b0a23b218e8bfd15573a8c47a  generated/Kernel/Types.lean
+edafa7733a4811c67aeff58fae8d15d9a07dae474e0cea82586d0dfc637bd52f  generated/Kernel/Types.lean
 273d92de5844099e3420595078d5a0e317afee69067ad5dfa0a5026b087a9c5e  generated/Kernel/TypesExternal.lean
 502ed441d1414372993e39e1a4e85012779b03bc7d18a2f6e444fda2a708560b  generated/Kernel/TypesExternal_Template.lean
-aedfc4d5785f1643e8c18450d8a7940c3b6fed51c78e18c3d907b0a16cfdc540  inventory/m1-callsites.tsv
-e97ab9b610fc10aaf07c5f5059e942ff005bf90e6c9c6e298537ee5006fb7b49  inventory/m1-closure.tsv
+3f844b2db2dc4cb5d7ef662f87a12d11cb12a5014031e4e1d6dd6b75655aa401  inventory/m1-callsites.tsv
+c1fce16bb1ad3884c86f71b1acc71c658de6de609a8eabf24f569799b3a6e782  inventory/m1-closure.tsv
 9a09f7031e9989e77ba6b30ea051846ee076d2f5b1ce7207d63d3635372ae4c7  lake-manifest.json
 1c0c37b6412781d4574ff8b19dbd41382f064bc0e0f733c35f7d5b84cbddff6e  models/KernelModel/BigUint.lean
 129662aa592dddef1709a9f78ae56fc1a1811826b4c1394c47dd7c4ff8fda90b  models/KernelModel/BigUintTypes.lean

@@ -71,6 +71,7 @@ pub(super) struct RegionFrame {
     pub(super) envs_mark: usize,
     pub(super) frame_values_mark: usize,
     pub(super) nats_mark: usize,
+    pub(super) nats_bytes_mark: usize,
     pub(super) substs_mark: usize,
     pub(super) locals_mark: usize,
     pub(super) next_ckpt: usize,
@@ -388,7 +389,7 @@ impl Engine<'_> {
         }
         // Keep enough of the persistent prefix to force the same release
         // before any later finite check can reuse the worker's store.
-        if self.s.live_size() <= crate::parse::STORE_BYTES * 3 {
+        if self.s.table_live_size() <= crate::parse::STORE_BYTES * 3 {
             self.region_at = cur_vals.saturating_add(REGION_INNER_TRIGGER);
             return false;
         }
@@ -405,6 +406,7 @@ impl Engine<'_> {
             envs_mark: self.s.envs.len(),
             frame_values_mark: self.s.frame_values.len(),
             nats_mark: self.s.nats.len(),
+            nats_bytes_mark: self.s.nats_bytes,
             substs_mark: self.s.substs.len(),
             locals_mark: self.s.locals.len(),
             next_ckpt: REGION_INNER_TRIGGER,
@@ -763,6 +765,7 @@ impl Engine<'_> {
         self.s.envs.truncate(frame.envs_mark);
         self.s.frame_values.truncate(frame.frame_values_mark);
         self.s.nats.truncate(frame.nats_mark);
+        self.s.nats_bytes = frame.nats_bytes_mark;
         self.s.substs.truncate(frame.substs_mark);
     }
 
@@ -922,6 +925,7 @@ impl Engine<'_> {
                                 found
                             } else {
                                 let nat_idx = id(self.s.nats.len());
+                                self.s.nats_bytes = self.s.nats_bytes.saturating_add(super::nat_limb_bytes(&big));
                                 self.s.nats.push(big.clone());
                                 let v = self.push(Val::Nat(nat_idx));
                                 self.insert_nat_id(big, v);
@@ -1523,6 +1527,7 @@ impl Engine<'_> {
     #[cfg(any(debug_assertions, test))]
     pub(super) fn assert_region_roots(&self) {
         let s = &self.s;
+        assert_eq!(s.nats_bytes, s.expected_nats_bytes());
         let value = |v: V| (v.0 as usize) < s.vals.len();
         let env = |e: EnvId| (e.0 as usize) < s.envs.len();
         let level = |l: Level| (l as usize) < s.u.levels.len();

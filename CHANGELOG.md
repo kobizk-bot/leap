@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
 - `leap cache get --baseline=ID` takes a workspace's dependencies as the published producer ID (the nightly build of main) built them, of the same Lean core and artifact format, as the workspace's dependency set, which builds then use as it is: for comparing binaries over the same dependencies. `leap cache build-baseline` and `leap cache pack-baseline DIR` make a baseline of a workspace.
 - What a top package's build derived from its dependency set travels as a pack of the kernel image and one of the snapshot, without the startup caches, and enters a user's cache only for the dependency set the user's own workspace makes of the package's modules, from their sources and the artifacts it took under its own keys, and only when it loads over that set: a kernel image made over it serves a workspace of part of the set only when that workspace imports one of the package's modules.
 - On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
@@ -16,6 +17,7 @@
 - Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source-digest caching, and typed index reads (#312).
 - Incremental builds cut CLI manifest hashing/hex-decoding overhead and startup image-entry, prepared-cache, and native-range lookup overhead (#322).
 - Warm single-file and targeted incremental builds finish faster by reusing workspace-prefix sets from 16 cached modules, packing full dependency/workspace startup regions instead of stopping at a toolchain-only subpack, and exiting build workers without full thread-local teardown (#327).
+- Warm single-file and targeted incremental builds finish faster with lower startup and elaboration overhead across prepared-code loading, imported namespace state setup, and constant/initializer evaluation (#341).
 
 ## 4.36-0.12
 

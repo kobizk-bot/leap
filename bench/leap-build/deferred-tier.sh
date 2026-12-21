@@ -284,6 +284,21 @@ compressed = subprocess.run(['zstd', '-q', '-c'], input=json.dumps(m).encode(), 
 open(path, 'wb').write(compressed)
 PY
 }
+# derived_set: the dependency set dep's served manifest names what its build derived from.
+derived_set() {
+  python3 - "$work/served" <<'PY'
+import json, os, subprocess, sys
+served = sys.argv[1]
+for d, _, fs in os.walk(served):
+    for f in fs:
+        if d.endswith('manifests') and f.endswith('.json.zst'):
+            m = json.loads(subprocess.run(['zstd', '-dcq', os.path.join(d, f)], check=True, capture_output=True).stdout)
+            if m.get('derived'):
+                print(m['derived']['set'])
+                sys.exit()
+sys.exit('no manifest names what a build derived')
+PY
+}
 # untamper: dep's manifest as packed.
 untamper() { for f in $(find "$work/served" -name '*.json.zst.orig'); do mv "$f" "${f%.orig}"; done; }
 for how in drop-nodes extra-file sealed-extra-file; do
@@ -292,7 +307,7 @@ for how in drop-nodes extra-file sealed-extra-file; do
   consumer "snapshot-$how"
   grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-$how-get.log" \
     || { cat "$work/snapshot-$how-get.log" >&2; fail "snapshot-$how: a get took the snapshot or told of no failure"; }
-  ls -d "$HOME"/.cache/leap/snapshots/*-image-* > /dev/null 2>&1 || fail "snapshot-$how: the image did not install beside the refused snapshot"
+  ls "$HOME"/.cache/leap/snapshots/"$(derived_set)"-image-*/kernel.image > /dev/null 2>&1 || fail "snapshot-$how: the image did not install beside the refused snapshot"
   ! ls "$HOME"/.cache/leap/downloads/*.derived > /dev/null 2>&1 || fail "snapshot-$how: a get with a refused snapshot recorded the derived files as had"
   leap build Root > "$work/snapshot-$how.log" 2>&1 || { cat "$work/snapshot-$how.log" >&2; fail "snapshot-$how: the build without the snapshot failed"; }
   untamper

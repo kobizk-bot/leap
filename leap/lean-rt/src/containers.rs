@@ -105,11 +105,8 @@ impl<T> Obj<Array<T>> {
         (a, v.expect("non-empty array"))
     }
     /// `Array.set!` without its panic: element `i` replaced by `v` when the array has one, else the array as it is.
-    pub fn set(mut self, i: usize, v: Obj<T>) -> Self {
-        if i < self.borrow().len() {
-            self.make_mut()[i] = v;
-        }
-        self
+    pub fn set(self, i: usize, v: Obj<T>) -> Self {
+        self.array_set(i, v)
     }
     /// `Array.pop`: the last element removed, or the empty array as it is.
     pub fn pop(self) -> Self {
@@ -664,6 +661,55 @@ mod tests {
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&output.stderr).contains("array marked by `Array.markLinear` was used non-linearly"));
+    }
+
+    #[test]
+    fn array_set_handles_exclusive_shared_oob_and_linear_mark() {
+        let a = Obj::ctor(0, [Obj::scalar(1)], 0);
+        let b = Obj::ctor(0, [Obj::scalar(2)], 0);
+        let c = Obj::ctor(0, [Obj::scalar(3)], 0);
+        let rep = Obj::ctor(0, [Obj::scalar(4)], 0);
+
+        // Shared set copies other elements, skips touching overwritten element `b`, and preserves `shared`.
+        let arr = Obj::<Array<Any>>::array_of([a.clone(), b.clone(), c.clone()].into_iter());
+        let shared = arr.clone();
+        assert_eq!(a.borrow().ref_count(), 2);
+        assert_eq!(b.borrow().ref_count(), 2);
+        let updated = arr.set(1, rep.clone());
+        assert_ne!(updated.borrow().addr(), shared.borrow().addr());
+        assert!(updated.borrow().get(0).unwrap().same(a.borrow()));
+        assert!(updated.borrow().get(1).unwrap().same(rep.borrow()));
+        assert!(updated.borrow().get(2).unwrap().same(c.borrow()));
+        assert!(shared.borrow().get(1).unwrap().same(b.borrow()));
+        assert_eq!(a.borrow().ref_count(), 3);
+        assert_eq!(b.borrow().ref_count(), 2);
+        assert_eq!(c.borrow().ref_count(), 3);
+        assert_eq!(rep.borrow().ref_count(), 2);
+
+        // Exclusive set updates in place without copying and drops the replaced element.
+        let addr_before = updated.borrow().addr();
+        let updated = updated.set(1, Obj::scalar(9));
+        assert_eq!(updated.borrow().addr(), addr_before);
+        assert_eq!(rep.borrow().ref_count(), 1);
+        assert_eq!(updated.borrow().get(1).unwrap().unbox(), 9);
+
+        // Out-of-bounds set on a shared array is a no-op and does not copy.
+        let shared2 = updated.clone();
+        let oob = updated.set(99, rep.clone());
+        assert_eq!(oob.borrow().addr(), shared2.borrow().addr());
+        assert_eq!(rep.borrow().ref_count(), 1);
+
+        // Small and large arrays/strings destroy cleanly and release all elements.
+        let big = Obj::<Array<Any>>::array_of((0..80).map(|_| a.clone()));
+        assert_eq!(a.borrow().ref_count(), 83);
+        drop(big);
+        assert_eq!(a.borrow().ref_count(), 3);
+        let s_small = Obj::<Str>::string_of("short");
+        let s_big = Obj::<Str>::string_of(&"x".repeat(1000));
+        drop((s_small, s_big, oob, shared2, shared));
+        assert_eq!(a.borrow().ref_count(), 1);
+        assert_eq!(b.borrow().ref_count(), 1);
+        assert_eq!(c.borrow().ref_count(), 1);
     }
 
     struct Pending(std::cell::RefCell<Vec<u32>>);

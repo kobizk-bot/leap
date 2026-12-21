@@ -403,6 +403,78 @@ smap_insert_prims! {
     smap_insert_constant_fold => SMapInsertConstantFoldRedArg;
 }
 
+/// Build `Lean.namespacesExt`'s imported state (`SMap Name Environment.Visibility` in stage 2) directly
+/// from `env.header.modules` and `importedEntries`, matching `Lean/Namespace.lean`'s `addImportedFn`:
+/// `Environment.Visibility.private = 0`, `.public = 1`, bucket count `(capacity * 4 / 3).nextPowerOfTwo`,
+/// prepending new keys and updating duplicates in place (`public` dominates `private`).
+pub(super) fn build_namespaces_state(
+    modules: Ref<'_, Array<lean::EffectiveImport>>,
+    entries: Ref<'_>,
+) -> Obj {
+    let n = modules.len().min(entries.array_size());
+    let mut capacity = 0usize;
+    for m in 0..entries.array_size() {
+        capacity += entries.array_get(m).array_size();
+    }
+    let nbuckets = ((capacity * 4) / 3).max(1).next_power_of_two();
+    let mut heads = vec![u32::MAX; nbuckets];
+    let mut nodes: Vec<(Ref<'_>, u8, u32)> = Vec::with_capacity(capacity.min(65536));
+    for m in 0..n {
+        let mod_entries = entries.array_get(m);
+        let len = mod_entries.array_size();
+        if len == 0 {
+            continue;
+        }
+        let vis: u8 = if modules.get(m).expect("effective import").to_import().is_exported() { 1 } else { 0 };
+        for k in 0..len {
+            let e = mod_entries.array_get(k);
+            let idx = bucket_index(name_hash_any(e), nbuckets);
+            let mut cur = heads[idx];
+            let mut found = false;
+            while cur != u32::MAX {
+                let node = &mut nodes[cur as usize];
+                if name_eq_any(node.0, e) {
+                    // Match `AssocList.Const.alter`: replace key with `e`, keep `.public` (1) if already public.
+                    node.0 = e;
+                    if node.1 == 0 && vis == 1 {
+                        node.1 = 1;
+                    }
+                    found = true;
+                    break;
+                }
+                cur = node.2;
+            }
+            if !found {
+                let id = nodes.len() as u32;
+                nodes.push((e, vis, heads[idx]));
+                heads[idx] = id;
+            }
+        }
+    }
+    let mut chain = Vec::new();
+    let buckets = Obj::<Array<AssocList<Any, Any>>>::array_of(heads.into_iter().map(|head| {
+        if head == u32::MAX {
+            return Obj::<AssocList<Any, Any>>::nil();
+        }
+        chain.clear();
+        let mut cur = head;
+        while cur != u32::MAX {
+            chain.push(cur);
+            cur = nodes[cur as usize].2;
+        }
+        let mut list = Obj::<AssocList<Any, Any>>::nil();
+        for &id in chain.iter().rev() {
+            let (key, vis, _) = nodes[id as usize];
+            list = Obj::<AssocList<Any, Any>>::cons(key.to_owned(), Obj::scalar(vis as usize), list);
+        }
+        list
+    }));
+    let m1 = Obj::<HashMapRaw<Any, Any>>::new(Obj::small(nodes.len()), buckets);
+    let empty_entries = Obj::array_of((0..32).map(|_| Obj::<lean::PhmEntry<Any, Any, lean::PhmNode<Any, Any>>>::null()));
+    let m2 = Obj::<lean::PhmNode<Any, Any>>::entries(empty_entries);
+    Obj::<SMap<Any, Any>>::new(false, m1, m2).erase()
+}
+
 pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Lean.isClass", is_class::<C>());
     rt.over_typed("Lean.isClass._boxed", is_class_boxed::<C>());
@@ -678,6 +750,110 @@ mod tests {
                 let b = lookup(ru_s, k.borrow().erase()).map(Ref::unbox);
                 assert_eq!(a, b);
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn build_namespaces_state_tracks_visibility_buckets_and_order() {
+        let mk_mod = |name: &str, exported: bool| {
+            let imp = Obj::<lean::Import>::new(Obj::<lean::Name>::of_str(name), false, exported, false);
+            Obj::<lean::EffectiveImport>::new(imp, 2, true)
+        };
+        // Empty input: 1 bucket, size 0, stage1 = false.
+        let empty_mods = Obj::<Array<lean::EffectiveImport>>::array_of(std::iter::empty());
+        let empty_entries = Obj::array(std::iter::empty());
+        let st_empty = build_namespaces_state(empty_mods.borrow(), empty_entries.borrow());
+        let s_empty = st_empty.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+        assert!(!s_empty.field0());
+        assert_eq!(s_empty.field1().size().small(), Some(0));
+        assert_eq!(s_empty.field1().buckets().len(), 1);
+
+        // Private -> private, private -> public upgrade, public -> private preservation, duplicates.
+        let mods = Obj::<Array<lean::EffectiveImport>>::array_of([
+            mk_mod("M0", false),
+            mk_mod("M1", true),
+            mk_mod("M2", false),
+        ].into_iter());
+        let n_priv = Obj::<lean::Name>::of_str("Ns.PrivOnly");
+        let n_up = Obj::<lean::Name>::of_str("Ns.Upgrade");
+        let n_pub = Obj::<lean::Name>::of_str("Ns.PubFirst");
+        let n_dup = Obj::<lean::Name>::of_str("Ns.Dup");
+        let entries = Obj::array([
+            Obj::array([n_priv.clone().erase(), n_up.clone().erase(), n_dup.clone().erase()].into_iter()),
+            Obj::array([n_up.clone().erase(), n_pub.clone().erase()].into_iter()),
+            Obj::array([n_pub.clone().erase(), n_dup.clone().erase()].into_iter()),
+        ].into_iter());
+        let st = build_namespaces_state(mods.borrow(), entries.borrow());
+        let s = st.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+        assert!(!s.field0());
+        assert_eq!(s.field1().size().small(), Some(4));
+        // capacity = 3 + 2 + 2 = 7, (7 * 4 / 3) = 9, nextPowerOfTwo = 16.
+        assert_eq!(s.field1().buckets().len(), 16);
+        assert_eq!(lookup(s, n_priv.borrow().erase()).map(Ref::unbox), Some(0));
+        assert_eq!(lookup(s, n_up.borrow().erase()).map(Ref::unbox), Some(1));
+        assert_eq!(lookup(s, n_pub.borrow().erase()).map(Ref::unbox), Some(1));
+        assert_eq!(lookup(s, n_dup.borrow().erase()).map(Ref::unbox), Some(0));
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn build_namespaces_state_matches_lean_add_imported() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(
+                crate::env::Store::empty(),
+                crate::env::Env::new(Vec::new()),
+                crate::info::Info::default(),
+            ));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let env_obj = super::super::environment(rt, Name::ANON).unwrap().into_obj();
+                let opts = super::super::super::options::header(rt).unwrap().erase();
+                let ctx = Obj::ctor(0, [env_obj.clone(), opts], 0);
+                let hdr = super::super::header(rt, Name::ANON).unwrap();
+                let modules = hdr.ref_handle().downcast::<lean::EnvironmentHeader>().unwrap().modules();
+                let f = rt.find_str("_private.Lean.Namespace.0.Lean.namespacesExt").unwrap();
+                let ext = rt.call_values(f, Vec::new()).unwrap();
+                let add_imported = ext.borrow().field(2).to_owned();
+                let n = modules.len();
+                let mut per_mod = Vec::with_capacity(n);
+                for i in 0..n {
+                    let mut v = Vec::new();
+                    if i % 3 == 0 {
+                        v.push(Obj::<lean::Name>::of_str(&format!("Ns.Unique{i}")).erase());
+                    }
+                    if i % 2 == 0 {
+                        v.push(Obj::<lean::Name>::of_str(&format!("Ns.Shared{}", i % 11)).erase());
+                    }
+                    per_mod.push(Obj::array(v.into_iter()));
+                }
+                let ordered = Obj::array(per_mod.into_iter());
+                let out = rt.apply_obj(add_imported, [ordered.clone(), ctx, Obj::scalar(0)]).unwrap();
+                let lean_st = super::super::est_value_obj(rt, out, "namespacesExt").unwrap();
+                let rust_st = build_namespaces_state(modules, ordered.borrow());
+                let ls = lean_st.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+                let rs = rust_st.borrow().downcast::<SMap<lean::Name, Any>>().unwrap();
+                assert_eq!(ls.field0(), rs.field0());
+                assert_eq!(ls.field1().size().small(), rs.field1().size().small());
+                assert_eq!(ls.field1().buckets().len(), rs.field1().buckets().len());
+                for b in 0..ls.field1().buckets().len() {
+                    let mut lb = ls.field1().buckets().get(b).unwrap();
+                    let mut rb = rs.field1().buckets().get(b).unwrap();
+                    loop {
+                        match (lb.view(), rb.view()) {
+                            (AssocListView::Nil, AssocListView::Nil) => break,
+                            (AssocListView::Cons(lc), AssocListView::Cons(rc)) => {
+                                assert!(name_eq(lc.key(), rc.key()), "bucket {b} key mismatch");
+                                assert_eq!(lc.value().unbox(), rc.value().unbox(), "bucket {b} visibility mismatch");
+                                lb = lc.tail();
+                                rb = rc.tail();
+                            }
+                            _ => panic!("bucket {b} length mismatch"),
+                        }
+                    }
+                }
+            });
         }).unwrap().join().unwrap();
     }
 }

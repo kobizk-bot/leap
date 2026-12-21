@@ -1934,7 +1934,7 @@ theorem Inv.natAllocation {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint
     (hslot : (EngineRd en').slotVal v = some (.Nat i)) (hnatAt : (EngineRd en').NatAt i n.val)
     (hx : StoreExtends (EngineRd en) (EngineRd en')) (hcl' : StoreClearable en'.s)
     (hnatIds' : NatIdsOK (EngineRd en'))
-    (heq : en' = { en with s := { en.s with vals := en'.s.vals, nats := en'.s.nats, nat_ids := en'.s.nat_ids }, region := en'.region })
+    (heq : en' = { en with s := { en.s with vals := en'.s.vals, nats := en'.s.nats, nats_bytes := en'.s.nats_bytes, nat_ids := en'.s.nat_ids }, region := en'.region })
     (hnatHas : ∀ b w, (b, w) ∈ en'.s.nat_ids.contents.entries →
       w = v ∨ (b, w) ∈ en.s.nat_ids.contents.entries)
     (edit : ScratchEdit en.region en'.region (fun t u =>
