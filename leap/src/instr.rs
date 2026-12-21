@@ -234,17 +234,16 @@ mod tests {
     #[test]
     fn process_tree_counts_a_child_after_exec() {
         let tree = ProcessTree::start();
-        let Some(fd) = tree.0.as_ref().map(|fd| fd.as_raw_fd()) else { return };
-        let Some((start, _)) = leap_sys::perf::read_event_fd(fd) else { return };
+        let Some(start) = tree.count() else { return };
         let parent = raw();
         let status = std::process::Command::new("/bin/sh")
             .args(["-c", "i=0; while [ \"$i\" -lt 10000 ]; do i=$((i + 1)); done"])
             .status().unwrap();
         assert!(status.success());
-        let Some((end, multiplexed)) = leap_sys::perf::read_event_fd(fd) else { return };
-        // A counter the kernel time-shared with others (the test binary's other tests count at once) counted only while
-        // it was scheduled, and read_event_fd returns that count unscaled, short of the tree's instructions: only a full
-        // count is checked.
+        let end = tree.count().unwrap();
+        // A counter the kernel time-shared counted only while it was scheduled, and its reads are not scaled: such a
+        // count can fall short of the tree's instructions, so only a full count is checked.
+        let (_, multiplexed) = leap_sys::perf::read_event_fd(tree.0.as_ref().unwrap().as_raw_fd()).expect("the tree counter");
         if multiplexed { return; }
         assert!(end - start > raw() - parent + 100_000);
     }
