@@ -2679,7 +2679,13 @@ fn direct_mvar_val<C: Core>(
                 if ctx.visiting_lean.insert(key) {
                     let res = pass1_direct(rt, val, ctx, false, false);
                     ctx.visiting_lean.remove(&key);
-                    return Ok(Some(res?));
+                    let (out, has_del) = res?;
+                    if !out.borrow().same(val)
+                        && let Some(comp) = ctx.compressed.as_deref_mut()
+                    {
+                        comp.exprs.push((name.to_owned(), out.clone()));
+                    }
+                    return Ok(Some((out, has_del)));
                 }
             } else if (ctx.d_assign_empty || super::phm::id_value(mctx.d_assignment(), name).is_none())
                 && super::phm::id_value(mctx.decls(), name).is_none()
@@ -2878,7 +2884,8 @@ fn pass1_level<C: Core>(
         if let Some(mctx) = ctx.mctx
             && constructors::level_bits(rt, old)? & (1 << 32) != 0
         {
-            return levels::instantiate_unsynced_level(rt, mctx, old, &mut ctx.needs_sync);
+            let comp = ctx.compressed.as_deref_mut().map(|c| &mut c.levels);
+            return levels::instantiate_unsynced_level_compress(rt, mctx, old, comp, &mut ctx.needs_sync);
         }
         return Ok(old.to_owned());
     }
@@ -3622,6 +3629,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                     && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
                 {
                     let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+                    if !v_p1.borrow().same(v_lean)
+                        && let Some(comp) = self.p1.compressed.as_deref_mut()
+                    {
+                        comp.exprs.push((pname.to_owned(), v_p1.clone()));
+                    }
                     return Ok(Some(v_p1));
                 }
                 if super::phm::id_value(mctx.decls(), pname).is_none() {
@@ -3782,6 +3794,18 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             return Ok(());
         }
         if self.p1.lean_only {
+            if !self.p1.e_assign_empty
+                && let Some(mctx) = self.p1.mctx
+                && let Some(pname) = pending_lean_name
+                && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
+            {
+                let v_new = self.visit(rt, v_lean, false)?;
+                if !v_new.borrow().same(v_lean)
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
+                {
+                    comp.exprs.push((pname.to_owned(), v_new));
+                }
+            }
             return Ok(());
         }
         if let MVarKey::Native(p_mid) = pending_key
@@ -4575,7 +4599,7 @@ struct DirectInstSlot {
     d_assign_empty: bool,
     l_assign_empty: bool,
     pass1: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, bool)>,
-    root_results: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>)>,
+    root_results: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, Option<Obj<lean::MetavarContext>>)>,
 }
 
 impl DirectInstSlot {
@@ -4640,24 +4664,38 @@ impl DirectInstCache {
 }
 
 /// Pure Lean-side two-pass `instantiateExprMVarsImp` against an unsynced `MetavarContext` `mctx`.
-/// Reads `mctx`'s assignment maps directly without synchronizing `rt.elab().m` or mutating `mctx`
-/// (leaving `mctx`'s identity intact for any later `state::sync`), and returns `Ok(None)` to fall
-/// back to `state::sync` if any reachable unassigned metavariable is not declared in `mctx`.
+///
+/// Soundness invariant (maintained by `state::write_back_go`): every metavariable declared in a
+/// `MetavarContext` Lean holds (`mctx.decls` / `mctx.l_decls`) has its assignment exported into
+/// `mctx`'s assignment maps (`e_assignment`, `d_assignment`, `l_assignment`); only undeclared
+/// native metavariables can hold unexported assignments in `rt.elab().m`. If any reachable
+/// unassigned metavariable (or delayed pending metavariable) is absent from `mctx.decls` /
+/// `mctx.l_decls`, `needs_sync` triggers fallback to `state::sync`.
+///
+/// Path-compressed assignments discovered while walking `e` are written back into the returned
+/// `MetavarContext` (matching stock `instantiateExprMVarsImp`). If compression occurs on a context
+/// whose address is currently tracked in `rt.host.sync.versions` or `held`, this returns `Ok(None)`
+/// so `state::sync` + `record_compression` keeps tracked versions and their unexported native state
+/// aligned.
 pub(super) fn instantiate_unsynced_mvars<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<lean::MetavarContext>,
     e: E,
-) -> R<Option<Obj<lean::Expr>>> {
+) -> R<Option<(Obj<lean::MetavarContext>, Obj<lean::Expr>)>> {
     if (expr_flags(rt, e)? >> 41) & 3 == 0 {
-        return Ok(Some(e.to_owned()));
+        return Ok(Some((mctx.to_owned(), e.to_owned())));
     }
     let mut slot = rt.host.direct_inst_cache.take_slot(mctx);
-    if let Some((_, r)) = slot.root_results.get(&e.addr()) {
-        let r = r.clone();
-        rt.host.direct_inst_cache.put_slot(slot);
-        return Ok(Some(r));
+    if let Some((_, r, cached_mctx)) = slot.root_results.get(&e.addr()) {
+        if cached_mctx.is_none() || !rt.host.sync.tracks_addr(mctx.addr()) {
+            let r = r.clone();
+            let out_mctx = cached_mctx.as_ref().map_or_else(|| mctx.to_owned(), Clone::clone);
+            rt.host.direct_inst_cache.put_slot(slot);
+            return Ok(Some((out_mctx, r)));
+        }
     }
     let mut needs_sync = false;
+    let mut comp = Compressed::default();
     let res = (|| -> R<Obj<lean::Expr>> {
         let mut p1 = Pass1Ctx {
             mctx: Some(mctx),
@@ -4672,7 +4710,7 @@ pub(super) fn instantiate_unsynced_mvars<C: Core>(
             coverage: None,
             has_unbound_lean_mvar: None,
             visiting_lean: Default::default(),
-            compressed: None,
+            compressed: Some(&mut comp),
         };
         let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
         let out = if !has_del || p1.needs_sync {
@@ -4698,9 +4736,22 @@ pub(super) fn instantiate_unsynced_mvars<C: Core>(
         rt.host.direct_inst_cache.put_slot(slot);
         return Ok(None);
     }
-    slot.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
+    if !comp.is_empty() {
+        // Subterms cached in `slot.pass1` during a compressing walk would skip re-recording
+        // compressions if reused by a different root on the original uncompressed `mctx`.
+        slot.pass1.clear();
+        if rt.host.sync.tracks_addr(mctx.addr()) {
+            rt.host.direct_inst_cache.put_slot(slot);
+            return Ok(None);
+        }
+        let out_mctx = super::state::compress_unsynced(mctx.to_owned(), comp);
+        slot.root_results.insert(e.addr(), (e.to_owned(), out.clone(), Some(out_mctx.clone())));
+        rt.host.direct_inst_cache.put_slot(slot);
+        return Ok(Some((out_mctx, out)));
+    }
+    slot.root_results.insert(e.addr(), (e.to_owned(), out.clone(), None));
     rt.host.direct_inst_cache.put_slot(slot);
-    Ok(Some(out))
+    Ok(Some((mctx.to_owned(), out)))
 }
 
 /// Cached two-pass `instantiateExprMVarsImp` for Lean terms under a live (non-frozen) `MetavarContext`.

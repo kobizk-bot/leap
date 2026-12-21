@@ -2573,6 +2573,20 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
         assert!(matches!(out_l.borrow().snd().view(rt).unwrap(), lean::LevelView::Succ(_)));
 
+        // 3b. Chained assignment on an untracked copy of `ctx_b` compresses `e_assignment` without syncing.
+        let E::MVar(b_chain_id) = rt.elab().m.st.get(b_mvars[3]) else { unreachable!() };
+        let b_chain_name = handles::mvar_name(&mut rt.host, b_chain_id);
+        let b_assn_name2 = handles::mvar_name(&mut rt.host, b_assn_id);
+        let b_assn_ref = lean_rt::calls::expr_mvar(rt, b_assn_name2).unwrap();
+        let ctx_b_untracked = assign_expr(ctx_b.borrow().copy_ctor(), b_chain_name.borrow(), b_assn_ref);
+        assert!(!rt.host.sync.tracks_addr(ctx_b_untracked.borrow().addr()));
+        let b_chain_e = lean_rt::calls::expr_mvar(rt, b_chain_name.clone()).unwrap();
+        let out_comp = boundary::instantiate_mvars_of(rt, ctx_b_untracked.borrow(), b_chain_e.borrow()).unwrap();
+        assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before, "untracked compression must not sync");
+        let comp_val = phm::id_value(out_comp.borrow().fst().e_assignment(), b_chain_name.borrow()).unwrap();
+        let lean::ExprView::Sort(sc) = comp_val.view(rt).unwrap() else { panic!("expected compressed Prop in e_assignment") };
+        assert!(matches!(sc.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
+
         // 4. Unexported outer native expr mvar triggers `needs_sync` fallback and resolves to `Prop`.
         let out_outer = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), outer_lean.borrow()).unwrap();
         let lean::ExprView::Sort(so) = out_outer.borrow().snd().view(rt).unwrap() else { panic!("expected Prop for outer mvar") };

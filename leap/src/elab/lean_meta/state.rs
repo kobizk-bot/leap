@@ -704,6 +704,14 @@ impl<C: Core> Sync<C> {
         super::phm::phm_extension(base.decls(), m.decls(), &|x, y| x.eq(y), &|_| false, IMPORT_LIMIT, &mut 0)
     }
 
+    /// Whether `addr` is tracked in `versions` or `held` (so mutating its assignments via
+    /// compression should go through `state::sync` + `record_compression` to keep tracked
+    /// versions and their unexported native state aligned).
+    pub(super) fn tracks_addr(&self, addr: usize) -> bool {
+        self.held.contains_key(&addr)
+            || self.versions.iter().any(|v| v.obj.as_ref().is_some_and(|o| o.borrow().addr() == addr))
+    }
+
     /// A one-off reduction can cost more to synchronize than to run in Lean. Keep the
     /// engine for small contexts, saved versions and small extensions of its current
     /// declarations. This only predicts cost. Entry still synchronizes assignments.
@@ -2993,31 +3001,8 @@ fn base_of<'m, C: Core>(
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
         // Every context extends an empty one: skip detached empty versions above the floor.
         if i > floor && is_empty(base.borrow()) { continue; }
-        let base_counter = base.borrow().mvar_counter().small();
         let Some(mut a) = extension(base.borrow(), m) else { continue };
         if !a.reassigns() || equal_reassignments(rt, &mut a)? {
-            let cost = a.decls.len() + a.assigns.len() + a.ldecls.len();
-            if cost > 32 && !rt.host.sync.held.is_empty() {
-                let target_counter = m.mvar_counter().small();
-                let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter()
-                    .filter(|(_, v)| {
-                        v.seq >= watermark
-                            && base_counter.zip(v.context().mvar_counter().small()).is_none_or(|(b, h)| h >= b)
-                            && v.context().mvar_counter().small().zip(target_counter).is_none_or(|(h, t)| h <= t)
-                    })
-                    .map(|(&k, v)| (v.seq, k))
-                    .collect();
-                held.sort_unstable_by(|a, b| b.cmp(a));
-                for (_, k) in held.into_iter().take(32) {
-                    let Some(mut ha) = extension(rt.host.sync.held[&k].context(), m) else { continue };
-                    let hcost = ha.decls.len() + ha.assigns.len() + ha.ldecls.len();
-                    if hcost < cost && (!ha.reassigns() || equal_reassignments(rt, &mut ha)?) {
-                        let v = rt.host.sync.held.remove(&k).expect("a held version");
-                        with_postponed(rt, |rt| restore_held(rt, v));
-                        return Ok(Base::Extend(rt.host.sync.versions.len() - 1, ha));
-                    }
-                }
-            }
             return Ok(Base::Extend(i, a));
         }
         sibling = true;
@@ -3737,6 +3722,33 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false });
     rt.host.sync.scanned_revision = None;
     Ok(m)
+}
+
+/// Apply compressed expression and level assignments directly to an unsynced `MetavarContext`
+/// without mutating engine state, keeping the newest normalized value for each metavariable.
+pub(super) fn compress_unsynced(
+    mut m: Obj<lean::MetavarContext>,
+    comp: super::terms::Compressed,
+) -> Obj<lean::MetavarContext> {
+    let mut seen_e: NameSet = NameSet::default();
+    for (name, new_val) in comp.exprs.into_iter().rev() {
+        if !seen_e.insert(NameKey::of(name.borrow())) {
+            continue;
+        }
+        if super::phm::id_value(m.borrow().e_assignment(), name.borrow()).is_some() {
+            m = assign_expr(m, name.borrow(), new_val);
+        }
+    }
+    let mut seen_l: NameSet = NameSet::default();
+    for (id, new_lvl) in comp.levels.into_iter().rev() {
+        if !seen_l.insert(NameKey::of(id.borrow())) {
+            continue;
+        }
+        if super::phm::id_value(m.borrow().l_assignment(), id.borrow()).is_some() {
+            m = assign_level(m, id.borrow(), new_lvl);
+        }
+    }
+    m
 }
 
 /// Write compressed assignments from `instantiateMVars` / `instantiateLevelMVars` back into `m`

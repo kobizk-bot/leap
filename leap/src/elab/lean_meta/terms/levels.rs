@@ -18,13 +18,14 @@ pub(in crate::elab::lean_meta) fn instantiate_frozen_level_compress<C: Core>(
     instantiate_level_compress_go(rt, mctx, u, compress, None)
 }
 
-pub(in crate::elab::lean_meta) fn instantiate_unsynced_level<C: Core>(
+pub(in crate::elab::lean_meta) fn instantiate_unsynced_level_compress<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<lean::MetavarContext>,
     u: Ref<lean::Level>,
+    compress: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>>,
     needs_sync: &mut bool,
 ) -> R<Obj<lean::Level>> {
-    instantiate_level_compress_go(rt, mctx, u, None, Some(needs_sync))
+    instantiate_level_compress_go(rt, mctx, u, compress, Some(needs_sync))
 }
 
 fn instantiate_level_compress_go<C: Core>(

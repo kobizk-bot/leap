@@ -1940,9 +1940,9 @@ pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lea
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_mvars(rt, mctx, e)?)
     } else if !rt.host.sync.cheap_instantiate_sync(mctx)
-        && let Some(h) = terms::instantiate_unsynced_mvars(rt, mctx, e)?
+        && let Some(pair) = terms::instantiate_unsynced_mvars(rt, mctx, e)?
     {
-        (mctx.to_owned(), h)
+        pair
     } else {
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
@@ -1981,8 +1981,18 @@ pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, le
     } else {
         let direct = if !rt.host.sync.cheap_instantiate_sync(mctx) {
             let mut needs_sync = false;
-            let h = terms::levels::instantiate_unsynced_level(rt, mctx, l, &mut needs_sync)?;
-            (!needs_sync).then(|| (mctx.to_owned(), h))
+            let mut comp = terms::Compressed::default();
+            let h = terms::levels::instantiate_unsynced_level_compress(rt, mctx, l, Some(&mut comp.levels), &mut needs_sync)?;
+            if needs_sync || (!comp.is_empty() && rt.host.sync.tracks_addr(mctx.addr())) {
+                None
+            } else {
+                let out_mctx = if comp.is_empty() {
+                    mctx.to_owned()
+                } else {
+                    state::compress_unsynced(mctx.to_owned(), comp)
+                };
+                Some((out_mctx, h))
+            }
         } else {
             None
         };
