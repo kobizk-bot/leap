@@ -13,8 +13,7 @@ use lean_rt::containers::ByteArray;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::name::{NameKey, NameMap, NameRef, NameSet};
 use lean_rt::obj::{Any, Obj, Ref};
-use lean_rt::typed::Erased;
-use lean_rt::view::{List, Nat, Opt, Prod, Str};
+use lean_rt::view::{List, Nat, Prod, Str};
 use lean_rt::views::{
     self as lean, DataTrie, DataTrieMut, DataTrieView, FirstTokens, FirstTokensView, Name,
     ParserCategory, ParserExtensionEntry, ParserExtensionEntryView, ParserExtensionState, PhmEntry,
@@ -886,7 +885,7 @@ impl DescrIds {
         }
         let e = self.strip_mdata(st, e);
         match st.ex.get(e) {
-            E::Let(_, _, val, body) => {
+            E::Let(_, _, val, body, _) => {
                 lets.push(val);
                 let out = self.extract_descr_with_lets(st, env, body, depth - 1, lets);
                 lets.pop();
