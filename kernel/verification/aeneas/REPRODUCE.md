@@ -32,7 +32,7 @@ cd kernel/verification/refinement
 lake build
 ```
 
-The script takes no commit argument. It copies the working tree's `kernel/src/**/*.rs` files, `kernel/Cargo.toml`, `kernel/Cargo.lock`, and `kernel/build.rs` into a temporary directory (failing on any symlink or non-`.rs` file under `kernel/src`) and extracts from that copy with `-Coverflow-checks=no` and no Rust patches.
+The script takes no commit argument. It copies the working tree's `kernel/src/**/*.rs` files, `kernel/Cargo.toml`, `kernel/Cargo.lock`, and `kernel/build.rs` into a temporary directory (failing on any symlink or non-`.rs` file under `kernel/src`) and extracts from that copy with `-Coverflow-checks=no` and no Rust patches. It builds a private Miri sysroot for the pinned Rust host target and passes it to Charon through `CHARON_MIRI_SYSROOTS`. Extraction stops before translation if Miri setup fails or the standard library is missing.
 
 ## 3. What `extract-refinement.sh` produces
 
