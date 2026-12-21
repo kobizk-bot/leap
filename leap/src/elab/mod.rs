@@ -25,8 +25,6 @@ pub mod congr;
 pub mod congr_simp;
 pub mod conv;
 pub mod decl;
-mod branch_result;
-mod branch_scope;
 mod command_worker;
 pub mod deriving;
 mod deprecated_syntax;
