@@ -1,5 +1,5 @@
 import Lean.Elab.BuiltinCommand
-import Lean.Meta.ExprDefEq
+import Lean.Meta.InferType
 
 open Lean Meta
 
