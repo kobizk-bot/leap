@@ -2231,6 +2231,19 @@ impl Modules {
                 present.then_some(m)
             })
     }
+    /// The owner and adopters whose exported module data contains constant `i` (`base.public` in
+    /// Lean's `importModulesCore`).
+    pub fn public_holders<'a>(&'a self, v: Option<&'a ModuleSet>, i: usize) -> impl Iterator<Item = u32> + 'a {
+        let adopted = self.has_adopted(i).then(|| &self.adopted[&(i as u32)]);
+        std::iter::once((self.of_const[i], self.form[i]))
+            .chain(adopted.into_iter().flatten().copied())
+            .filter_map(move |(m, form)| {
+                let present = m != crate::info::ALWAYS
+                    && v.is_none_or(|v| has(&v.exported, m))
+                    && (form != Exported::Absent || !self.is_module(m));
+                present.then_some(m)
+            })
+    }
     /// How module `m` exports constant `i`, including a constant it adopts from another module.
     pub fn exported_form(&self, m: u32, i: usize) -> Option<Exported> {
         let form = if self.of_const.get(i) == Some(&m) {

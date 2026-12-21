@@ -783,6 +783,7 @@ pub trait Core: 'static {
     /// over every copy of the name the module loads; none for one of the current module.
     fn module_holders(&self, n: Name) -> Vec<Name>;
     fn module_holder_pos(&self, n: Name, current: Name, positions: &rustc_hash::FxHashMap<Name, usize>) -> Option<Option<usize>>;
+    fn public_module_holder_pos(&self, n: Name, current: Name, positions: &rustc_hash::FxHashMap<Name, usize>) -> Option<Option<usize>>;
     /// Module `module`'s direct imports in source order, when the modules are known.
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
@@ -2489,6 +2490,21 @@ impl Core for Meta {
         holders
     }
     fn module_holder_pos(&self, n: Name, current: Name, positions: &rustc_hash::FxHashMap<Name, usize>) -> Option<Option<usize>> {
+        self.module_holder_pos_in(n, current, positions, false)
+    }
+    fn public_module_holder_pos(&self, n: Name, current: Name, positions: &rustc_hash::FxHashMap<Name, usize>) -> Option<Option<usize>> {
+        self.module_holder_pos_in(n, current, positions, true)
+    }
+    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>> {
+        Meta::dt_path(self, e, no_index_at_args)
+    }
+}
+
+
+impl Meta {
+    fn module_holder_pos_in(
+        &self, n: Name, current: Name, positions: &rustc_hash::FxHashMap<Name, usize>, public_only: bool,
+    ) -> Option<Option<usize>> {
         let modules = self.modules.as_ref()?;
         let i = self.env.index_of(n)?;
         let owner_id = modules.of_const(i);
@@ -2500,9 +2516,9 @@ impl Core for Meta {
         let mut all_current = true;
         let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize));
         for j in copies {
-            for m in modules.holders(self.visible_constants.as_ref(), j) {
+            let mut visit = |m: u32| {
                 if Some(m) == modules.current || !self.loads_module_data(m) {
-                    continue;
+                    return;
                 }
                 let name = modules.name(m);
                 if name != current {
@@ -2514,6 +2530,11 @@ impl Core for Meta {
                         None => p,
                     });
                 }
+            };
+            if public_only {
+                for m in modules.public_holders(self.visible_constants.as_ref(), j) { visit(m); }
+            } else {
+                for m in modules.holders(self.visible_constants.as_ref(), j) { visit(m); }
             }
         }
         if min_pos.is_some() {
@@ -2523,9 +2544,6 @@ impl Core for Meta {
             return Some(None);
         }
         None
-    }
-    fn dt_path(&mut self, e: Expr, no_index_at_args: bool) -> R<Vec<crate::meta::discr::Key>> {
-        Meta::dt_path(self, e, no_index_at_args)
     }
 }
 

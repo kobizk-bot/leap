@@ -2333,6 +2333,8 @@ pub(super) struct Imported {
     srcs: Vec<(Src, Option<OLeanLevel>)>,
     /// Whether each imported module has its `.ir` part loaded (so its `extraConstNames` includes all IR decls).
     ir_loaded: Vec<bool>,
+    /// Whether each imported module is publicly exported in this header (`EffectiveImport.isExported`).
+    exported: Vec<bool>,
     /// The position of each image among `srcs`.
     image_pos: FxHashMap<usize, usize>,
     /// The position of each build module among `srcs`.
@@ -2421,6 +2423,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     let (mut modules, mut module_names, mut all, mut data) = (Vec::with_capacity(cap), Vec::with_capacity(cap), Vec::new(), Vec::with_capacity(cap));
     let mut srcs: Vec<(Src, Option<OLeanLevel>)> = Vec::with_capacity(cap);
     let mut ir_loaded: Vec<bool> = Vec::with_capacity(cap);
+    let mut exported: Vec<bool> = Vec::with_capacity(cap);
     let resolved_imgs: Vec<Option<usize>> = match &known {
         Some(h) => h.modules.iter().map(|(name, _)| {
             match rt.host.exts.image_by_name.get(name) {
@@ -2503,6 +2506,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                     }
                 };
                 ir_loaded.push(ir_part_loaded(e, above_exported, target_is_module, has_ir_part));
+                exported.push(e.is_exported);
                 data.push(mod_data);
             }
             let imports: Vec<Obj> = h.imports.iter().map(|&(m, public, all, meta)| {
@@ -2525,6 +2529,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 let parts = rt.host.im.olean(i).map_err(|err| lean_rt::interp::Trap(format!("{err}")))?;
                 let root = parts[2].root();
                 ir_loaded.push(rt.host.im.modules()[i].has_ir_part && root.scalar_field::<u8>(7, 0) != 0);
+                exported.push(true);
                 data.push(if rt.host.exts.is_artifact_module[i] { artifact_module_data(rt, i, true, root).to_owned() } else { root.to_owned() });
             }
             (true, Vec::new())
@@ -2543,7 +2548,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
     for field_idx in [3, 4, 6, 7] {
         realize::certify_pure_root(rt, h.borrow().field(field_idx));
     }
-    Ok(Imported { header: State::from(h), from_modules: known.is_some(), srcs, ir_loaded, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
+    Ok(Imported { header: State::from(h), from_modules: known.is_some(), srcs, ir_loaded, exported, image_pos, build_pos, images_without_data, builds_without_data, by_native_module, ir_unknown_checked_len: 0 })
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private, exported or IR only): its imports, constants and the
@@ -5954,19 +5959,30 @@ lean_rt::prim! {
 /// Lean's `getModuleIdxFor?` in the active import view. IR lookup and the
 /// public query must choose the same imported or local declaration.
 fn current_module_idx<C: Core>(rt: &mut Rt<H<C>>, decl_name: Ref<'_>, exporting: bool) -> R<Option<usize>> {
-    let Some(k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
+    let Some(mut k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
     if exporting {
         let c = super::syntax::native_name_ref(&mut rt.host, decl_name);
         // Lean 4.37: `getModuleIdxFor?` reads `env.base.get env`. When exporting in a `module`
         // file, `base.public.constants.map₁` holds only publicly imported constants, while
         // `base.public.importedExtraConsts` holds `irData.extraConstNames` (all IR decls for
         // modules whose `.ir` is loaded, plus private/auxiliary compiled IR decls from `.olean`).
+        let module = rt.elab().module;
         let viewing = rt.host.elab_held().m.suspend_branch_view();
         let in_consts = rt.host.elab_ref().m.module_of(c).is_some();
         let is_pub = !in_consts || rt.host.elab_ref().m.contains_public(c);
+        if in_consts && is_pub {
+            let k_exported = rt.host.exts.headers.get(&module.0)
+                .and_then(|h| h.exported.get(k).copied())
+                .unwrap_or(true);
+            if !k_exported
+                && let Some(h) = rt.host.exts.headers.get(&module.0)
+                && let Some(Some(pub_k)) = rt.host.elab_ref().m.public_module_holder_pos(c, module, &h.by_native_module)
+            {
+                k = pub_k;
+            }
+        }
         rt.host.elab_held().m.resume_branch_view(viewing);
         if !is_pub {
-            let module = rt.elab().module;
             let ir_loaded = rt.host.exts.headers.get(&module.0)
                 .and_then(|h| h.ir_loaded.get(k).copied())
                 .unwrap_or(false);
