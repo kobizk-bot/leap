@@ -191,7 +191,7 @@ private theorem neu_spine_info_be {W G Δ} {en : nbe.Engine} {v : nbe.V} {hd : n
   | neutral hsv _ hspR =>
     rw [hslot] at hsv; cases hsv
     obtain ⟨vs, hvsH, hfor⟩ := SpineHandles.of_reads hspR
-    obtain ⟨_, huVs⟩ := hinv.neuOrigin v hd sp vs hslot hvsH
+    obtain ⟨_, huVs, _⟩ := hinv.neuOrigin v hd sp vs hslot hvsH
     refine ⟨vs, hvsH, hfor, huVs, fun k hB a ha => ?_⟩
     cases hB with | neutral _ hargs => exact hargs a ha
 

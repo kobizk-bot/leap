@@ -1058,6 +1058,7 @@ def EvalAppNeutralPre (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
   SpineHandles (EngineRd en) sp bvs ∧
   (∀ n ls c, hd = .Const n ls c → W.ClassFits n c) ∧
   ScopedBy σ.Below (.neutral ch base) ∧
+  HeadChildrenUsable G (EngineRd en) hd (headOrigin G (EngineRd en) hd) ∧
   UsableBy (evalOrigin W Δ G.handles env1 e) (headOrigin G (EngineRd en) hd) ∧
   (∀ u ∈ bvs, UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val u)) ∧
   List.Forall₂ (ReadsVal (EngineRd en)) preVs preVals ∧
@@ -1408,6 +1409,7 @@ def HeadTypeSpec (W : World)
     Inv W G Δ en → Reads (EngineRd en) .head h ch →
     (CVal.neutral ch []).Below en.d.val →
     (headOrigin G (EngineRd en) h).Allows Δ →
+    HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h) →
     fn en h = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
@@ -1441,6 +1443,7 @@ def SpineTypeSpec (W : World)
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
     (CVal.neutral ch args).Below en.d.val →
     o.Allows Δ → UsableBy o (headOrigin G (EngineRd en) h) →
+    HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h) →
     (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
     fn en h sp check = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -1462,6 +1465,7 @@ def ValueTypeClosureSpec (W : World)
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
     (CVal.neutral ch args).Below en.d.val →
     o.Allows Δ → UsableBy o (headOrigin G (EngineRd en) h) →
+    HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h) →
     (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
     fn (h, sp) en = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -2212,6 +2216,7 @@ def SpineTypeLoopSpec (W : World)
     (∀ k, (CVal.neutral ch args).Below k → tc.Below k) →
     o.Allows Δ →
     UsableBy o (headOrigin G (EngineRd en) h) →
+    HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h) →
     (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
     UsableBy o (tyOrigin W Δ G.handles ty) →
     tyAllows G.handles Δ ty →
@@ -2239,6 +2244,7 @@ def CheckedHeadTypeSpec (W : World)
     Inv W G Δ en → Reads (EngineRd en) .head h ch →
     (CVal.neutral ch []).Below en.d.val →
     (headOrigin G (EngineRd en) h).Allows Δ →
+    HeadChildrenUsable G (EngineRd en) h (headOrigin G (EngineRd en) h) →
     fn en h = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
