@@ -3163,39 +3163,18 @@ unsafe fn destroy(mut o: O) {
                             }
                         });
                     }
-                    if size > 0 && size <= SMALL {
-                        #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
-                        {
-                            let c = (size + 7) >> 3;
-                            *(o as *mut *mut u8) = free.heads[c];
-                            free.heads[c] = o as *mut u8;
-                            if !next.is_null() {
-                                o = next;
-                                continue;
-                            }
-                            if len > 0 {
-                                len -= 1;
-                                o = stack[len].assume_init();
-                                continue;
-                            }
-                            if let Some(prev) = overflow.pop() {
-                                o = prev;
-                                continue;
-                            }
-                            return None;
-                        }
-                        #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                    if size > 0 {
                         Some(size)
                     } else {
                         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
                         Some(r.cell_size())
                     }
-                } else {
-                    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                    if tag == STRING || tag == SCALAR_ARRAY || (tag == EXTERNAL && h.other == EXTERNAL_FIELDS) {
-                        Some(r.cell_size())
-                    } else if tag == ARRAY {
-                        let elems = r.array_parts().expect("array").1;
+                } else if tag == ARRAY {
+                    let ah = &*(o as *const ArrayHeader);
+                    let n = ah.size;
+                    let cap = ah.capacity;
+                    if n != 0 {
+                        let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
                         release_ctor_children(elems, |c| {
                             if next.is_null() {
                                 next = c;
@@ -3206,25 +3185,46 @@ unsafe fn destroy(mut o: O) {
                                 push_overflow(&mut overflow, c);
                             }
                         });
-                        Some(r.cell_size())
-                    } else if tag == CLOSURE {
-                        let elems = r.closure_parts().expect("closure").1;
-                        release_ctor_children(elems, |c| {
-                            if next.is_null() {
-                                next = c;
-                            } else if len < 64 {
-                                stack[len].write(c);
-                                len += 1;
-                            } else {
-                                push_overflow(&mut overflow, c);
-                            }
-                        });
-                        Some(r.cell_size())
-                    } else {
-                        None
                     }
+                    Some(24 + 8 * cap)
+                } else if tag == CLOSURE {
+                    let ch = &*(o as *const ClosureHeader);
+                    let n = ch.fixed as usize;
+                    if n != 0 {
+                        let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                push_overflow(&mut overflow, c);
+                            }
+                        });
+                    }
+                    Some(24 + 8 * n)
+                } else if tag == STRING {
+                    let sh = &*(o as *const StringHeader);
+                    Some(align8(32 + sh.capacity))
+                } else if tag == SCALAR_ARRAY {
+                    let ah = &*(o as *const ArrayHeader);
+                    Some(align8(24 + ((h.other & !LINEAR_MARK) as usize) * ah.capacity))
+                } else if tag == EXTERNAL && h.other == EXTERNAL_FIELDS {
+                    Some(align8(size))
+                } else {
+                    None
                 };
                 if let Some(sz) = free_sz {
+                    #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                    if sz <= SMALL {
+                        let c = (sz + 7) >> 3;
+                        *(o as *mut *mut u8) = free.heads[c];
+                        free.heads[c] = o as *mut u8;
+                    } else {
+                        raw_free(o, sz, Some(free));
+                    }
+                    #[cfg(any(feature = "rc-check", feature = "heap-check"))]
                     raw_free(o, sz, Some(free));
                     if !next.is_null() {
                         o = next;
@@ -4330,6 +4330,45 @@ impl<T> Obj<crate::view::Array<T>> {
         let (_, init, _) = self.array_parts_mut();
         // SAFETY: `Obj<T>` is `#[repr(transparent)]` over `O`, and every initialized element of `Array<T>` is an owned `T`.
         unsafe { std::slice::from_raw_parts_mut(init.as_mut_ptr() as *mut Obj<T>, init.len()) }
+    }
+    /// Replace element `i` with `v` when `i < len`, copying only the other elements if the array is shared
+    /// (avoiding a redundant retain+drop on the overwritten element and any temporary `empty_array` swap).
+    #[inline]
+    pub(crate) fn array_set(mut self, i: usize, v: Obj<T>) -> Self {
+        let r = self.borrow().erase();
+        let (ah, elems) = r.array_parts().expect("an array");
+        let n = ah.size;
+        if i >= n {
+            return self;
+        }
+        let marked = ah.header.other & LINEAR_MARK != 0;
+        if self.is_exclusive() {
+            let (_, init, _) = self.array_parts_mut();
+            let old = std::mem::replace(&mut init[i], v.into_raw());
+            drop(Obj::<T>(old, std::marker::PhantomData));
+            self
+        } else {
+            if marked {
+                report_nonlinear("array marked by `Array.markLinear`");
+            }
+            let mut dst = Self::array_with_capacity(n);
+            {
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
+                if marked { dst_ah.header.other |= LINEAR_MARK; }
+                for (slot, &e) in dst_spare[..i].iter_mut().zip(&elems[..i]) {
+                    e.retain_n(1);
+                    slot.write(e.0);
+                }
+                dst_spare[i].write(v.into_raw());
+                for (slot, &e) in dst_spare[i + 1..n].iter_mut().zip(&elems[i + 1..n]) {
+                    e.retain_n(1);
+                    slot.write(e.0);
+                }
+                dst_ah.size = n;
+            }
+            drop(self);
+            dst
+        }
     }
     /// Append `v` in place when exclusive.
     pub(crate) fn array_push(self, v: Obj<T>) -> Self {
