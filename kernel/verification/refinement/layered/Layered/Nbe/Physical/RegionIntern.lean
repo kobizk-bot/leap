@@ -141,7 +141,7 @@ theorem sort_engine_eq {e e' : nbe.Engine} {l : U32} {v : nbe.V}
 
 theorem nat_engine_eq {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
     (h : nbe.Engine.nat e n = ok (v, e')) :
-    e' = { e with s := { e.s with vals := e'.s.vals, nats := e'.s.nats, nat_ids := e'.s.nat_ids }, region := e'.region } ∧
+    e' = { e with s := { e.s with vals := e'.s.vals, nats := e'.s.nats, nats_bytes := e'.s.nats_bytes, nat_ids := e'.s.nat_ids }, region := e'.region } ∧
     (∀ b w, (b, w) ∈ e'.s.nat_ids.contents.entries →
       w = v ∨ (b, w) ∈ e.s.nat_ids.contents.entries) ∧
     ScratchEdit e.region e'.region (fun t u =>
@@ -165,6 +165,7 @@ theorem nat_engine_eq {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : 
         .inl ⟨rfl, _, lookup_nat_id_mem lookup⟩⟩
     | none =>
       obtain ⟨i, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨ns, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, e1⟩, pushed, h⟩ := bind_eq_ok h
       obtain ⟨_, inserted, h⟩ := bind_eq_ok h
@@ -190,6 +191,7 @@ theorem nat_engine_eq {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : 
     | none =>
       obtain ⟨i, _, h⟩ := bind_eq_ok h
       simp only [lift, bind_ok] at h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨v1, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨v2, e1⟩, hpush, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h

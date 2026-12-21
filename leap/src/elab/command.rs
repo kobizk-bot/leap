@@ -186,6 +186,24 @@ impl std::ops::IndexMut<usize> for Entries {
     fn index_mut(&mut self, i: usize) -> &mut Self::Output { &mut self.records[i].record }
 }
 
+/// Only a single theorem can keep the earlier proof jobs pending.
+/// Lean's MacroM has no IO. Expand on the owner, then either hand the
+/// theorem its readers or finish the prefix before running CommandElabM.
+pub(crate) enum Schedule<'a, C: Core> {
+    Ordered,
+    Theorem {
+        readers: std::rc::Rc<super::lean_meta::Lane>,
+        finish: &'a mut dyn FnMut(&mut Elab<C>) -> R<()>,
+    },
+}
+
+impl<C: Core> Schedule<'_, C> {
+    fn ordered(self, e: &mut Elab<C>) -> R<()> {
+        if let Self::Theorem { finish, .. } = self { finish(e)?; }
+        Ok(())
+    }
+}
+
 #[derive(Clone)]
 pub enum HandlerCommand {
     Elaborate(Stx),
@@ -252,7 +270,7 @@ impl crate::parse::eval::NsScope for NsView<'_> {
 }
 
 impl<C: Core> Elab<C> {
-    pub fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>) -> R<()> {
+    pub(crate) fn run_handler_command(&mut self, cmd: HandlerCommand, scope: Option<HandlerScope>, schedule: Schedule<'_, C>) -> R<()> {
         let saved = (self.command.scope.ns, self.command.scope.meta, self.command.scope.public, self.command.scope.expose, self.exporting());
         if let Some(h) = &scope {
             self.command.scope.ns = h.namespace;
@@ -262,7 +280,7 @@ impl<C: Core> Elab<C> {
             self.set_exporting(h.exporting);
         }
         let run = |me: &mut Self| match cmd {
-            HandlerCommand::Elaborate(stx) => me.elab_command(&stx),
+            HandlerCommand::Elaborate(stx) => me.elab_scheduled_command(&stx, schedule),
             HandlerCommand::Attribute { decl, inst } => me.apply_attr(decl, &inst),
             HandlerCommand::FinishInductive { docs, attributes, binders } => {
                 let reference = me.get_ref().clone();
@@ -341,7 +359,7 @@ impl<C: Core> Elab<C> {
         let result = elaborate(self).and_then(|()| {
             let mut pending: Vec<_> = self.effects.commands.drain(..).rev().collect();
             while let Some((cmd, scope)) = pending.pop() {
-                self.run_handler_command(cmd, Some(scope))?;
+                self.run_handler_command(cmd, Some(scope), Schedule::Ordered)?;
                 pending.extend(self.effects.commands.drain(..).rev());
             }
             Ok(())
@@ -398,6 +416,10 @@ impl<C: Core> Elab<C> {
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
     /// command expands to is elaborated by calling this again.
     pub fn elab_command(&mut self, stx: &Stx) -> R<()> {
+        self.elab_scheduled_command(stx, Schedule::Ordered)
+    }
+
+    fn elab_scheduled_command(&mut self, stx: &Stx, schedule: Schedule<'_, C>) -> R<()> {
         // A command elaborator starts in its caller's scope (outside the public one for a command of the file) and
         // outside any declaration (`declName?` none); declarations enter them (`elabDeclaration`).
         // A runtime exception swallowed outside any command would be raised in this one.
@@ -427,7 +449,7 @@ impl<C: Core> Elab<C> {
         let nested = self.commands_running > 1;
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
-                let result = me.elab_command_core(stx, &reference).and_then(|()| {
+                let result = me.elab_command_core(stx, &reference, schedule).and_then(|()| {
                     me.retain_meta_traces()?;
                     me.finish_command()
                 });
@@ -631,14 +653,14 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_command_core(&mut self, stx: &Stx, syntax: &Syntax) -> R<()> {
+    fn elab_command_core(&mut self, stx: &Stx, syntax: &Syntax, schedule: Schedule<'_, C>) -> R<()> {
         self.m.set_unification_hint_scope(self.command.scope.unification_hint_scope.shared());
         self.m.set_reducibility_scope(self.command.scope.red_scope.shared());
         // `elabCommand` runs every command, a macro's expansion and each command of a sequence too, under
         // `withFreshMacroScope`: the command's quotations take that scope.
         let k = self.fresh_macro_scope();
         let outer = std::mem::replace(&mut self.command_scope, k);
-        let r = self.with_command_trace(syntax, |me| me.with_inc_rec_depth(|me| me.elab_command_scoped(stx, syntax)));
+        let r = self.with_command_trace(syntax, |me| me.with_inc_rec_depth(|me| me.elab_command_scoped(stx, syntax, schedule)));
         self.command_scope = outer;
         if stx.node_kind() == Some(self.k.deprecated_syntax_cmd) {
             self.forget_deprecated_syntax();
@@ -669,13 +691,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    fn elab_command_scoped(&mut self, stx: &Stx, syntax: &Syntax) -> R<()> {
+    fn elab_command_scoped(&mut self, stx: &Stx, syntax: &Syntax, schedule: Schedule<'_, C>) -> R<()> {
         // Lean's `elabChoice`: the alternatives in order, the next one only on `unsupportedSyntax`, which
         // `elabCommand` never lets out (no elaborator, or all of them declining, is an error of its own); so the
         // first alternative, its error the command's.
         if stx.node_kind() == Some(self.k.choice) {
             for (i, alt) in stx.args().iter().enumerate() {
-                match self.elab_command_core(alt, &syntax.arg(i)) {
+                match self.elab_command_core(alt, &syntax.arg(i), Schedule::Ordered) {
                     Err(ex) if ex.is_unsupported_syntax() => continue,
                     Ok(()) => {
                         self.push_info_leaf(super::info_tree::Info::ChoiceResolution { stx: syntax.clone(), chosen_alt_idx: i });
@@ -713,10 +735,7 @@ impl<C: Core> Elab<C> {
             if !own.contains(&k) || contract {
                 match self.lean_meta_expand_macro(syntax) {
                     Some(Ok(x)) if matches!(&*x.0, crate::syntax::Node::Node(..)) => {
-                        let expansion = Stx::of_syntax(&x);
-                        return self.with_macro_expansion_info(syntax, &x, |me| {
-                            me.with_command_logging(|me| me.elab_command_core(&expansion, &x))
-                        });
+                        return self.elab_command_expansion(syntax, &x, schedule);
                     }
                     Some(Err(e)) => return Err(e),
                     _ => {}
@@ -728,13 +747,10 @@ impl<C: Core> Elab<C> {
                 // scope; otherwise the native elaborator takes the scopes of the builtin ones Lean tries.
                 match self.lean_meta_expand_dependency_macro(syntax) {
                     Some(Ok(Some(x))) => {
-                        let expansion = Stx::of_syntax(&x);
-                        return self.with_macro_expansion_info(syntax, &x, |me| {
-                            me.with_command_logging(|me| me.elab_command_core(&expansion, &x))
-                        });
+                        return self.elab_command_expansion(syntax, &x, schedule);
                     }
                     Some(Ok(None)) => {
-                        return self.elab_command_kind(stx, syntax, false);
+                        return self.elab_command_kind(stx, syntax, false, schedule);
                     }
                     Some(Err(e)) => return Err(e),
                     None => {}
@@ -743,10 +759,24 @@ impl<C: Core> Elab<C> {
                     // `expandDefContract` and `expandNamespacedDeclaration`, the latest registered tried first.
                     self.take_macro_scopes(2);
                 }
-                return self.elab_command_kind(stx, syntax, true);
+                return self.elab_command_kind(stx, syntax, true, schedule);
             }
         }
-        self.elab_command_kind(stx, syntax, true)
+        self.elab_command_kind(stx, syntax, true, schedule)
+    }
+
+    fn elab_command_expansion(&mut self, original: &Syntax, expanded: &Syntax, schedule: Schedule<'_, C>) -> R<()> {
+        let stx = Stx::of_syntax(expanded);
+        let schedule = match schedule {
+            Schedule::Theorem { .. } if !self.proof_candidate(&stx) => {
+                schedule.ordered(self)?;
+                Schedule::Ordered
+            }
+            _ => schedule,
+        };
+        self.with_macro_expansion_info(original, expanded, |me| {
+            me.with_command_logging(|me| me.elab_command_core(&stx, expanded, schedule))
+        })
     }
 
     /// Lean 4.37 `isDeprecatedDeclSyntax`: whether `cmd` is a declaration with `@[deprecated]`,
@@ -769,14 +799,21 @@ impl<C: Core> Elab<C> {
 
     /// `elabCommand` past `expandMacroImpl?` for `stx`; `builtin_macros` when the native elaborator stands for the
     /// builtin macros of a `declaration` or `mutual` command (their expansions' scopes are its).
-    fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool) -> R<()> {
-        // Only the final expansion can authorize an asynchronous body.
-        // A macro may introduce a group or change the declaration kind.
-        if self.commands_running == 1 && self.proof_readers.is_some()
-            && (stx.node_kind() != Some(self.k.declaration) || !self.proof_candidate(stx))
-        {
-            self.proof_readers = None;
-        }
+    fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool, schedule: Schedule<'_, C>) -> R<()> {
+        let readers = match schedule {
+            Schedule::Theorem { readers, finish } if stx.node_kind() == Some(self.k.declaration) => {
+                // An attribute can synchronously add a declaration that
+                // refers to any earlier theorem, including a private one.
+                if stx.args()[0].args().get(1).is_some_and(|attrs| !attrs.args().is_empty()) {
+                    finish(self)?;
+                }
+                Some(readers)
+            }
+            _ => {
+                schedule.ordered(self)?;
+                None
+            }
+        };
         // `Lean.Parser.Command.InternalSyntax.without_check_deprecated` (Lean 4.37):
         // disables deprecation warnings while elaborating the inner command.
         if stx.node_kind() == Some(self.m.n("Lean.Parser.Command.InternalSyntax.without_check_deprecated")) {
@@ -865,7 +902,12 @@ impl<C: Core> Elab<C> {
             return self.with_declaration_syntax(stx, |me, c| {
                 let k = &me.k;
                 match kind {
-                    kind if kind == k.declaration => me.with_command_aux_names(|me| me.file_declaration(c)),
+                    kind if kind == k.declaration => {
+                        let outer = std::mem::replace(&mut me.proof_readers, readers);
+                        let result = me.with_command_aux_names(|me| me.file_declaration(c));
+                        me.proof_readers = outer;
+                        result
+                    }
                     kind if kind == k.mutual_cmd => me.file_mutual(c, builtin_macros),
                     _ => me.elab_initialize(c),
                 }
@@ -1157,7 +1199,7 @@ impl<C: Core> Elab<C> {
         let element = self.expand_mutual_element(c)?;
         scopes(self, 1);
         if let Some(block) = element {
-            return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx(), &block));
+            return self.with_macro_expansion_info(c, &block, |el| el.elab_command_core(&block.to_stx(), &block, Schedule::Ordered));
         }
         let namespaced = self.expand_mutual_namespace(c)?;
         scopes(self, 1);
@@ -1265,9 +1307,11 @@ impl<C: Core> Elab<C> {
                 self.supersede_hidden_names(&[name])?;
                 let index = self.m.engine().add_theorem_signature(signature, exported, proof);
                 assert_eq!(index, pending.index);
-                self.scheduled_proof = Some(pending);
                 self.effects.consts.push(self.m.env().at_eager(index).clone());
                 self.m.set_hidden(&[]);
+                self.scheduled_proof = Some(if group.members.iter().any(|(_, attrs)| !attrs.is_empty()) {
+                    pending.before_attributes(self).map_err(Ex::error)?
+                } else { pending });
                 return self.finish_file_groups(std::slice::from_ref(cmd), &[name], &[example], reference,
                     true, vec![group]);
             }

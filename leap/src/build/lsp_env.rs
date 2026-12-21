@@ -1975,7 +1975,7 @@ impl LspSession {
                 )));
                 self.cx.e.info_readers += 1;
                 self.cx.e.defer_task_logs = true;
-                let r = self.cx.e.run_handler_command(cmd, hscope);
+                let r = self.cx.e.run_handler_command(cmd, hscope, crate::elab::command::Schedule::Ordered);
                 self.cx.e.defer_task_logs = false;
                 self.cx.e.info_readers -= 1;
                 let (fe_back, ps_back, entries_back) = self.cx.e.parser_frontend.take()

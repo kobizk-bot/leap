@@ -828,13 +828,32 @@ syntax (name := claim) declModifiers group("claim " declId ppIndent(declSig) dec
 syntax (name := pairCmd) declModifiers group("pairOf " declId ppIndent(declSig) declVal) : command
 macro_rules
   | `(pairOf $n:ident : $ty := $t) => `(theorem $n : $ty := helper where helper : $ty := $t)
+
+open Lean.Elab.Command
+initialize claims : StatefulLinter Nat Unit ←
+  registerStatefulLinter (init := 0) (τ := Unit)
+    (post := fun stx n _ _ _ => pure (if stx.isOfKind ``«claim» then n+1 else n))
+
+def visitedClaims : CommandElabM Nat := do
+  let prev ← prevLinterStatesTask (← get).prevLinterStates
+  return claims.prevState prev.get
+
+syntax (name := observeCmd) declModifiers group("observeAs " declId ppIndent(declSig) declVal) : command
+@[command_elab observeCmd] def observeDeclared : CommandElab := fun _ => do
+  logInfo m!"elaborator saw {← visitedClaims} claims"
+
+syntax (name := reportCmd) declModifiers group("reportAs " declId ppIndent(declSig) declVal) : command
+macro_rules
+  | `(reportAs $_:ident : $_ := $_) => `(run_cmd do logInfo m!"macro saw {← visitedClaims} claims")
 "#;
     let use_macro = r#"import Aeneas
 
 claim one : True := by trivial
 claim two : True := one
+observeAs seen : True := two
 pairOf three : True := two
 claim four : True := three
+reportAs again : True := four
 "#;
     let project = fixture(&[("Aeneas", source), ("AeneasMeta", use_macro)]);
     let run = |width: &str| {
@@ -843,7 +862,60 @@ claim four : True := three
         let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
         assert_eq!(row["status"], "built", "{row}\n{log}");
         if width == "2" { assert!(log.contains("proof reader: completed=3 resumed=0 "), "{log}"); }
-        (row["selfDigests"].clone(), std::fs::read(out.join("AeneasMeta.jsonl")).unwrap())
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert!(messages.contains("elaborator saw 2 claims"), "{messages}");
+        assert!(messages.contains("macro saw 3 claims"), "{messages}");
+        (messages, row["selfDigests"].clone(), std::fs::read(out.join("AeneasMeta.jsonl")).unwrap())
     };
     assert_eq!(run("0"), run("2"));
+}
+
+/// An attribute can submit a synchronous check against both a preceding
+/// proof's auxiliaries and the declaration receiving the attribute.
+#[test]
+fn an_attribute_can_check_against_the_current_proof() {
+    let source = r#"import Lean
+open Lean Parser Command
+
+syntax (name := claim) declModifiers group("claim " declId ppIndent(declSig) declVal) : command
+@[macro «claim»] def expandClaim : Macro := fun stx => do
+  let stx := stx.modifyArg 1 fun stx =>
+    let stx := stx.modifyArg 0 (mkAtomFrom · "theorem" (canonical := true))
+    stx.setKind ``Parser.Command.theorem
+  pure <| stx.setKind ``Parser.Command.declaration
+
+syntax (name := mirror) "mirror" : attr
+
+initialize registerBuiltinAttribute {
+  name := `mirror
+  descr := "check a theorem derived from this one"
+  add := fun decl _ _ => do
+    let .thmInfo info ← getConstInfo decl | throwError "expected theorem"
+    let thm := { info with name := decl ++ `copy, value := info.value }
+    withOptions (Elab.async.set · false) do
+      addDecl (.thmDecl thm)
+      addDecl (.thmDecl { thm with name := decl ++ `aliasOf, value := mkConst decl })
+}
+"#;
+    let use_attr = r#"import Aeneas
+
+private claim earlier (n : Nat) : n = n :=
+  match n with
+  | 0 => rfl
+  | k+1 => congrArg Nat.succ (Eq.refl k)
+
+@[mirror] claim outer (n : Nat) : n = n := earlier n
+theorem afterCopy (n : Nat) : n = n := (outer.copy n).trans (outer.aliasOf n)
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_attr)]);
+    for width in ["1", "2"] {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        assert!(log.contains("proof reader: completed=3 resumed=0 "), "{log}");
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+        assert_eq!(row["status"], "built", "{row}\n{log}");
+        for file in ["AeneasMeta.jsonl", "AeneasMeta.bin"] {
+            assert_eq!(std::fs::read(project.0.join("out").join(file)).unwrap(), std::fs::read(out.join(file)).unwrap());
+        }
+    }
 }

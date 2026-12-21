@@ -105,7 +105,10 @@ impl ProofAdmission {
     pub(super) fn ready(&mut self, consumed: usize, total: usize) -> bool {
         const SAMPLE: usize = 64;
         const BODY: usize = 2 << 10;
-        const BATCH: u128 = 1 << 20;
+        // The readers retain one view of the imported module each.
+        // Leave enough work after the sample to amortize linking and
+        // releasing all of those views, even in a late run of proofs.
+        const BATCH: u128 = 2 << 20;
         self.bodies >= SAMPLE && self.nodes >= BODY * self.bodies && consumed != 0
             && self.nodes as u128 * total.saturating_sub(consumed) as u128 >= BATCH * consumed as u128
             && self.attempts.probe()
@@ -172,16 +175,17 @@ mod tests {
     fn proof_admission_retries_while_enough_work_remains() {
         let mut a = ProofAdmission::default();
         for _ in 0..63 { a.observe(4096); }
-        assert!(!a.ready(1000, 10000));
+        assert!(!a.ready(1000, 16000));
         a.observe(4096);
-        assert!(a.ready(1000, 10000));
+        assert!(a.ready(1000, 16000));
         a.attempts.published(false);
-        assert!(!a.ready(1100, 10000));
-        assert!(a.ready(1200, 10000));
+        assert!(!a.ready(1100, 16000));
+        assert!(a.ready(1200, 16000));
         a.attempts.published(false);
-        assert!(!a.ready(1300, 10000));
-        assert!(!a.ready(1400, 10000));
-        assert!(!a.ready(8000, 10000));
+        assert!(!a.ready(1300, 16000));
+        assert!(!a.ready(1400, 16000));
+        // A probe is due, but the remaining work cannot pay for the pool.
+        assert!(!a.ready(2400, 16000));
     }
 
     #[test]
