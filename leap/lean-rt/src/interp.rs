@@ -2194,6 +2194,46 @@ impl<H: Host> Rt<H> {
         result
     }
 
+    #[cfg(not(feature = "rc-check"))]
+    #[inline(always)]
+    fn call_native_fast(&mut self, n: crate::native::NativeFn, args: &[u64]) -> R<u64> {
+        if self.meter.is_none() {
+            return self.call_native(n, args);
+        }
+        let metered = self.meter_switch(1);
+        let result = self.call_native(n, args);
+        self.meter_switch(metered);
+        result
+    }
+
+    /// Reset any cached `Entry::Ir` whose declaration address lies in one of `ranges` (sorted by `begin`),
+    /// so functions interpreted before a native library loads upgrade on their next call.
+    pub(crate) fn reset_ir_entries_in_ranges(&mut self, ranges: &[(usize, usize)]) {
+        if ranges.is_empty() {
+            return;
+        }
+        let len = self.entry.len;
+        for (chunk_idx, slot) in self.entry.chunks.iter_mut().enumerate() {
+            let Some(chunk) = slot.as_deref_mut() else { continue; };
+            let base = chunk_idx * ENTRY_CHUNK;
+            for (off, entry) in chunk.iter_mut().enumerate() {
+                if !matches!(entry, Entry::Ir(_)) {
+                    continue;
+                }
+                let id = base + off;
+                if id >= len {
+                    break;
+                }
+                if let Some(addr) = self.fns.quick_decl_addr(id) {
+                    let i = ranges.partition_point(|&(_, end)| end <= addr);
+                    if i < ranges.len() && addr >= ranges[i].0 {
+                        *entry = Entry::Slow;
+                    }
+                }
+            }
+        }
+    }
+
     /// Call `f` from native code, dispatching resolved primitives, IR, and native entries directly.
     #[inline]
     pub(crate) fn call_from_native(&mut self, f: u32, args: &[u64]) -> R<u64> {
@@ -2202,7 +2242,7 @@ impl<H: Host> Rt<H> {
             match self.entry.get_copy(f as usize) {
                 Entry::Prim(pf, owned) => return self.call_prim_fast(f, pf, owned, args),
                 Entry::Ir(code) => return self.call_ir_fast(f, code, args),
-                Entry::Native(n) => return self.call_native(n, args),
+                Entry::Native(n) => return self.call_native_fast(n, args),
                 _ => {}
             }
         }

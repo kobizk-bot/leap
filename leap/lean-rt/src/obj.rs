@@ -3379,23 +3379,20 @@ unsafe fn destroy(o: O) {
         return;
     }
     RELEASES.with(|cell| {
-        {
+        let mut o = {
             let mut releases = cell.borrow_mut();
             if releases.draining {
                 return;
             }
+            let Some(first) = releases.pending.pop() else {
+                return;
+            };
             releases.draining = true;
-        }
+            first
+        };
         // SAFETY: every object in `RELEASES.pending` has zero remaining references; no `RefCell` borrow
         // spans `free_cell(o)` (which may run an external finalizer that reenters `destroy`).
         unsafe {
-            let mut o = match cell.borrow_mut().pending.pop() {
-                Some(first) => first,
-                None => {
-                    cell.borrow_mut().draining = false;
-                    return;
-                }
-            };
             loop {
                 let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
                 if let Some((h, fields)) = r.ctor_header_and_fields() {
