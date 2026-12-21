@@ -18,7 +18,7 @@ source "$repo/bench/lean-version.sh"
 shared=$HOME/code/leap-scratch
 toolchain=$LEAN_ELAN
 if [[ ! ${REMOTE_SHARED_GENERATION:-} =~ ^[0-9]+$ ]]; then
-  printf 'Cold Mathlib needs the synced shared data's generation in REMOTE_SHARED_GENERATION.\n' >&2
+  printf 'Cold Mathlib needs the generation of the synced shared data in REMOTE_SHARED_GENERATION.\n' >&2
   exit 1
 fi
 if [ -e "$out/inputs.txt" ]; then
