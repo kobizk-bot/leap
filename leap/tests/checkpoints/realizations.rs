@@ -1104,3 +1104,50 @@ theorem consumer : checkBacktracked earlier := earlier
     assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
     assert!(log.contains("proof reader: completed="), "{log}");
 }
+
+/// An initialized reference belongs to the whole runtime. A write in a
+/// saved context still follows the effects of earlier source commands,
+/// including a theorem that is absent from that context.
+#[test]
+fn an_owner_write_in_a_saved_scope_resumes_the_proof_queue_in_order() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+deriving instance TypeName for Nat
+initialize observations : IO.Ref Nat ← IO.mkRef 0
+
+elab "writeProof" : tactic => do
+  observations.modify (· * 10 + 1)
+
+elab "writeInContext " n:ident : term => do
+  let _ ← Meta.realizeValue n.getId (0 : Nat) do
+    if (← getEnv).contains `earlier then throwError "expected the saved environment"
+    if let .ok _ := Kernel.check (← getEnv) {} (mkConst `earlier) then
+      throwError "kernel accepted a theorem from another branch"
+    observations.modify (· * 10 + 2)
+    return (3 : Nat)
+  let .ok _ := Kernel.check (← getEnv) {} (mkConst `earlier)
+    | throwError "missing theorem in the current environment"
+  return mkConst ``True
+"#;
+    let use_proof = r#"import Aeneas
+open Lean
+
+def anchor := 1
+theorem earlier : True := by
+  writeProof
+  trivial
+theorem consumer : writeInContext anchor := earlier
+
+run_cmd do logInfo m!"observations {← observations.get}"
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", use_proof)]);
+    for width in ["0", "2"] {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"], "{log}");
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert!(messages.contains("observations 12"), "{width}: {messages}");
+        if width == "2" { assert!(log.contains("resumed=1 ") || log.contains("resumed=2 "), "{log}"); }
+    }
+}

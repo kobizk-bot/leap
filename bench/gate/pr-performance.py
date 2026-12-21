@@ -107,6 +107,14 @@ def metrics(samples):
             yield case, metric, a, b, hits, failed
 
 
+def changed(samples):
+    """Each metric whose medians changed in either direction by what a regression must: the status line's changes."""
+    for case, metric, a, b, _, failed in metrics(samples):
+        reversed_pairs = [(r["merge"][case][metric], r["base"][case][metric]) for r in samples]
+        if failed or compare(reversed_pairs, metric)[-1]:
+            yield case, metric, a, b
+
+
 def suspects(samples):
     """The regressions SAMPLES finds where an arm varied more than SPREAD, each described: the set to measure again."""
     unstable = {}
@@ -161,11 +169,9 @@ def judge(out, base, merge):
     (out / "summary.md").write_text(summary)
     print(summary, flush=True)
     smoke = (out / "smoke-passed").is_file()
-    # With a regression, the regressions alone; otherwise every metric.
-    changes = "".join(f" · {case} {metric} {(b / a - 1) * 100:+.1f}%" for case, metric, a, b, _, failed in metrics(samples)
-                      if failed or not errors)
+    changes = "".join(f" · {case} {metric} {(b / a - 1) * 100:+.1f}%" for case, metric, a, b in changed(samples))
     state = "success" if smoke and not errors else "failure"
-    detail = ("Smoke passed" if smoke else "Smoke failed") + changes
+    detail = ("Smoke passed" if smoke else "Smoke failed") + (changes or " · no change beyond noise")
     (out / "status.json").write_text(json.dumps({"state": state, "description": detail}))
 
 
