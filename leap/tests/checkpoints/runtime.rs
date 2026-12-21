@@ -746,3 +746,30 @@ def stillComputes (n : Nat) := n + 1
     };
     assert_eq!(run("worker"), run("sync"));
 }
+
+#[test]
+fn command_reader_keeps_nested_compilation_and_class_checks_in_scope() {
+    let source = r#"import Lean
+class Stage5Class where
+  x : Nat
+def stage5First := 1 in def stage5Second := stage5First + 1
+#eval stage5Second
+set_option warn.classDefReducibility false in def stage5Quiet : Stage5Class := ⟨1⟩
+def stage5Loud : Stage5Class := ⟨2⟩
+def stage5After := stage5Second + 3
+#eval stage5After
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(format!("nested-{mode}"));
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"]);
+        let row = rows(&out).pop().unwrap();
+        (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
+    };
+    let expected = run("sync");
+    assert!(expected.0.contains("stage5Loud"), "{}", expected.0);
+    assert!(!expected.0.contains("stage5Quiet"), "{}", expected.0);
+    assert!(expected.0.contains("2") && expected.0.contains("5"), "{}", expected.0);
+    assert_eq!(run("worker"), expected);
+}

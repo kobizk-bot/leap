@@ -203,6 +203,14 @@ pub(crate) enum Decline {
     Unexpected(String),
 }
 
+impl From<String> for Decline {
+    fn from(reason: String) -> Self { Self::Unexpected(reason) }
+}
+
+impl From<&'static str> for Decline {
+    fn from(reason: &'static str) -> Self { Self::Unexpected(reason.into()) }
+}
+
 impl std::fmt::Display for Decline {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -278,7 +286,7 @@ impl Lane {
         &self,
         rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
         input: Version,
-        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String> + Send + 'static,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline> + Send + 'static,
     ) -> Result<Reply<T>, Decline> {
         input.register_local_initialized(rt).map_err(Decline::Capture)?;
         self.worker.as_ref().expect("live command reader").submit(move |reader| reader.run(input, work))
@@ -302,7 +310,7 @@ impl Reader {
     fn run<T>(
         &mut self,
         input: Version,
-        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, String>,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline>,
     ) -> (Observations, Result<T, Decline>) {
         let job = {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
@@ -322,7 +330,7 @@ impl Reader {
         e.file_text = f.text.clone();
         std::mem::swap(&mut e.file_lines, &mut f.lines);
         std::mem::swap(&mut e.project_options, &mut f.project_options);
-        let run = || -> Result<T, String> {
+        let run = || -> Result<Vec<Obj>, String> {
             {
                 let layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
                 if layer.rt.shared_refs_retired() { return Err("initialized references changed".into()); }
@@ -341,9 +349,9 @@ impl Reader {
                 }
                 input.image.install(&mut layer.rt)?
             };
-            work(&mut e, values)
+            Ok(values)
         };
-        let mut output = run();
+        let mut output = run().map_err(Decline::Unexpected).and_then(|values| work(&mut e, values));
         let observations = {
             let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             // The producer can still own the same trees. A sweep on each
@@ -370,10 +378,7 @@ impl Reader {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
             let retired = state.retired();
-            if retired { output = Err("initialized references changed during the reader job".into()); }
-            let output = output.map_err(|reason| {
-                if retired { Decline::Retired(reason) } else { Decline::Unexpected(reason) }
-            });
+            if retired { output = Err(Decline::Retired("initialized references changed during the reader job".into())); }
             job.finish(output.is_ok());
             layer.rt.tasks.set_active(false);
             return (observations, output);

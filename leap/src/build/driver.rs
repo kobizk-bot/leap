@@ -3950,7 +3950,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             {
                 if lints.ensure_reader(e) {
                     e.command_reader = lints.lane.clone();
-                } else if lints.trace && lints.lane.is_none() {
+                } else if lints.trace && matches!(lints.start_decline, Some(lint_worker::Decline::Unexpected(_))) {
                     flush_pending_lint!();
                     let reason = format!("command reader unavailable: {}",
                         lints.unavailable_reason.as_deref().unwrap_or("no reader runtime"));
@@ -4225,6 +4225,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if terminal { break; }
     }
     flush_pending_lint!();
+    drop(lints);
     if stop_after.is_some() {
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }

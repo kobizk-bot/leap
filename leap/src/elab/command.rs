@@ -507,7 +507,7 @@ impl<C: Core> Elab<C> {
             self.report_reduction_diagnostics()?;
             self.reset();
         }
-        let independent = self.command_reader.is_some() && self.commands_running <= 2
+        let independent = self.command_reader.is_some() && self.commands_running == 1
             && self.compilation.is_none() && !self.in_example && !super::lean_meta::in_forwarded_command::<C>()
             && self.effects.commands.is_empty()
             && self.after_compile.iter().all(|w| matches!(w, AfterCompilation::DeclarationRange(..)));

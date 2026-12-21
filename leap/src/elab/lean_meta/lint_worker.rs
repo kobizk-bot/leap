@@ -165,6 +165,7 @@ impl Input {
         let info = pending.info;
         let frame = pending.frame;
         let result = lane.submit(&mut layer.rt, self.version, move |e, values| {
+            (|| -> Result<Output> {
             let task_logs = self.task_logs.into_iter().map(|(lean_before, log)| {
                 Ok(crate::elab::TaskLog { lean_before, log: log.read(&values)? })
             }).collect::<Result<_>>()?;
@@ -181,6 +182,7 @@ impl Input {
             drop(values);
             let (log, extra) = e.run_deferred_lint(pending, vec![], false).map_err(|x| e.failure_text(x))?;
             Output::finish(e, log, extra)
+            })().map_err(Decline::Unexpected)
         })?;
         Ok(Reply { info, result })
     }

@@ -12,6 +12,7 @@ enum Binding {
     Part(Arc<Extension>, usize),
     Input(usize),
     Interactive,
+    Attribute(lean_rt::containers::SendObjs),
     Opaque(usize),
     Server(usize),
 }
@@ -43,6 +44,12 @@ impl Returned {
             }
             if matches!(o.object_kind(), ObjKind::Ref) && roots.interactive.contains(&o.addr()) {
                 return Ok(Access::Handle(Binding::Interactive));
+            }
+            if matches!(o.object_kind(), ObjKind::Ctor(_) | ObjKind::Closure)
+                && let Some(key) = rt.host.exts.builtin_attributes.names.get(&o.addr())
+            {
+                let name = lean_rt::containers::SendObjs::try_new(vec![key.name().to_owned().erase()])?;
+                return Ok(Access::Handle(Binding::Attribute(name)));
             }
             if let Some(f) = o.closure().map(|c| c.fun_id()) {
                 if rt.has_local_constant_value(f) {
@@ -82,6 +89,12 @@ impl Returned {
                     .ok_or("missing command input version")?[*slot].clone().into_obj(),
                 Binding::Input(i) => inputs[*i].clone().into_obj(),
                 Binding::Interactive => Obj::<lean_rt::view::StRef<Any>>::unattached(Obj::scalar(0)).erase(),
+                Binding::Attribute(name) => {
+                    let key = super::NameRef::from_any(name.as_slice()[0].borrow());
+                    rt.host.exts.builtin_attributes.entries.get(&key)
+                        .ok_or_else(|| format!("unregistered attribute {}", lean_rt::name::to_string(key.0)))?
+                        .clone().into_obj()
+                },
                 Binding::Opaque(data) => Obj::external_word(K_OPAQUE, *data),
                 Binding::Server(data) => Obj::external_word(K_SERVER_EXTS, *data),
             })
