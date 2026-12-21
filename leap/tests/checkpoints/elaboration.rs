@@ -755,6 +755,16 @@ fn kernel_check_closes_over_the_current_declaration_of_a_dependency() {
     check_project(&[("Aeneas", include_str!("../fixtures/kernel_check_local_alias.lean"))]);
 }
 
+#[test]
+fn instantiated_local_contexts_keep_their_own_types_and_let_values() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instantiated_local_contexts.lean"))]);
+}
+
+#[test]
+fn metavariable_types_and_assignments_use_the_callers_local_declarations() {
+    check_project(&[("CompPoly", include_str!("../fixtures/indirect_local_contexts.lean"))]);
+}
+
 /// Lean linters read the terms of a declaration's info trees uninstantiated, as Lean records them: the index variable
 /// linter flags no variable that unification put in place after the term was recorded, as stock flags none.
 #[test]
@@ -897,4 +907,15 @@ fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
     assert_eq!(messages.matches("elaborator tried").count(), 1, "{messages}");
     assert_eq!(messages.matches("macro tried").count(), 1, "{messages}");
     assert!(messages.contains(": info: List.{u}"), "{messages}");
+}
+
+/// Projection targets and smart unfolding steps share completed reductions at the caller's transparency.
+#[test]
+fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
+    check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
+}
+
+#[test]
+fn inference_shares_deep_arguments_and_respects_disabled_caching() {
+    check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
 }
