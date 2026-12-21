@@ -15,11 +15,11 @@ pub mod dev;
 mod eqn_types;
 mod eqns;
 pub(super) use eqns::EquationViews;
-mod args_packer;
+pub(crate) mod args_packer;
 pub(in crate::elab) mod decreasing;
-pub(in crate::elab) mod fixed_params;
+pub(crate) mod fixed_params;
 mod fixpoint_induct;
-pub(super) mod fun_ind;
+pub(crate) mod fun_ind;
 mod guess_lex;
 mod match_eqs;
 mod match_rewrite;
@@ -381,9 +381,19 @@ impl<C: Core> Elab<C> {
             });
             self.m.opts_mut().elab_async = async_;
             self.command.scope.options = scope;
-            if let Ok(r) = attempt { return Ok(r); }
-            self.restore_elab(&saved);
-            self.m.set_lctx(lctx);
+            match attempt {
+                Ok(r) => return Ok(r),
+                // Core.tryCatch lets runtime limits and interrupts escape. A compiler
+                // abort carries a diagnostic already logged by the command runner.
+                Err(ex) if ex.is_runtime() || ex.is_abort() => {
+                    self.m.set_lctx(lctx);
+                    return Err(ex);
+                }
+                Err(_) => {
+                    self.restore_elab(&saved);
+                    self.m.set_lctx(lctx);
+                }
+            }
         }
         let attempt = (|| -> R<_> {
             let mut out = None;
@@ -398,6 +408,10 @@ impl<C: Core> Elab<C> {
         })();
         match attempt {
             Ok(out) => Ok(out),
+            Err(ex) if ex.is_runtime() || ex.is_abort() => {
+                self.m.set_lctx(lctx);
+                Err(ex)
+            }
             Err(_) => {
                 self.restore_elab(&saved);
                 self.m.set_lctx(lctx);
@@ -651,22 +665,21 @@ impl<C: Core> Elab<C> {
         let st = self.m.st_ref();
         let compiled = compile && p.kind != DeclKind::Theorem && p.modifiers.compute_kind != ComputeKind::Noncomputable
             && !st.ex.has_any_mvar(p.ty) && !st.ex.has_any_mvar(p.value);
-        if compiled {
-            self.compile_predefinition(&[p.name]);
-        }
         // `addNonRec`'s `addDecl`, at the pre-definition.
         let decl = AuxDecl { name: p.name, lparams: p.lparams, ty: p.ty, value: p.value, kind, exported: self.aux_export(p.name, kind), unsafe_: p.modifiers.unsafe_, partial: false, check_limit: None, kernel_replacement: None, all };
         self.warn_if_uses_sorry(&p.ref_, &[&decl.constant()])?;
+        self.fork_on_add(kind, false);
+        if compiled {
+            self.compile_predefinition(&[p.name]);
+        }
         if p.name == target {
             let target = self.stage_target_predefinition(decl, p.kind);
-            self.fork_on_add(kind, compiled);
             return Ok(Some(target));
         }
         let (name, compute_kind) = (p.name, p.modifiers.compute_kind);
         self.push_aux_decl(decl, None, None);
         // `addNonRec`'s compute kind: a `meta` or `noncomputable` clique's auxiliary functions (`_unary`) are too.
         self.mark_compute_kind(name, compute_kind);
-        self.fork_on_add(kind, compiled);
         Ok(None)
     }
 

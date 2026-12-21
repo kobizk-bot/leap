@@ -6,6 +6,7 @@ Leap.derivingCommand as deriving_command
 Leap.derivingHandlersAreToolchain as deriving_handlers_are_toolchain
 Leap.defDerivingCommand as def_deriving_command
 Leap.compileCommand as compile_command
+Leap.runCompileCommand as run_compile_command
 Leap.simprocsArray as simprocs_array
 Leap.isSimprocDecl as is_simproc_decl
 Lean.Meta.auxLemmasExt as aux_lemmas_ext
@@ -303,7 +304,7 @@ Lean.LocalContext.get! as local_context_get
 Lean.Meta.Grind.Goal.getENode as grind_goal_get_enode
 Leap.runCbvSimproc as run_cbv_simproc
 Leap.mkScope as mk_scope
-Leap.scopeParts as scope_parts
+Leap.scopeOptionChanges as scope_option_changes
 Lean.isMarkedMeta as is_marked_meta
 Leap.isNoncomputableDecl as is_noncomputable_decl
 Leap.equationOptions as equation_options
@@ -556,3 +557,10 @@ Leap.replaceSnapshotTasks as replace_snapshot_tasks
 Leap.unmatchedMarkerIds as unmatched_marker_ids
 Leap.methodSpecsEntries as method_specs_entries
 Leap.registerPersistentExtension._redArg as register_persistent_extension
+Leap.extendLibraryTree as extend_library_tree
+Lean.Meta.LibrarySearch.libSearchFindDecls as library_search_find_decls
+Leap.logLibraryFailures as log_library_failures
+Lean.NameSet.ofArray as name_set_of_array
+Leap.scopeExposes as scope_exposes
+Leap.guardedCommand as guarded_command
+Leap.collectGuardedCommand as collect_guarded_command

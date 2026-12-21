@@ -81,6 +81,7 @@ pub mod simp_grind;
 pub mod simp_lit;
 pub mod simp_stats;
 pub mod size_of;
+pub mod solve_by_elim;
 pub mod split;
 pub mod split_match;
 pub mod structinst;
@@ -199,6 +200,22 @@ pub(super) struct CompileGroup {
     errors: CompileErrors,
     reference: Syntax,
     realized_for: Option<Name>,
+    generator: Option<CompileGenerator<Name>>,
+}
+
+/// Parent at the fork of a queued compiler task. A proof reader transports
+/// the prefix through its term table, just like the names of the group.
+#[derive(Clone)]
+pub(super) struct CompileGenerator<N> {
+    prefix: N,
+    idx: usize,
+    parents: Vec<usize>,
+}
+
+impl<N> CompileGenerator<N> {
+    fn map<M>(self, f: impl FnOnce(N) -> M) -> CompileGenerator<M> {
+        CompileGenerator { prefix: f(self.prefix), idx: self.idx, parents: self.parents }
+    }
 }
 
 /// Compiler diagnostics for a declaration group. The variants match `Leap.CompileErrors`.

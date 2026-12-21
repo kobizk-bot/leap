@@ -1,11 +1,11 @@
 leap/lean-rt/src/capi.rs	96	0
 leap/lean-rt/src/containers.rs	9	0
 leap/lean-rt/src/images.rs	3	0
-leap/lean-rt/src/interp.rs	87	0
+leap/lean-rt/src/interp.rs	85	0
 leap/lean-rt/src/learned.rs	1	0
 leap/lean-rt/src/load/directory.rs	1	0
 leap/lean-rt/src/native/abi.rs	59	0
-leap/lean-rt/src/obj.rs	101	1
+leap/lean-rt/src/obj.rs	100	1
 leap/lean-rt/src/prims/uv/handles.rs	2	0
 leap/lean-rt/src/prog.rs	14	0
 leap/lean-rt/src/region.rs	16	0

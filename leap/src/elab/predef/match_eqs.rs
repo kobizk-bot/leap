@@ -277,6 +277,7 @@ impl<C: Core> Elab<C> {
         }
         let value = self.cnst(m, &us);
         self.add_realized_const(m, Const { name: splitter, lparams: c.lparams.clone(), ty: c.ty, kind: Kind::Def { value, hints: crate::env::Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })?;
+        self.fork_on_add(super::super::decl::AuxKind::Def(crate::env::Hints::Abbrev), false);
         // `setInlineAttribute`, and `compileDecl (logErrors := false)`.
         self.set_inline(splitter, 0);
         self.queue_realization_compile(vec![splitter], CompileErrors::Ignore, m);

@@ -261,6 +261,7 @@ impl LevelStore {
         if self.closed_persisted && flags & HAS_MVAR == 0 {
             return self.intern_persisted_shared(n).expect("persistent level segment full");
         }
+        assert!(self.len() < PERSIST_BASE as usize, "local level segment full");
         let l = Level(self.len() as u32);
         self.nodes.push(n);
         self.flags.push(flags);
@@ -298,27 +299,24 @@ impl LevelStore {
     }
     #[inline]
     pub fn get(&self, l: Level) -> LNode {
-        if l.0 >= PERSIST_BASE { return self.pget(l); }
         let i = l.0 as usize;
-        if i < self.first.0 { self.prefix.as_ref().unwrap().base.nodes.as_slice()[i] } else { self.nodes[i - self.first.0] }
+        self.nodes.as_slice().get(i.wrapping_sub(self.first.0)).copied()
+            .unwrap_or_else(|| self.nonlocal_level(l).0)
     }
     #[inline]
     pub fn flags(&self, l: Level) -> u8 {
-        if l.0 >= PERSIST_BASE { return self.pflags_of(l); }
         let i = l.0 as usize;
-        if i < self.first.0 { self.prefix.as_ref().unwrap().base.flags.as_slice()[i] } else { self.flags[i - self.first.0] }
+        self.flags.as_slice().get(i.wrapping_sub(self.first.0)).copied()
+            .unwrap_or_else(|| self.nonlocal_level(l).1)
     }
-    #[cold]
     #[inline(never)]
-    fn pget(&self, l: Level) -> LNode {
-        let i = (l.0 - PERSIST_BASE) as usize;
-        if i < self.pfirst.0 { self.prefix.as_ref().unwrap().persisted.nodes.as_slice()[i] } else { self.pnodes[i - self.pfirst.0] }
-    }
-    #[cold]
-    #[inline(never)]
-    fn pflags_of(&self, l: Level) -> u8 {
-        let i = (l.0 - PERSIST_BASE) as usize;
-        if i < self.pfirst.0 { self.prefix.as_ref().unwrap().persisted.flags.as_slice()[i] } else { self.pflags[i - self.pfirst.0] }
+    fn nonlocal_level(&self, l: Level) -> (LNode, u8) {
+        let i = (l.0 as usize).wrapping_sub(PERSIST_BASE as usize + self.pfirst.0);
+        if let Some(&node) = self.pnodes.as_slice().get(i) {
+            (node, self.pflags[i])
+        } else {
+            self.prefix.as_ref().unwrap().level(l).unwrap()
+        }
     }
     /// Whether `l` outlives the declaration: made before the checkpoint, or persisted.
     pub fn is_lasting(&self, l: Level) -> bool {
@@ -625,6 +623,7 @@ impl LevelStore {
         if self.closed_persisted && ls.iter().all(|&l| self.is_lasting(l)) {
             return self.intern_list_persisted_shared(ls).expect("persistent level list segment full");
         }
+        assert!(self.list_len() < PERSIST_BASE as usize, "local level list segment full");
         let id = Levels(self.list_len() as u32);
         let start = self.list_data.len() as u32;
         self.list_data.extend_from_slice(ls);
@@ -655,30 +654,25 @@ impl LevelStore {
 
     #[inline]
     pub fn list_get(&self, l: Levels) -> &[Level] {
-        if l.0 >= PERSIST_BASE {
-            return self.plist_get(l);
+        let i = (l.0 as usize).wrapping_sub(self.first.1);
+        if let Some(&(s, n)) = self.lists.as_slice().get(i) {
+            &self.list_data.as_slice()[s as usize..(s + n) as usize]
+        } else {
+            self.nonlocal_list(l).0
         }
-        let i = l.0 as usize;
-        if i < self.first.1 { return self.prefix.as_ref().unwrap().base.list(i).unwrap().0; }
-        let (s, n) = self.lists[i - self.first.1];
-        &self.list_data.as_slice()[s as usize..(s + n) as usize]
-    }
-    #[cold]
-    #[inline(never)]
-    fn plist_get(&self, l: Levels) -> &[Level] {
-        let i = (l.0 - PERSIST_BASE) as usize;
-        if i < self.pfirst.1 { return self.prefix.as_ref().unwrap().persisted.list(i).unwrap().0; }
-        let (s, n) = self.plists[i - self.pfirst.1];
-        &self.plist_data.as_slice()[s as usize..(s + n) as usize]
     }
     #[inline]
     pub fn list_flags(&self, l: Levels) -> u8 {
-        if l.0 < PERSIST_BASE {
-            let i = l.0 as usize;
-            if i < self.first.1 { self.prefix.as_ref().unwrap().base.list_flags.as_slice()[i] } else { self.list_flags[i - self.first.1] }
+        let i = (l.0 as usize).wrapping_sub(self.first.1);
+        self.list_flags.as_slice().get(i).copied().unwrap_or_else(|| self.nonlocal_list(l).1)
+    }
+    #[inline(never)]
+    fn nonlocal_list(&self, l: Levels) -> (&[Level], u8) {
+        let i = (l.0 as usize).wrapping_sub(PERSIST_BASE as usize + self.pfirst.1);
+        if let Some(&(s, n)) = self.plists.as_slice().get(i) {
+            (&self.plist_data.as_slice()[s as usize..(s + n) as usize], self.plist_flags[i])
         } else {
-            let i = (l.0 - PERSIST_BASE) as usize;
-            if i < self.pfirst.1 { self.prefix.as_ref().unwrap().persisted.list_flags.as_slice()[i] } else { self.plist_flags[i - self.pfirst.1] }
+            self.prefix.as_ref().unwrap().list(l).unwrap()
         }
     }
     pub fn list_len(&self) -> usize {

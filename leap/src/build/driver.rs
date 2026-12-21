@@ -427,7 +427,7 @@ fn build_with(
         };
         let mut precomputed = super::checkpoint::precompute_user_cache(&layout, &selected, &ci);
         if super::checkpoint::has_ws_kernel_candidates(cache_source)
-            && let Some(dep_sections) = try_read_dep_kernel_sections(&set, cache_source)
+            && let Some(dep_sections) = try_read_dep_kernel_sections(&set.key(), set.modules.len(), cache_source)
                 .or_else(|| is_ws_set.then(|| expected_ws_dep_kernel_sections(&set, cache_source)).flatten())
             && let Some(pre) = super::checkpoint::select_reusable_ws_kernel(
                 cache_source,
@@ -650,15 +650,14 @@ fn build_with(
         }
     }
     startup_phase("artifact store", &mut phase);
-    let set_data = super::deps::SetModuleData::read_bin(&cache_lease.path.join(SET_DATA))
+    let set_data = super::deps::SetDataBin::read(&cache_lease.path.join(SET_DATA))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     if let Some(placed) = pending_live_ws_placed.take()
         && deferred_dep_replay.is_none()
         && let Ok(kernel) = kernel_worker.as_mut()
     {
-        let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-        let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), &is_module);
+        let graph = crate::modules::Modules::from_import_graph(&set.import_edges(), set_data.is_module_flags());
         if let Some(replay) = try_start_live_ws_replay(kernel, &set, &layout, &placed, artifacts.partial_axioms(), artifacts.unexposed_defs(), &graph, cache_source) {
             for (k, at) in placed.iter().enumerate() {
                 artifacts.set_kernel(k, at.hash);
@@ -672,7 +671,7 @@ fn build_with(
     // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
     let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
         .map(|m| m.header.module.clone()).collect();
-    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
+    let set_is_module: Vec<bool> = set_data.is_module_flags().to_vec();
     let bundled = started_list.is_bundled();
     let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
         (full_deps..layout.names.len())
@@ -689,13 +688,8 @@ fn build_with(
     }
     startup_phase("native environment", &mut phase);
     // The set's modules' renames, agreed across them once ([`visible_renames`]): every module of the build sees its set.
-    let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = super::deps::renames(&set_data, &mut m.st.names).into_iter().enumerate()
-        .filter(|(_, pairs)| !pairs.is_empty()).map(|(k, pairs)| (k as u32, pairs)).collect();
-    let set_recursions: Vec<_> = set_data
-        .into_iter()
-        .filter(|d| !d.recursion.is_null() && !d.recursion.as_object().is_some_and(|o| o.is_empty()))
-        .map(|d| d.recursion)
-        .collect();
+    let set_renames: FxHashMap<u32, Vec<(Name, Name)>> = set_data.renames(&mut m.st.names);
+    let base_recursion = set_data.into_base_recursion();
     let set_renamed = visible_renames(&set_renames, |_| true);
     let set_renamed_stock = renamed_stock(&set_renames);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
@@ -923,11 +917,8 @@ fn build_with(
     };
     startup_phase("parser import plan", &mut phase);
     let mut e = crate::elab::Elab::new(m);
-    // The set's modules' recursion (functional induction, equations), as a restored module's.
-    for recursion in &set_recursions {
-        e.restore_recursion(recursion);
-    }
-    drop(set_recursions);
+    // Attach the set's modules' recursion index (functional induction, equations) lazily.
+    e.set_base_recursion(base_recursion);
     crate::elab::return_freed_memory();
     let parser_boot = bootstrap.map(|set| std::rc::Rc::new(load_parser_bootstrap(set, &mut e.m.st.names)));
     let first_parser_name = e.m.st.names.len();
@@ -1956,20 +1947,43 @@ fn command_status(errors: &[String]) -> &'static str {
 /// the native callbacks it makes, the native work units per path, the times Lean code took an object's address
 /// (`obj::addr_uses`), and whether the command elaborates under `Elab.async` (its proofs and linters in tasks of their
 /// own, which its heartbeats do not include). A command's last end adds how it ended (`command_status`).
-fn profile_command(module: &str, line: usize, k: usize, at: Boundary<'_>, m: &mut crate::meta::Meta) {
-    let heartbeats = m.heartbeats();
-    let [meta_native, meta_ir] = meta_instructions();
-    let units = crate::units::PATHS.iter().zip(crate::units::by_path())
-        .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
-    let (phase, status) = match at {
-        Boundary::Begin => ("begin", String::new()),
-        Boundary::End => ("end", String::new()),
-        Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
-    };
-    let clock = monotonic_now();
-    eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {} raw {} heartbeats {heartbeats} \
-        meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {} elab_async {}{status}", clock.tv_sec, clock.tv_nsec,
-        crate::instr::count(), crate::instr::raw(), lean_rt::obj::addr_uses(), m.opts.elab_async);
+struct CommandProfile {
+    clock: libc::timespec,
+    instructions: u64,
+    raw: u64,
+    heartbeats: u64,
+    meta: [u64; 2],
+    units: [u64; crate::units::PATHS.len()],
+    addr_uses: u64,
+    elab_async: bool,
+}
+
+fn profile_command(m: &mut crate::meta::Meta) -> CommandProfile {
+    CommandProfile {
+        clock: monotonic_now(),
+        instructions: crate::instr::count(),
+        raw: crate::instr::raw(),
+        heartbeats: m.heartbeats(),
+        meta: meta_instructions(),
+        units: crate::units::by_path(),
+        addr_uses: lean_rt::obj::addr_uses(),
+        elab_async: m.opts.elab_async,
+    }
+}
+
+impl CommandProfile {
+    fn emit(self, module: &str, line: usize, k: usize, at: Boundary<'_>) {
+        let Self { clock, instructions, raw, heartbeats, meta: [meta_native, meta_ir], units, addr_uses, elab_async } = self;
+        let units = crate::units::PATHS.iter().zip(units)
+            .map(|(p, n)| format!(" unit_{} {n}", p.name())).collect::<String>();
+        let (phase, status) = match at {
+            Boundary::Begin => ("begin", String::new()),
+            Boundary::End => ("end", String::new()),
+            Boundary::Last(errors) => ("end", format!(" status {}", command_status(errors))),
+        };
+        eprintln!("command profile: {}.{:09} {phase} {module}:{line}:{k} instructions {instructions} raw {raw} heartbeats {heartbeats} \
+            meta_ir {meta_ir} meta_native {meta_native}{units} addr_uses {addr_uses} elab_async {elab_async}{status}", clock.tv_sec, clock.tv_nsec);
+    }
 }
 
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
@@ -2022,7 +2036,7 @@ fn try_acquire_base_snapshot_lease(source: &Path, key: &str) -> Option<super::ca
 
 struct LoadedBaseSnapshot {
     raw: crate::env::RawLazyDeps,
-    set_data: Vec<super::deps::SetModuleData>,
+    set_data: super::deps::SetDataBin,
     visibility_lines: Vec<String>,
     partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
     unexposed_defs: crate::kernel::worker::HiddenByModule,
@@ -2131,7 +2145,7 @@ fn load_snapshot(base_dir: &Path, prefix: &[SnapshotModule]) -> Option<LoadedBas
             return None;
         }
     }
-    let set_data = super::deps::SetModuleData::read_bin(&base_dir.join(SET_DATA)).ok()?;
+    let set_data = super::deps::SetDataBin::read(&base_dir.join(SET_DATA)).ok()?;
     if set_data.len() != prefix.len() {
         return None;
     }
@@ -2339,8 +2353,7 @@ fn deps_snapshot_with_hook(
             if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
                 eprintln!("  deps_snapshot: extended base prefix {n}/{} modules", set.modules.len());
             }
-            let mut set_data = loaded.set_data;
-            set_data.extend(suffix_data);
+            let set_data = loaded.set_data.extend(&suffix_data);
             let mut visibility_lines = loaded.visibility_lines;
             visibility_lines.extend(suffix_vis);
             let mut partial_axioms = loaded.partial_axioms;
@@ -2360,8 +2373,7 @@ fn deps_snapshot_with_hook(
                     unexposed_defs.insert((n + offset) as u32, defs.into());
                 }
             }
-            let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-            on_module_data(&partial_axioms, &unexposed_defs, &is_module);
+            on_module_data(&partial_axioms, &unexposed_defs, set_data.is_module_flags());
             write_snapshot_file(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
@@ -2398,7 +2410,9 @@ fn deps_snapshot_with_hook(
                 loaded.raw.structural_map,
             )
         } else {
-            let (set_data, visibility_lines, raw_partial_axioms, raw_unexposed_defs) = set.snapshot_module_data();
+            let (raw_set_data, visibility_lines, raw_partial_axioms, raw_unexposed_defs) = set.snapshot_module_data();
+            let set_data = super::deps::SetDataBin::from_slice(&raw_set_data);
+            drop(raw_set_data);
             startup_phase("cache module data", &mut phase);
             let mut st = crate::env::Store::empty();
             // Partial axiom exports from each module's ModuleData (no constant decoding needed).
@@ -2417,8 +2431,7 @@ fn deps_snapshot_with_hook(
                 .enumerate()
                 .filter_map(|(k, defs)| (!defs.is_empty()).then(|| (k as u32, crate::kernel::worker::HiddenNames::from(defs))))
                 .collect();
-            let is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
-            on_module_data(&partial_axioms, &unexposed_defs, &is_module);
+            on_module_data(&partial_axioms, &unexposed_defs, set_data.is_module_flags());
             write_snapshot_file(
                 temp.join(SET_PARTIAL_AXIOMS),
                 bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"),
@@ -2434,7 +2447,7 @@ fn deps_snapshot_with_hook(
             let mut info = crate::info::Info::default();
             {
                 let mut scratch = crate::name::Names::new();
-                let pairs: Vec<_> = super::deps::renames(&set_data, &mut scratch).into_iter().flatten().collect();
+                let pairs = set_data.all_renames(&mut scratch);
                 let renaming = super::equiv::RecordRenaming::new(&scratch, &pairs);
                 let head = std::fs::read_to_string(set.dir.join("head.jsonl")).expect("the set's head.jsonl");
                 let head: String = head
@@ -2549,7 +2562,7 @@ fn deps_snapshot_with_hook(
             )?;
         }
         drop(base_lease_guard);
-        write_snapshot_file(temp.join(SET_DATA), super::deps::SetModuleData::encode_bin(&set_data))?;
+        write_snapshot_file(temp.join(SET_DATA), set_data.as_bytes())?;
         if !lossy_modules.is_empty() {
             write_snapshot_file(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")?;
         }
@@ -2747,10 +2760,11 @@ impl KernelImagePrep {
 }
 
 pub(super) fn try_read_dep_kernel_sections(
-    set: &super::deps::DependencySet,
+    set_key: &crate::artifact::Hash,
+    module_count: usize,
     source: &Path,
 ) -> Option<Vec<(u32, crate::artifact::Hash)>> {
-    let key = KernelImageKeys::dependencies().key(&set.key());
+    let key = KernelImageKeys::dependencies().key(set_key);
     let (dir, _lease) = if let Some(lease) = super::cache::Lease::try_acquire_bundled(&key) {
         (lease.path.clone(), None)
     } else {
@@ -2760,7 +2774,7 @@ pub(super) fn try_read_dep_kernel_sections(
     };
     let bytes = std::fs::read(dir.join(KERNEL_SECTIONS_FILE)).ok()?;
     let secs = decode_kernel_sections(&bytes)?;
-    (secs.len() == set.modules.len()).then_some(secs)
+    (secs.len() == module_count).then_some(secs)
 }
 
 /// Build the expected kernel section replay order for `placed` over an optional base prefix replay order
@@ -3916,7 +3930,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             || (outstanding || last_prepared.is_some()) && (e.lints_in_place()
                 || !proof_command && !e.is_overlap_safe_command(&stx));
         if let Some(work) = last_prepared.take() && !barrier { pipeline.lints.admission.observe(work); }
-        if pipeline.lints.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { pipeline.lints.unavailable = true; }
+        if pipeline.lints.lane.as_ref().is_some_and(|lane| lane.retired()) { pipeline.lints.unavailable = true; }
         let concurrent = reader_available && !pipeline.lints.unavailable && (pipeline.lints.trace || pipeline.lints.admission.admit(start, text.len()));
         if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
@@ -3988,6 +4002,17 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if proof_command && pipeline.proofs.lane.is_none() {
             flush_pending_lint!();
         }
+        let compile = concurrent && !profiling && !terminal && stop_after.is_none()
+            && !crate::tactic_dump::enabled() && e.m.kernel.is_some() && !e.lints_in_place()
+            && e.is_overlap_safe_command(&stx);
+        if compile {
+            pipeline.lints.ensure_reader(e);
+            if pipeline.lints.trace && let Some(lint_worker::Decline::Unexpected(reason)) = &pipeline.lints.start_decline {
+                let reason = format!("command reader unavailable: {reason}");
+                flush_pending_lint!();
+                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+            }
+        }
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
@@ -3995,7 +4020,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
         let mut todo = std::collections::VecDeque::from([(cmd, fe.file.src.clone(), None::<crate::elab::command::HandlerScope>)]);
         while let Some((cmd, text, hscope)) = todo.pop_front() {
-            if profiling { profile_command(m, cmd_line, k, Boundary::Begin, &mut e.m); }
+            if profiling { profile_command(&mut e.m).emit(m, cmd_line, k, Boundary::Begin); }
             let meta0 = meta_instructions();
             let workers0 = (crate::instr::background(), crate::instr::tools());
             let i0 = crate::instr::raw();
@@ -4015,18 +4040,42 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     None
                 }
             } else { None };
-            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
+            let compiler = if compile && hscope.is_none() && !pipeline.lints.unavailable {
+                pipeline.lints.lane.clone()
+            } else { None };
+            let trace = pipeline.lints.trace;
+            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, job: Option<crate::elab::lean_meta::compilation::Pending>| {
+                // Check the declarations while the reader compiles. An
+                // owner retry waits for the preceding linter's effects.
+                let check = if job.is_some() {
+                    if trace { eprintln!("compiler worker: {}:{}", m, k); }
+                    submit_declarations(&mut e.m, &cx.unloaded, stages)
+                } else { Ok(()) };
                 pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
                     .map_err(|status| {
                         failed = Some(status);
                         crate::meta::Ex::abort()
-                    })
+                    })?;
+                let result = match job {
+                    Some(job) => job.finish(e),
+                    None => Ok(()),
+                };
+                if let Err(reason) = check {
+                    failed = Some(Status::Failed { stage: "check", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
+                    return Err(crate::meta::Ex::abort());
+                }
+                result
             };
-            let schedule = match readers {
-                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
-                None => crate::elab::command::Schedule::Ordered,
+            use crate::elab::command::{Compiler, Schedule};
+            let r = if let Some(readers) = readers {
+                e.run_handler_command(cmd, hscope, Schedule::Theorem { readers, finish: &mut |e| finish(e, None) })
+            } else if let Some(reader) = compiler {
+                e.run_handler_command(cmd, hscope, Schedule::Compiler(Compiler {
+                    reader, finish: &mut |e, job| finish(e, Some(job)),
+                }))
+            } else {
+                e.run_handler_command(cmd, hscope, Schedule::Ordered)
             };
-            let r = e.run_handler_command(cmd, hscope, schedule);
             if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
             if let Some(proof) = e.scheduled_proof.take() {
                 assert!(scheduled.is_none());
@@ -4046,7 +4095,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             } else { r };
             stages.elaborated(i0, meta0, workers0);
             // The last handler's command ends after its linters and the snapshot tasks its messages wait for.
-            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, k, Boundary::End, &mut e.m); }
+            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(&mut e.m).emit(m, cmd_line, k, Boundary::End); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
             if let Err(x) = r.or_else(|x| match x.into_caught() {
@@ -4095,18 +4144,19 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 // same reader in source order. A non-declaring command
                 // then has the same kernel prerequisite as its predecessor.
                 let pending_reader = concurrent && (!pipeline.pending_lints.is_empty() || !pipeline.lints.running.is_empty());
-                let can_defer = scheduled.is_some() || !lint_in_place
-                    && !profiling
+                let async_lint = scheduled.is_some() || !lint_in_place
+                    && (pending_reader || !all.is_empty())
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
                     && !e.has_pending_lean_tasks()
-                    && e.m.kernel.is_some()
-                    && (pending_reader || !all.is_empty() && (!e.m.kernel_pending.is_empty()
-                        || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked())));
+                    && e.m.kernel.is_some();
+                let can_defer = async_lint && !profiling
+                    && (pending_reader || !e.m.kernel_pending.is_empty()
+                        || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 stages.elaborated(i0, meta0, workers0);
                 let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
-                if can_defer {
+                if async_lint {
                     if scheduled.is_none() && !pipeline.proofs.pending.is_empty() { flush_pending_lint!(); }
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
@@ -4133,6 +4183,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
                         let ready = match lint_mode.as_deref() {
                             _ if scheduled.is_some() => Ok(false),
+                            _ if !can_defer => Ok(true),
                             Ok("defer") => Ok(false),
                             Ok("sync") => kernel.finish().map(|()| true),
                             _ if concurrent => Ok(false),
@@ -4172,9 +4223,16 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     let meta0 = meta_instructions();
                     let workers0 = (crate::instr::background(), crate::instr::tools());
                     let i0 = crate::instr::raw();
+                    // Command.runLintersAsync uses a task even when the kernel is
+                    // already done. Its counter is independent of the command's,
+                    // just as when run_deferred_lint completes the same work.
+                    let hb = matches!(input, crate::elab::lean_meta::LintInput::Frozen(_)).then(|| e.m.enter_realization_heartbeats());
                     let (linted, later, later_packed) = match lint_command_sync(e, &cx.unloaded, stages, input, &all, &mut consts, lint_in_place, true, drop) {
                         Ok(l) => (l.linted, l.later, l.later_packed),
-                        Err(reason) => return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason }),
+                        Err(reason) => {
+                            if let Some(hb) = hb { e.m.leave_realization_heartbeats(hb); }
+                            return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                        }
                     };
                     let linted = linted.and_then(|()| {
                         let mut cmd_consts = std::mem::take(&mut e.effects.consts);
@@ -4192,9 +4250,24 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         e.effects.consts = cmd_consts;
                         r
                     });
-                    if linted.is_ok() { errors = e.command_logged_errors(); }
+                    // Match stock's sample immediately after elabCommandAtFrontend. The status needs
+                    // the rendered errors, but rendering the final log is the frontend's work.
+                    let sample = |meta: &mut crate::meta::Meta| profiling.then(|| {
+                        let mut end = profile_command(meta);
+                        if let Some(hb) = &hb { end.heartbeats = hb.beats; }
+                        end
+                    });
+                    let end;
+                    if linted.is_ok() {
+                        (errors, end) = e.report_command(sample);
+                    } else {
+                        end = sample(&mut e.m);
+                    }
+                    if let Some(hb) = hb {
+                        e.m.leave_realization_heartbeats(hb);
+                    }
                     stages.elaborated(i0, meta0, workers0);
-                    if profiling { profile_command(m, cmd_line, k, Boundary::Last(&errors), &mut e.m); }
+                    if let Some(end) = end { end.emit(m, cmd_line, k, Boundary::Last(&errors)); }
                     if let Err(x) = linted {
                         let reason = message(e, x);
                         return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
@@ -4497,7 +4570,11 @@ impl CommandPipeline {
         consts: &mut Vec<crate::env::Const>, first_error: &mut Option<Status>, barrier: bool,
     ) -> Result<(), Status> {
         self.proofs.finish_due(e, unloaded, stages, consts, &mut self.pending_lints, barrier)?;
-        while let Some((through, pending)) = self.pending_lints.pop_due(e.m.kernel.as_ref(), barrier) {
+        // The same reader can compile this command. Queue a captured
+        // earlier lint first so the reader's published prefix only
+        // grows. Only the kernel receipt has to be ready to submit.
+        let submit = barrier || self.pending_lints.last_mut().is_some_and(|p| matches!(p.target, LintTarget::Reader(_)));
+        while let Some((through, pending)) = self.pending_lints.pop_due(e.m.kernel.as_ref(), submit) {
             self.lints.dispatch(e, through, pending, consts, first_error, stages)?;
         }
         while self.lints.running.front_mut().is_some_and(|job| barrier || job.reply.ready()) {
@@ -4712,7 +4789,7 @@ struct LintResults {
     admission: super::completion::ReaderAdmission,
     trace: bool,
     unavailable: bool,
-    lane: Option<crate::elab::lean_meta::Lane>,
+    lane: Option<std::rc::Rc<crate::elab::lean_meta::Lane>>,
     running: std::collections::VecDeque<RunningLint>,
     completed_reader: usize,
     refused_capture: usize,
@@ -4748,10 +4825,10 @@ impl LintResults {
 
     /// Start one reader for the module while admission permits it.
     fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) {
-        if self.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { self.unavailable = true; }
+        if self.lane.as_ref().is_some_and(|lane| lane.retired()) { self.unavailable = true; }
         if self.lane.is_none() && !self.unavailable {
             match crate::elab::lean_meta::Lane::start(e) {
-                Ok(lane) => self.lane = Some(lane),
+                Ok(lane) => self.lane = Some(std::rc::Rc::new(lane)),
                 Err(reason) => {
                     self.decline(&reason);
                     if self.trace { eprintln!("command reader unavailable: {reason}"); }
@@ -4833,7 +4910,7 @@ impl LintResults {
                 {
                     self.finish_one(e, first_error)?;
                 }
-                if self.unavailable || self.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) {
+                if self.unavailable || self.lane.as_ref().is_some_and(|lane| lane.retired()) {
                     self.unavailable = true;
                 } else {
                     let lane = self.lane.as_ref().expect("a running reader");

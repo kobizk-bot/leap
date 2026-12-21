@@ -389,6 +389,12 @@ Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker as GuardRemove
 Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply as GuardWhitespace
 Lean.Syntax.hasMissing as SyntaxHasMissing
 _private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0 as GlobalAttributeIn
+Lean.Name.toString as NameToString
+Lean.NameSet.append as NameSetAppend
+String.toName as StringToName
+Std.Format.pretty as FormatPretty
+Lean.Expr.getUsedConstantsAsSet as ExprUsedConstantsAsSet
 Lean.instantiateMVarsCore as InstantiateMVarsCore
 Lean.instantiateMVarsCore._lam_0 as InstantiateMVarsCoreST
 Lean.mkAppB as MkAppB
+Leap.deferInfoReport as LeapDeferInfoReport

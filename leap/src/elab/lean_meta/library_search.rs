@@ -12,11 +12,10 @@
 //! buckets keyed by `(root_head, eq_ty_and_lhs_or_rhs)`. Stage 2 materializes ONLY the bucket(s)
 //! matching the current query (typically ~200–1000 constants out of ~350k), sorted in exact
 //! `(modIdx, moduleDataOrder)` order, using Lean's real `addConstImportData`, `addImport`, `toLazy`,
-//! `extractKeys`, and `getMatch`, and caches the resulting per-query `LazyDiscrTree`.
+//! `extractKeys`, and `getMatch`. The imported tree grows as queries reach new buckets.
 #![forbid(unsafe_code)]
 
 use super::MetaHost;
-use super::lend::Lend;
 use crate::build::const_section::ConstSection;
 use crate::core::Core;
 use crate::env::{Env, Kind, Store};
@@ -28,7 +27,7 @@ use lean_rt::calls;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::obj::{Any, Obj, Ref};
 use lean_rt::typed::Erased;
-use lean_rt::view::{Array, IoResult, List, Prod, StRef};
+use lean_rt::view::{Array, IoResult, List, Nat, Prod, StRef};
 use lean_rt::views::{self as lean, ConstantInfoView, ExprView, LazyDiscrKeyView, NameView};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cmp::Ordering;
@@ -50,6 +49,14 @@ struct BucketEntry {
 }
 
 impl BucketEntry {
+    fn id(self) -> u64 {
+        (u64::from(self.mod_idx) << 32) | u64::from(self.packed)
+    }
+
+    fn from_id(id: u64) -> Self {
+        Self { mod_idx: (id >> 32) as u32, packed: id as u32 }
+    }
+
     const OLEAN_BIT: u32 = 1 << 31;
     const AXIOM_BIT: u32 = 1 << 30;
     const IDX_MASK: u32 = (1 << 30) - 1;
@@ -217,8 +224,45 @@ impl WellKnown {
     }
 }
 
-/// Cached two-level Stage 1 bucket index + Stage 2 materialized per-query `LazyDiscrTree`s,
-/// attached to `Exts` and keyed by the retained `EnvironmentHeader` object identity.
+/// An entry can become reachable through more than one query. Keep a single trie,
+/// including its evaluated nodes, and only insert a declaration on its first visit.
+#[derive(Default)]
+struct Matches {
+    tree: Option<Obj<ImportTree>>,
+    queries: FxHashSet<QueryKey>,
+    inserted: FxHashSet<BucketEntry>,
+}
+
+/// Import indexing is lazy. All batches use the environment and tree context of the
+/// first search, with a separate child of its import name generator for each batch.
+struct ImportContext {
+    env: super::env::FrozenEnvironment,
+    ctx: Obj<lean::CoreContext>,
+    ngen: Obj<lean::NameGenerator>,
+}
+
+/// Each module search appends its dropped entries, including repeats. The
+/// imported tree contributes its own entries once after the first local tree.
+#[derive(Default)]
+struct Stars {
+    entries: Option<Obj<Array<DeclModEntry>>>,
+}
+
+impl Stars {
+    fn append(&mut self, local: Obj<Array<DeclModEntry>>) {
+        self.entries = Some(match self.entries.take() {
+            None => local,
+            Some(mut saved) => {
+                for entry in local.borrow().iter() {
+                    saved = saved.push(entry.to_owned());
+                }
+                saved
+            }
+        });
+    }
+}
+
+/// The imported search index belongs to the retained environment header.
 pub(super) struct LibrarySearchCache {
     header: Obj<lean::EnvironmentHeader>,
     module_data_len: usize,
@@ -231,23 +275,12 @@ pub(super) struct LibrarySearchCache {
     eq_star_star_ty: FxHashMap<TyKey, Vec<BucketEntry>>,
     eq_star_star_star: Vec<BucketEntry>,
     eq_fallback: Vec<BucketEntry>,
-    query_trees: FxHashMap<QueryKey, Obj<lean::LazyDiscrTree<Any>>>,
-    imported_star_lemmas: Option<Obj<Array<DeclModEntry>>>,
-    /// Local star-lemma names already defined at the first `libSearchFindDecls`/`getStarLemmas`
-    /// call for this imported header. Matches stock Lean 4.35's `starLemmasExt` order: local star
-    /// lemmas present during initial import-tree setup precede imported star lemmas, while local
-    /// star lemmas declared afterward are appended after imported star lemmas.
-    initial_local_star: Option<FxHashSet<Name>>,
+    matches: Matches,
+    context: Option<ImportContext>,
+    stars: Stars,
 }
 
 impl LibrarySearchCache {
-    /// Release declaration-scoped `LazyDiscrTree`s (whose `LazyEntry`s carry `forallTelescope`
-    /// local contexts and may hold declaration-local `K_EXPR` handles) before `Handles::end_declaration`.
-    /// Preserves the header-scoped Stage 1 bucket index and `imported_star_lemmas` (`Array (Name × DeclMod)`).
-    pub(super) fn clear_query_trees(&mut self) {
-        self.query_trees.clear();
-    }
-
     fn empty(header: Obj<lean::EnvironmentHeader>, module_data_len: usize) -> Self {
         Self {
             header,
@@ -261,9 +294,9 @@ impl LibrarySearchCache {
             eq_star_star_ty: FxHashMap::default(),
             eq_star_star_star: Vec::new(),
             eq_fallback: Vec::new(),
-            query_trees: FxHashMap::default(),
-            imported_star_lemmas: None,
-            initial_local_star: None,
+            matches: Matches::default(),
+            context: None,
+            stars: Stars::default(),
         }
     }
 
@@ -1790,19 +1823,17 @@ fn collect_entries_for_star_lemmas(cache: &LibrarySearchCache) -> Vec<BucketEntr
     out
 }
 
-/// Deduplicate and sort `entries` into exact `(mod_idx, ModuleData.constants order)`.
-fn sort_and_dedup_entries<C: Core>(rt: &mut Rt<H<C>>, entries: &mut Vec<BucketEntry>) {
-    entries.sort_unstable_by_key(|e| (e.mod_idx, e.packed));
-    entries.dedup();
+fn sort_entries<C: Core, T>(rt: &mut Rt<H<C>>, entries: &mut [T], key: impl Fn(&T) -> BucketEntry) {
     if entries.len() <= 1 {
         return;
     }
 
+    entries.sort_by_key(|v| key(v).id());
     let mut i = 0usize;
     while i < entries.len() {
-        let mod_idx = entries[i].mod_idx;
+        let mod_idx = key(&entries[i]).mod_idx;
         let mut j = i + 1;
-        while j < entries.len() && entries[j].mod_idx == mod_idx {
+        while j < entries.len() && key(&entries[j]).mod_idx == mod_idx {
             j += 1;
         }
         if j - i >= 2 {
@@ -1831,8 +1862,8 @@ fn sort_and_dedup_entries<C: Core>(rt: &mut Rt<H<C>>, entries: &mut Vec<BucketEn
                     let meta = &rt.host.elab_ref().m;
                     let names = &meta.st_ref().names;
                     let env = meta.env();
-                    entries[i..j].sort_unstable_by(|a, b| {
-                        name_quick_cmp_native(names, env.name_at(a.idx()), env.name_at(b.idx()))
+                    entries[i..j].sort_by(|a, b| {
+                        name_quick_cmp_native(names, env.name_at(key(a).idx()), env.name_at(key(b).idx()))
                     });
                 }
                 _ => {
@@ -1841,8 +1872,8 @@ fn sort_and_dedup_entries<C: Core>(rt: &mut Rt<H<C>>, entries: &mut Vec<BucketEn
                         unreachable!()
                     };
                     let env = rt.host.elab_ref().m.env();
-                    entries[i..j].sort_unstable_by_key(|e| {
-                        ranks.get(&env.name_at(e.idx())).copied().unwrap_or(u32::MAX)
+                    entries[i..j].sort_by_key(|e| {
+                        ranks.get(&env.name_at(key(e).idx())).copied().unwrap_or(u32::MAX)
                     });
                 }
             }
@@ -1892,36 +1923,75 @@ fn mctx_with_reducible<C: Core>(
     Ok(m.into_obj())
 }
 
-fn build_lazy_tree_for_entries<C: Core>(
+fn begin_search<C: Core>(
+    rt: &mut Rt<H<C>>,
+    env: Ref<'_>,
+    cctx: Ref<'_, lean::CoreContext>,
+    cstate: Ref<'_, StRef<lean::CoreState>>,
+) -> R<()> {
+    // findImportMatches splits the outer generator even on a warm match.
+    let child = split_generator(rt, cstate)?;
+    if rt.host.exts.library_search.as_ref().expect("import index").matches.tree.is_some() {
+        return Ok(());
+    }
+    let ctx = calls::lazy_discr_create_tree_ctx(rt, cctx.to_owned())?;
+    let context = ImportContext {
+        env: super::env::FrozenEnvironment::capture(rt, env)?,
+        ctx: super::env::retain_value(rt, ctx.borrow())?,
+        ngen: super::env::retain_value(rt, child.borrow())?,
+    };
+    let index = rt.host.exts.library_search.as_mut().expect("import index");
+    index.context = Some(context);
+    Ok(())
+}
+
+type Pieces = Array<Prod<Nat, lean::LazyPreDiscrTree<Any>>>;
+type ImportBatch = (Obj<Pieces>, Obj<Array<lean::LazyImportFailure>>);
+
+type ImportTree = lean::LazyDiscrTree<Prod<Nat, Any>>;
+
+fn populate<C: Core>(
+    rt: &mut Rt<H<C>>,
+    entries: &[BucketEntry],
+    header: Ref<'_, lean::EnvironmentHeader>,
+    act: Obj<Any>,
+    base: Option<Obj<ImportTree>>,
+) -> R<(Obj<ImportTree>, Obj<Array<lean::LazyImportFailure>>)> {
+    let context = rt.host.exts.library_search.as_ref().expect("import index").context.as_ref().expect("first search");
+    let (env, ctx, ngen) = (context.env.clone(), context.ctx.clone(), context.ngen.clone());
+    let pair = calls::ngen_mk_child(rt, ngen)?;
+    let index = rt.host.exts.library_search.as_mut().expect("import index");
+    index.context.as_mut().expect("first search").ngen = pair.borrow().snd().to_owned();
+    let child = pair.borrow().fst().to_owned();
+    env.with(rt, |rt, env| {
+        let (extra, failures) = populate_batch(rt, entries, header, env, act, child, ctx)?;
+        let base = base.map_or_else(Obj::none, Obj::some);
+        let tree = calls::extend_library_tree(rt, Erased, base, extra.borrow())?;
+        // Imported pending entries can hold local variables opened by
+        // forallTelescope. Own them before leaving the import's context.
+        let tree = super::env::retain_value(rt, tree.borrow())?;
+        let failures = super::env::retain_value(rt, failures.borrow())?;
+        Ok((tree, failures))
+    })
+}
+
+/// Lean's import tasks populate the index from ModuleData.constants. Only that construction
+/// belongs to the import. The caller selects the entries, splits the name generator, extracts
+/// the dropped keys and performs the match against its goal.
+fn populate_batch<C: Core>(
     rt: &mut Rt<H<C>>,
     entries: &[BucketEntry],
     header: Ref<'_, lean::EnvironmentHeader>,
     env: Obj<Any>,
     act: Obj<Any>,
-    dropped_keys: Ref<'_, List<List<lean::LazyDiscrKey>>>,
-    mctx: Ref<'_, lean::MetaContext>,
-    mstate: Ref<'_, StRef<lean::MetaState>>,
-    cctx: Ref<'_, lean::CoreContext>,
-    cstate: Ref<'_, StRef<lean::CoreState>>,
-) -> R<Result<Option<(Obj<Array<DeclModEntry>>, Obj<lean::LazyDiscrTree<Any>>)>, Obj<Any>>> {
-    let child_ngen = {
-        let cur_ngen = cstate.get(rt).ngen().to_owned();
-        let pair = calls::ngen_mk_child(rt, cur_ngen)?;
-        let child = pair.borrow().fst().to_owned();
-        let next = pair.borrow().snd().to_owned();
-        cstate.modify(rt, |cs| {
-            let mut cs = cs.into_mut();
-            cs.set_ngen(next);
-            (cs.into_obj(), ())
-        })?;
-        child
-    };
-
-    let tree_cctx = calls::lazy_discr_create_tree_ctx(rt, cctx.to_owned())?;
+    child_ngen: Obj<lean::NameGenerator>,
+    tree_cctx: Obj<lean::CoreContext>,
+) -> R<ImportBatch> {
     let errors_ref: Obj<lean::LazyImportData> = rt.new_ref(Obj::<Array<lean::LazyImportFailure>>::empty());
     let cache_init = calls::lazy_discr_cache_empty(rt, child_ngen)?;
     let cache_ref: Obj<StRef<lean::LazyImportCache>> = rt.new_ref(cache_init);
-    let mut pre_tree = calls::lazy_discr_pre_empty(rt, Erased)?;
+    let empty = calls::lazy_discr_pre_empty(rt, Erased)?;
+    let mut pieces = Obj::<Pieces>::empty().reserve(entries.len());
 
     let module_data = header.module_data();
     let eff_modules = header.modules();
@@ -1950,7 +2020,7 @@ fn build_lazy_tree_for_entries<C: Core>(
             super::env::indexed_constant_obj(&mut rt.host, e.idx(), e.is_axiom())
         };
         let async_ci = calls::async_constant_info_of(rt, cinfo)?;
-        pre_tree = calls::lazy_discr_add_const_import_data(
+        let tree = calls::lazy_discr_add_const_import_data(
             rt,
             Erased,
             tree_cctx.clone(),
@@ -1958,63 +2028,53 @@ fn build_lazy_tree_for_entries<C: Core>(
             mod_name,
             errors_ref.borrow(),
             cache_ref.borrow(),
-            pre_tree,
+            empty.clone(),
             act.clone(),
             async_ci,
             Erased,
         )?;
+        pieces = pieces.push(Obj::pair(Obj::<Nat>::of_u64(e.id()), tree));
     }
-
-    if !errors_ref.borrow().get(rt).is_empty() {
-        return Ok(Ok(None));
-    }
-
-    let lazy = calls::lazy_discr_pre_to_lazy(rt, Erased, pre_tree)?;
-    let extracted_out = calls::lazy_discr_extract_keys(
-        rt,
-        Erased,
-        lazy,
-        dropped_keys,
-        mctx,
-        mstate,
-        cctx,
-        cstate,
-        Erased,
-    )?;
-    match extracted_out.into_result() {
-        Ok(pair) => {
-            let dropped = pair
-                .borrow()
-                .fst()
-                .to_owned()
-                .downcast_elements::<DeclModEntry>()
-                .map_err(Trap)?;
-            let tree = pair.borrow().snd().to_owned();
-            Ok(Ok(Some((dropped, tree))))
-        }
-        Err(exc) => Ok(Err(exc)),
-    }
+    Ok((pieces, errors_ref.borrow().get(rt).to_owned()))
 }
 
-fn push_match_buckets(out: &mut Vec<Obj<DeclModEntry>>, buckets: Ref<'_, MatchBuckets>) -> R<()> {
-    let n = buckets.len();
-    for i in 0..n {
-        let j = n - 1 - i;
-        let bucket = buckets.get(j).expect("score bucket");
-        for k in 0..bucket.len() {
-            let inner = bucket.get(k).expect("inner bucket");
-            for idx in 0..inner.len() {
-                let item = inner
-                    .get(idx)
-                    .expect("entry")
-                    .downcast::<DeclModEntry>()
-                    .map_err(Trap)?
-                    .to_owned();
-                out.push(item);
-            }
+fn split_generator<C: Core>(rt: &mut Rt<H<C>>, cstate: Ref<'_, StRef<lean::CoreState>>) -> R<Obj<lean::NameGenerator>> {
+    let cur_ngen = cstate.get(rt).ngen().to_owned();
+    let pair = calls::ngen_mk_child(rt, cur_ngen)?;
+    let child = pair.borrow().fst().to_owned();
+    let next = pair.borrow().snd().to_owned();
+    cstate.modify(rt, |cs| {
+        let mut cs = cs.into_mut();
+        cs.set_ngen(next);
+        (cs.into_obj(), ())
+    })?;
+    Ok(child)
+}
+
+fn push_import_matches<C: Core>(
+    rt: &mut Rt<H<C>>,
+    out: &mut Vec<Obj<DeclModEntry>>,
+    buckets: Ref<'_, MatchBuckets>,
+) -> R<()> {
+    // The score and traversal order of the groups come from getMatch. A terminal
+    // can contain values discovered by different queries. Restore declaration
+    // order within that terminal, preserving the order of one declaration's values.
+    let mut group = smallvec::SmallVec::<[(BucketEntry, Ref<'_, DeclModEntry>); 8]>::new();
+    for terminal in match_groups(buckets) {
+        group.clear();
+        for entry in terminal.iter() {
+            let pair = entry.downcast::<Prod<Nat, DeclModEntry>>().map_err(Trap)?;
+            let id = pair.fst().to_machine::<u64>().expect("import entry");
+            group.push((BucketEntry::from_id(id), pair.snd()));
         }
+        sort_entries(rt, &mut group, |&(e, _)| e);
+        out.extend(group.iter().map(|(_, v)| (*v).to_owned()));
     }
     Ok(())
+}
+
+fn match_groups<'a>(buckets: Ref<'a, MatchBuckets>) -> impl Iterator<Item = Ref<'a, Array<Any>>> {
+    buckets.iter().rev().flat_map(|group| group.iter())
 }
 
 fn build_local_tree<C: Core>(
@@ -2057,27 +2117,6 @@ fn build_local_tree<C: Core>(
     }
 }
 
-fn record_initial_local_star<C: Core>(rt: &mut Rt<H<C>>, local_dropped: Ref<'_, Array<DeclModEntry>>) {
-    if rt
-        .host
-        .exts
-        .library_search
-        .as_ref()
-        .is_some_and(|c| c.initial_local_star.is_some())
-    {
-        return;
-    }
-    let mut names = FxHashSet::default();
-    for i in 0..local_dropped.len() {
-        if let Some(entry) = local_dropped.get(i) {
-            names.insert(super::syntax::native_name_ref(&mut rt.host, entry.fst().erase()));
-        }
-    }
-    if let Some(cache) = &mut rt.host.exts.library_search {
-        cache.initial_local_star = Some(names);
-    }
-}
-
 // ---------------------------------------------------------------------------
 // Overrides
 // ---------------------------------------------------------------------------
@@ -2093,11 +2132,16 @@ lean_rt::prim! {
         let act = add_import_closure(rt)?;
         let dropped_keys = calls::library_search_dropped_keys(rt)?;
 
-        // 1. Local module search (exact match to stock's `createModuleTreeRef` + `findModuleMatches`).
+        // createModuleTreeRef appends this module’s dropped entries before matching.
         let (local_dropped, local_tree) = match build_local_tree(rt, act.clone(), dropped_keys.borrow(), mctx, mstate, cctx, cstate)? {
             Ok(pair) => pair,
             Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
         };
+        let env = cstate.get(rt).env().to_owned();
+        let header = calls::env_header(rt, env.borrow())?;
+        ensure_stage1(rt, header.borrow())?;
+        let local_dropped = super::env::retain_value(rt, local_dropped.borrow())?;
+        rt.host.exts.library_search.as_mut().expect("import index").stars.append(local_dropped);
         let local_match_out = calls::lazy_discr_get_match(
             rt,
             Erased,
@@ -2114,13 +2158,9 @@ lean_rt::prim! {
             Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
         };
 
-        // 2. Ensure Stage 1 bucket index is populated for the current imported header.
-        let env = cstate.get(rt).env().to_owned();
-        let header = calls::env_header(rt, env.borrow())?;
-        ensure_stage1(rt, header.borrow())?;
-        record_initial_local_star(rt, local_dropped.borrow());
+        begin_search(rt, env.borrow(), cctx, cstate)?;
 
-        // 3. Classify query `ty` under `withReducible` using Lean's exact `MatchClone.getKeyArgs`.
+        // Classify query `ty` under `withReducible` using Lean's exact `MatchClone.getKeyArgs`.
         let mctx_red = mctx_with_reducible(rt, mctx)?;
         let key_out = calls::lazy_discr_get_key_args(
             rt,
@@ -2190,43 +2230,54 @@ lean_rt::prim! {
             LazyDiscrKeyView::Star => QueryKey::Star,
         };
 
-        // 4. Take or materialize the per-query `LazyDiscrTree`, run `getMatch`, and put it back.
-        let cached_tree = rt
-            .host
-            .exts
-            .library_search
-            .as_mut()
-            .expect("Stage 1 cache")
-            .query_trees
-            .remove(&query_key);
-
-        let tree = match cached_tree {
-            Some(t) => t,
-            None => {
-                let mut entries = {
-                    let cache = rt.host.exts.library_search.as_ref().expect("Stage 1 cache");
-                    collect_entries_for_query(cache, query_key)
-                };
-                sort_and_dedup_entries(rt, &mut entries);
-                match build_lazy_tree_for_entries(
-                    rt,
-                    &entries,
-                    header.borrow(),
-                    env,
-                    act,
-                    dropped_keys.borrow(),
-                    mctx,
-                    mstate,
-                    cctx,
-                    cstate,
-                )? {
-                    Ok(Some((_, tree))) => tree,
-                    Ok(None) => return rt.fallback_fn((ty, mctx, mstate, cctx, cstate, w)),
-                    Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
+        // A failed getMatch leaves the last successful import tree in the
+        // reference. Commit its query and declaration coverage with that tree.
+        let index = rt.host.exts.library_search.as_ref().expect("import index");
+        let matches = &index.matches;
+        let first = matches.tree.is_none();
+        let mut entries = if matches.queries.contains(&query_key) {
+            Vec::new()
+        } else {
+            collect_entries_for_query(index, query_key)
+        };
+        if first { entries.extend(collect_entries_for_star_lemmas(index)); }
+        entries.retain(|e| !matches.inserted.contains(e));
+        let base = matches.tree.clone();
+        let tree = if entries.is_empty() && base.is_some() {
+            base.unwrap().erase().downcast::<lean::LazyDiscrTree<Any>>().map_err(Trap)?
+        } else {
+            sort_entries(rt, &mut entries, |&e| e);
+            entries.dedup();
+            let (tree, failures) = super::env::import_work(rt, |rt| {
+                populate(rt, &entries, header.borrow(), act, base)
+            })?;
+            if !failures.borrow().is_empty() {
+                let out = calls::log_library_failures(rt, failures.borrow(), mctx, mstate, cctx, cstate, Erased)?;
+                if let Err(exc) = out.into_result() {
+                    return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc));
                 }
             }
+            // Lean extracts the dropped paths from the whole imported tree
+            // before matching. Bring each new portion up to the same point,
+            // including the two extra directions contributed by iff lemmas.
+            let tree = tree.erase().downcast::<lean::LazyDiscrTree<Any>>().map_err(Trap)?;
+            let extracted = calls::lazy_discr_extract_keys(rt, Erased, tree, dropped_keys.borrow(), mctx, mstate, cctx, cstate, Erased)?;
+            let pair = match extracted.into_result() {
+                Ok(pair) => pair,
+                Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
+            };
+            // The first pass selects all potential dropped declarations.
+            if first {
+                let mut stars = Obj::<Array<DeclModEntry>>::empty().reserve(pair.borrow().fst().len());
+                for item in pair.borrow().fst().iter() {
+                    let tagged = item.downcast::<Prod<Nat, DeclModEntry>>().map_err(Trap)?;
+                    stars = stars.push(tagged.snd().to_owned());
+                }
+                let stars = super::env::retain_value(rt, stars.borrow())?;
+                rt.host.exts.library_search.as_mut().expect("import index").stars.append(stars);
+            }
+            pair.borrow().snd().to_owned()
         };
-
         let import_match_out = calls::lazy_discr_get_match(
             rt,
             Erased,
@@ -2241,19 +2292,25 @@ lean_rt::prim! {
         let import_buckets = match import_match_out.into_result() {
             Ok(pair) => {
                 let buckets = pair.borrow().fst().to_owned();
-                let updated_tree = pair.borrow().snd().to_owned();
-                if let Some(cache) = &mut rt.host.exts.library_search {
-                    cache.query_trees.insert(query_key, updated_tree);
-                }
+                let updated_tree = super::env::retain_value(rt, pair.borrow().snd())?;
+                let updated_tree = updated_tree.erase().downcast().map_err(Trap)?;
+                let matches = &mut rt.host.exts.library_search.as_mut().expect("import index").matches;
+                matches.tree = Some(updated_tree);
+                matches.queries.insert(query_key);
+                matches.inserted.extend(entries);
                 buckets
             }
             Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
         };
 
-        // 5. Concatenate local then imported matches in exact `MatchResult.appendResults` order.
+        // Concatenate local then imported matches in exact `MatchResult.appendResults` order.
         let mut combined = Vec::new();
-        push_match_buckets(&mut combined, local_buckets.borrow())?;
-        push_match_buckets(&mut combined, import_buckets.borrow())?;
+        for group in match_groups(local_buckets.borrow()) {
+            for entry in group.iter() {
+                combined.push(entry.downcast::<DeclModEntry>().map_err(Trap)?.to_owned());
+            }
+        }
+        push_import_matches(rt, &mut combined, import_buckets.borrow())?;
         let out = Obj::<Array<DeclModEntry>>::array_of(combined.into_iter());
         Ok(Obj::<IoResult<Array<DeclModEntry>>>::ok(out))
     }
@@ -2267,92 +2324,20 @@ lean_rt::prim! {
         if !super::boundary::elaborates_in(rt, cstate) {
             return rt.fallback_fn((mctx, mstate, cctx, cstate, w));
         }
-        let act = add_import_closure(rt)?;
-        let dropped_keys = calls::library_search_dropped_keys(rt)?;
-
-        // 1. Local star lemmas.
-        let (local_dropped, _) = match build_local_tree(rt, act.clone(), dropped_keys.borrow(), mctx, mstate, cctx, cstate)? {
-            Ok(pair) => pair,
-            Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
-        };
-
-        // 2. Cached imported star lemmas (materialized ONLY from `root_star` + `eq_star_star_star` + fallbacks).
         let env = cstate.get(rt).env().to_owned();
         let header = calls::env_header(rt, env.borrow())?;
         ensure_stage1(rt, header.borrow())?;
-        record_initial_local_star(rt, local_dropped.borrow());
-
-        let imported_dropped = if let Some(cached) = rt
-            .host
-            .exts
-            .library_search
-            .as_ref()
-            .and_then(|c| c.imported_star_lemmas.clone())
-        {
-            cached
-        } else {
-            let mut entries = {
-                let cache = rt.host.exts.library_search.as_ref().expect("Stage 1 cache");
-                collect_entries_for_star_lemmas(cache)
-            };
-            sort_and_dedup_entries(rt, &mut entries);
-            match build_lazy_tree_for_entries(
-                rt,
-                &entries,
-                header.borrow(),
-                env,
-                act,
-                dropped_keys.borrow(),
-                mctx,
-                mstate,
-                cctx,
-                cstate,
-            )? {
-                Ok(Some((dropped, _))) => {
-                    let dropped = if rt.elab().m.st_ref().names.is_reader() {
-                        super::env::retain_value(rt, dropped.borrow())?
-                    } else {
-                        super::handles::make_lasting(&mut rt.host, dropped.borrow().erase(), Ref::scalar(0))?;
-                        dropped
-                    };
-                    if let Some(cache) = &mut rt.host.exts.library_search {
-                        cache.imported_star_lemmas = Some(dropped.clone());
-                    }
-                    dropped
-                }
-                Ok(None) => return rt.fallback_fn((mctx, mstate, cctx, cstate, w)),
-                Err(exc) => return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc)),
-            }
-        };
-
-        let local_len = local_dropped.borrow().len();
-        let imp_len = imported_dropped.borrow().len();
-        let mut before_init = Vec::new();
-        let mut after_init = Vec::new();
-        for i in 0..local_len {
-            let entry = local_dropped.borrow().get(i).expect("local star").to_owned();
-            let n = super::syntax::native_name_ref(&mut rt.host, entry.borrow().fst().erase());
-            let in_init = rt
-                .host
-                .exts
-                .library_search
-                .as_ref()
-                .and_then(|c| c.initial_local_star.as_ref())
-                .is_some_and(|set| set.contains(&n));
-            if in_init {
-                before_init.push(entry);
-            } else {
-                after_init.push(entry);
+        if rt.host.exts.library_search.as_ref().expect("import index").stars.entries.is_none() {
+            // getStarLemmas initializes the cache through an ordinary query for True.
+            let goal = calls::expr_const(rt, Obj::<lean::Name>::of_str("True"), Obj::list_of(std::iter::empty()))?;
+            let result = calls::library_search_find_decls(rt, goal, mctx, mstate, cctx, cstate, Erased)?;
+            if let Err(exc) = result.into_result() {
+                return Ok(Obj::<IoResult<Array<DeclModEntry>>>::error(exc));
             }
         }
-        let mut combined = Vec::with_capacity(local_len + imp_len);
-        combined.extend(before_init);
-        for i in 0..imp_len {
-            combined.push(imported_dropped.borrow().get(i).expect("imported star").to_owned());
-        }
-        combined.extend(after_init);
-        let out = Obj::<Array<DeclModEntry>>::array_of(combined.into_iter());
-        Ok(Obj::<IoResult<Array<DeclModEntry>>>::ok(out))
+        let index = rt.host.exts.library_search.as_ref().expect("import index");
+        let stars = index.stars.entries.clone().unwrap_or_else(Obj::empty);
+        Ok(Obj::<IoResult<Array<DeclModEntry>>>::ok(stars))
     }
 }
 
@@ -2481,7 +2466,7 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
-    fn forget_terms_clears_query_trees_and_preserves_header_cache() {
+    fn forget_terms_preserves_the_owned_import_index() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             type Native = crate::meta::Meta;
             super::super::set_imports(&["Lean".into()]);
@@ -2503,22 +2488,21 @@ mod tests {
                 let env = super::super::env::environment(rt, Name::ANON).unwrap().into_obj();
                 let header = calls::env_header(rt, env.borrow()).unwrap();
 
-                // Populate a cache with a declaration-scoped query tree, Stage 1 bucket entry, and star lemma.
+                // A local handle is retired while immutable imported entries survive.
                 let _local_expr = super::super::handles::term(&mut rt.host, app_e);
                 let mut cache = LibrarySearchCache::empty(header.clone(), 1);
                 cache.root_star.push(BucketEntry::env(0, 7, false));
                 let pre = calls::lazy_discr_pre_empty(rt, Erased).unwrap();
                 let tree = calls::lazy_discr_pre_to_lazy(rt, Erased, pre).unwrap();
-                cache.query_trees.insert(QueryKey::Other, tree);
+                cache.matches.queries.insert(QueryKey::Other);
+                cache.matches.tree = Some(tree.erase().downcast().unwrap());
                 let star_name = super::super::syntax::lean_name_owned(&mut rt.host, nat);
                 let star_entry: Obj<DeclModEntry> = Obj::pair(star_name.clone(), Obj::scalar(0));
                 let stars: Obj<Array<DeclModEntry>> = Obj::array_of([star_entry].into_iter());
                 super::super::handles::make_lasting(&mut rt.host, stars.borrow().erase(), Ref::scalar(0)).unwrap();
-                cache.imported_star_lemmas = Some(stars);
+                cache.stars.append(stars);
                 rt.host.exts.library_search = Some(cache);
 
-                // Command end: `forget_terms()` runs before `hs.end_declaration()`, releasing query_trees
-                // so no declaration-local `K_EXPR` handle can survive `end_declaration()`.
                 rt.host.exts.forget_terms();
                 rt.host.hs.end_declaration();
                 assert_eq!(rt.host.hs.local_count(), 0);
@@ -2526,9 +2510,10 @@ mod tests {
 
                 let cache = rt.host.exts.library_search.as_ref().expect("header cache preserved");
                 assert!(cache.header.borrow().same(header.borrow()));
-                assert!(cache.query_trees.is_empty(), "query_trees must be cleared on forget_terms");
+                assert!(cache.matches.queries.contains(&QueryKey::Other));
+                assert!(cache.matches.tree.is_some());
                 assert_eq!(cache.root_star.len(), 1, "Stage 1 buckets must survive forget_terms");
-                let stars = cache.imported_star_lemmas.as_ref().expect("star lemmas preserved");
+                let stars = cache.stars.entries.as_ref().expect("star lemmas preserved");
                 assert_eq!(stars.borrow().len(), 1);
                 let entry = stars.borrow().get(0).unwrap();
                 assert!(entry.fst().same(star_name.borrow()));

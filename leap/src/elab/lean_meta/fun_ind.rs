@@ -28,7 +28,7 @@ fn get_fun_induct_in<C: Core>(
     let native = {
         let e = rt.elab();
         e.m.find(native_name).is_some_and(|c| !c.unsafe_ && matches!(c.kind, Kind::Def { .. }))
-            && (cases_enabled || e.command.definitions.rec_eqn_infos.contains_key(&native_name))
+            && (cases_enabled || e.has_rec_eqn_info(native_name))
     };
     if !native {
         // Lean's imported extension lookup also performs reserved-name actions.

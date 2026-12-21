@@ -708,3 +708,549 @@ fn syntax_left_preserves_edits_and_shared_parents() {
 fn formatter_concat_preserves_structure_and_state() {
     check_project(&[("Aeneas", include_str!("../fixtures/formatter_concat.lean"))]);
 }
+
+/// A checked compiler result affects both the next compilation and any
+/// command that executes the generated code. Exercise both consumers
+/// across a switch to an in-place command, with the same closed terms.
+#[test]
+fn command_reader_publishes_compiler_results_in_order() {
+    let source = r#"import Lean
+def prefixTable : List Nat := [3, 5, 8]
+def shift (x : Nat) := x + prefixTable.length
+@[noinline] def twice (x : Nat) := shift (shift x)
+def withDefault (x : Nat) := ([3, 5, 8] : List Nat).getD x (twice x)
+#eval withDefault 10
+set_option Elab.async false
+def immediate (n : Nat) := twice n + 4
+#eval immediate 2
+set_option Elab.async true
+def lastStep (n : Nat) := withDefault (immediate n)
+#eval lastStep 2
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"]);
+        if mode == "worker" {
+            let count = stderr.lines().filter(|l| l.starts_with("compiler worker: AeneasMeta:")).count();
+            assert!(count >= 3, "only {count} compiler jobs reached the reader: {stderr}");
+        }
+        let row = rows(&out).pop().unwrap();
+        assert!(row["artifact"].is_string(), "{row}");
+        (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
+    };
+    let expected = run("sync");
+    for n in ["16", "12", "18"] { assert!(expected.0.contains(n), "{}", expected.0); }
+    assert_eq!(run("worker"), expected);
+}
+
+/// A realization compiles the splitter with the cache its matcher saw.
+/// Intervening compiler results extend the history of the same module.
+#[test]
+fn command_reader_keeps_the_matcher_cache_for_later_realizations() {
+    let source = r#"import Lean
+
+def earlier (a b : Nat) : String :=
+  match a, b with
+  | 0, 0 => "at zero"
+  | _, _ => "otherwise"
+
+def unrelated (n : Nat) : String := toString n ++ "otherwise"
+def nextGroup : List String := ["at zero", "otherwise"]
+#print equations earlier
+def earlierSplit := @earlier.match_1.splitter
+#eval earlier 0 0
+#eval earlier 9 2
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"], "{stderr}");
+        if mode == "worker" {
+            for i in 0..3 {
+                assert!(stderr.contains(&format!("compiler worker: AeneasMeta:{i}\n")), "{stderr}");
+            }
+            assert!(!stderr.contains("compiler owner:"), "{stderr}");
+        }
+        let row = rows(&out).pop().unwrap();
+        assert!(row["artifact"].is_string(), "{row}");
+        (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
+    };
+    let expected = run("sync");
+    assert!(expected.0.contains("earlier.eq_2"), "{}", expected.0);
+    assert_eq!(run("worker"), expected);
+}
+
+/// A compiler task inherits the command log with its messages already
+/// reported. It must return only the diagnostics of the task itself.
+#[test]
+fn command_reader_keeps_diagnostics_before_command_output() {
+    let source = r#"import Lean
+set_option Elab.inServer true
+def priorDiagnostic : Nat := by
+  trace "before compilation"
+  exact 9
+class HasValue where
+  value : Nat
+def logged : HasValue := by
+  run_tac IO.println "from body"
+  exact ⟨priorDiagnostic⟩
+#eval logged.value
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"], "{stderr}");
+        if mode == "worker" {
+            assert!(stderr.contains("compiler worker: AeneasMeta:"), "{stderr}");
+            assert!(!stderr.contains("compiler owner:"), "{stderr}");
+        }
+        std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap()
+    };
+    let messages = run("sync");
+    assert_eq!(messages.matches("before compilation").count(), 1);
+    let warning = messages.find("of class type is semireducible").unwrap();
+    let printed = messages.find("from body").unwrap();
+    assert!(warning < printed, "{messages}");
+    assert_eq!(run("worker"), messages);
+}
+
+/// An error reported before the task is part of its input. Returning the
+/// compiler snapshot must neither reject nor report that error again.
+#[test]
+fn command_reader_preserves_an_invalid_implementation_diagnostic() {
+    let source = r#"import Lean
+def wrong (a : String) := a
+@[implemented_by wrong] def original (a : Nat) := a + 1
+def stillComputes (n : Nat) := n + 3
+#eval stillComputes 5
+"#;
+    let project = fixture_failing(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).pop().unwrap();
+        assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+        if mode == "worker" {
+            assert!(stderr.contains("compiler worker: AeneasMeta:1"), "{stderr}");
+            assert!(!stderr.contains("compiler owner:"), "{stderr}");
+        }
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert_eq!(messages.matches("Invalid `implemented_by`").count(), 1);
+        (messages, row["reason"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
+
+/// The compiler records noncomputability before the declaration's
+/// source ranges. A later command must see the entries in that order.
+#[test]
+fn command_reader_publishes_compiler_records_before_ranges() {
+    let source = r#"import Lean
+noncomputable section
+abbrev chosen : Nat := Classical.choice ⟨7⟩
+def anotherChoice (x : Nat) := chosen + x
+end
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"]);
+        if mode == "worker" {
+            assert!(stderr.contains("compiler worker: AeneasMeta:"), "{stderr}");
+        }
+        let entries = std::fs::read_to_string(out.join("AeneasMeta.jsonl")).unwrap();
+        let tag = entries.find(r#""noncomputable":["chosen"]"#).expect("compiler tag");
+        let range = entries.find(r#""declRanges":["chosen"]"#).expect("declaration range");
+        assert!(tag < range, "{entries}");
+        (entries, rows(&out).pop().unwrap()["artifact"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
+
+/// A failed compiler task retains its source reference and sets the
+/// noncomputable tag before the next definition is compiled.
+#[test]
+fn command_reader_reports_compiler_failures_in_order() {
+    let source = r#"import Lean
+set_option compiler.postponeCompile false
+noncomputable def seed : Nat := Classical.choice ⟨7⟩
+def firstFailure : Nat := seed + 1
+def secondFailure : Nat := firstFailure + 2
+def stillComputes (n : Nat) := n + 1
+#eval stillComputes 8
+"#;
+    let project = fixture_failing(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).pop().unwrap();
+        assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+        let log = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert_eq!(log.matches("failed to compile definition").count(), 2, "{log}\n{stderr}");
+        (log, row["reason"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
+
+#[test]
+fn command_reader_keeps_nested_compilation_and_class_checks_in_scope() {
+    let source = r#"import Lean
+class Stage5Class where
+  x : Nat
+def stage5First := 1 in def stage5Second := stage5First + 1
+#eval stage5Second
+set_option warn.classDefReducibility false in def stage5Quiet : Stage5Class := ⟨1⟩
+def stage5Loud : Stage5Class := ⟨2⟩
+def stage5After := stage5Second + 3
+#eval stage5After
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let run = |mode: &str| {
+        let out = project.0.join(format!("nested-{mode}"));
+        let stderr = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &stderr), ["AeneasMeta"]);
+        let row = rows(&out).pop().unwrap();
+        (std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap(), row["artifact"].clone())
+    };
+    let expected = run("sync");
+    assert!(expected.0.contains("stage5Loud"), "{}", expected.0);
+    assert!(!expected.0.contains("stage5Quiet"), "{}", expected.0);
+    assert!(expected.0.contains("2") && expected.0.contains("5"), "{}", expected.0);
+    assert_eq!(run("worker"), expected);
+}
+
+/// An imported compiler pass writes an initialized reference. The reader
+/// yields before the first write. The owner resumes with the declaration's
+/// non-exporting environment and quotation scope, then restores the caller.
+#[test]
+fn command_reader_resumes_an_effectful_compiler_pass() {
+    let source = r#"module
+public meta import Lean
+public meta section
+
+open Lean Compiler LCNF
+
+initialize passStates : IO.Ref (Array (Name × Bool × Nat)) ← IO.mkRef #[]
+
+@[cpass] def recordPass : PassInstaller :=
+  .installAtEnd .base {
+    name := `recordPass
+    phase := .base
+    run := fun decls => do
+      for decl in decls do
+        let exporting := (← getEnv).isExporting
+        let scope ← getCurrMacroScope
+        passStates.modify fun entries => entries.push (decl.name, exporting, scope)
+      return decls
+  }
+"#;
+    let target = r#"module
+meta import Aeneas
+import Lean
+
+open Lean
+public def testDefault (x : Nat) := x + ([4, 5, 6] : List Nat).length
+public def testUse (x : Nat) := testDefault x + 5
+
+run_cmd do
+  let entries ← passStates.get
+  logInfo m!"passes: {entries.extract 0 2}"
+  logInfo m!"next scope: {(← get).nextMacroScope}"
+#eval testUse 2
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", target)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+        assert_eq!(row["status"], "built", "{row}\n{log}");
+        if mode == "worker" {
+            assert!(log.contains("compiler worker: AeneasMeta:"), "{log}");
+            assert!(log.contains("compiler owner: reader retired:"), "{log}");
+        }
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert!(messages.contains("passes: [(testDefault, (false, 1)), (testUse, (false, 1))]"), "{messages}");
+        assert!(messages.contains("next scope:"), "{messages}");
+        (messages, row["artifact"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
+
+/// A compiler pass runs in the child of the declaration generator. Its
+/// parent continues on the command, independently of the compiler's own
+/// generator for ordinary names.
+#[test]
+fn command_reader_forks_the_declaration_generator() {
+    let source = r#"import Lean
+open Lean Compiler LCNF
+
+@[cpass] def reportGenerator : PassInstaller :=
+  .installAtEnd .base {
+    name := `reportGenerator
+    phase := .base
+    run := fun decls => do
+      let g ← getDeclNGen
+      logInfo m!"compiler generator {g.namePrefix} {g.idx} {g.parentIdxs}"
+      return decls
+  }
+"#;
+    let target = r#"import Aeneas
+open Lean
+def firstGenerator (x : Nat) := x + ([4, 5, 6] : List Nat).length
+theorem basic (x : Nat) : firstGenerator x = x + 3 := by rfl
+def secondGenerator (x : Nat) := firstGenerator (x + 5)
+run_cmd do
+  let g ← getDeclNGen
+  logInfo m!"command generator {g.namePrefix} {g.idx} {g.parentIdxs}"
+syntax "passthrough%" term : term
+macro_rules
+  | `(passthrough% $x) => do
+    let rec loop (n : Nat) : MacroM (TSyntax `term) := do
+      match n with
+      | 0 => pure x
+      | k+1 => loop k
+    loop 3
+def generated : Nat := passthrough% 6
+def distinct (x y : Nat) := match x, y with
+  | 0, 0 => 10
+  | 0, k+1 => k
+  | k+1, _ => k
+def overlap (x y : Nat) := match x, y with
+  | 0, 0 => 10
+  | _, _ => 5
+def split1 := @distinct.match_1.splitter
+def split2 := @overlap.match_1.splitter
+run_cmd do
+  let g ← getDeclNGen
+  logInfo m!"command generator {g.namePrefix} {g.idx} {g.parentIdxs}"
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", target)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &log), ["Aeneas", "AeneasMeta"]);
+        if mode == "worker" {
+            assert!(log.matches("compiler worker: AeneasMeta:").count() >= 2, "{log}");
+            assert!(!log.contains("compiler owner:"), "{log}");
+        }
+        std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap()
+    };
+    let expected = run("sync");
+    let generators: Vec<_> = expected.lines().filter_map(|line| line.split_once(": info: ").map(|(_, g)| g)).collect();
+    // Lean's addDecl and compiler each take a child at the declaration.
+    // The macro's lifted group compiles once, and the two splitters each
+    // use their realization's private generator after the equations.
+    assert_eq!(generators, [
+        "compiler generator _private.AeneasMeta.0 1 [3]",
+        "compiler generator _private.AeneasMeta.0 1 [7]",
+        "command generator _private.AeneasMeta.0 9 []",
+        "compiler generator _private.AeneasMeta.0._eval 1 [2]",
+        "compiler generator _private.AeneasMeta.0 1 [11]",
+        "compiler generator _private.AeneasMeta.0 1 [20]",
+        "compiler generator _private.AeneasMeta.0 1 [23]",
+        "compiler generator _private.AeneasMeta.0 1 [26]",
+        "compiler generator _private.AeneasMeta.0 1 [29]",
+        "compiler generator _private.AeneasMeta.0 1 [32]",
+        "compiler generator _private.AeneasMeta.0.distinct.match_1.splitter 1 [5]",
+        "compiler generator _private.AeneasMeta.0 1 [35]",
+        "compiler generator _private.AeneasMeta.0.overlap.match_1.splitter 1 [4]",
+        "compiler generator _private.AeneasMeta.0 1 [38]",
+        "command generator _private.AeneasMeta.0 40 []",
+        "compiler generator _private.AeneasMeta.0._eval 1 [2]",
+    ], "{expected}");
+    assert_eq!(run("worker"), expected);
+}
+
+/// Release-binary checkpoint covering `dependency-set.bin` `fast_key` cross-check (`LEAP_VERIFY_DEP_MEMO_KEY`)
+/// across real Lake workspace flows: cold/warm `leap build`, warm source edit, restricted target `leap build App.A`,
+/// `leap lean App/A.lean`, and dependency invalidation.
+#[test]
+fn dep_memo_fast_key_verified_across_cached_restricted_and_lean_flows() {
+    use std::fs;
+    let fixture = Project::temporary("dep-memo-fast-key");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let dep_dir = root.join("dep");
+    let app_dir = root.join("app");
+    fs::create_dir_all(dep_dir.join("Dep")).unwrap();
+    fs::create_dir_all(app_dir.join("App")).unwrap();
+
+    fs::write(dep_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        dep_dir.join("lakefile.lean"),
+        "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n",
+    ).unwrap();
+    fs::write(dep_dir.join("Dep.lean"), "import Dep.Core\n").unwrap();
+    fs::write(dep_dir.join("Dep/Core.lean"), "def depVal : Nat := 41\n").unwrap();
+
+    fs::write(app_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        app_dir.join("lakefile.lean"),
+        format!(
+            "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"{}\"\n\n@[default_target]\nlean_lib App\n",
+            dep_dir.display()
+        ),
+    ).unwrap();
+    fs::write(app_dir.join("App.lean"), "import App.A\nimport App.B\n").unwrap();
+    fs::write(app_dir.join("App/A.lean"), "import Dep.Core\ndef aVal : Nat := depVal + 1\n#eval aVal\n").unwrap();
+    fs::write(app_dir.join("App/B.lean"), "import Dep.Core\ndef bVal : Nat := depVal + 2\n").unwrap();
+
+    // Backdate files beyond plan_cache's RACY window (2s) so initial memo and plan stamps are immediately settled.
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    for p in [
+        dep_dir.join("lean-toolchain"),
+        dep_dir.join("lakefile.lean"),
+        dep_dir.join("Dep.lean"),
+        dep_dir.join("Dep/Core.lean"),
+        app_dir.join("lean-toolchain"),
+        app_dir.join("lakefile.lean"),
+        app_dir.join("App.lean"),
+        app_dir.join("App/A.lean"),
+        app_dir.join("App/B.lean"),
+    ] {
+        fs::OpenOptions::new().write(true).open(&p).unwrap().set_modified(old).unwrap();
+    }
+
+    let run = |args: &[&str]| -> (String, String) {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env("LEAP_VERIFY_DEP_MEMO_KEY", "log")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&app_dir)
+            .args(args);
+        let out = run_fixture_command(&mut command);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "leap {args:?} failed\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        (stdout, stderr)
+    };
+
+    // 1. Cold build writes `dependency-set.json` and `dependency-set.bin` (with `fast_key`).
+    let (stdout1, stderr1) = run(&["build"]);
+    let both1 = format!("{stdout1}\n{stderr1}");
+    assert!(both1.contains("42"), "expected #eval 42 on cold build:\n{both1}");
+    assert!(app_dir.join(".lake/leap/dependency-set.bin").is_file(), "expected dependency-set.bin after cold build");
+
+    // 2. Warm no-change build hits cached plan + `fast_key` and runs the full-inputs cross-check.
+    let (stdout2, stderr2) = run(&["build"]);
+    let both2 = format!("{stdout2}\n{stderr2}");
+    assert!(both2.contains("Using cached workspace plan."), "expected cached plan:\n{both2}");
+    assert!(stderr2.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit verified:\n{stderr2}");
+
+    // 3. Warm edit below header in `App/A.lean` still hits cached plan + `fast_key` and rebuilds `App.A`.
+    fs::write(app_dir.join("App/A.lean"), "import Dep.Core\ndef aVal : Nat := depVal + 10\n#eval aVal\n").unwrap();
+    let (stdout3, stderr3) = run(&["build"]);
+    let both3 = format!("{stdout3}\n{stderr3}");
+    assert!(both3.contains("51"), "expected #eval 51 after warm edit:\n{both3}");
+    assert!(stderr3.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit on warm edit:\n{stderr3}");
+
+    // 4. Restricted target `leap build App.A`: first run resolves/caches the restricted plan and refreshes
+    //    `dependency-set.bin`'s `fast_key`; second run hits `fast_key` on the restricted plan and cross-checks.
+    let _ = run(&["build", "App.A"]);
+    let (_, stderr4b) = run(&["build", "App.A"]);
+    assert!(stderr4b.contains("[verify-dep-memo-key] fast_key hit verified"), "expected fast_key hit on restricted plan:\n{stderr4b}");
+
+    // 5. `leap lean App/A.lean` takes the cached workspace plan, restricts it to `App.A`, and clears `source_hash`;
+    //    the command succeeding under `LEAP_VERIFY_DEP_MEMO_KEY=log` verifies no stale fast-key hit occurred.
+    let (stdout5, stderr5) = run(&["lean", "App/A.lean"]);
+    let both5 = format!("{stdout5}\n{stderr5}");
+    assert!(both5.contains("51"), "expected #eval 51 from leap lean:\n{both5}");
+    assert!(
+        !stderr5.contains("[verify-dep-memo-key] fast_key hit verified"),
+        "leap lean clears source_hash and must not take a fast_key hit:\n{stderr5}"
+    );
+
+    // 6. Editing a dependency invalidates the dependency-set memo cleanly even when `fast_key` matches.
+    fs::write(dep_dir.join("Dep/Core.lean"), "def depVal : Nat := 100\n").unwrap();
+    let (stdout6, stderr6) = run(&["build"]);
+    let both6 = format!("{stdout6}\n{stderr6}");
+    assert!(both6.contains("110"), "expected #eval 110 after dependency edit:\n{both6}");
+}
+
+/// Without `LEAP_VERIFY_DEP_MEMO_KEY`, a small workspace (<64 dependency files) keeps the production JSON-only
+/// dependency memo path: no `dependency-set.bin` is written, and warm builds still report dependencies as cached.
+#[test]
+fn dep_memo_small_workspace_uses_json_without_bin_when_unverified() {
+    use std::fs;
+    let fixture = Project::temporary("dep-memo-small-json");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+
+    let dep_dir = root.join("dep");
+    let app_dir = root.join("app");
+    fs::create_dir_all(&dep_dir).unwrap();
+    fs::create_dir_all(&app_dir).unwrap();
+
+    fs::write(dep_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        dep_dir.join("lakefile.lean"),
+        "import Lake\nopen Lake DSL\n\npackage dep\n\n@[default_target]\nlean_lib Dep\n",
+    ).unwrap();
+    fs::write(dep_dir.join("Dep.lean"), "def depVal : Nat := 7\n").unwrap();
+
+    fs::write(app_dir.join("lean-toolchain"), toolchain).unwrap();
+    fs::write(
+        app_dir.join("lakefile.lean"),
+        format!(
+            "import Lake\nopen Lake DSL\n\npackage app\n\nrequire dep from \"{}\"\n\n@[default_target]\nlean_lib App\n",
+            dep_dir.display()
+        ),
+    ).unwrap();
+    fs::write(app_dir.join("App.lean"), "import Dep\ndef appVal : Nat := depVal + 1\n").unwrap();
+
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
+    for p in [
+        dep_dir.join("lean-toolchain"),
+        dep_dir.join("lakefile.lean"),
+        dep_dir.join("Dep.lean"),
+        app_dir.join("lean-toolchain"),
+        app_dir.join("lakefile.lean"),
+        app_dir.join("App.lean"),
+    ] {
+        fs::OpenOptions::new().write(true).open(&p).unwrap().set_modified(old).unwrap();
+    }
+
+    let run = || -> String {
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "1")
+            .env_remove("LEAP_VERIFY_DEP_MEMO_KEY")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&app_dir)
+            .args(["build"]);
+        let out = run_fixture_command(&mut command);
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "leap build failed\nstdout:\n{stdout}\nstderr:\n{stderr}");
+        format!("{stdout}\n{stderr}")
+    };
+
+    let _ = run();
+    assert!(app_dir.join(".lake/leap/dependency-set.json").is_file(), "expected dependency-set.json");
+    assert!(!app_dir.join(".lake/leap/dependency-set.bin").exists(), "small workspace must not write dependency-set.bin");
+
+    let out2 = run();
+    assert!(out2.contains("Dependencies cached (1 module)."), "expected cached dependency set via JSON:\n{out2}");
+    assert!(!app_dir.join(".lake/leap/dependency-set.bin").exists(), "warm small workspace must stay JSON-only");
+}
