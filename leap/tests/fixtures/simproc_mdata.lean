@@ -17,7 +17,7 @@ open Lean Meta Simp
   let (r1, _) ← Simp.main eWrapped ctx (methods := methods)
   let (r2, _) ← Simp.main eqExpr ctx (methods := methods)
   -- Over-applied `ite` under outer `MData` keeps the outer `MData` (stock `getMatchWithExtra` checks `e.isApp`).
-  let fnIte := mkApp5 (mkConst ``ite [1]) (mkArrow (mkConst ``Nat) (mkConst ``Nat))
+  let fnIte := mkApp5 (mkConst ``ite [1]) (← mkArrow (mkConst ``Nat) (mkConst ``Nat))
     (mkApp3 (mkConst ``Eq [1]) (mkConst ``Bool) (mkConst ``Bool.true) (mkConst ``Bool.true))
     (mkApp2 (mkConst ``instDecidableEqBool) (mkConst ``Bool.true) (mkConst ``Bool.true))
     (mkLambda `x .default (mkConst ``Nat) (mkBVar 0))
@@ -34,7 +34,7 @@ open Lean Meta Simp
   let (r6, _) ← Simp.main usizeToNat ctx (methods := methods)
   -- `Nat.reducePow` under `MData`.
   let natPow := Expr.mdata m (mkApp6 (mkConst ``HPow.hPow [0, 0, 0]) (mkConst ``Nat) (mkConst ``Nat) (mkConst ``Nat)
-    (mkApp2 (mkConst ``instHPow [0, 0]) (mkConst ``Nat) (mkConst ``Nat.instPow))
+    (mkApp2 (mkConst ``instHPow [0, 0]) (mkConst ``Nat) (mkConst ``instPowNat))
     (toExpr (2 : Nat)) (toExpr (3 : Nat)))
   let (r7, _) ← Simp.main natPow ctx (methods := methods)
   -- `Nat.reduceAdd` uses `isAppOfArity` in stock Lean, so outer `MData` is preserved around the result.
