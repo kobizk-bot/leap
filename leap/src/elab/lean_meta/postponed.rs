@@ -83,13 +83,13 @@ pub(super) fn read_state<C: Core>(rt: &mut Rt<MetaHost<C>>, state: Ref<'_, StRef
         let entries = saved.postponed();
         (entries.size().small() != Some(0)).then(|| entries.to_owned())
     }) else { return Ok((None, Vec::new())) };
-    if let Some((cached_obj, cached_vec)) = &rt.host.postponed_cache && cached_obj.borrow().same(entries.borrow().erase()) {
+    if let Some((cached_obj, cached_vec)) = &rt.host.sync.postponed_cache && cached_obj.borrow().same(entries.borrow().erase()) {
         return Ok((Some((cached_obj.clone(), cached_vec.clone())), cached_vec.clone()));
     }
     let arr = lean_rt::calls::postponed_to_array(rt, entries.borrow())?;
     let decoded = decode(rt, arr.borrow())?;
     let raw = entries.erase();
-    rt.host.postponed_cache = Some((raw.clone(), decoded.clone()));
+    rt.host.sync.postponed_cache = Some((raw.clone(), decoded.clone()));
     Ok((Some((raw, decoded.clone())), decoded))
 }
 
@@ -115,7 +115,7 @@ pub(super) fn write_state<C: Core>(
     };
     let encoded = encode(rt, entries, reference.as_ref().map(|reference| (reference.borrow(), meta_ctx.def_eq_ctx())))?;
     let value = lean_rt::calls::postponed_from_array(rt, encoded.borrow())?;
-    rt.host.postponed_cache = if entries.is_empty() { None } else { Some((value.clone().erase(), entries.to_vec())) };
+    rt.host.sync.postponed_cache = if entries.is_empty() { None } else { Some((value.clone().erase(), entries.to_vec())) };
     state.modify(rt, |old| {
         let mut updated = old.into_mut();
         updated.set_postponed(value);

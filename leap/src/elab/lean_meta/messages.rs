@@ -629,7 +629,7 @@ pub(super) fn run_frame<C: Core, T>(
     })();
     rt.elab().m.set_mctx_depth(depth);
     rt.elab().m.set_level_floor(floor);
-    rt.host.sync.resume(caller);
+    state::resume(rt, caller);
     result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
 }
 
