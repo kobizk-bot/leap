@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """actions_job.py JOB OUT: one CI job of bench/ci/job.sh (`job.sh run JOB OUT`) in this checkout, the merge a GitHub
-Actions run checks, compared with the merge's first parent (job.sh's BASE). Exits 0 only when the job wrote a fresh,
-well-formed OUT/status.json whose state is success; job.sh exits 0 whatever its result, so its status is the verdict."""
+Actions run checks, compared with the merge's first parent (job.sh's BASE). Exits 0 only when job.sh exited 0 and
+wrote a fresh, well-formed OUT/status.json whose state is success: job.sh exits 0 whatever its result, so its status is
+the verdict, and a status from before this run is removed first."""
 from __future__ import annotations
 
 import json
@@ -38,14 +39,18 @@ def run(job: str, out: Path) -> int:
     """JOB run into OUT against the checkout's first parent: 0 when it passed."""
     base = subprocess.run(["git", "rev-parse", "HEAD^1"], check=True, capture_output=True, text=True).stdout.strip()
     out.mkdir(parents=True, exist_ok=True)
+    (out / "status.json").unlink(missing_ok=True)
     started = time.time() - 1
-    subprocess.run(["bash", "bench/ci/job.sh", "run", job, str(out)], env={**os.environ, "BASE": base}, check=False)
+    ran = subprocess.run(["bash", "bench/ci/job.sh", "run", job, str(out)], env={**os.environ, "BASE": base}, check=False)
     try:
         state, description = read_status(out / "status.json", started)
     except InvalidStatus as e:
         print(f"{job}: no valid result: {e}", file=sys.stderr)
         return 1
     print(f"{job}: {state}: {description}")
+    if ran.returncode != 0:
+        print(f"{job}: job.sh exited {ran.returncode}", file=sys.stderr)
+        return 1
     return 0 if state == "success" else 1
 
 

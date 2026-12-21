@@ -61,6 +61,15 @@ class ActionsJob(unittest.TestCase):
                 (self.repo / "out/status.json").unlink(missing_ok=True)
                 self.assertEqual(self.job(status), 1)
 
+    def test_a_success_then_a_nonzero_exit_fails(self) -> None:
+        self.assertEqual(self.job({"state": "success", "description": "passed"}, exit=2), 1)
+
+    def test_an_earlier_runs_success_in_the_same_output_does_not_count(self) -> None:
+        self.assertEqual(self.job({"state": "success", "description": "passed"}), 0)
+        self.assertEqual(self.job(None), 1)
+        self.assertEqual(self.job({"state": "success", "description": "passed"}), 0)
+        self.assertEqual(self.job(None, exit=2), 1)
+
     def test_a_status_from_before_the_job_fails(self) -> None:
         (self.repo / "out").mkdir()
         old = self.repo / "out/status.json"

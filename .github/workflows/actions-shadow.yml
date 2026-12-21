@@ -37,6 +37,8 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
           echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $RUNNER_TEMP/elan-init.sh" | sha256sum -c
           sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          # leap's and lean-rt's build scripts run the pinned toolchain's lean by its path, not through elan's shims.
+          "$HOME/.elan/bin/elan" toolchain install "$(cat leap/lean-meta/lean-toolchain)"
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: checks
         run: python bench/ci/actions_job.py checks "$RUNNER_TEMP/out"
