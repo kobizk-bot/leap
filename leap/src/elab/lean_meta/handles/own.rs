@@ -1689,7 +1689,7 @@ impl Objects {
                         }
                         lean_rt::obj::GraphNode::External if local_handle(o)
                             || PORTABLE && matches!(kind_of(o), Some((K_EXPR | K_LEVEL, _))) => {
-                            let (kind, id) = handle_id(o)?;
+                            let (kind, slot, id) = live_external(o)?.expect("a term handle");
                             let st = rt.elab().m.st();
                             let closed = if kind == K_EXPR {
                                 !st.ex.has_fvar(Expr(id)) && !st.ex.has_any_mvar(Expr(id))
@@ -1716,7 +1716,8 @@ impl Objects {
                             let n = if kind == K_EXPR { [1, 1, 1, 1, 2, 2, 3, 3, 4, 1, 2, 3][t] }
                                 else { [0, 1, 2, 2, 1, 1][t] };
                             let mut owned = smallvec::SmallVec::with_capacity(n);
-                            for i in 0..n { owned.push(proj(rt, o, i)?); }
+                            // Snapshotting a private universe must not request its declaration in the caller.
+                            for i in 0..n { owned.push(read_field(rt, o, i, kind, slot)?); }
                             let scalar = (kind == K_EXPR && matches!(t, tags::LAM | tags::FORALL | tags::LET))
                                 .then(|| sproj(rt, o, n, 8)).transpose()?;
                             let data = if kind == K_EXPR {
