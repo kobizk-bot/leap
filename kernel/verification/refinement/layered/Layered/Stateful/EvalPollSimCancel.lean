@@ -8781,6 +8781,9 @@ private theorem l014_cancel_static_proof_step (own : Option InputId)
       iterate 5 obtain ⟨_, _, ret⟩ := bind_eq_ok ret
       cases Result.ok_injective ret
       exact post
+    case Let =>
+      obtain ⟨ret, stop⟩ := MBody.evalWith_lift_ok run
+      split at ret <;> (cases Result.ok_injective ret; exact .noReads (fun _ => ready) stop.symm)
     all_goals family_stop
   all_goals family_stop
 
