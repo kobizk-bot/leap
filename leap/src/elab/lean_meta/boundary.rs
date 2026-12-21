@@ -1985,6 +1985,18 @@ pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lea
     if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
         return Ok((mctx.to_owned(), e.to_owned()));
     }
+    // A declared leaf with neither assignment is already in normal form.
+    // Avoid importing an evolving telescope just to observe that fact. An
+    // undeclared metavariable may have an assignment in the outer engine.
+    if let ExprView::Mvar(v) = e.view(rt)? {
+        let id = v.mvar_id(rt)?;
+        if super::phm::id_value(mctx.e_assignment(), id).is_none()
+            && super::phm::id_value(mctx.d_assignment(), id).is_none()
+            && super::phm::id_value(mctx.decls(), id).is_some()
+        {
+            return Ok((mctx.to_owned(), e.to_owned()));
+        }
+    }
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_mvars(rt, mctx, e)?)
     } else if !rt.host.sync.cheap_instantiate_sync(mctx)
@@ -2023,6 +2035,14 @@ pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, le
     // Metavariable-free levels leave both the level and Lean's metavariable context unchanged.
     if data & (1 << 32) == 0 {
         return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
+    }
+    if let lean::LevelView::Mvar(v) = l.view(rt)? {
+        let id = handles::inspect_level_id(rt, v)?;
+        if super::phm::id_value(mctx.l_assignment(), id).is_none()
+            && super::phm::id_value(mctx.l_decls(), id).is_some()
+        {
+            return Ok(Obj::pair(mctx.to_owned(), l.to_owned()));
+        }
     }
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_level(rt, mctx, l)?)

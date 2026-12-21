@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Stage the stock declarations, records, parser entries and messages for a cold build."""
+"""Stage the stock declarations, records, parser entries and messages for a cold build. A module's messages are its
+workspace's stock build's (verif-elab/WORKSPACE-env/messages.jsonl) when the workspace's reference has a row of it: a
+module's messages can depend on the directory it is built in (Mathlib's bibliography checks read docs/references.bib
+there), and the cold build builds every module in the workspace's; otherwise the shared Mathlib reference's."""
 import json
 from pathlib import Path
 import sys
@@ -80,8 +83,9 @@ def main(build, shared, mathlib_parser, expected_format, out):
             (meta / f"{index}.jsonl").symlink_to(ref.meta / f"{source}.jsonl")
             print(ref.visibility[source], file=visibility)
             parser.write(ref.parser[name])
-            if name in ref.messages:
-                messages.write(ref.messages[name])
+            message_rows = project.messages if project is not None and name in project.messages else ref.messages
+            if name in message_rows:
+                messages.write(message_rows[name])
 
     module_list = "".join(f"{name}\n" for name in names)
     (modules / "modules.txt").write_text(module_list)
