@@ -1563,9 +1563,13 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
             };
             // `mainCore` records the accumulated state in the caller's environment. Its local and
             // checked updates must follow earlier writes even when the checked task is pending.
-            let uses = lean_rt::calls::record_simp_uses(rt, state.borrow(), refs.ctx, refs.sref, refs.cctx, refs.csref, Erased)?;
-            if let Err(ex) = uses.into_result() {
-                return Ok(MainOut::error(ex));
+            // Inside a native `Elab::realize_const` (outside Lean's `realize_const_body`, which
+            // restores `extraModUses` on exit), keep realization uses out of the caller's state.
+            if rt.elab().realizing.is_empty() || !rt.host.realizing.is_empty() {
+                let uses = lean_rt::calls::record_simp_uses(rt, state.borrow(), refs.ctx, refs.sref, refs.cctx, refs.csref, Erased)?;
+                if let Err(ex) = uses.into_result() {
+                    return Ok(MainOut::error(ex));
+                }
             }
             // The run's caches are the returned state's, kept here under its identity (a reference-counted state's
             // address is its own while held): its Lean `cache`, `dsimpCache` and `congrCache` stay as the run was

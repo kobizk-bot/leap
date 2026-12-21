@@ -266,6 +266,15 @@ fn extra_mod_uses_of_an_equation_proof_s_split_if_stay_in_its_realization() {
     check_project(&[("CompPoly", include_str!("../fixtures/extra_mod_uses_equation_simp_if.lean"))]);
 }
 
+/// A public matcher congruence equation realized via `simp` calls `SplitIf.simpIfTarget` inside
+/// `realizeConst`: its `Lean.Meta.Tactic.SplitIf` use must stay out of both local and exported
+/// `extraModUses` (`CompStark.Poseidon2.ArkLib`'s `getElem_applyM4`).
+#[test]
+fn extra_mod_uses_of_a_match_congr_realization_split_if_stay_in_its_realization() {
+    let uses = extra_mod_use_modules(include_str!("../fixtures/extra_mod_uses_match_congr_split_if.lean"));
+    assert!(!uses.iter().any(|m| m == "Lean.Meta.Tactic.SplitIf"), "SplitIf leaked into exported extraModUses: {uses:?}");
+}
+
 /// Lean code that elaborates a lemma through `evalTactic` inside a well-founded definition's `decreasing_by` records
 /// the lemma's module as an extra module use (Strata's `term_by_mem` in `EliminateExceptions`).
 #[test]

@@ -1377,6 +1377,7 @@ pub struct Exts {
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<Ref<'static>>,
     congr_kinds_ext: Option<Ref<'static>>,
+    extra_mod_uses_ext: Option<Ref<'static>>,
     env_exts_ref_fn: Option<u32>,
     persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, std::rc::Rc<ImageEntryTable>>,
@@ -5953,19 +5954,30 @@ lean_rt::prim! {
 /// Lean's `getModuleIdxFor?` in the active import view. IR lookup and the
 /// public query must choose the same imported or local declaration.
 fn current_module_idx<C: Core>(rt: &mut Rt<H<C>>, decl_name: Ref<'_>, exporting: bool) -> R<Option<usize>> {
-    let Some(k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
+    let Some(mut k) = lean_module_idx(rt, decl_name)? else { return Ok(None) };
     if exporting {
         let c = super::syntax::native_name_ref(&mut rt.host, decl_name);
         // Lean 4.37: `getModuleIdxFor?` reads `env.base.get env`. When exporting in a `module`
         // file, `base.public.constants.map₁` holds only publicly imported constants, while
         // `base.public.importedExtraConsts` holds `irData.extraConstNames` (all IR decls for
         // modules whose `.ir` is loaded, plus private/auxiliary compiled IR decls from `.olean`).
+        let module = rt.elab().module;
         let viewing = rt.host.elab_held().m.suspend_branch_view();
         let in_consts = rt.host.elab_ref().m.module_of(c).is_some();
         let is_pub = !in_consts || rt.host.elab_ref().m.contains_public(c);
+        if in_consts && is_pub {
+            let m = &rt.host.elab_ref().m;
+            let multi_holder = m.env().copies(c).is_some()
+                || m.env().index_of(c).is_some_and(|i| m.installed_modules().is_some_and(|ms| ms.has_adopted(i)));
+            if multi_holder
+                && let Some(h) = rt.host.exts.headers.get(&module.0)
+                && let Some(Some(pub_k)) = m.public_module_holder_pos(c, module, &h.by_native_module)
+            {
+                k = pub_k;
+            }
+        }
         rt.host.elab_held().m.resume_branch_view(viewing);
         if !is_pub {
-            let module = rt.elab().module;
             let ir_loaded = rt.host.exts.headers.get(&module.0)
                 .and_then(|h| h.ir_loaded.get(k).copied())
                 .unwrap_or(false);
@@ -16029,6 +16041,137 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize:
     r
 }
 
+/// Restore `extraModUses` on `env1` (both `base.private` and `checked`) back to `env0`'s state.
+///
+/// In Lean 4.37 (`Lean/ExtraModUses.lean:72`, `Lean/Environment.lean:3207-3300`), `realizeConst`
+/// runs in a separate `realizeEnv` whose extension writes never update `env.base`, and replays
+/// `extraModUses` onto `env.checked` with `SimplePersistentEnvExtension.replayOfFilter (·.contains ·)
+/// (·.insert ·)`, which filters out every entry not already present in the caller's `checked` set.
+///
+/// Non-13-field kernel environments, Lean-array extension states, and frozen/version-0 states do
+/// not occur for a live elaboration `Core.State.env` modified during `realizeConst`, so skipping
+/// them cannot leak entries.
+///
+/// For `checked` (`field(2)`):
+/// - Every realization that adds a declaration calls `add_decl` -> `with_epoch` -> `with_env_kernel`,
+///   which completes `env1.checked` (`task_result() == Some(k1)`). When `env0.checked` is also
+///   completed (`Some(k0)`), we restore `extraModUses` on `k1` from `k0`; when `env0.checked` was
+///   pending (`promiseChecked`), `with_env_kernel` branched `k1` from `base.private`, so we restore
+///   `extraModUses` on `k1` from `env0.base.private` — keeping `k1`'s realized constants and all
+///   other checked extensions intact.
+/// - `env1.checked` remains pending (`None`) only when `env0.checked` was pending and no declaration
+///   was added (`checked0.epoch() == checked1.epoch()`). In that case, restoring `env0.checked` when
+///   `extraModUses` was the only checked extension changed locally drops no constants or other writes.
+fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: Obj) -> R<Obj> {
+    if env0.num_objs() != 13 || env1.borrow().num_objs() != 13 {
+        return Ok(env1);
+    }
+    let p = match rt.host.exts.extra_mod_uses_ext {
+        Some(p) => p,
+        None => {
+            let Some(f) = rt.find_str("_private.Lean.ExtraModUses.0.Lean.extraModUses") else {
+                return Ok(env1);
+            };
+            let p = rt.call_values(f, Vec::new())?.persist();
+            rt.host.exts.extra_mod_uses_ext = Some(p);
+            p
+        }
+    };
+    let ext = p.field(0);
+    let idx = ext_idx(ext);
+    let mut local_only_extra_changed = false;
+    let mut same_epoch = false;
+    let mut old_local_state: Option<Obj> = None;
+    let new_local_exts = {
+        let checked0 = Env::of(env0)?;
+        let checked1 = Env::of(env1.borrow())?;
+        same_epoch = checked0.epoch() == checked1.epoch();
+        if !lean_states(checked0.exts()) && !lean_states(checked1.exts()) {
+            let (v0, v1) = (exts_version(checked0.exts())?, exts_version(checked1.exts())?);
+            if v1 != v0 && v1 != 0 && v1 & (1 << 63) == 0 {
+                sync_version(rt, v0)?;
+                sync_version(rt, v1)?;
+                if realize::version_state(rt, v1, idx) != realize::version_state(rt, v0, idx) {
+                    local_only_extra_changed = rt.host.exts.versions[v1 - 1].keys().all(|&k| {
+                        k == idx
+                            || !rt.host.exts.checked_extensions.contains(&k)
+                            || realize::version_state(rt, v1, k) == realize::version_state(rt, v0, k)
+                    });
+                    let old_state = env_state(rt, ext, v0, checked0)?.into_obj();
+                    old_local_state = Some(old_state.clone());
+                    Some(set_owned_version(rt, checked1.exts().to_owned(), ext, old_state)?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some(new_exts) = new_local_exts {
+        let base = env1.borrow().field(0);
+        let kernel = replace_field(base.field(0), 3, new_exts);
+        env1 = replace_field(env1.borrow(), 0, replace_field(base, 0, kernel));
+    }
+    if !env0.field(2).same(env1.borrow().field(2)) {
+        let new_checked_task = if let Some(k1) = env1.borrow().field(2).task_result() {
+            let ce1 = k1.field(3);
+            if !lean_states(ce1) {
+                let cv1 = exts_version(ce1)?;
+                if cv1 != 0 && cv1 & (1 << 63) == 0 {
+                    sync_version(rt, cv1)?;
+                    if let Some(k0) = env0.field(2).task_result() {
+                        let ce0 = k0.field(3);
+                        if !lean_states(ce0) {
+                            let cv0 = exts_version(ce0)?;
+                            if cv1 != cv0 {
+                                sync_version(rt, cv0)?;
+                                if realize::version_state(rt, cv1, idx) != realize::version_state(rt, cv0, idx) {
+                                    let old_state = env_state(rt, ext, cv0, Env::of(k0)?)?.into_obj();
+                                    let new_ce = set_owned_version(rt, ce1.to_owned(), ext, old_state)?;
+                                    let new_k1 = replace_field(k1, 3, new_ce);
+                                    let owner = rt.tasks.owner_id();
+                                    Some(Obj::completed_task(new_k1, owner))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else if let Some(old_state) = old_local_state {
+                        // `env0.checked` was pending (`promiseChecked`) and `with_env_kernel`
+                        // completed `env1.checked` from `base.private`: strip only `extraModUses`
+                        // while preserving realized constants and all other extensions on `k1`.
+                        let new_ce = set_owned_version(rt, ce1.to_owned(), ext, old_state)?;
+                        let new_k1 = replace_field(k1, 3, new_ce);
+                        let owner = rt.tasks.owner_id();
+                        Some(Obj::completed_task(new_k1, owner))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else if same_epoch && local_only_extra_changed {
+            Some(env0.field(2).to_owned())
+        } else {
+            None
+        };
+        if let Some(new_task) = new_checked_task {
+            env1 = replace_field(env1.borrow(), 2, new_task);
+        }
+    }
+    Ok(env1)
+}
+
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<Obj> {
     let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
     let core_state = call.core_state;
@@ -16121,7 +16264,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         match ended {
             Ok(s) => {
                 core_state.update_in_place(rt, |_, _| Ok((s.clone(), ())))?;
-                update_state_environment(rt, core_state, |_, env| replace_field(env, 4, outer_async_ctx))?;
+                let env1 = {
+                    let cur = core_state.get_owned().borrow().env().to_owned();
+                    let cur = replace_field(cur.borrow(), 4, outer_async_ctx);
+                    restore_extra_mod_uses(rt, env0.ref_handle(), cur)?
+                };
+                update_state_environment(rt, core_state, |_, _| env1)?;
                 lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
                     if let Some(t) = task.borrow().get() {
                         snapshot = Some(t.to_owned());
