@@ -15,8 +15,17 @@ use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 impl<C: Core> Elab<C> {
-    /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _`.
+    fn strip_lit_mdata(&self, mut e: Expr) -> Expr {
+        let st = self.m.st_ref();
+        while let E::MData(_, x) = st.get(e) {
+            e = x;
+        }
+        e
+    }
+
+    /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _` (consuming `MData`).
     fn lit_nat(&self, e: Expr) -> Option<BigUint> {
+        let e = self.strip_lit_mdata(e);
         let st = self.m.st_ref();
         match st.get(e) {
             E::Nat(k) => return Some(BigUint::from(k)),
@@ -26,29 +35,33 @@ impl<C: Core> Elab<C> {
         self.of_nat_lit(e, self.m.k().nat)
     }
 
-    /// Lean's `getOfNatValue? e T`: `n` of `OfNat.ofNat T n _` with `n` a raw literal.
+    /// Lean's `getOfNatValue? e T`: `n` of `OfNat.ofNat T n _` with `n` a raw literal (`let_expr OfNat.ofNat`).
     fn of_nat_lit(&self, e: Expr, ty: Name) -> Option<BigUint> {
+        let (f, a) = self.app_args_let_expr(e);
         let st = self.m.st_ref();
-        let (f, a) = st.app_args(e);
-        if st.const_name(f) != Some(self.m.k().of_nat) || a.len() != 3 || !st.is_const_of(a[0], ty) {
+        if st.const_name(f) != Some(self.m.k().of_nat) || a.len() != 3 {
             return None;
         }
-        match st.get(a[1]) {
+        let ty_clean = self.cleanup_annotations_ref(a[0]);
+        if !st.is_const_of(ty_clean, ty) {
+            return None;
+        }
+        let raw = self.strip_lit_mdata(a[1]);
+        match st.get(raw) {
             E::Nat(k) => Some(BigUint::from(k)),
             E::BigNat(i) => Some(st.ex.bignats[i as usize].clone()),
             _ => None,
         }
     }
 
-    /// Lean's `getIntValue?`: `OfNat.ofNat Int n _` or its `Neg.neg`.
+    /// Lean's `getIntValue?`: `OfNat.ofNat Int n _` or its `Neg.neg` (matching `let_expr Neg.neg`).
     fn lit_int(&self, e: Expr) -> Option<BigInt> {
         let k = self.m.k();
         if let Some(n) = self.of_nat_lit(e, k.int) {
             return Some(BigInt::from(n));
         }
-        let st = self.m.st_ref();
-        let (f, a) = st.app_args(e);
-        if st.const_name(f) != Some(k.neg_neg) || a.len() != 3 {
+        let (f, a) = self.app_args_let_expr(e);
+        if self.m.st_ref().const_name(f) != Some(k.neg_neg) || a.len() != 3 {
             return None;
         }
         self.of_nat_lit(a[2], k.int).map(|n| -BigInt::from(n))
@@ -83,13 +96,24 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether every argument in `idx` is the type `ty`, as the simproc's discrimination tree keys
-    /// require (`(_ + _ : Nat)` fixes the three types of `HAdd.hAdd`).
+    /// require (`(_ + _ : Nat)` fixes the three types of `HAdd.hAdd`), cleaning up annotations like `let_expr`/`DiscrTree`.
     fn typed(&self, a: &[Expr], idx: &[usize], ty: Name) -> bool {
-        idx.iter().all(|&i| self.m.st_ref().is_const_of(a[i], ty))
+        idx.iter().all(|&i| {
+            let e = self.cleanup_annotations_ref(a[i]);
+            self.m.st_ref().is_const_of(e, ty)
+        })
     }
 
     /// The literal `dsimprocs` on `e`, in Lean's names: the value, a `done` step.
     pub(super) fn lit_dsimproc(&mut self, ctx: &SimpCtx, e: Expr) -> Option<Expr> {
+        // Lean's `let_expr`-based literal dsimprocs match through `cleanupAnnotations` (including `MData`),
+        // whereas `e.isAppOfArity`-based ones require a raw `App` spine.
+        let (clean_f, clean_a) = self.app_args_let_expr(e);
+        if let Some(clean_c) = self.m.st_ref().const_name(clean_f)
+            && let Some(v) = self.lit_let_expr_dsimproc(ctx, e, clean_c, &clean_a)
+        {
+            return Some(v);
+        }
         let (f, a) = {
             let (f, a) = self.m.st_ref().app_args(e);
             (f, a.to_vec())
@@ -121,11 +145,9 @@ impl<C: Core> Elab<C> {
             (k.hsub, "Sub"),
             (k.hdiv, "Div"),
             (k.hmod, "Mod"),
-            (k.hpow, "Pow"),
             (k.hand, "And"),
             (k.hor, "Or"),
             (k.hxor, "Xor"),
-            (k.hshl, "ShiftLeft"),
             (k.hshr, "ShiftRight"),
         ];
         if n == 6 && let Some(&(_, op)) = bin_ops.iter().find(|(h, _)| *h == c) {
@@ -137,30 +159,12 @@ impl<C: Core> Elab<C> {
                     "Sub" => if x >= y { x - y } else { BigUint::zero() },
                     "Div" => if y.is_zero() { y } else { x / y },
                     "Mod" => if y.is_zero() { x } else { x % y },
-                    "Pow" => {
-                        if !self.m.check_exponent(&y, ctx.cfg.warn_exponents) { return None; }
-                        num_traits::pow(x, y.to_usize()?)
-                    }
                     "And" => x & y,
                     "Or" => x | y,
                     "Xor" => x ^ y,
-                    "ShiftLeft" => {
-                        if !self.m.check_shift_left(&x, &y, ctx.cfg.warn_exponents) { return None; }
-                        if x.is_zero() { BigUint::zero() } else { x << y.to_usize()? }
-                    }
                     _ => y.to_usize().map_or_else(BigUint::zero, |s| x >> s),
                 };
                 return Some(self.nat_expr(r));
-            }
-            // `Int`: arithmetic, and `Int ^ Nat`.
-            if op == "Pow" {
-                if self.typed(&a, &[0, 2], int) && self.typed(&a, &[1], nat) && self.simproc_on(ctx, "Int.reducePow") {
-                    let x = self.lit_int(a[4])?;
-                    let m = self.lit_nat(a[5])?;
-                    if !self.m.check_exponent(&m, ctx.cfg.warn_exponents) { return None; }
-                    return Some(self.int_lit_expr(num_traits::pow(x, m.to_usize()?)));
-                }
-                return None;
             }
             if ["Add", "Mul", "Sub", "Div", "Mod"].contains(&op) && self.typed(&a, &[0, 1, 2], int) && self.simproc_on(ctx, &format!("Int.reduce{op}")) {
                 let (x, y) = (self.lit_int(a[4])?, self.lit_int(a[5])?);
@@ -188,19 +192,6 @@ impl<C: Core> Elab<C> {
                 return Some(self.bool_expr((x == y) != ne));
             }
             return None;
-        }
-        // `Int`: negation, the other divisions, conversions.
-        if c == k.neg_neg && n == 3 && self.typed(&a, &[0], int) && self.simproc_on(ctx, "Int.reduceNeg") {
-            let (of_f, of_args) = self.m.st_ref().app_args(a[2]);
-            if self.m.st_ref().const_name(of_f) == Some(k.of_nat) && of_args.len() == 3 {
-                // Lean 4.36: `-0` is not a normal form and reduces to `0`; non-zero negated literals are done.
-                if matches!(self.m.st_ref().get(of_args[1]), E::Nat(0)) {
-                    return Some(a[2]);
-                }
-                return Some(e);
-            }
-            let v = self.lit_int(a[2])?;
-            return Some(self.int_lit_expr(-v));
         }
         let int_bin = [(k.int_tdiv, "TDiv"), (k.int_tmod, "TMod"), (k.int_fdiv, "FDiv"), (k.int_fmod, "FMod")];
         if n == 2 && let Some(&(_, op)) = int_bin.iter().find(|(h, _)| *h == c) {
@@ -235,6 +226,52 @@ impl<C: Core> Elab<C> {
             let r = if abs { v.magnitude().clone() } else if v.is_negative() { BigUint::zero() } else { v.magnitude().clone() };
             return Some(self.nat_expr(r));
         }
+        None
+    }
+
+    /// Literal `dsimprocs` whose Lean source matches with `let_expr`/`match_expr` (`cleanupAnnotations`).
+    fn lit_let_expr_dsimproc(&mut self, ctx: &SimpCtx, e: Expr, c: Name, a: &[Expr]) -> Option<Expr> {
+        let k = self.m.k().clone();
+        let (nat, int) = (k.nat, k.int);
+        let n = a.len();
+        if c == k.hshl && n == 6 && self.typed(a, &[0, 1, 2], nat) && self.simproc_on(ctx, "Nat.reduceShiftLeft") {
+            let (x, y) = (self.lit_nat(a[4])?, self.lit_nat(a[5])?);
+            if !self.m.check_shift_left(&x, &y, ctx.cfg.warn_exponents) {
+                return None;
+            }
+            let r = if x.is_zero() { BigUint::zero() } else { x << y.to_usize()? };
+            return Some(self.nat_expr(r));
+        }
+        if c == k.hpow && n == 6 {
+            if self.typed(a, &[0, 1, 2], nat) && self.simproc_on(ctx, "Nat.reducePow") {
+                let (x, y) = (self.lit_nat(a[4])?, self.lit_nat(a[5])?);
+                if !self.m.check_exponent(&y, ctx.cfg.warn_exponents) {
+                    return None;
+                }
+                return Some(self.nat_expr(num_traits::pow(x, y.to_usize()?)));
+            }
+            if self.typed(a, &[0, 2], int) && self.typed(a, &[1], nat) && self.simproc_on(ctx, "Int.reducePow") {
+                let x = self.lit_int(a[4])?;
+                let m = self.lit_nat(a[5])?;
+                if !self.m.check_exponent(&m, ctx.cfg.warn_exponents) {
+                    return None;
+                }
+                return Some(self.int_lit_expr(num_traits::pow(x, m.to_usize()?)));
+            }
+            return None;
+        }
+        if c == k.neg_neg && n == 3 && self.typed(a, &[0], int) && self.simproc_on(ctx, "Int.reduceNeg") {
+            let (of_f, of_args) = self.app_args_let_expr(a[2]);
+            if self.m.st_ref().const_name(of_f) == Some(k.of_nat) && of_args.len() == 3 {
+                // Lean 4.36: `-0` is not a normal form and reduces to `0`; non-zero negated literals are done.
+                if matches!(self.m.st_ref().get(of_args[1]), E::Nat(0)) {
+                    return Some(a[2]);
+                }
+                return Some(e);
+            }
+            let v = self.lit_int(a[2])?;
+            return Some(self.int_lit_expr(-v));
+        }
         if c == k.int_neg_succ && n == 1 && self.simproc_on(ctx, "Int.reduceNegSucc") {
             let v = self.lit_nat(a[0])?;
             return Some(self.int_lit_expr(-(BigInt::from(v) + BigInt::one())));
@@ -243,13 +280,27 @@ impl<C: Core> Elab<C> {
             let v = self.lit_nat(a[0])?;
             return Some(self.int_lit_expr(BigInt::from(v)));
         }
-        if (c == k.natcast_natcast || c == k.nat_cast) && n == 3 && self.typed(&a, &[0], int) {
+        if (c == k.natcast_natcast || c == k.nat_cast) && n == 3 && self.typed(a, &[0], int) {
             let name = if c == k.nat_cast { "Int.reduceNatCast'" } else { "Int.reduceNatCast" };
-            if !self.simproc_on(ctx, name) || !self.m.st_ref().is_const_of(a[1], k.inst_natcast_int) {
+            let inst = self.cleanup_annotations_ref(a[1]);
+            if !self.simproc_on(ctx, name) || !self.m.st_ref().is_const_of(inst, k.inst_natcast_int) {
                 return None;
             }
             let v = self.lit_nat(a[2])?;
             return Some(self.int_lit_expr(BigInt::from(v)));
+        }
+        if n == 3 && self.m.st_ref().names.display(c) == "Complement.complement" {
+            let ty_clean = self.cleanup_annotations_ref(a[0]);
+            let (t, bits) = UINTS.iter().copied().find(|(t, _)| {
+                self.m.st_ref().const_name(ty_clean).is_some_and(|cn| self.m.st_ref().names.display(cn) == *t)
+            })?;
+            if !self.simproc_on(ctx, &format!("{t}.reduceNot")) {
+                return None;
+            }
+            let ty = self.m.n(t);
+            let x = uint_wrap(self.of_nat_lit(a[2], ty)?, bits);
+            let mask = (BigUint::one() << bits) - BigUint::one();
+            return Some(self.uint_expr(t, mask ^ x));
         }
         None
     }
@@ -417,16 +468,6 @@ impl<C: Core> Elab<C> {
                 }
             };
             return Some(self.uint_expr(t, v));
-        }
-        if cname == "Complement.complement" && a.len() == 3 {
-            let (t, bits) = ty_of(self, a[0])?;
-            if !self.simproc_on(ctx, &format!("{t}.reduceNot")) {
-                return None;
-            }
-            let ty = self.m.n(t);
-            let x = uint_wrap(self.of_nat_lit(a[2], ty)?, bits);
-            let mask = (BigUint::one() << bits) - BigUint::one();
-            return Some(self.uint_expr(t, mask ^ x));
         }
         let pred = [("BEq.beq", "reduceBEq"), ("bne", "reduceBNe")];
         if let Some(&(_, name)) = pred.iter().find(|(h, _)| *h == cname) {
