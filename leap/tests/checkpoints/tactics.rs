@@ -766,3 +766,10 @@ fn simp_erase_uses_the_registered_set() {
 fn library_search_reuses_the_imported_tree_across_queries() {
     check_project(&[("CompPoly", include_str!("../fixtures/library_search_queries.lean"))]);
 }
+
+/// `solve_by_elim` matches stock Lean on elaborating failing lemma terms, `(config := ...)` resetting
+/// earlier options, scope-dependent enum names like bare `default`, and multiple `@[symm]` lemmas.
+#[test]
+fn solve_by_elim_edge_cases_match_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/solve_by_elim_edge_cases.lean"))]);
+}

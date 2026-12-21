@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 
-use super::lean_meta::SymmTrie;
+use super::lean_meta::{SymmLookup, SymmTrie};
 use super::tactic::{ApplyConfig, ApplyNewGoals, Goals};
-use super::{Elab, Postpone};
+use super::Elab;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
@@ -75,7 +75,29 @@ enum SolveSaved<C: Core> {
 /// Lazily fetched `symmExt` mirror for the duration of one tactic call.
 enum SymmCache {
     Unloaded,
-    Loaded(Option<Rc<SymmTrie>>),
+    Loaded(SymmLookup),
+}
+
+enum SolveErr {
+    /// Elaboration hit a path that must run in Lean for exact stock behaviour (e.g., a lemma term that
+    /// fails to elaborate under `errToSorry`, or a `symmExt` key `native_key` cannot represent).
+    Fallback,
+    Fail(Ex),
+}
+
+type SR<T> = Result<T, SolveErr>;
+
+impl From<Ex> for SolveErr {
+    fn from(ex: Ex) -> Self {
+        SolveErr::Fail(ex)
+    }
+}
+
+fn is_fatal_solve_err(e: &SolveErr) -> bool {
+    match e {
+        SolveErr::Fallback => true,
+        SolveErr::Fail(ex) => is_runtime_or_stack(ex),
+    }
 }
 
 struct AssumptionSpec<'a> {
@@ -143,13 +165,24 @@ impl<C: Core> Elab<C> {
             return Ok(());
         };
         let target_goals = if star_goals {
-            self.prune(goals);
+            // Match stock `getGoals` (no pre-prune, preserving the multi-goal check with `-h`).
             goals.clone()
         } else {
             vec![self.main_goal_pub(goals)?]
         };
         let spec = AssumptionSpec { only, star, add: &add, remove: &remove };
-        let remaining = self.solve_by_elim_process(&cfg, &spec, &target_goals)?;
+        let entry_saved = (spec.has_terms() || cfg.symm).then(|| self.save_elab());
+        let remaining = match self.solve_by_elim_process(&cfg, &spec, &target_goals) {
+            Ok(rem) => rem,
+            Err(SolveErr::Fallback) => {
+                if let Some(s) = entry_saved {
+                    self.restore_elab(&s);
+                }
+                self.native_tactic_unhandled = true;
+                return Ok(());
+            }
+            Err(SolveErr::Fail(ex)) => return Err(ex),
+        };
         if !remaining.is_empty() {
             return err("Internal error: `solve_by_elim` unexpectedly returned subgoals");
         }
@@ -180,7 +213,18 @@ impl<C: Core> Elab<C> {
         };
         let g = self.main_goal_pub(goals)?;
         let spec = AssumptionSpec { only, star, add: &add, remove: &remove };
-        let new_goals = self.solve_by_elim_process(&cfg, &spec, &[g])?;
+        let entry_saved = (spec.has_terms() || cfg.symm).then(|| self.save_elab());
+        let new_goals = match self.solve_by_elim_process(&cfg, &spec, &[g]) {
+            Ok(gs) => gs,
+            Err(SolveErr::Fallback) => {
+                if let Some(s) = entry_saved {
+                    self.restore_elab(&s);
+                }
+                self.native_tactic_unhandled = true;
+                return Ok(());
+            }
+            Err(SolveErr::Fail(ex)) => return Err(ex),
+        };
         goals.splice(0..1, new_goals);
         self.prune(goals);
         Ok(())
@@ -208,7 +252,18 @@ impl<C: Core> Elab<C> {
         };
         let g = self.main_goal_pub(goals)?;
         let spec = AssumptionSpec { only, star, add: &add, remove: &remove };
-        let new_goals = self.solve_by_elim_process(&cfg, &spec, &[g])?;
+        let entry_saved = (spec.has_terms() || cfg.symm).then(|| self.save_elab());
+        let new_goals = match self.solve_by_elim_process(&cfg, &spec, &[g]) {
+            Ok(gs) => gs,
+            Err(SolveErr::Fallback) => {
+                if let Some(s) = entry_saved {
+                    self.restore_elab(&s);
+                }
+                self.native_tactic_unhandled = true;
+                return Ok(());
+            }
+            Err(SolveErr::Fail(ex)) => return Err(ex),
+        };
         goals.splice(0..1, new_goals);
         self.prune(goals);
         Ok(())
@@ -280,6 +335,11 @@ impl<C: Core> Elab<C> {
         if val.arg(1).nargs() > 0 || val.arg(3).arg(0).nargs() > 0 || val.arg(4).nargs() > 0 {
             return None;
         }
+        // `(config := { ... })` replaces the whole config (matching `Config.lean`'s `{valSrc, source with}`).
+        *cfg = match kind {
+            ConfigKind::SolveByElim => SolveByElimConfig::solve_by_elim_default(),
+            ConfigKind::ApplyRules => SolveByElimConfig::apply_rules_default(),
+        };
         let fields = val.arg(2).arg(0);
         for f in fields.args().iter().step_by(2) {
             if f.kind() != self.k.struct_inst_field {
@@ -339,28 +399,47 @@ impl<C: Core> Elab<C> {
                 cfg.max_depth = s.parse::<usize>().ok()?;
             }
             "transparency" => {
-                let s = self.enum_ctor_name(val)?;
-                cfg.transparency = match s.as_str() {
-                    "all" | "TransparencyMode.all" | "Lean.Meta.TransparencyMode.all" => T::All,
-                    "default" | "TransparencyMode.default" | "Lean.Meta.TransparencyMode.default" => T::Default,
-                    "reducible" | "TransparencyMode.reducible" | "Lean.Meta.TransparencyMode.reducible" => T::Reducible,
-                    "instances" | "TransparencyMode.instances" | "Lean.Meta.TransparencyMode.instances" => T::Instances,
-                    "none" | "TransparencyMode.none" | "Lean.Meta.TransparencyMode.none" => T::None,
-                    "implicit" | "TransparencyMode.implicit" | "Lean.Meta.TransparencyMode.implicit" => T::Implicit,
-                    _ => return None,
+                // Accept only scope-independent forms (`.ctor` or fully qualified); bare/partial names depend on
+                // open namespaces or resolve to other constants (e.g. `default` -> `Inhabited.default`).
+                let (is_dot, s) = self.ctor_name_with_dot(val)?;
+                cfg.transparency = if is_dot {
+                    match s.as_str() {
+                        "all" => T::All,
+                        "default" => T::Default,
+                        "reducible" => T::Reducible,
+                        "instances" => T::Instances,
+                        "none" => T::None,
+                        "implicit" => T::Implicit,
+                        _ => return None,
+                    }
+                } else {
+                    match s.as_str() {
+                        "Lean.Meta.TransparencyMode.all" => T::All,
+                        "Lean.Meta.TransparencyMode.default" => T::Default,
+                        "Lean.Meta.TransparencyMode.reducible" => T::Reducible,
+                        "Lean.Meta.TransparencyMode.instances" => T::Instances,
+                        "Lean.Meta.TransparencyMode.none" => T::None,
+                        "Lean.Meta.TransparencyMode.implicit" => T::Implicit,
+                        _ => return None,
+                    }
                 };
             }
             "newGoals" => {
-                let s = self.enum_ctor_name(val)?;
-                cfg.apply.new_goals = match s.as_str() {
-                    "nonDependentFirst" | "ApplyNewGoals.nonDependentFirst" | "Lean.Meta.ApplyNewGoals.nonDependentFirst" => {
-                        ApplyNewGoals::NonDependentFirst
+                let (is_dot, s) = self.ctor_name_with_dot(val)?;
+                cfg.apply.new_goals = if is_dot {
+                    match s.as_str() {
+                        "nonDependentFirst" => ApplyNewGoals::NonDependentFirst,
+                        "nonDependentOnly" => ApplyNewGoals::NonDependentOnly,
+                        "all" => ApplyNewGoals::All,
+                        _ => return None,
                     }
-                    "nonDependentOnly" | "ApplyNewGoals.nonDependentOnly" | "Lean.Meta.ApplyNewGoals.nonDependentOnly" => {
-                        ApplyNewGoals::NonDependentOnly
+                } else {
+                    match s.as_str() {
+                        "Lean.Meta.ApplyNewGoals.nonDependentFirst" => ApplyNewGoals::NonDependentFirst,
+                        "Lean.Meta.ApplyNewGoals.nonDependentOnly" => ApplyNewGoals::NonDependentOnly,
+                        "Lean.Meta.ApplyNewGoals.all" => ApplyNewGoals::All,
+                        _ => return None,
                     }
-                    "all" | "ApplyNewGoals.all" | "Lean.Meta.ApplyNewGoals.all" => ApplyNewGoals::All,
-                    _ => return None,
                 };
             }
             _ => {
@@ -372,19 +451,27 @@ impl<C: Core> Elab<C> {
     }
 
     fn parse_bool_lit(&self, val: &Syntax) -> Option<bool> {
-        let s = self.enum_ctor_name(val)?;
-        match s.as_str() {
-            "true" | "Bool.true" => Some(true),
-            "false" | "Bool.false" => Some(false),
-            _ => None,
+        let (is_dot, s) = self.ctor_name_with_dot(val)?;
+        if is_dot {
+            match s.as_str() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            }
+        } else {
+            match s.as_str() {
+                "true" | "Bool.true" => Some(true),
+                "false" | "Bool.false" => Some(false),
+                _ => None,
+            }
         }
     }
 
-    fn enum_ctor_name(&self, val: &Syntax) -> Option<String> {
+    fn ctor_name_with_dot(&self, val: &Syntax) -> Option<(bool, String)> {
         if val.kind() == self.k.dot_ident {
-            return self.plain_field_name(&val.arg(1));
+            return Some((true, self.plain_field_name(&val.arg(1))?));
         }
-        self.plain_field_name(val)
+        Some((false, self.plain_field_name(val)?))
     }
 
     /// `Lean.Elab.Tactic.SolveByElim.parseArgs`.
@@ -421,15 +508,19 @@ impl<C: Core> Elab<C> {
         cfg: &SolveByElimConfig,
         spec: &AssumptionSpec<'_>,
         goals: &[u32],
-    ) -> R<Goals> {
+    ) -> SR<Goals> {
         if !spec.remove.is_empty() && goals.len() > 1 {
-            return err("Removing local hypotheses is not supported when operating on multiple goals.");
+            return Err(SolveErr::Fail(Ex::error(
+                "Removing local hypotheses is not supported when operating on multiple goals.",
+            )));
         }
         if spec.star && !spec.only {
-            return err("It doesn't make sense to use `*` without `only`.");
+            return Err(SolveErr::Fail(Ex::error("It doesn't make sense to use `*` without `only`.")));
         }
         if !spec.remove.is_empty() && spec.only && !spec.star {
-            return err("It doesn't make sense to remove local hypotheses when using `only` without `*`.");
+            return Err(SolveErr::Fail(Ex::error(
+                "It doesn't make sense to remove local hypotheses when using `only` without `*`.",
+            )));
         }
         let mut symm_cache = SymmCache::Unloaded;
         self.solve_by_elim_core(cfg, spec, &mut symm_cache, goals)
@@ -442,32 +533,22 @@ impl<C: Core> Elab<C> {
         spec: &AssumptionSpec<'_>,
         symm_cache: &mut SymmCache,
         goals: &[u32],
-    ) -> R<Goals> {
-        let saved = self.save_solve_state(spec.has_terms());
+    ) -> SR<Goals> {
+        // Match stock `try run cfg goals catch e => match goals, cfg.exfalso | [g], true => run cfg [← g.exfalso]`
+        // without restoring state before `g.exfalso` (which checks `g` is unassigned).
         match self.solve_by_elim_run(cfg, spec, symm_cache, goals) {
             Ok(res) => Ok(res),
-            Err(ex) if is_runtime_or_stack(&ex) => Err(ex),
-            Err(ex) => {
+            Err(e) if is_fatal_solve_err(&e) => Err(e),
+            Err(e) => {
                 if goals.len() == 1 && cfg.exfalso {
-                    self.restore_solve_state_ref(&saved);
                     let g = goals[0];
-                    let exfalso_g = match self.exfalso_goal(g) {
-                        Ok(ng) => ng,
-                        Err(e) => {
-                            self.restore_solve_state(saved);
-                            return Err(e);
-                        }
-                    };
-                    match self.solve_by_elim_run(cfg, spec, symm_cache, &[exfalso_g]) {
-                        Ok(res) => Ok(res),
-                        Err(e) if is_runtime_or_stack(&e) => Err(e),
-                        Err(e) => {
-                            self.restore_solve_state(saved);
-                            Err(e)
-                        }
+                    if self.m.is_assigned(g) {
+                        return Err(SolveErr::Fail(Ex::error("exfalso: goal is already assigned")));
                     }
+                    let exfalso_g = self.exfalso_goal(g)?;
+                    self.solve_by_elim_run(cfg, spec, symm_cache, &[exfalso_g])
                 } else {
-                    Err(ex)
+                    Err(e)
                 }
             }
         }
@@ -479,7 +560,7 @@ impl<C: Core> Elab<C> {
         spec: &AssumptionSpec<'_>,
         symm_cache: &mut SymmCache,
         goals: &[u32],
-    ) -> R<Goals> {
+    ) -> SR<Goals> {
         if cfg.backtracking {
             self.backtrack_independent_goals(cfg, spec, symm_cache, goals, goals)
         } else {
@@ -495,7 +576,7 @@ impl<C: Core> Elab<C> {
         symm_cache: &mut SymmCache,
         goals: &[u32],
         remaining: &[u32],
-    ) -> R<Goals> {
+    ) -> SR<Goals> {
         let mut igs = Vec::new();
         let mut ogs = Vec::new();
         for &g in remaining {
@@ -514,7 +595,7 @@ impl<C: Core> Elab<C> {
             let saved = self.save_solve_state(spec.has_terms());
             match self.backtrack_run(cfg, spec, symm_cache, cfg.max_depth, &[g], Vec::new()) {
                 Ok(subs) => new_subgoals.extend(subs),
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(e) if is_fatal_solve_err(&e) => return Err(e),
                 Err(_) => {
                     self.restore_solve_state(saved);
                     failed.push(g);
@@ -527,7 +608,7 @@ impl<C: Core> Elab<C> {
             let saved = self.save_solve_state(spec.has_terms());
             let rest = match self.backtrack_independent_goals(cfg, spec, symm_cache, &next_goals, &ogs) {
                 Ok(r) => r,
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(e) if is_fatal_solve_err(&e) => return Err(e),
                 Err(_) => {
                     self.restore_solve_state(saved);
                     ogs
@@ -537,7 +618,7 @@ impl<C: Core> Elab<C> {
             new_subgoals.extend(rest);
             Ok(new_subgoals)
         } else if !failed.is_empty() {
-            err("solve_by_elim failed")
+            Err(SolveErr::Fail(Ex::error("solve_by_elim failed")))
         } else {
             let rest = self.backtrack_independent_goals(cfg, spec, symm_cache, &next_goals, &ogs)?;
             new_subgoals.extend(rest);
@@ -554,9 +635,9 @@ impl<C: Core> Elab<C> {
         n: usize,
         curr: &[u32],
         mut acc: Goals,
-    ) -> R<Goals> {
+    ) -> SR<Goals> {
         if n == 0 {
-            return err("Backtrack exceeded the recursion limit");
+            return Err(SolveErr::Fail(Ex::error("Backtrack exceeded the recursion limit")));
         }
         let Some((&g, gs)) = curr.split_first() else {
             acc.reverse();
@@ -569,7 +650,7 @@ impl<C: Core> Elab<C> {
         // `next g`: elaborate lemmas in `g`'s context and try each with continuation `run (n - 1)`.
         let lemmas_res = self.elab_context_lemmas(cfg, spec, symm_cache, g);
         match lemmas_res {
-            Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+            Err(e) if is_fatal_solve_err(&e) => return Err(e),
             Err(_) => {}
             Ok(lemmas) => {
                 // Capture the full elab snapshot once per goal instead of once per failing candidate.
@@ -583,7 +664,7 @@ impl<C: Core> Elab<C> {
                     next_curr.extend_from_slice(gs);
                     match self.backtrack_run(cfg, spec, symm_cache, n - 1, &next_curr, acc.clone()) {
                         Ok(res) => return Ok(res),
-                        Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                        Err(e) if is_fatal_solve_err(&e) => return Err(e),
                         Err(_) => {
                             self.restore_solve_state_ref(&base_saved);
                         }
@@ -602,7 +683,7 @@ impl<C: Core> Elab<C> {
                     next_curr.extend_from_slice(gs);
                     return self.backtrack_run(cfg, spec, symm_cache, n - 1, &next_curr, acc);
                 }
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
                 Err(ex) => {
                     self.m.restore(saved);
                     last_err = Some(ex);
@@ -618,14 +699,14 @@ impl<C: Core> Elab<C> {
                     next_curr.extend_from_slice(gs);
                     return self.backtrack_run(cfg, spec, symm_cache, n - 1, &next_curr, acc);
                 }
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
                 Err(ex) => {
                     self.m.restore(saved);
                     last_err = Some(ex);
                 }
             }
         }
-        Err(last_err.unwrap_or_else(|| Ex::error("solve_by_elim failed")))
+        Err(SolveErr::Fail(last_err.unwrap_or_else(|| Ex::error("solve_by_elim failed"))))
     }
 
     /// `Lean.Meta.repeat1'` / `repeat'Core` specialized to `applyFirstLemma` (iterative so large `maxDepth`
@@ -636,7 +717,7 @@ impl<C: Core> Elab<C> {
         spec: &AssumptionSpec<'_>,
         symm_cache: &mut SymmCache,
         initial: &[u32],
-    ) -> R<Goals> {
+    ) -> SR<Goals> {
         let mut n = cfg.max_depth;
         let mut progress = false;
         let mut cur: Goals = initial.to_vec();
@@ -672,7 +753,7 @@ impl<C: Core> Elab<C> {
                     self.restore_solve_state(saved);
                     acc.push(g);
                 }
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(e) if is_fatal_solve_err(&e) => return Err(e),
                 Err(_) => {
                     self.restore_solve_state(saved);
                     acc.push(g);
@@ -680,7 +761,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if !progress {
-            return err("`repeat1'` made no progress");
+            return Err(SolveErr::Fail(Ex::error("`repeat1'` made no progress")));
         }
         acc.retain(|&g| !self.m.is_assigned(g));
         Ok(acc)
@@ -693,7 +774,7 @@ impl<C: Core> Elab<C> {
         spec: &AssumptionSpec<'_>,
         symm_cache: &mut SymmCache,
         g: u32,
-    ) -> R<Option<Goals>> {
+    ) -> SR<Option<Goals>> {
         let lemmas = self.elab_context_lemmas(cfg, spec, symm_cache, g)?;
         for e in lemmas {
             if let Some(gs) = self.apply_single_lemma(cfg, g, e)? {
@@ -799,7 +880,7 @@ impl<C: Core> Elab<C> {
         spec: &AssumptionSpec<'_>,
         symm_cache: &mut SymmCache,
         g: u32,
-    ) -> R<Vec<Expr>> {
+    ) -> SR<Vec<Expr>> {
         let saved_lctx = self.m.lctx();
         let lctx = self.m.mdecl(g).lctx;
         self.m.set_lctx(lctx);
@@ -814,38 +895,40 @@ impl<C: Core> Elab<C> {
         spec: &AssumptionSpec<'_>,
         symm_cache: &mut SymmCache,
         lctx: crate::meta::Ctx,
-    ) -> R<Vec<Expr>> {
+    ) -> SR<Vec<Expr>> {
         let include_locals = !spec.only || spec.star;
         let mut removed = Vec::new();
         let mut added = Vec::new();
         if spec.has_terms() {
-            // Mirror `TermElabM.run'`: keep `pending`/`synth` isolated so unused candidate lemmas never leak
-            // synthetic metavariables into the enclosing tactic block.
+            // Mirror `TermElabM.run'`: keep `pending`/`synth` isolated (no extra synthesis pass). If any user term
+            // fails to elaborate or logs an error, fall back to Lean so stock's `errToSorry` error & synthetic sorry
+            // behaviour is preserved verbatim.
             let saved_pending = std::mem::take(&mut self.pending);
             let saved_mvar_errors = std::mem::take(&mut self.mvar_errors);
             let saved_err = std::mem::replace(&mut self.err_to_sorry, false);
+            let msg_before = self.messages.len();
             let mvar_mark = self.m.num_mvars() as u32;
-            let elab_res: R<()> = (|| {
+            let elab_res: SR<()> = (|| {
+                let mut elab_one = |t: &Syntax| -> SR<Expr> {
+                    match self.elab_term(t, None, true, true) {
+                        Ok(e) => {
+                            if self.messages.len() > msg_before {
+                                Err(SolveErr::Fallback)
+                            } else {
+                                Ok(e)
+                            }
+                        }
+                        Err(ex) if is_runtime_or_stack(&ex) => Err(SolveErr::Fail(ex)),
+                        Err(_) => Err(SolveErr::Fallback),
+                    }
+                };
                 if include_locals {
                     for t in spec.remove {
-                        let e = self.elab_term(t, None, true, true)?;
-                        removed.push(e);
+                        removed.push(elab_one(t)?);
                     }
                 }
                 for t in spec.add {
-                    let e = self.elab_term(t, None, true, true)?;
-                    added.push(e);
-                }
-                match self.synthesize(Postpone::Yes) {
-                    Ok(()) => {}
-                    Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
-                    Err(_) => {}
-                }
-                for e in &mut removed {
-                    *e = self.m.instantiate_mvars(*e);
-                }
-                for e in &mut added {
-                    *e = self.m.instantiate_mvars(*e);
+                    added.push(elab_one(t)?);
                 }
                 Ok(())
             })();
@@ -895,7 +978,7 @@ impl<C: Core> Elab<C> {
         let mut start = 0;
         loop {
             let E::Pi(x, bi, d, b) = self.m.st_ref().get(ty) else { break };
-            if !matches!(bi, BI::Implicit | BI::StrictImplicit) {
+            if bi != BI::Implicit {
                 break;
             }
             let d = self.m.st().instantiate_rev(d, &ms[start..]);
@@ -910,7 +993,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// `Lean.Meta.SolveByElim.saturateSymm` + `Lean.Expr.applySymm`.
-    fn saturate_symm(&mut self, symm_cache: &mut SymmCache, hyps: &mut Vec<Expr>) -> R<()> {
+    fn saturate_symm(&mut self, symm_cache: &mut SymmCache, hyps: &mut Vec<Expr>) -> SR<()> {
         let orig_len = hyps.len();
         let mut extra = Vec::new();
         for i in 0..orig_len {
@@ -923,23 +1006,26 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// `Lean.Expr.applySymm` (returning `Ok(None)` when no binary-relation `@[symm]` lemma applies).
-    fn apply_symm_expr(&mut self, symm_cache: &mut SymmCache, e: Expr) -> R<Option<Expr>> {
+    /// `Lean.Expr.applySymm` (returning `Ok(None)` when no binary-relation `@[symm]` lemma applies,
+    /// or `Err(SolveErr::Fallback)` if `symmExt` contains a key `native_key` cannot represent).
+    fn apply_symm_expr(&mut self, symm_cache: &mut SymmCache, e: Expr) -> SR<Option<Expr>> {
         let tgt = self.m.infer(e)?;
         let tgt = self.m.instantiate_mvars(tgt);
         let E::App(f, _) = self.m.st_ref().get(tgt) else { return Ok(None) };
         let E::App(rel, _) = self.m.st_ref().get(f) else { return Ok(None) };
-        let symm = match symm_cache {
+        let symm: Rc<SymmTrie> = match symm_cache {
             SymmCache::Unloaded => {
                 let loaded = self.lean_meta_symm_trie()?;
                 *symm_cache = SymmCache::Loaded(loaded);
                 match symm_cache {
-                    SymmCache::Loaded(Some(rc)) => rc.clone(),
-                    _ => return Ok(None),
+                    SymmCache::Loaded(SymmLookup::Ready(rc)) => rc.clone(),
+                    SymmCache::Loaded(SymmLookup::Unsupported) => return Err(SolveErr::Fallback),
+                    SymmCache::Loaded(SymmLookup::Missing) | SymmCache::Unloaded => return Ok(None),
                 }
             }
-            SymmCache::Loaded(Some(rc)) => rc.clone(),
-            SymmCache::Loaded(None) => return Ok(None),
+            SymmCache::Loaded(SymmLookup::Ready(rc)) => rc.clone(),
+            SymmCache::Loaded(SymmLookup::Unsupported) => return Err(SolveErr::Fallback),
+            SymmCache::Loaded(SymmLookup::Missing) => return Ok(None),
         };
         if symm.names.is_empty() {
             return Ok(None);
@@ -954,31 +1040,35 @@ impl<C: Core> Elab<C> {
             let Some(&lem_name) = symm.names.get(idx as usize) else { continue };
             let lem = match self.mk_const(lem_name, &[]) {
                 Ok(c) => c,
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
                 Err(_) => continue,
             };
             let lem_ty = match self.m.infer(lem) {
                 Ok(t) => t,
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
                 Err(_) => continue,
             };
             let (args, _, body) = match self.with_transparency(T::Reducible, |me| {
                 me.meta_telescope(lem_ty, usize::MAX)
             }) {
                 Ok(t) => t,
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
                 Err(_) => continue,
             };
             let Some(&last) = args.last() else { continue };
             match self.m.is_def_eq(last, e) {
                 Ok(true) => {
                     let body = self.m.instantiate_mvars(body);
+                    let u = match self.m.get_level(body) {
+                        Ok(u) => u,
+                        Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
+                        Err(_) => continue,
+                    };
                     let app = self.m.st().apps(lem, &args);
-                    let u = self.m.get_level(body)?;
                     return Ok(Some(self.mk_const_app("id", &[u], &[body, app])));
                 }
                 Ok(false) => {}
-                Err(ex) if is_runtime_or_stack(&ex) => return Err(ex),
+                Err(ex) if is_runtime_or_stack(&ex) => return Err(SolveErr::Fail(ex)),
                 Err(_) => {}
             }
         }
@@ -1102,7 +1192,8 @@ mod tests {
         el.mvar_id(mv)
     }
 
-    fn err_text(ex: Ex) -> String {
+    fn err_text(err: SolveErr) -> String {
+        let SolveErr::Fail(ex) = err else { return "<fallback>".to_string() };
         let caught = match ex.into_caught() {
             Ok(c) => c,
             Err(r) => r.report(),
@@ -1240,13 +1331,13 @@ mod tests {
         let h = Syntax::ident(el.m.n("h"));
         let cfg = SolveByElimConfig::solve_by_elim_default();
 
-        let err1 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: true, add: &[], remove: &[] }, &[g1]).unwrap_err());
+        let err1 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: true, add: &[], remove: &[] }, &[g1]).err().unwrap());
         assert!(err1.contains("It doesn't make sense to use `*` without `only`."), "got: {err1}");
 
-        let err2 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: true, star: false, add: &[], remove: &[h.clone()] }, &[g1]).unwrap_err());
+        let err2 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: true, star: false, add: &[], remove: &[h.clone()] }, &[g1]).err().unwrap());
         assert!(err2.contains("It doesn't make sense to remove local hypotheses when using `only` without `*`."), "got: {err2}");
 
-        let err3 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: false, add: &[], remove: &[h] }, &[g1, g2]).unwrap_err());
+        let err3 = err_text(el.solve_by_elim_process(&cfg, &AssumptionSpec { only: false, star: false, add: &[], remove: &[h] }, &[g1, g2]).err().unwrap());
         assert!(err3.contains("Removing local hypotheses is not supported when operating on multiple goals."), "got: {err3}");
     }
 
@@ -1305,6 +1396,67 @@ mod tests {
         let bad = Syntax::node(el.k.pos_config_item, vec![Syntax::atom("+"), Syntax::ident(el.m.n("intro"))]);
         let opt_bad = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![bad])]);
         assert!(el.parse_solve_by_elim_config(&opt_bad, ConfigKind::ApplyRules).is_none());
+
+        // `(config := { maxDepth := 3 })` after `-symm` resets `symm` back to default (`true`).
+        let mk_field = |el: &mut Elab<Meta>, name: &str, rhs: Syntax| {
+            let lval = Syntax::node(el.k.null, vec![Syntax::ident(el.m.n(name)), Syntax::node(el.k.null, vec![])]);
+            let fdef = Syntax::node(el.k.struct_inst_field_def, vec![Syntax::atom(":="), Syntax::node(el.k.null, vec![]), rhs]);
+            let opt_def = Syntax::node(el.k.null, vec![Syntax::node(el.k.null, vec![]), Syntax::node(el.k.null, vec![]), fdef]);
+            Syntax::node(el.k.struct_inst_field, vec![lval, opt_def])
+        };
+        let depth3 = mk_field(&mut el, "maxDepth", Syntax::node(el.k.num, vec![Syntax::atom("3")]));
+        let struct_lit = Syntax::node(
+            el.k.struct_inst,
+            vec![
+                Syntax::atom("{"),
+                Syntax::node(el.k.null, vec![]),
+                Syntax::node(el.k.struct_inst_fields, vec![Syntax::node(el.k.null, vec![depth3])]),
+                Syntax::node(el.k.opt_ellipsis, vec![Syntax::node(el.k.null, vec![])]),
+                Syntax::node(el.k.null, vec![]),
+                Syntax::atom("}"),
+            ],
+        );
+        let cfg_item = Syntax::node(
+            el.k.config_item,
+            vec![Syntax::node(
+                el.k.val_config_item,
+                vec![
+                    Syntax::atom("("),
+                    Syntax::ident(el.m.n("config")),
+                    Syntax::atom(":="),
+                    struct_lit,
+                    Syntax::atom(")"),
+                ],
+            )],
+        );
+        let opt_reset = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![no_symm.clone(), cfg_item.clone()])]);
+        let cfg_reset = el.parse_solve_by_elim_config(&opt_reset, ConfigKind::SolveByElim).expect("should parse");
+        assert_eq!(cfg_reset.max_depth, 3);
+        assert!(cfg_reset.symm, "(config := ...) must reset earlier -symm");
+        let opt_after = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![cfg_item, no_symm])]);
+        let cfg_after = el.parse_solve_by_elim_config(&opt_after, ConfigKind::SolveByElim).expect("should parse");
+        assert_eq!(cfg_after.max_depth, 3);
+        assert!(!cfg_after.symm);
+
+        // Scope-dependent bare/partial enum names fall back (`None`); `.ctor` and fully qualified names parse.
+        let mk_val = |el: &mut Elab<Meta>, field: &str, val: Syntax| {
+            let item = Syntax::node(
+                el.k.val_config_item,
+                vec![Syntax::atom("("), Syntax::ident(el.m.n(field)), Syntax::atom(":="), val, Syntax::atom(")")],
+            );
+            Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![Syntax::node(el.k.config_item, vec![item])])])
+        };
+        for bare in ["default", "all", "none", "reducible", "TransparencyMode.reducible"] {
+            let v = Syntax::ident(el.m.n(bare));
+            let opt_b = mk_val(&mut el, "transparency", v);
+            assert!(el.parse_solve_by_elim_config(&opt_b, ConfigKind::SolveByElim).is_none(), "bare/partial {bare} must fall back");
+        }
+        let dot_red = Syntax::node(el.k.dot_ident, vec![Syntax::atom("."), Syntax::ident(el.m.n("reducible"))]);
+        let opt_dot = mk_val(&mut el, "transparency", dot_red);
+        assert_eq!(el.parse_solve_by_elim_config(&opt_dot, ConfigKind::SolveByElim).unwrap().transparency, T::Reducible);
+        let fq_all = Syntax::ident(el.m.n("Lean.Meta.ApplyNewGoals.all"));
+        let opt_fq = mk_val(&mut el, "newGoals", fq_all);
+        assert_eq!(el.parse_solve_by_elim_config(&opt_fq, ConfigKind::SolveByElim).unwrap().apply.new_goals, ApplyNewGoals::All);
     }
 
     #[test]

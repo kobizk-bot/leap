@@ -82,7 +82,7 @@ mod scopes;
 mod simp;
 pub use simp::{LeanDisch, LeanEnv, LeanFn, LeanMethod, LeanSimpOptions, LeanSimproc, LeanThms};
 pub(crate) use simp::CongrView;
-pub(in crate::elab) use simp::SymmTrie;
+pub(in crate::elab) use simp::{SymmLookup, SymmTrie};
 pub use env::ScopeOp;
 mod state;
 mod tactic_dispatch;

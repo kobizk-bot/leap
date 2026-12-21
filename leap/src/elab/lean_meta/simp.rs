@@ -2481,22 +2481,36 @@ pub(in crate::elab) struct SymmTrie {
     pub names: Vec<Name>,
 }
 
+/// Result of reading `Lean.Meta.Symm.symmExt` into a native `SymmTrie`.
+#[derive(Clone)]
+pub(in crate::elab) enum SymmLookup {
+    /// Meta layer or `symmExt` is unavailable.
+    Missing,
+    /// Active `symmExt` contains a key `native_key` cannot represent; caller must fall back to Lean.
+    Unsupported,
+    /// Complete native mirror matching `symmExt`'s active state.
+    Ready(Rc<SymmTrie>),
+}
+
+/// Decode `node` into `out`/`names`. Returns `Ok(false)` if any key cannot be represented natively.
 fn decode_symm_trie<C: Core>(
     rt: &mut Rt<H<C>>,
     node: Ref<'_, DiscrTrie<lean::Name>>,
     path: &mut Vec<Key>,
     out: &mut crate::meta::discr::Trie,
     names: &mut Vec<Name>,
-) -> R<()> {
+) -> R<bool> {
     let Some(concrete) = node.try_concrete() else {
         return trap("non-concrete symmExt trie node");
     };
     match concrete {
         lean_rt::containers::ConcreteDiscrTrie::Chain { key, child } => {
-            if let Ok(k) = native_key(rt, key) {
-                path.push(k);
-                decode_symm_trie(rt, child, path, out, names)?;
-                path.pop();
+            let Ok(k) = native_key(rt, key) else { return Ok(false) };
+            path.push(k);
+            let ok = decode_symm_trie(rt, child, path, out, names)?;
+            path.pop();
+            if !ok {
+                return Ok(false);
             }
         }
         lean_rt::containers::ConcreteDiscrTrie::Node { vs, children } => {
@@ -2507,18 +2521,20 @@ fn decode_symm_trie<C: Core>(
                 out.insert(path, idx);
             }
             for c in children.iter() {
-                if let Ok(k) = native_key(rt, c.fst()) {
-                    path.push(k);
-                    decode_symm_trie(rt, c.snd(), path, out, names)?;
-                    path.pop();
+                let Ok(k) = native_key(rt, c.fst()) else { return Ok(false) };
+                path.push(k);
+                let ok = decode_symm_trie(rt, c.snd(), path, out, names)?;
+                path.pop();
+                if !ok {
+                    return Ok(false);
                 }
             }
         }
     }
-    Ok(())
+    Ok(true)
 }
 
-fn active_symm_trie<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Option<Rc<SymmTrie>>> {
+fn active_symm_trie<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<SymmLookup> {
     use lean_rt::interp::Trap;
     use lean_rt::views::{ScopedEnvExtension, ScopedStateStack};
 
@@ -2526,7 +2542,7 @@ fn active_symm_trie<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Option<Rc<Sym
     let ext_ref = match rt.host.exts.symm_ext {
         Some(p) => p,
         None => {
-            let Some(f) = rt.find_str("Lean.Meta.Symm.symmExt") else { return Ok(None) };
+            let Some(f) = rt.find_str("Lean.Meta.Symm.symmExt") else { return Ok(SymmLookup::Missing) };
             let p = rt.call_values(f, Vec::new())?.persist();
             rt.host.exts.symm_ext = Some(p);
             p
@@ -2540,36 +2556,47 @@ fn active_symm_trie<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Option<Rc<Sym
         super::env::Env::of(env.ref_handle())?,
     )?;
     let stack = stack.downcast::<ScopedStateStack<Any, Any, Tree>>().map_err(Trap)?;
-    let Some((top, _)) = stack.borrow().state_stack().uncons() else { return Ok(None) };
+    let Some((top, _)) = stack.borrow().state_stack().uncons() else { return Ok(SymmLookup::Missing) };
     let tree = top.state();
     if let Some((cached, val)) = &rt.host.exts.symm_trie_cache
         && cached.ref_handle().same(tree.erase())
     {
-        return Ok(Some(val.clone()));
+        return Ok(val.clone());
     }
     let mut roots = Vec::new();
     phm_all(tree, &mut roots);
     let mut trie = crate::meta::discr::Trie::new();
     let mut names = Vec::new();
     let mut path = Vec::new();
+    let mut complete = true;
     for (k, subtrie) in roots {
-        if let Ok(nk) = native_key(rt, k) {
-            path.push(nk);
-            decode_symm_trie(rt, subtrie, &mut path, &mut trie, &mut names)?;
-            path.pop();
+        let Ok(nk) = native_key(rt, k) else {
+            complete = false;
+            break;
+        };
+        path.push(nk);
+        let ok = decode_symm_trie(rt, subtrie, &mut path, &mut trie, &mut names)?;
+        path.pop();
+        if !ok {
+            complete = false;
+            break;
         }
     }
-    let rc = Rc::new(SymmTrie { trie, names });
-    rt.host.exts.symm_trie_cache = Some((super::env::State::of(tree.erase()), rc.clone()));
-    Ok(Some(rc))
+    let result = if complete {
+        SymmLookup::Ready(Rc::new(SymmTrie { trie, names }))
+    } else {
+        SymmLookup::Unsupported
+    };
+    rt.host.exts.symm_trie_cache = Some((super::env::State::of(tree.erase()), result.clone()));
+    Ok(result)
 }
 
 impl<C: Core> Elab<C> {
     /// Active `@[symm]` discrimination tree from `Lean.Meta.Symm.symmExt`, decoded into a native `Trie` and cached
-    /// by persistent root identity. Returns `None` when the Lean meta layer is not loaded.
-    pub(in crate::elab) fn lean_meta_symm_trie(&mut self) -> crate::meta::R<Option<Rc<SymmTrie>>> {
+    /// by persistent root identity.
+    pub(in crate::elab) fn lean_meta_symm_trie(&mut self) -> crate::meta::R<SymmLookup> {
         let module = self.module;
-        let Some(mut meta) = super::Meta::enter(self) else { return Ok(None) };
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(SymmLookup::Missing) };
         active_symm_trie(&mut meta.rt, module).map_err(crate::meta::Ex::trap)
     }
 }
