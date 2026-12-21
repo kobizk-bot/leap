@@ -828,13 +828,32 @@ syntax (name := claim) declModifiers group("claim " declId ppIndent(declSig) dec
 syntax (name := pairCmd) declModifiers group("pairOf " declId ppIndent(declSig) declVal) : command
 macro_rules
   | `(pairOf $n:ident : $ty := $t) => `(theorem $n : $ty := helper where helper : $ty := $t)
+
+open Lean.Elab.Command
+initialize claims : StatefulLinter Nat Unit ←
+  registerStatefulLinter (init := 0) (τ := Unit)
+    (post := fun stx n _ _ _ => pure (if stx.isOfKind ``«claim» then n+1 else n))
+
+def visitedClaims : CommandElabM Nat := do
+  let prev ← prevLinterStatesTask (← get).prevLinterStates
+  return claims.prevState prev.get
+
+syntax (name := observeCmd) declModifiers group("observeAs " declId ppIndent(declSig) declVal) : command
+@[command_elab observeCmd] def observeDeclared : CommandElab := fun _ => do
+  logInfo m!"elaborator saw {← visitedClaims} claims"
+
+syntax (name := reportCmd) declModifiers group("reportAs " declId ppIndent(declSig) declVal) : command
+macro_rules
+  | `(reportAs $_:ident : $_ := $_) => `(run_cmd do logInfo m!"macro saw {← visitedClaims} claims")
 "#;
     let use_macro = r#"import Aeneas
 
 claim one : True := by trivial
 claim two : True := one
+observeAs seen : True := two
 pairOf three : True := two
 claim four : True := three
+reportAs again : True := four
 "#;
     let project = fixture(&[("Aeneas", source), ("AeneasMeta", use_macro)]);
     let run = |width: &str| {
@@ -843,7 +862,10 @@ claim four : True := three
         let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
         assert_eq!(row["status"], "built", "{row}\n{log}");
         if width == "2" { assert!(log.contains("proof reader: completed=3 resumed=0 "), "{log}"); }
-        (row["selfDigests"].clone(), std::fs::read(out.join("AeneasMeta.jsonl")).unwrap())
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert!(messages.contains("elaborator saw 2 claims"), "{messages}");
+        assert!(messages.contains("macro saw 3 claims"), "{messages}");
+        (messages, row["selfDigests"].clone(), std::fs::read(out.join("AeneasMeta.jsonl")).unwrap())
     };
     assert_eq!(run("0"), run("2"));
 }

@@ -3809,30 +3809,20 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
     let mut first_error: Option<Status> = None;
-    let mut pending_lints = super::completion::CommandQueue::<DriverPendingLint>::default();
     let lint_mode = std::env::var("LEAP_TEST_LINT_MODE");
     let reader_available = matches!(lint_mode.as_deref(), Ok("worker"));
-    let mut proofs = Proofs::new();
-    let mut lints = LintResults::default();
-    lints.trace = matches!(lint_mode.as_deref(), Ok("worker"));
+    let mut pipeline = CommandPipeline {
+        proofs: Proofs::new(), pending_lints: Default::default(), lints: LintResults::default(),
+    };
+    pipeline.lints.trace = reader_available;
     let mut last_prepared = None;
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     macro_rules! flush_pending_lint {
         () => { flush_pending_lint!(true) };
         ($barrier:expr) => {
-            if let Err(status) = proofs.finish_due(e, &cx.unloaded, stages, &mut consts, &mut pending_lints, $barrier) {
+            if let Err(status) = pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, $barrier) {
                 return first_error.unwrap_or(status);
-            }
-            while let Some((through, pending)) = pending_lints.pop_due(e.m.kernel.as_ref(), $barrier) {
-                if let Err(status) = lints.dispatch(e, through, pending, &mut consts, &mut first_error, stages) {
-                    return first_error.unwrap_or(status);
-                }
-            }
-            while lints.running.front_mut().is_some_and(|job| $barrier || job.reply.ready()) {
-                if let Err(status) = lints.finish_one(e, &mut first_error) {
-                    return first_error.unwrap_or(status);
-                }
             }
         };
     }
@@ -3896,16 +3886,20 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         // An ordinary linter can update an imported IO.Ref. Commands
         // that can observe linter effects wait for the checked reports.
-        let candidate = !proofs.unavailable && !reader_available && !profiling && stop_after.is_none()
+        let candidate = !pipeline.proofs.unavailable && !reader_available && !profiling && stop_after.is_none()
             && e.m.kernel.is_some() && !crate::tactic_dump::enabled() && !e.lints_in_place()
             && e.proof_candidate(&stx);
-        let proof_command = candidate && proofs.admit(start, text.len());
-        let outstanding = !pending_lints.is_empty() || !lints.running.is_empty() || !proofs.pending.is_empty();
-        let barrier = !proof_command && !proofs.pending.is_empty()
-            || (outstanding || last_prepared.is_some()) && (e.lints_in_place() || !e.is_overlap_safe_command(&stx));
-        if let Some(work) = last_prepared.take() && !barrier { lints.admission.observe(work); }
-        if lints.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { lints.unavailable = true; }
-        let concurrent = reader_available && !lints.unavailable && (lints.trace || lints.admission.admit(start, text.len()));
+        let proof_command = candidate && pipeline.proofs.admit(start, text.len());
+        let outstanding = !pipeline.pending_lints.is_empty() || !pipeline.lints.running.is_empty() || !pipeline.proofs.pending.is_empty();
+        // An admitted declaration macro can expand while earlier proofs
+        // run. Its command elaborator still waits unless the expansion is
+        // itself a single theorem.
+        let barrier = !proof_command && !pipeline.proofs.pending.is_empty()
+            || (outstanding || last_prepared.is_some()) && (e.lints_in_place()
+                || !proof_command && !e.is_overlap_safe_command(&stx));
+        if let Some(work) = last_prepared.take() && !barrier { pipeline.lints.admission.observe(work); }
+        if pipeline.lints.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { pipeline.lints.unavailable = true; }
+        let concurrent = reader_available && !pipeline.lints.unavailable && (pipeline.lints.trace || pipeline.lints.admission.admit(start, text.len()));
         if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
                 // A failed check is reported by the command that submitted it.
@@ -3914,18 +3908,18 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // Decide after parsing the successor, before it elaborates.
             // There is nothing to overlap at an observation boundary. Keep
             // that version local rather than publishing and then waiting.
-            if !barrier && reader_available && let Some(pending) = pending_lints.last_mut()
+            if !barrier && reader_available && let Some(pending) = pipeline.pending_lints.last_mut()
                 && pending.report.cmd_idx + 1 == k && matches!(pending.target, LintTarget::Owner)
             {
-                if concurrent && (lints.trace || lints.admission.attempts.probe()) {
+                if concurrent && (pipeline.lints.trace || pipeline.lints.admission.attempts.probe()) {
                     // A runtime-local resource keeps this command on the owner.
                     let input = lint_worker::Input::capture(e, &pending.lint);
-                    lints.admission.attempts.published(input.is_ok());
+                    pipeline.lints.admission.attempts.published(input.is_ok());
                     match input {
                         Ok(input) => pending.target = LintTarget::Reader(input),
                         Err(reason) => {
-                            lints.refused_capture += 1;
-                            if lints.trace { eprintln!("linter reader declined: capture refused: {reason}"); }
+                            pipeline.lints.refused_capture += 1;
+                            if pipeline.lints.trace { eprintln!("linter reader declined: capture refused: {reason}"); }
                         }
                     }
                 }
@@ -3946,8 +3940,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let mut captured_lint: Option<DriverPendingLint> = None;
         let mut scheduled = None;
         let mut proof_records = Vec::new();
-        if proof_command && !proofs.unavailable && proofs.lane.is_none() {
-            let proof_width = proofs.width;
+        if proof_command && !pipeline.proofs.unavailable && pipeline.proofs.lane.is_none() {
+            let proof_width = pipeline.proofs.width;
             match crate::elab::lean_meta::Lane::pool(e, proof_width) {
                 Ok(lane) => {
                     // A standalone build has no zygote to shed the pages
@@ -3958,13 +3952,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         crate::elab::lean_meta::release_image_pages(e);
                         e.m.env.release_mapped_pages();
                     }
-                    proofs.lane = Some(std::rc::Rc::new(lane));
-                    proofs.window = 2 * proof_width;
+                    pipeline.proofs.lane = Some(std::rc::Rc::new(lane));
+                    pipeline.proofs.window = 2 * proof_width;
                 }
                 Err(lint_worker::Decline::Capture(reason)) => {
                     eprintln!("proof reader: capture refused: {reason}");
-                    proofs.slots.clear();
-                    proofs.unavailable = true;
+                    pipeline.proofs.slots.clear();
+                    pipeline.proofs.unavailable = true;
                 }
                 Err(reason) => {
                     flush_pending_lint!();
@@ -3972,6 +3966,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         line: Some(cmd_line), kind, reason: format!("proof reader: {reason}") });
                 }
             }
+        }
+        if proof_command && pipeline.proofs.lane.is_none() {
+            flush_pending_lint!();
         }
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
@@ -3992,13 +3989,27 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // A deriving handler's command runs in the namespace and visibility that generated it.
             e.info_readers += 1;
             e.defer_task_logs = true;
-            if hscope.is_none() && candidate {
-                if proof_command { e.proof_readers = proofs.lane.clone(); }
-                else if proofs.width == 0 { e.proof_nodes = Some(0); }
-            }
-            let r = e.run_handler_command(cmd, hscope);
-            if let Some(nodes) = e.proof_nodes.take() { proofs.admission.observe(nodes); }
-            e.proof_readers = None;
+            let mut failed = None;
+            let readers = if hscope.is_none() && candidate {
+                if proof_command { pipeline.proofs.lane.clone() }
+                else {
+                    if pipeline.proofs.width == 0 { e.proof_nodes = Some(0); }
+                    None
+                }
+            } else { None };
+            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
+                pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
+                    .map_err(|status| {
+                        failed = Some(status);
+                        crate::meta::Ex::abort()
+                    })
+            };
+            let schedule = match readers {
+                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
+                None => crate::elab::command::Schedule::Ordered,
+            };
+            let r = e.run_handler_command(cmd, hscope, schedule);
+            if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
             if let Some(proof) = e.scheduled_proof.take() {
                 assert!(scheduled.is_none());
                 scheduled = Some(proof);
@@ -4010,6 +4021,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             fe = fe_back;
             cx.ps.put(ps_back);
             parser_entries = entries_back;
+            if let Some(status) = failed { return first_error.unwrap_or(status); }
             let r = if todo.is_empty() && e.effects.commands.is_empty() {
                 let uses = e.record_used_syntax_kinds(&top_ref, &cx.ps.builtin.kinds);
                 r.and(uses)
@@ -4064,7 +4076,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 // Until the last reply, all async linters go to the
                 // same reader in source order. A non-declaring command
                 // then has the same kernel prerequisite as its predecessor.
-                let pending_reader = concurrent && (!pending_lints.is_empty() || !lints.running.is_empty());
+                let pending_reader = concurrent && (!pipeline.pending_lints.is_empty() || !pipeline.lints.running.is_empty());
                 let can_defer = scheduled.is_some() || !lint_in_place
                     && !profiling
                     && !terminal
@@ -4077,7 +4089,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 stages.elaborated(i0, meta0, workers0);
                 let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
                 if can_defer {
-                    if scheduled.is_none() && !proofs.pending.is_empty() { flush_pending_lint!(); }
+                    if scheduled.is_none() && !pipeline.proofs.pending.is_empty() { flush_pending_lint!(); }
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
                     if scheduled.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -4224,14 +4236,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             let at = consts.iter().rposition(|c| matches!(c.kind, crate::env::Kind::Thm { value: crate::env::LazyExpr::Pending(_), .. }))
                 .expect("published theorem");
             e.reserve_deferred_messages();
-            proofs.push(ProofCommand { proof, lint, at, records: proof_records, heap_start, kernel: std::mem::take(&mut e.m.kernel_pending) });
+            pipeline.proofs.push(ProofCommand { proof, lint, at, records: proof_records, heap_start, kernel: std::mem::take(&mut e.m.kernel_pending) });
         } else if let Some(captured) = captured_lint {
             if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
                 flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
             e.reserve_deferred_messages();
-            pending_lints.push(e.m.kernel.as_ref(), heap_start, captured);
+            pipeline.pending_lints.push(e.m.kernel.as_ref(), heap_start, captured);
         } else {
             let submits = !e.m.kernel_pending.is_empty();
             if stop_after.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -4271,10 +4283,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if stop_after.is_some() {
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }
-    let completed_proofs = proofs.completed;
-    let mut order = std::mem::take(&mut proofs.order);
-    drop(proofs);
-    drop(lints);
+    let completed_proofs = pipeline.proofs.completed;
+    let mut order = std::mem::take(&mut pipeline.proofs.order);
+    drop(pipeline);
     let meta0 = meta_instructions();
     let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
@@ -4486,6 +4497,30 @@ struct ProofCommand {
     records: Vec<crate::record::Record>,
     heap_start: usize,
     kernel: crate::shared::Shared<Vec<crate::name::Name>>,
+}
+
+/// Outstanding command work advances in source order. The same completion
+/// boundary serves a parsed command and a command reached by macro expansion.
+struct CommandPipeline {
+    proofs: Proofs,
+    pending_lints: super::completion::CommandQueue<DriverPendingLint>,
+    lints: LintResults,
+}
+
+impl CommandPipeline {
+    fn finish_due(
+        &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages,
+        consts: &mut Vec<crate::env::Const>, first_error: &mut Option<Status>, barrier: bool,
+    ) -> Result<(), Status> {
+        self.proofs.finish_due(e, unloaded, stages, consts, &mut self.pending_lints, barrier)?;
+        while let Some((through, pending)) = self.pending_lints.pop_due(e.m.kernel.as_ref(), barrier) {
+            self.lints.dispatch(e, through, pending, consts, first_error, stages)?;
+        }
+        while self.lints.running.front_mut().is_some_and(|job| barrier || job.reply.ready()) {
+            self.lints.finish_one(e, first_error)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
