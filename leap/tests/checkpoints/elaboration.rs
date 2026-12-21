@@ -764,6 +764,13 @@ fn info_tree_terms_keep_their_metavariables() {
     assert!(!messages.contains("Forbidden variable"), "{messages}");
 }
 
+/// Metaprograms can see the value and original header before an asynchronous
+/// proof completes. Synchronous bodies also record their auxiliary locals.
+#[test]
+fn declaration_values_use_source_headers_and_proof_local_contexts() {
+    check_project(&[("CompPoly", include_str!("../fixtures/declaration_values.lean"))]);
+}
+
 /// Forwarded commands (`elabCommand` inside `withNewMCtxDepth`, such as `ToJson`/`FromJson` deriving)
 /// must preserve the caller's metavariable context depth across `reset_settings`.
 #[test]

@@ -4716,6 +4716,9 @@ def fvarAliasInfo (userName : Name) (id baseId : FVarId) : Elab.Info := .ofFVarA
 
 def bodyInfo (stx : Syntax) (value? : Option Expr) : Elab.Info := Term.mkBodyInfo stx value?
 
+def declValueInfo (stx : Syntax) (declName : Name) (headerRef : Syntax) (isProof : Bool) : Elab.Info :=
+  .ofCustomInfo { stx, value := .mk ({ declName, headerRef, isProof } : Term.DeclValueInfo) }
+
 def asyncBodyInfo (stx : Syntax) : Elab.Info :=
   .ofCustomInfo { stx, value := Dynamic.mk (α := Term.AsyncBodyInfo) {} }
 

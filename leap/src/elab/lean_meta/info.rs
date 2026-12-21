@@ -853,7 +853,7 @@ impl Conv {
     }
 
     fn info<C: Core>(&mut self, rt: &mut Rt<H<C>>, i: &Info, roots: TacticRoots) -> R<Obj<lean::Info>> {
-        use lean_rt::calls::{async_body_info, choice_resolution_info, coe_expansion_info, unused_simp_args_info};
+        use lean_rt::calls::{async_body_info, choice_resolution_info, coe_expansion_info, decl_value_info, unused_simp_args_info};
         let name = |rt: &mut Rt<H<C>>, n: crate::name::Name| syntax::lean_name_owned(&mut rt.host, n);
         let out = match i {
             Info::Term { elaborator, stx, lctx, expected, expr, is_binder, displayable } => {
@@ -966,6 +966,12 @@ impl Conv {
                 let un = name(rt, *user_name);
                 let (id, base) = (self.fvar(rt, *id), self.fvar(rt, *base));
                 Obj::<lean::Info>::of_f_var_alias_info(Obj::<lean::FVarAliasInfo>::new(un, id, base))
+            }
+            Info::DeclValue { stx, decl_name, header_ref, is_proof } => {
+                let stx = self.syntax(rt, stx);
+                let decl_name = name(rt, *decl_name);
+                let header_ref = self.syntax(rt, header_ref);
+                decl_value_info(rt, stx, decl_name, header_ref, *is_proof)?
             }
             Info::Body { stx, value } => {
                 let stx = self.syntax(rt, stx);
