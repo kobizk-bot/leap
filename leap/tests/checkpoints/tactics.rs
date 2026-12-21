@@ -766,3 +766,10 @@ fn simp_erase_uses_the_registered_set() {
 fn library_search_reuses_the_imported_tree_across_queries() {
     check_project(&[("CompPoly", include_str!("../fixtures/library_search_queries.lean"))]);
 }
+
+/// Native `with_reducible_and_instances`, `with_implicit`, `with_unfolding_all`, `with_unfolding_none`,
+/// `with_annotate_state`, and `end_local_scope` match stock Lean across nested scopes.
+#[test]
+fn wrapper_builtins_match_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/wrapper_builtins.lean"))]);
+}
