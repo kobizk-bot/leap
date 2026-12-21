@@ -467,6 +467,8 @@ pub trait Core: 'static {
     fn instantiate_mvar_decl_mvars(&mut self, m: u32);
     /// Declare metavariable `m` anew (`Meta::redeclare_mvar`).
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name);
+    /// Mark metavariable `m` undeclared (`Meta::undeclare_mvar`).
+    fn undeclare_mvar(&mut self, m: u32, name: Name);
     /// Set `m`'s `MetavarDecl.numScopeArgs` (`Meta::set_num_scope_args`).
     fn set_num_scope_args(&mut self, m: u32, n: u32);
     /// Declare universe metavariable `m` anew at `depth` (`Meta::redeclare_lmvar`).
@@ -499,6 +501,7 @@ pub trait Core: 'static {
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
+    fn clear_delayed(&mut self, m: u32);
     /// Replace a metavariable's direct assignment by an equivalent one (path compression).
     fn reassign_pub(&mut self, m: u32, v: Expr);
     /// Replace a universe metavariable's assignment by an equivalent one (path compression).
@@ -512,6 +515,8 @@ pub trait Core: 'static {
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
     /// Lean's low-level assignment update, including replacement, restored by saved states and snapshots.
     fn set_assignment(&mut self, m: u32, v: Expr);
+    /// Set or clear a direct expression assignment from Lean's metavariable context.
+    fn set_assignment_opt(&mut self, m: u32, v: Option<Expr>);
     fn lassignment(&self, m: u32) -> Option<Level>;
     fn is_lassignable(&self, m: u32) -> bool;
     fn lassign_set(&mut self, m: u32, l: Level) { self.set_level_assignment(m, Some(l)) }
@@ -1743,6 +1748,9 @@ impl Core for Meta {
     fn redeclare_mvar(&mut self, m: u32, ty: Expr, lctx: Ctx, kind: MKind, depth: u32, user_name: Name) {
         Meta::redeclare_mvar(self, m, ty, lctx, kind, depth, user_name)
     }
+    fn undeclare_mvar(&mut self, m: u32, name: Name) {
+        Meta::undeclare_mvar(self, m, name)
+    }
     fn set_num_scope_args(&mut self, m: u32, n: u32) {
         Meta::set_num_scope_args(self, m, n)
     }
@@ -1809,6 +1817,9 @@ impl Core for Meta {
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
     }
+    fn clear_delayed(&mut self, m: u32) {
+        Meta::clear_delayed(self, m)
+    }
     fn reassign_pub(&mut self, m: u32, v: Expr) {
         Meta::reassign_pub(self, m, v)
     }
@@ -1831,6 +1842,9 @@ impl Core for Meta {
     }
     fn set_assignment(&mut self, m: u32, v: Expr) {
         Meta::set_assignment(self, m, v)
+    }
+    fn set_assignment_opt(&mut self, m: u32, v: Option<Expr>) {
+        Meta::set_assignment_opt(self, m, v)
     }
     fn lassignment(&self, m: u32) -> Option<Level> {
         Meta::lassignment(self, m)
