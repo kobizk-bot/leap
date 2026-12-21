@@ -7452,7 +7452,26 @@ impl Workspace {
                 bytes += std::fs::metadata(&pack).map_or(0, |m| m.len());
                 id
             };
-            let image = derived.image.map(|(dir, files)| pack_of(&dir, &files));
+            // The image in its slim form over the toolchain set's image, which every consumer of this binary has.
+            let image = derived.image.map(|(dir, files)| {
+                let temp = TempDir::new("leap-slim-image");
+                let staging = temp.path();
+                let toolchain = crate::build::deps::DependencySet::key_of(set.modules[..set.toolchain_len()].iter().map(|m| &m.hash));
+                let (base, _lease) = crate::build::dependency_cache::toolchain_image(&root.join("snapshots"), &toolchain)
+                    .unwrap_or_else(|| fail("the toolchain set's kernel image is not here: the set's image is packed over it"));
+                let mut packed = Vec::new();
+                for file in files {
+                    if file == Path::new("kernel.image") {
+                        crate::build::slim_image::write_file(&dir.join(&file), &base, &staging.join("kernel.slim"))
+                            .unwrap_or_else(|e| fail(&format!("the set's kernel image: {e}")));
+                        packed.push(PathBuf::from("kernel.slim"));
+                    } else {
+                        std::fs::copy(dir.join(&file), staging.join(&file)).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+                        packed.push(file);
+                    }
+                }
+                pack_of(staging, &packed)
+            });
             let snapshot = derived.snapshot.map(|files| pack_of(&root, &files));
             with = match (image.is_some(), snapshot.is_some()) {
                 (true, true) => ", with the set's snapshot and kernel image",
