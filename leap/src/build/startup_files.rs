@@ -627,10 +627,31 @@ fn relative_path(path: &Path, root: &Path, base: &Path) -> Option<PathBuf> {
     release_path(&rel).then_some(rel)
 }
 
+/// A file fault can install neighboring pages that happen to be resident. For a release, use
+/// those page tables to identify the compact regions the helpers accessed, then read each such
+/// region as a whole. Leave unrelated regions and sparse reads outside them alone.
+fn include_compact_regions(file: &mut Listed, directory: &crate::artifact::Directory) {
+    use crate::artifact::Section;
+    let recorded = file.ranges.len();
+    for section in [Section::Entries, Section::Ir, Section::ColdEntries] {
+        let Ok((start, len, _)) = directory.place(section) else { continue };
+        let start = start as u64;
+        let end = start.saturating_add(len as u64);
+        if len != 0 && file.ranges[..recorded].iter().any(|&(off, n)| off < end && off + n > start) {
+            file.ranges.push((start, len as u64));
+        }
+    }
+    file.ranges = merge(&mut file.ranges, file.id[0]);
+}
+
 /// Save the toolchain working set from compiling the release's helper programs.
-pub(crate) fn bundle(base: &Path, out: &Path, key: crate::artifact::Hash, captures: &[PathBuf]) {
+pub(crate) fn bundle(set: &super::deps::DependencySet, out: &Path, captures: &[PathBuf]) {
     let Some(root) = crate::cli::exe_root() else { return };
-    let Ok(base) = base.canonicalize() else { return };
+    let Ok(base) = set.dir.canonicalize() else { return };
+    let artifacts = base.join("artifacts");
+    let directories: std::collections::HashMap<_, _> = set.modules.iter()
+        .map(|m| (crate::artifact::path(&artifacts, &m.hash), &m.directory)).collect();
+    let key = set.key();
     let mut files = Vec::new();
     for path in captures {
         if let Ok(text) = std::fs::read_to_string(path)
@@ -640,8 +661,11 @@ pub(crate) fn bundle(base: &Path, out: &Path, key: crate::artifact::Hash, captur
         }
     }
     let mut bundled = Vec::new();
-    for f in files {
+    for mut f in files {
         let Some(path) = relative_path(&f.path, &root, &base) else { continue };
+        if let Some(directory) = directories.get(&f.path) {
+            include_compact_regions(&mut f, directory);
+        }
         if !path.ends_with("kernel.image") {
             bundled.push(Bundled { path, size: f.id[0], ranges: f.ranges });
         }
@@ -804,6 +828,45 @@ mod tests {
     }
 
     #[test]
+    fn bundle_covers_only_touched_compact_regions_independently_of_neighboring_pages() {
+        use crate::artifact::{self, Artifact, Header, Origin, Section};
+        let dir = scratch("bundle-regions").canonicalize().unwrap();
+        let base = dir.join("set");
+        let store = base.join("artifacts");
+        let out = dir.join("programs");
+        std::fs::create_dir_all(&out).unwrap();
+        let header = Header { module: "A".into(), origin: Origin::Built, base: [0; 32], direct: vec![] };
+        let region = vec![0u8; 4 * 4096];
+        let hash = artifact::store(&store, &header, &[], &[
+            (Section::Entries, &region), (Section::Ir, &region), (Section::Constants, &region),
+            (Section::ColdEntries, &region),
+        ]).unwrap();
+        let path = artifact::path(&store, &hash);
+        let (_, directory) = Artifact::header(&path, &hash).unwrap();
+        let section = |s| directory.place(s).unwrap().0 as u64;
+        let entries = section(Section::Entries);
+        let ir = section(Section::Ir);
+        let constants = section(Section::Constants);
+        let cold = section(Section::ColdEntries);
+        assert_eq!(entries + 4 * 4096, ir);
+        let set = crate::build::deps::DependencySet {
+            dir: base.clone(), modules: vec![crate::build::deps::Module { header, hash, path: path.clone(), directory }],
+            layers: None, lossy_modules: vec![], reader_lease: None,
+        };
+        let capture = dir.join("capture");
+        let mut file = Listed { id: identity(&std::fs::metadata(&path).unwrap()), path, ranges: vec![] };
+        for (off, size) in [(ir + 4096, 4096), (ir, 4 * 4096)] {
+            file.ranges = vec![(off, size), (constants + 4096, 4096), (cold + 4096, 4096)];
+            write_list(&capture, std::slice::from_ref(&file));
+            bundle(&set, &out, std::slice::from_ref(&capture));
+            let bytes = std::fs::read(out.join(BUNDLE)).unwrap();
+            file.ranges = vec![(ir, 4 * 4096), (constants + 4096, 4096), (cold, 4 * 4096)];
+            assert_eq!(installed_files(&bytes, &set.key(), &dir, &base), Some(vec![file.clone()]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn bundle_merges_helpers_and_excludes_build_host_files() {
         let dir = scratch("helper-ranges").canonicalize().unwrap();
         let base = dir.join("set");
@@ -818,8 +881,11 @@ mod tests {
         write_list(&paths[0], &[a.clone(), local]);
         a.ranges = vec![(8192, 4096)];
         write_list(&paths[1], std::slice::from_ref(&a));
-        let key = [8; 32];
-        bundle(&base, &out, key, &paths);
+        let set = crate::build::deps::DependencySet {
+            dir: base.clone(), modules: vec![], layers: None, lossy_modules: vec![], reader_lease: None,
+        };
+        let key = set.key();
+        bundle(&set, &out, &paths);
         let bytes = std::fs::read(out.join(BUNDLE)).unwrap();
         a.ranges = vec![(0, 4096), (8192, 4096)];
         assert_eq!(installed_files(&bytes, &key, &dir, &base), Some(vec![a, image]));
