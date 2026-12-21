@@ -1108,17 +1108,8 @@ fn append_local<C: Core>(
     })
 }
 
-fn local_instance<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx, x: u32) -> Option<Obj<lean::LocalInstance>> {
-    let d = rt.elab().m.fdecl(x).clone();
-    if !d.inst {
-        return None;
-    }
-    let saved = rt.elab().m.lctx();
-    rt.elab().m.set_lctx(c);
-    let cls = rt.elab().m.is_class(d.ty);
-    rt.elab().m.set_lctx(saved);
-    // A local instance's class: `isClass?` answered when the local was declared one.
-    let cls = cls.ok()??;
+fn local_instance<C: Core>(rt: &mut Rt<MetaHost<C>>, x: u32) -> Option<Obj<lean::LocalInstance>> {
+    let cls = rt.elab().m.fdecl(x).inst_class?;
     let fv = rt.elab().m.st().fvar(x);
     Some(Obj::<lean::LocalInstance>::new(super::syntax::lean_name_owned(&mut rt.host, cls), super::handles::term(&mut rt.host, fv)))
 }
@@ -1127,9 +1118,8 @@ fn local_instance<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx, x: u32) -> Option<O
 /// caller's complete reader for printing, extending it by the telescope that
 /// was open at the throw. A separate native context has its own declarations.
 pub(super) fn diagnostic_reader<C: Core>(
-    rt: &mut Rt<MetaHost<C>>, caller: Ref<'_, lean::MetaContext>, local: Ctx,
+    rt: &mut Rt<MetaHost<C>>, caller: Ref<'_, lean::MetaContext>, entry: Ctx, local: Ctx,
 ) -> R<Obj<lean::MetaContext>> {
-    let entry = rt.elab().m.lctx();
     if local == entry {
         return Ok(caller.to_owned());
     }
@@ -1155,7 +1145,7 @@ pub(super) fn diagnostic_reader<C: Core>(
     let instances = rt.elab().m.ctx_insts(local);
     let added = instances.iter().position(|&x| rt.elab().m.local_index(entry, x).is_some()).unwrap_or(instances.len());
     for &x in instances[..added].iter().rev() {
-        if let Some(inst) = local_instance(rt, local, x) {
+        if let Some(inst) = local_instance(rt, x) {
             insts = insts.push(inst);
         }
     }
@@ -1213,7 +1203,7 @@ pub fn lean_insts<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ctx) -> R<Obj<Array<lean
     xs.reverse();
     let mut v = Vec::new();
     for x in xs {
-        if let Some(inst) = local_instance(rt, c, x) {
+        if let Some(inst) = local_instance(rt, x) {
             v.push(inst);
         }
     }

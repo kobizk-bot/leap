@@ -552,8 +552,8 @@ pub struct FVarDecl {
     pub nondep: bool,
     /// The context node that first added this variable.
     pub home: Ctx,
-    /// Whether its type is a class (a local instance).
-    pub inst: bool,
+    /// The class name recorded by `withNewLocalInstance` at declaration time.
+    pub inst_class: Option<Name>,
     pub kind: LocalKind,
 }
 
@@ -2147,7 +2147,7 @@ impl Meta {
                 bi: BI::Default,
                 nondep: false,
                 home: Ctx(0),
-                inst: false,
+                inst_class: None,
                 kind: LocalKind::Default,
             }],
             ctx_nodes: vec![CtxNode { fvar: 0, name: Name::ANON, prev: Ctx(0), len: 0, last_inst: Ctx(0), run: Ctx(0), jump: Ctx(0), max_root: 0 }],
@@ -2831,7 +2831,7 @@ impl Meta {
     pub fn push_named(&mut self, prev: Ctx, fvar: u32, name: Name) -> Ctx {
         let p = self.ctx_nodes[prev.0 as usize];
         let id = Ctx(self.ctx_nodes.len() as u32);
-        let last_inst = if self.fvars[fvar as usize].inst { id } else { p.last_inst };
+        let last_inst = if self.fvars[fvar as usize].inst_class.is_some() { id } else { p.last_inst };
         let max_root = p.max_root.max(self.st.fvar_root(fvar));
         let mut node = CtxNode { fvar, name, prev, len: p.len + 1, last_inst, run: id, jump: Ctx(0), max_root };
         node.index(&self.ctx_nodes, id);
@@ -2896,27 +2896,29 @@ impl Meta {
         self.push_local_kind(name, ty, val, BI::Default, nondep, LocalKind::ImplDetail)
     }
     fn push_local_kind(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = kind == LocalKind::Default && self.local_instance_class(ty);
-        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+        let inst_class = self.local_instance_class(kind == LocalKind::Default, ty);
+        self.push_decl(name, ty, val, bi, nondep, kind, inst_class)
     }
     /// Add a local Lean code declared to the current context: a local instance when its type is a class, as Lean's
     /// `withLocalDecl`, `withLetDecl` and `intro` make it whatever its kind, except a recursive declaration's own
     /// local, which `withAuxDecl` binds as no local instance.
     pub fn push_lean_local(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) -> Expr {
-        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
-        self.push_decl(name, ty, val, bi, nondep, kind, inst)
+        let inst_class = self.local_instance_class(Self::lean_local_instance(kind), ty);
+        self.push_decl(name, ty, val, bi, nondep, kind, inst_class)
     }
-    /// Whether a local of type `ty` is a local instance: its type a class (`withNewFVar`'s `isClass?`, whose
-    /// `catch _ => none` lets a runtime exception through). Binding a local cannot fail here, so a runtime exception is
-    /// left to the next limit check.
-    fn local_instance_class(&mut self, ty: Expr) -> bool {
+    /// Keep the result of `withNewFVar`'s `isClass?` for every projection of the
+    /// context. The caller's environment and reduction settings can change.
+    fn local_instance_class(&mut self, eligible: bool, ty: Expr) -> Option<Name> {
+        if !eligible { return None; }
         match self.is_class(ty) {
-            Ok(class) => class.is_some(),
+            Ok(class) => class,
             Err(ex) => {
+                // Binding a local cannot fail here. Preserve runtime exceptions
+                // for the next limit check, as `catch _ => none` lets them through.
                 if let Err(runtime) = ex.into_caught() {
                     runtime.defer();
                 }
-                false
+                None
             }
         }
     }
@@ -2924,9 +2926,9 @@ impl Meta {
     fn lean_local_instance(kind: LocalKind) -> bool {
         !matches!(kind, LocalKind::AuxDecl(_))
     }
-    fn push_decl(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind, inst: bool) -> Expr {
+    fn push_decl(&mut self, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind, inst_class: Option<Name>) -> Expr {
         let id = self.fvars.len() as u32;
-        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst, kind });
+        self.fvars.push(FVarDecl { name, ty, val, bi, nondep, home: Ctx(0), inst_class, kind });
         let c = self.push_node(self.lctx, id);
         self.fvars[id as usize].home = c;
         self.lctx = c;
@@ -2936,15 +2938,15 @@ impl Meta {
     pub fn undeclared_fvar(&mut self, name: Name) -> Expr {
         let id = self.fvars.len() as u32;
         let e = self.st.fvar(id);
-        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst: false, kind: LocalKind::Default });
+        self.fvars.push(FVarDecl { name, ty: e, val: None, bi: BI::Default, nondep: false, home: UNDECLARED, inst_class: None, kind: LocalKind::Default });
         e
     }
     /// Give the undeclared free variable `x` the declaration of kind `kind` Lean code made, added to the current
     /// context (a local instance as `push_lean_local` decides).
     pub fn declare_fvar(&mut self, x: u32, name: Name, ty: Expr, val: Option<Expr>, bi: BI, nondep: bool, kind: LocalKind) {
         debug_assert_eq!(self.fvars[x as usize].home, UNDECLARED);
-        let inst = Self::lean_local_instance(kind) && self.local_instance_class(ty);
-        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst, kind };
+        let inst_class = self.local_instance_class(Self::lean_local_instance(kind), ty);
+        self.fvars[x as usize] = FVarDecl { name, ty, val, bi, nondep, home: UNDECLARED, inst_class, kind };
         let c = self.push_node(self.lctx, x);
         self.fvars[x as usize].home = c;
         self.lctx = c;

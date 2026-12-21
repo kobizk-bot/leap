@@ -75,4 +75,37 @@ run_meta do
   discard <| inferType closed
   guard (← probe closed)
 
+-- A lazy printer can inspect the captured context after the telescope closes.
+-- Both the context and subsequent calls must keep the original variable names.
+run_meta do
+  let nat := mkConst ``Nat
+  let u ← mkFreshLevelMVar
+  let v ← mkFreshLevelMVar
+  let m ← mkFreshExprMVar (mkSort 1)
+  let n ← mkFreshExprMVar (mkSort 1)
+  assignLevelMVar u.mvarId! (.succ v)
+  assignLevelMVar v.mvarId! (.succ .zero)
+  m.mvarId!.assign n
+  n.mvarId!.assign nat
+  let bad := mkApp (mkConst ``mono [u]) (mkNatLit 0)
+  let captured ← withOptions (fun o => o.setBool `pp.universes true) do
+    try
+      discard <| inferType (mkLambda `a .default m bad)
+      pure MessageData.nil
+    catch ex => pure ex.toMessageData
+  let .withContext ctx _ := captured | throwError "expected a diagnostic context"
+  let valid := fun (lctx : LocalContext) (mctx : MetavarContext) => Id.run do
+    let some d := lctx.lastDecl | return false
+    let some (.mvar t) := mctx.eAssignment.find? m.mvarId! | return false
+    let some (.succ (.mvar w)) := mctx.lAssignment.find? u.mvarId! | return false
+    return d.type.mvarId! == m.mvarId! && t == n.mvarId! && w == v.mvarId!
+  let inspect := MessageData.withContext ctx (.lazy fun c => pure m!"{valid c.lctx c.mctx}")
+  for _ in [:2] do
+    guard ((← inspect.toString) == "true")
+    guard (valid ctx.lctx ctx.mctx)
+    guard ((← captured.toString) == "incorrect number of universe levels UniverseArguments.mono.{2}")
+  guard ((← instantiateMVars m) == nat)
+  guard ((← instantiateLevelMVars u) == .succ (.succ .zero))
+  expectError "unexpected bound variable #2" (discard <| inferType (mkBVar 2))
+
 end UniverseArguments
