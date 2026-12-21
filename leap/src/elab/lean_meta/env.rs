@@ -105,6 +105,22 @@ pub(super) fn checkpoint(exts: &mut Exts) -> Checkpoint {
     Checkpoint(realize::View::capture(exts))
 }
 
+/// A branch whose delayed work needs both the native declarations and the
+/// extension states of the original environment, even after a rollback.
+#[derive(Clone)]
+pub(super) struct FrozenEnvironment(Obj);
+
+impl FrozenEnvironment {
+    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Self> {
+        let saved = retain_value(rt, env)?;
+        Ok(Self(realize::freeze(rt, Env::of(saved.borrow())?, false)?))
+    }
+
+    pub(super) fn with<C: Core, T>(&self, rt: &mut Rt<H<C>>, f: impl FnOnce(&mut Rt<H<C>>, Obj) -> R<T>) -> R<T> {
+        realize::with_environment(rt, Env::of(self.0.borrow())?, |rt| f(rt, self.0.clone()))
+    }
+}
+
 /// Whether the current extension view is the one `saved` captured, unchanged since.
 pub(super) fn checkpoint_is_current(exts: &Exts, saved: &Checkpoint) -> bool {
     saved.0.is_current(exts)
@@ -645,7 +661,7 @@ pub(in crate::elab) use lean_rt::obj::Root as State;
 
 /// Extension roots owned by the module environment. A realization retains the same
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
-type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
+pub(super) type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 
 /// Identity of the lazily built extension states visible in an environment: changes whenever any
 /// extension state is lazily materialized, updated by records or scopes, mutated in its version
@@ -1752,9 +1768,6 @@ impl Exts {
         self.pinned_catch_ups.clear();
         self.checked_env = None;
         self.find_memo.clear();
-        if let Some(cache) = &mut self.library_search {
-            cache.clear_query_trees();
-        }
         self.consts.clear();
         // A view only the table holds is out of Lean code's reach.
         self.async_views.retain(|v| v.ref_handle().is_shared() && !v.ref_handle().is_persistent());
@@ -3907,7 +3920,7 @@ pub(super) fn bind_record_layer<C: Core, S: EnvState>(rt: &mut Rt<H<C>>, layer: 
 /// Changes in which record layers the selected environment sees, with the epochs that own them.
 pub(super) fn select_record_layers<C: Core>(rt: &mut Rt<H<C>>, seen: usize, scope: super::layers::Selection) -> Vec<(RecordLayer, usize, bool)> {
     if rt.host.exts.record_layers.bound.is_empty() { return Vec::new(); }
-    
+
     let exts = &mut rt.host.exts;
     let selected = |b: &BoundRecordLayer| match scope {
         super::layers::Selection::After(epoch) => b.epoch > epoch,
@@ -7182,6 +7195,58 @@ pub(super) fn elaborator_exts_key<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>) 
     Ok(Some([at(indices[0]), at(indices[1]), at(indices[2]), at(indices[3])]))
 }
 
+/// Extension changes of a checked computation. Slot numbers name values
+/// in the result graph. The original environment stays on the command
+/// thread and need not be sent back with the changes.
+pub(super) struct CheckedChanges(Vec<(usize, usize, bool)>);
+
+impl CheckedChanges {
+    pub(super) fn capture<C: Core>(
+        rt: &mut Rt<H<C>>, before: Ref<'_>, after: Ref<'_>, roots: &mut reader::Roots,
+    ) -> R<Self> {
+        let v0 = exts_version(Env::of(before)?.exts())?;
+        let v = exts_version(Env::of(after)?.exts())?;
+        let mut edits = Vec::new();
+        if v != v0 {
+            sync_version(rt, v0)?;
+            sync_version(rt, v)?;
+            for (i, state) in realize::version_states(rt, v) {
+                if realize::version_state(rt, v0, i).as_ref() != Some(&state) {
+                    edits.push((i, roots.add(state.ref_handle()), rt.host.exts.checked_extensions.contains(&i)));
+                }
+            }
+        }
+        Ok(Self(edits))
+    }
+
+    pub(super) fn applies_to<C: Core>(&self, rt: &Rt<H<C>>, base: &ExtensionStates) -> bool {
+        let current = &rt.host.exts.base;
+        current.ptr_eq(base) || self.0.iter().all(|(i, _, _)| current.get(i) == base.get(i))
+    }
+
+    /// Build the same extension version the computation would have
+    /// produced locally. Record extraction and lifetime promotion have
+    /// one implementation for both paths.
+    pub(super) fn apply<C: Core>(
+        self, rt: &mut Rt<H<C>>, before: &State, values: &[Obj],
+    ) -> R<State> {
+        if self.0.is_empty() { return Ok(before.clone()); }
+        let v = exts_version(Env::of(before.ref_handle())?.exts())?;
+        sync_version(rt, v)?;
+        let mut states = realize::version_states(rt, v);
+        for (i, slot, checked) in self.0 {
+            if checked { rt.host.exts.checked_extensions.insert(i); }
+            states.insert(i, State::of(values[slot].borrow()));
+        }
+        let scope = realize::extension_scope(rt, v);
+        let extension = rt.host.exts.push_version(states, scope);
+        let after = with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), before.ref_handle(), |kernel| {
+            replace_field(kernel, 3, extension)
+        });
+        Ok(State::from(after))
+    }
+}
+
 /// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has
 /// changed from those of `env0` (both borrowed).
 pub(in crate::elab) fn changed_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, env: Env<'_>) -> R<Vec<(String, State, usize)>> {
@@ -8742,7 +8807,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     if let Some(dec) = fast_decoder.as_ref() {
         dec.save_disk_cache(in_lane);
-        dec.report_verify();
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));
@@ -12556,12 +12620,10 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_, lean::Nam
     }
 }
 
-/// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
-/// value `evalConst` returns, which runs after: one the runtime lacks loaded, each's callees in turn. The declarations
-/// `env` compiled that the module's environment lacks (a lakefile's, which Lake loads into an environment of its own,
-/// or `#eval`'s `_eval` and its closed terms) are installed under names of a scope of this evaluation's
-/// (`Leap.scopeIRDecls`): the runtime's functions are named, and another environment's declarations of the same names
-/// stay its own. The name (persistent) `n` runs under.
+/// Give the declarations local to this evaluation their own runtime names
+/// (`Leap.scopeIRDecls`). They include a lakefile's definitions in Lake's
+/// temporary environment and `#eval`'s `_eval` and its closed terms. Returns
+/// the persistent name under which to run `n`.
 fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name>) -> R<Ref<'static, lean::Name>> {
     let module = rt.elab().module;
     let module_env = environment(rt, module)?;
@@ -12579,25 +12641,25 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Nam
         if !seen.insert(f) {
             continue;
         }
-        let loaded = match find(rt, env, m)? {
-            Some(d)
-                if (!env.same(module_env.ref_handle())
-                    && build_ir_decl(rt, m.erase()).is_none()
-                    && find(rt, module_env.ref_handle(), m)?.is_none())
-                    || rt
-                        .host
-                        .exts
-                        .resolved_ir
-                        .get(&f)
-                        .is_some_and(|&prev| prev != d.borrow().addr()) =>
-            {
-                own.push(d);
-                true
-            }
-            Some(_) => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
-            None => rt.fns[f as usize].head.is_none() && <H<C> as lean_rt::interp::Host>::resolve(rt, f)?,
-        };
-        if loaded && let Some(d) = find(rt, env, m)? {
+        let decl = find(rt, env, m)?;
+        let changed = decl.as_ref().is_some_and(|d| {
+            rt.host.exts.resolved_ir.get(&f).is_some_and(|&prev| prev != d.borrow().addr())
+        });
+        // An import cannot refer to this evaluation's local declarations. Stop at
+        // that edge unless the runtime holds another environment's definition.
+        // Look up each direct callee once, whether its code has run yet or not.
+        if !changed && !m.same(n) && super::file_build() && is_imported_for_eval(rt, env, m)? {
+            continue;
+        }
+        let scoped = changed || (decl.is_some()
+            && !env.same(module_env.ref_handle())
+            && build_ir_decl(rt, m.erase()).is_none()
+            && find(rt, module_env.ref_handle(), m)?.is_none());
+        if !scoped && (rt.fns[f as usize].head.is_some() || !<H<C> as lean_rt::interp::Host>::resolve(rt, f)?) {
+            continue;
+        }
+        if let Some(d) = decl {
+            if scoped { own.push(d.clone()); }
             // The names it uses stay: the runtime's function table keeps them.
             let uses = lean_rt::calls::ir_uses(rt, env, d)?.persist();
             todo.extend(uses.iter());
@@ -12791,13 +12853,28 @@ fn visible_parser_const_name<C: Core>(
     if !checked_env.engine() || has_lean_async(checked_env) {
         return Ok(None);
     }
+    let id = checked_env.scope();
+    if id != 0 && rt.host.exts.realizations.active() != id {
+        return Ok(None);
+    }
     let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
     let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
-        || extra_constant(consts, n).is_some()
-        || hidden(rt, checked_env, n)
-        || commit_abandoned(&rt.host, n)
-    {
+    // Run the entire visibility guard inside `in_environments_view`, mirroring `lookup_entry` /
+    // `environment_entry` (`env.rs:4275-4343`), so both binding checks and `resolve`/`contains_public`
+    // observe the environment's view rather than any active native `branch_view`.
+    let visible = in_environments_view(rt, |rt| {
+        if kernel_only_binding(rt, consts, n)
+            || retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+            || extra_constant(consts, n).is_some()
+            || hidden(rt, checked_env, n)
+            || commit_abandoned(&rt.host, n)
+        {
+            return false;
+        }
+        matches!(rt.elab().m.resolve(n), Some(Resolved::Indexed { .. }))
+            && (!checked_env.exporting() || rt.elab().m.contains_public(n))
+    });
+    if !visible {
         return Ok(None);
     }
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {

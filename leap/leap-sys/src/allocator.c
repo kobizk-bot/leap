@@ -15,6 +15,12 @@ void leap_configure_build_allocator(void) {
 #endif
 }
 
+void leap_configure_lane_allocator(void) {
+    // A module reuses scratch pages across commands. Give the next command time to allocate
+    // them before mimalloc returns them to the OS. Explicit collections still purge immediately.
+    mi_option_set(mi_option_purge_delay, 10);
+}
+
 void leap_allocator_after_fork(void) {
     // A fresh heap owns its pages independently of the parent. Let mimalloc
     // acquire arenas as it grows: a heap bound to an exclusive arena cannot

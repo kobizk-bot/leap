@@ -6,19 +6,25 @@ set -euo pipefail
 out=$1
 tmp=$(mktemp -d)
 base=$(git rev-parse --verify "$BASE^{commit}")
-git worktree add --quiet --detach "$tmp/base" "$base"
+# The base is built as the merge is (bench/ci/job.sh's build: CARGO_INCREMENTAL=0), in a tree beside it whose path is
+# as long: a build embeds its tree's path, so the same code built under paths of two lengths is laid out differently,
+# and its memory differs by whole transparent huge pages. pr-performance.py finds it at $tmp/base.
+tree=${PWD%/*}/base
+[ "${#tree}" = "${#PWD}" ] || { echo "shard-cli: the base's tree $tree is not as long a path as $PWD" >&2; exit 1; }
+git worktree add --quiet --detach "$tree" "$base"
+ln -s "$tree" "$tmp/base"
 toolchain=$(bench/leap-toolchain.sh .)
-base_toolchain=$(bench/leap-toolchain.sh "$tmp/base")
+base_toolchain=$(bench/leap-toolchain.sh "$tree")
 export LEAP_TOOLCHAIN="$toolchain" BASE_LEAP_TOOLCHAIN="$base_toolchain"
 RUSTUP_TOOLCHAIN=$(cd leap && rustup show active-toolchain | cut -d' ' -f1)
 export RUSTUP_TOOLCHAIN
-base_crate=$([ -f "$tmp/base/leap/Cargo.toml" ] && echo leap || echo elab)
+base_crate=$([ -f "$tree/leap/Cargo.toml" ] && echo leap || echo elab)
 (
-  cd "$tmp/base/$base_crate"
-  cargo build --locked --release -q
+  cd "$tree/$base_crate"
+  CARGO_INCREMENTAL=0 cargo build --locked --release -q
   LEAP_TOOLCHAIN=$base_toolchain ./native.sh
 )
-ln -sf leap-elab "$tmp/base/$base_crate/target/release/leap"
+ln -sf leap-elab "$tree/$base_crate/target/release/leap"
 ln -sf leap-elab "$PWD/leap/target/release/leap"
 # Record CLI smoke and early-cutoff results independently so a failure still gives the contributor measurements.
 smoke_ok=0

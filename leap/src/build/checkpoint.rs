@@ -6699,15 +6699,16 @@ pub(super) fn select_reusable_ws_kernel(
 /// A full hit lets the CLI pack a single edit's entire common prefix or
 /// leave a multi-module plan intact for the lane scheduler.
 pub(crate) fn covers_workspace_hits(
-    base: &super::deps::DependencySet,
+    base: super::deps::SetView<'_>,
     hits: &[(&str, &super::user_cache::Entry)],
     misses: &rustc_hash::FxHashSet<&str>,
 ) -> bool {
     let source = crate::elab::lean_meta::cache_dir();
-    let Some(sections) = super::driver::try_read_dep_kernel_sections(base, &source) else { return false };
+    let base_key = base.key();
+    let Some(sections) = super::driver::try_read_dep_kernel_sections(&base_key, base.len(), &source) else { return false };
     let selected = hits.iter().map(|&(name, e)| (name, Some(e.artifact)))
         .chain(misses.iter().map(|&name| (name, None))).collect();
-    find_ws_kernel(&source, &sections, &base.key(), &selected, hits.len()).is_some()
+    find_ws_kernel(&source, &sections, &base_key, &selected, hits.len()).is_some()
 }
 
 pub(super) fn build_dep_kernel_manifest(

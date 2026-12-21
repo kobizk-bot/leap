@@ -81,6 +81,22 @@ impl<C: Core> Elab<C> {
     }
 
     fn forall_bounded_core_named(&mut self, t: Expr, n: usize, clean: bool, names: &[Name]) -> R<(Vec<Expr>, Expr)> {
+        let (xs, body, start) = self.open_bounded_binders(t, n, clean, names)?;
+        let body = if start < xs.len() { self.m.st().instantiate_rev(body, &xs[start..]) } else { body };
+        Ok((xs, body))
+    }
+
+    /// The locals of `forallBoundedTelescope` for operations that do not inspect its body.
+    pub(in crate::elab) fn with_bounded_locals<A>(&mut self, ty: Expr, n: usize, f: impl FnOnce(&mut Self, &[Expr]) -> R<A>) -> R<A> {
+        let saved = self.m.lctx();
+        let r = self.open_bounded_binders(ty, n, false, &[]).and_then(|(xs, _, _)| f(self, &xs));
+        self.m.set_lctx(saved);
+        r
+    }
+
+    /// Open a run of dependent binders together. The returned body still needs
+    /// the locals since the last reduction, starting at the returned index.
+    fn open_bounded_binders(&mut self, t: Expr, n: usize, clean: bool, names: &[Name]) -> R<(Vec<Expr>, Expr, usize)> {
         let mut xs: Vec<Expr> = Vec::new();
         let mut t = t;
         let mut start = 0;
@@ -104,10 +120,7 @@ impl<C: Core> Elab<C> {
                 t = w;
             }
         }
-        if start < xs.len() {
-            t = self.m.st().instantiate_rev(t, &xs[start..]);
-        }
-        Ok((xs, t))
+        Ok((xs, t, start))
     }
 
     /// Lean's `instantiateForall`: the body of `t`'s binders instantiated with `args`.

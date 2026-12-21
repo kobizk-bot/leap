@@ -4345,7 +4345,7 @@ attribute's `add`, Lean's own marks `setInlineAttribute`) and the
 implementations `impls` (`setImplementedBy`), then Lean's `compileDecls` on each group with its error policy, a realization's as `realizeConst` compiles it
 (`compileRealization`). -/
 def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : CoreM Unit := do
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name × Option DeclNameGenerator)) : CoreM Unit := do
   for (n, k, attr) in inlines do
     let kind : Compiler.InlineAttributeKind := match k with
       | 0 => .inline | 1 => .noinline | 2 => .macroInline | 3 => .inlineIfReduce | _ => .alwaysInline
@@ -4357,7 +4357,7 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
       setEnv (← ofExcept (Compiler.setInlineAttribute (← getEnv) n kind))
   for (n, i) in impls do
     Lean.setImplementedBy n i
-  for (names, errors, ref, realizedFor?) in groups do
+  for (names, errors, ref, realizedFor?, gen?) in groups do
     let logErrors ← match errors with
       | .report => pure true
       | .ignore => pure false
@@ -4365,19 +4365,27 @@ def compileDeclarations (inlines : Array (Name × Nat × Bool)) (impls : Array (
         let env ← getEnv
         pure (names.any (isMarkedMeta env))
     let cache ← recordClosedTermsBefore names
-    -- At the reference Lean compiles the group at (a definition's `preDef.ref`).
-    withRef ref <| match realizedFor? with
+    -- The declaration already reserved this fork when it queued the group.
+    -- Give compileDecls the parent at that point, even when the enclosing
+    -- command has left the declaration's scope or advanced to another group.
+    let compile := withRef ref <| match realizedFor? with
       | none => compileDecls names (logErrors := logErrors)
       | some forConst => compileRealization forConst names logErrors cache
+    if let some gen := gen? then
+      let outer ← getDeclNGen
+      setDeclNGen gen
+      try compile finally setDeclNGen outer
+    else
+      compile
 
 def compileCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name × Option DeclNameGenerator)) : Command.CommandElab := fun _ =>
   Command.liftCoreM <| compileDeclarations inlines impls groups
 
 /-- Synchronous compilation in a recursive recovery attempt. A compilation error
 returns the discarded command result to the caller so it can restore the attempt. -/
 def compileRecoveryCommand (inlines : Array (Name × Nat × Bool)) (impls : Array (Name × Name))
-    (groups : Array (Array Name × CompileErrors × Syntax × Option Name)) : Command.CommandElab := fun _ =>
+    (groups : Array (Array Name × CompileErrors × Syntax × Option Name × Option DeclNameGenerator)) : Command.CommandElab := fun _ =>
   Command.liftCoreM do
     try compileDeclarations inlines impls groups
     catch _ => throwUnsupportedSyntax
@@ -4921,24 +4929,23 @@ def freshBinderName (ctx : Core.Context) (s : Core.State) : Name × Core.State :
 def addZetaDeltaFVarIds (s : Meta.State) (ids : Array FVarId) : Meta.State :=
   { s with zetaDeltaFVarIds := ids.foldl (·.insert ·) s.zetaDeltaFVarIds }
 
-/-- `cbv`'s attribute data in `env`, as JSON: the `@[cbv_opaque]` declarations, the theorems of each function's
-`@[cbv_eval]` rules in their order, and the cbv simprocs not erased with their phase (0 `pre`, 1 `eval`, 2 `post`)
-and discrimination tree keys. -/
-def cbvData (env : Environment) : String :=
-  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray.map nameToJson
+/-- The declarations marked `@[cbv_opaque]`, the theorems of each function's `@[cbv_eval]` rules in
+order, and the active simprocs with their phase (0 `pre`, 1 `eval`, 2 `post`) and discrimination keys. -/
+def cbvData (env : Environment) : Array Name × Array (Name × Array Name) × Array (Name × Nat × Array DiscrTree.Key) :=
+  let opaques := (Tactic.Cbv.cbvOpaqueExt.getState env).toArray
   let evalState := Tactic.Cbv.cbvEvalExt.getState env
   let eval := Id.run do
-    let mut out : Array Json := #[]
+    let mut out : Array (Name × Array Name) := #[]
     for (f, es) in evalState.entries do
-      out := out.push (Json.arr #[nameToJson f, Json.arr ((es.filterMap (·.thm.declName)).map nameToJson)])
+      out := out.push (f, es.filterMap (·.thm.declName))
     return out
   let s := Tactic.Cbv.cbvSimprocExtension.getState env
   let trees : Array (Nat × DiscrTree Tactic.Cbv.CbvSimprocEntry) := #[(0, s.pre), (1, s.eval), (2, s.post)]
-  let procs := trees.foldl (init := (#[] : Array Json)) fun acc (phase, t) =>
+  let procs := trees.foldl (init := (#[] : Array (Name × Nat × Array DiscrTree.Key))) fun acc (phase, t) =>
     t.values.foldl (init := acc) fun acc e =>
       if s.erased.contains e.declName then acc
-      else acc.push (Json.arr #[nameToJson e.declName, toJson phase, Json.arr (e.keys.map (Json.str ∘ keyToString))])
-  record [("opaque", Json.arr opaques), ("eval", Json.arr eval), ("simprocs", Json.arr procs)]
+      else acc.push (e.declName, phase, e.keys)
+  (opaques, eval, procs)
 
 /-!
 ## Normal form for jump arguments
@@ -5832,5 +5839,28 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
 @[noinline] unsafe def foldConstsResult {α : Type} (f : Name → α → α) (e : Expr) (init : α)
     (s : Expr.FoldConstsImpl.State) : α :=
   (Expr.FoldConstsImpl.fold f e init s).1
+
+/-- Append the pending entries of newly selected imported declarations to the
+same trie that performed earlier matches. Each entry keeps its declaration's
+index for restoring module order within a terminal node. -/
+def extendLibraryTree {α : Type} (base : Option (LazyDiscrTree (Nat × α)))
+    (extra : Array (Nat × LazyDiscrTree.PreDiscrTree α)) : LazyDiscrTree (Nat × α) := Id.run do
+  let { roots, tries } := base.getD {}
+  let mut roots := roots
+  let mut tries := tries
+  for (slot, piece) in extra do
+    for (key, i) in piece.roots do
+      let extra := piece.tries[i]!.map fun (todo, ctx, value) => (todo, ctx, slot, value)
+      match roots[key]? with
+      | none =>
+        roots := roots.insert key tries.size
+        tries := tries.push (.node #[] 0 {} extra)
+      | some j =>
+        tries := tries.modify j fun t => { t with pending := t.pending ++ extra }
+  return { roots, tries }
+
+/-- Report the failures accumulated by the import tasks in declaration order. -/
+def logLibraryFailures (failures : Array LazyDiscrTree.ImportFailure) : MetaM Unit :=
+  failures.forM LazyDiscrTree.logImportFailure
 
 end Leap

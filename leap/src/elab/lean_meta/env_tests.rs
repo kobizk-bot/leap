@@ -1065,3 +1065,46 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         drop(meta);
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn scoped_evaluation_checks_imported_callees_in_a_lane() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        elab.module = elab.m.n("Consumer");
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            rt.host.exts.layer_for_lane();
+            let module = rt.elab().module;
+            let env = environment(rt, module).unwrap();
+            let env = env.ref_handle();
+            let decl = |rt: &mut Rt<H<Native>>, n: Ref<'_, lean::Name>| {
+                let d = lean_rt::calls::find_ir_decl(rt, env.to_owned(), n.to_owned()).unwrap();
+                d.borrow().get().unwrap().to_owned()
+            };
+            let root = Obj::<lean::Name>::of_str("Lean.IR.collectUsedDecls").persist();
+            let f = rt.fun_id_of(root);
+            let caller = decl(rt, root);
+            let uses = lean_rt::calls::ir_uses(rt, env, caller.clone()).unwrap();
+            let callee = uses.borrow().iter().find(|&m| rt.fun_id_of(m) != f).expect("a direct call");
+            assert!(is_imported_for_eval(rt, env, callee).unwrap());
+            let body = decl(rt, callee);
+            let g = rt.fun_id_of(callee);
+            // Model a runtime populated by a different environment. The caller
+            // needs a private name, and the callee does only if its IR differs.
+            let previous = caller.borrow().copy_ctor();
+            rt.host.exts.resolved_ir.insert(f, previous.borrow().addr());
+            rt.host.exts.resolved_ir.insert(g, body.borrow().addr());
+            let first = load_reachable(rt, env, root).unwrap();
+            assert!(!first.same(root));
+            assert!(rt.host.exts.eval_scoped.contains_key(&(f, vec![caller.borrow().addr()])));
+            let alternate = body.borrow().copy_ctor();
+            rt.host.exts.resolved_ir.insert(g, alternate.borrow().addr());
+            let second = load_reachable(rt, env, root).unwrap();
+            assert!(!second.same(first));
+            assert!(rt.host.exts.eval_scoped.contains_key(&(f, vec![caller.borrow().addr(), body.borrow().addr()])));
+        });
+    }).unwrap().join().unwrap();
+}
