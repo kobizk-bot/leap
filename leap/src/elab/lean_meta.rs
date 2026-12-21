@@ -10227,10 +10227,11 @@ mod region_header_cache_tests {
                 let prop = m.st.prop();
                 let mv = m.new_mvar(ty, MKind::Natural);
                 let crate::expr::E::MVar(id) = m.st.get(mv) else { unreachable!() };
+                let child_value = m.new_mvar(ty, MKind::Natural);
                 let child = Box::new(TaskContext::created(rt));
 
-                // The parent and child differ by an assignment, so each switch
-                // has to undo or replay work on the native trail.
+                // Give each task its own assignment. Returning to either task
+                // must replay its trail after undoing the other assignment.
                 let m = &mut rt.elab().m;
                 m.assign(id, prop);
                 m.set_heartbeats(101);
@@ -10240,6 +10241,7 @@ mod region_header_cache_tests {
                 let parent = TaskContext::switch(rt, Some(child), false, true);
                 let m = &mut rt.elab().m;
                 assert_eq!(m.assignment(id), None);
+                m.assign(id, child_value);
                 m.set_heartbeats(203);
                 for _ in 0..5 { unit(Path::Store); }
                 let b = parts(m);
@@ -10257,11 +10259,12 @@ mod region_header_cache_tests {
                 let parent = TaskContext::switch(rt, child, false, true);
                 lean_rt::obj::set_heartbeats(b.0);
                 assert!(crate::units::by_path()[Path::State as usize] > before);
-                assert_eq!(rt.elab().m.assignment(id), None);
+                assert_eq!(rt.elab().m.assignment(id), Some(child_value));
                 assert_eq!(parts(&mut rt.elab().m), b);
                 let _ = TaskContext::switch(rt, parent, true, false);
                 lean_rt::obj::set_heartbeats(a.0);
                 let m = &mut rt.elab().m;
+                assert_eq!(m.assignment(id), Some(prop));
                 assert_eq!(parts(m), a);
                 m.set_heartbeats(a.0);
                 assert_eq!(parts(m), (a.0, 0));
