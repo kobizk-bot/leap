@@ -12857,7 +12857,7 @@ package dep
         let head = tmp.path().join("head.jsonl");
         let parse = tmp.path().join("parse.json");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = tmp.path().join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base = crate::build::deps::DependencySet::load(&base_dir);
@@ -12933,7 +12933,7 @@ package dep
         let head = tmp.path().join("head.jsonl");
         let parse = tmp.path().join("parse.json");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = tmp.path().join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base_set = crate::build::deps::DependencySet::load(&base_dir);
@@ -13132,7 +13132,7 @@ package dep
         let parse = root.join("parse.jsonl");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
 
         // Simulate an incomplete cached resolver entry left behind without `set/format`.
         let dir = root.join("resolver/abc123");
@@ -14121,7 +14121,7 @@ package dep
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -14295,7 +14295,7 @@ package dep
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");
@@ -14664,7 +14664,7 @@ package dep
         let held_legacy = state.join(format!("build-{dead_pid}-4"));
         std::fs::create_dir_all(held_legacy.join("lanes")).unwrap();
         let held_file = held_legacy.join("lanes/kernel-5.tmp.10000014.tmp");
-        let held_fd = std::fs::File::create(&held_file).unwrap();
+        let holder = crate::build::cache::tests::ChildFdHolder::open(&held_file);
 
         // 6. Symlink `build-<dead>-8` pointing outside `.lake/leap` (must never follow or delete target).
         let external = root.join("external-target");
@@ -14693,8 +14693,8 @@ package dep
         assert!(external.join("keep.txt").is_file(), "symlink target must not be touched");
         assert!(!abandoned_old.exists(), "abandoned build-old-* must be reclaimed");
 
-        // Closing the held fd allows the next sweep to reclaim `held_legacy`.
-        drop(held_fd);
+        // Once the child holding the fd exits and is reaped, the next sweep must reclaim `held_legacy`.
+        holder.release();
         super::sweep_abandoned_build_dirs_in(&state);
         assert!(!held_legacy.exists(), "released legacy build dir must be reclaimed");
 

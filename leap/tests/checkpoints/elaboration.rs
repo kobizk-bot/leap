@@ -848,3 +848,15 @@ fn result_out_param_support_requires_coe_m() {
 fn native_simprocs_match_mdata_like_stock() {
     check_project(&[("Aeneas", include_str!("../fixtures/simproc_mdata.lean"))]);
 }
+
+#[test]
+fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
+}
+
+/// Lazily compiled imported `Lean.ParserDescr` parsers match stock Lean when forced via
+/// `runParserCategory`, `collectTokens`, and `collectKinds`.
+#[test]
+fn lazy_imported_parsers_match_stock_when_forced() {
+    check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
+}

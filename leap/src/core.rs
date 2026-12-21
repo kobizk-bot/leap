@@ -506,6 +506,14 @@ pub trait Core: 'static {
     fn is_assignable(&self, m: u32) -> bool;
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
+    /// Replace a metavariable's direct assignment by an equivalent one (path compression).
+    fn reassign_pub(&mut self, m: u32, v: Expr);
+    /// Replace a universe metavariable's assignment by an equivalent one (path compression).
+    fn lreassign_pub(&mut self, m: u32, l: Level);
+    /// Current length of the metavariable undo trail.
+    fn trail_len(&self) -> usize;
+    /// Expression and universe metavariables compressed since trail index `from`.
+    fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>);
     fn assign(&mut self, m: u32, v: Expr);
     /// Assign after checking the candidate against the metavariable's local context and occurs check.
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
@@ -1810,6 +1818,18 @@ impl Core for Meta {
     }
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         Meta::assign_delayed(self, m, fvars, pending)
+    }
+    fn reassign_pub(&mut self, m: u32, v: Expr) {
+        Meta::reassign_pub(self, m, v)
+    }
+    fn lreassign_pub(&mut self, m: u32, l: Level) {
+        Meta::lreassign_pub(self, m, l)
+    }
+    fn trail_len(&self) -> usize {
+        Meta::trail_len(self)
+    }
+    fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>) {
+        Meta::reassigned_since(self, from)
     }
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
         let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };

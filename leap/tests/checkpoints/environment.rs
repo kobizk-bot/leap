@@ -2430,7 +2430,7 @@ fn disk_full_cleans_up_dependency_sets_and_bundle_outputs() {
         if target == "bundle-copy" { assert!(text.contains("/lsp-server/"), "{text}"); }
     };
     std::fs::write(dir.join("head"), "").unwrap();
-    std::fs::write(dir.join("parse"), r#"{"builtin":{}}"#).unwrap();
+    std::fs::write(dir.join("parse"), r#"{"builtin":{"inits":[],"kinds":[]}}"#).unwrap();
     run(&["deps-empty", "head", "parse", "empty"], "builtin-parser.jsonl", "builtin-parser.jsonl");
     assert!(!std::fs::read_dir(dir).unwrap().any(|e| e.unwrap().file_name().as_encoded_bytes().starts_with(b"empty")));
     let bundle = ["bundle-programs", "programs"];

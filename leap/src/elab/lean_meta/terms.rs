@@ -2291,6 +2291,7 @@ struct Pass1Ctx<'a> {
     coverage: Option<&'a mut CoverageMemo>,
     has_unbound_lean_mvar: Option<&'a mut bool>,
     visiting_lean: rustc_hash::FxHashSet<crate::name::Name>,
+    compressed: Option<&'a mut Compressed>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -2328,6 +2329,7 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         coverage: None,
         has_unbound_lean_mvar: None,
         visiting_lean: Default::default(),
+        compressed: None,
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
     if !has_del {
@@ -2469,7 +2471,13 @@ fn direct_mvar_val<C: Core>(
             if ctx.visiting_lean.insert(key) {
                 let res = pass1_direct(rt, val, ctx, false, false);
                 ctx.visiting_lean.remove(&key);
-                return res.map(Some);
+                let (out, has_del) = res?;
+                if !out.borrow().same(val)
+                    && let Some(comp) = ctx.compressed.as_deref_mut()
+                {
+                    comp.exprs.push((name.to_owned(), out.clone()));
+                }
+                return Ok(Some((out, has_del)));
             }
         }
     }
@@ -2516,7 +2524,13 @@ fn direct_mvar_val<C: Core>(
         if ctx.visiting_lean.insert(key) {
             let res = pass1_direct(rt, val, ctx, false, false);
             ctx.visiting_lean.remove(&key);
-            return res.map(Some);
+            let (out, has_del) = res?;
+            if !out.borrow().same(val)
+                && let Some(comp) = ctx.compressed.as_deref_mut()
+            {
+                comp.exprs.push((name.to_owned(), out.clone()));
+            }
+            return Ok(Some((out, has_del)));
         }
     }
     Ok(None)
@@ -2615,7 +2629,8 @@ fn pass1_level<C: Core>(
         && let Some(mctx) = ctx.mctx
         && constructors::level_bits(rt, cur.borrow())? & (1 << 32) != 0
     {
-        let next = instantiate_frozen_level(rt, mctx, cur.borrow())?;
+        let comp = ctx.compressed.as_deref_mut().map(|c| &mut c.levels);
+        let next = instantiate_frozen_level_compress(rt, mctx, cur.borrow(), comp)?;
         if !next.borrow().same(cur.borrow()) {
             cur = next;
         }
@@ -2901,7 +2916,7 @@ fn native_covers_mctx_bounded<C: Core>(
                     None => Some(None),
                     Some(lv) => {
                         let fvars_clean = rt.host.hs.fvar_alts().is_empty();
-                        let allow_non_ptr = (!require_pointer_identity || is_wb) && fvars_clean;
+                        let allow_non_ptr = !require_pointer_identity && fvars_clean;
                         if lv.borrow().is_external() {
                             match super::handles::handle_id(lv.borrow().erase()).ok() {
                                 Some((super::handles::K_EXPR, id)) if id == v.0 => Some(None),
@@ -3021,7 +3036,8 @@ fn pass1_direct<C: Core>(
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    let maybe_known = er.is_external() || rt.host.hs.has_conv_expr(er.addr());
+    let maybe_known = er.is_external()
+        || (!ctx.require_pointer_identity && rt.host.hs.has_conv_expr(er.addr()));
     if maybe_known && let Some(x) = known_expr(&mut rt.host, m)? {
         let head_is_mvar = in_app_head && store_head_is_mvar(rt, x);
         if !head_is_mvar {
@@ -3706,6 +3722,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 };
             if !skip_stale_wb {
                 let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+                if !v_p1.borrow().same(v_lean)
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
+                {
+                    comp.exprs.push((pname.to_owned(), v_p1.clone()));
+                }
                 return Ok(Some(v_p1));
             }
         }
@@ -3728,6 +3749,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
         {
             let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+            if !v_p1.borrow().same(v_lean)
+                && let Some(comp) = self.p1.compressed.as_deref_mut()
+            {
+                comp.exprs.push((pname.to_owned(), v_p1.clone()));
+            }
             return Ok(Some(v_p1));
         }
         Ok(None)
@@ -3828,6 +3854,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         &mut self,
         rt: &mut Rt<H<C>>,
         pending_key: MVarKey,
+        pending_lean_name: Option<Ref<'_, lean::Name>>,
     ) -> R<()> {
         debug_assert!(self.in_outer_mode());
         if !self.already_normalized.insert(pending_key) {
@@ -3853,47 +3880,52 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             let a_lean = lean_term(rt, a_nat)?;
             let (a_p1, _) = pass1_direct(rt, a_lean.borrow(), self.p1, false, false)?;
             let a_new = self.visit(rt, a_p1.borrow(), false)?;
-            if !a_new.borrow().same(a_lean.borrow())
-                && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
-            {
-                // Keep saved-context normalization isolated from native write-back whenever
-                // `mctx` diverges from the engine's own normalization of `a_nat`. Check
-                // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
-                // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
-                let allow_wb = if self.p1.lean_first
-                    && !self.p1.e_assign_empty
-                    && let Some(mctx) = self.p1.mctx
+            if !a_new.borrow().same(a_lean.borrow()) {
+                if let Some(pname) = pending_lean_name
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
                 {
-                    let cov = if self.p1.require_pointer_identity {
-                        None
+                    comp.exprs.push((pname.to_owned(), a_new.clone()));
+                }
+                if let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())? {
+                    // Keep saved-context normalization isolated from native write-back whenever
+                    // `mctx` diverges from the engine's own normalization of `a_nat`. Check
+                    // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
+                    // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
+                    let allow_wb = if self.p1.lean_first
+                        && !self.p1.e_assign_empty
+                        && let Some(mctx) = self.p1.mctx
+                    {
+                        let cov = if self.p1.require_pointer_identity {
+                            None
+                        } else {
+                            self.p1.coverage.as_deref_mut()
+                        };
+                        if native_covers_mctx(
+                            rt,
+                            mctx,
+                            a_nat,
+                            self.p1.e_assign_empty,
+                            self.p1.d_assign_empty,
+                            self.p1.l_assign_empty,
+                            true,
+                            false,
+                            cov,
+                        ) {
+                            true
+                        } else {
+                            let snap = rt.elab().m.save();
+                            let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
+                            rt.elab().m.restore(snap);
+                            a_nat_norm == a_new_nat
+                        }
                     } else {
-                        self.p1.coverage.as_deref_mut()
-                    };
-                    if native_covers_mctx(
-                        rt,
-                        mctx,
-                        a_nat,
-                        self.p1.e_assign_empty,
-                        self.p1.d_assign_empty,
-                        self.p1.l_assign_empty,
-                        true,
-                        false,
-                        cov,
-                    ) {
                         true
-                    } else {
-                        let snap = rt.elab().m.save();
-                        let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
-                        rt.elab().m.restore(snap);
-                        a_nat_norm == a_new_nat
-                    }
-                } else {
-                    true
-                };
-                if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
-                    self.p1.cache.clear();
-                    if let Some(mc) = self.p1.coverage.as_deref_mut() {
-                        mc.clear();
+                    };
+                    if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
+                        self.p1.cache.clear();
+                        if let Some(mc) = self.p1.coverage.as_deref_mut() {
+                            mc.clear();
+                        }
                     }
                 }
             }
@@ -3962,7 +3994,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                     if self.is_resolvable_pending(rt, entry.pending_key, pname)? {
                         return self.visit_delayed(rt, &entry, &args);
                     }
-                    self.normalize_unresolvable_pending(rt, entry.pending_key)?;
+                    self.normalize_unresolvable_pending(rt, entry.pending_key, pname)?;
                 }
             }
         }
@@ -4409,6 +4441,19 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
     })
 }
 
+/// Compressed assignments collected while instantiating metavariables against a Lean `MetavarContext`.
+#[derive(Default)]
+pub(super) struct Compressed {
+    pub(super) exprs: Vec<(Obj<lean::Name>, Obj<lean::Expr>)>,
+    pub(super) levels: Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+}
+
+impl Compressed {
+    pub(super) fn is_empty(&self) -> bool {
+        self.exprs.is_empty() && self.levels.is_empty()
+    }
+}
+
 /// `instantiateMVars e` under Lean's metavariable context `mctx`, which assigns metavariables the engine leaves
 /// unassigned (values with locals it does not know): the engine's instantiation, then each application of a
 /// metavariable `mctx` assigns replaced by its value applied to the arguments (beta-reduced), and of a delayed-assigned
@@ -4416,7 +4461,7 @@ pub fn replace_with<C: Core>(rt: &mut Rt<H<C>>, e: E, f: Ref) -> R<Obj<lean::Exp
 /// `instantiateMVars` does.
 pub fn instantiate_mvars_in<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, e: E) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, false)
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, false, None)
 }
 
 /// Read a materialized context directly. Its names and bindings describe the saved state even if
@@ -4440,7 +4485,7 @@ pub(super) fn instantiate_frozen_mvars<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<lea
     inst_assign_go(rt, mctx, e, &mut done, false, true)
 }
 
-pub(super) use levels::instantiate_frozen_level;
+pub(super) use levels::{instantiate_frozen_level, instantiate_frozen_level_compress};
 
 /// What one instantiation has made of the terms it instantiated (Lean's `instantiateMVars` cache): by each term's
 /// address, the term itself (held, so that the address stays its own) and its instantiation; and of each delayed
@@ -4475,6 +4520,7 @@ struct LiveFullKey {
     fvar_of_len: usize,
     lean_first: bool,
     require_pointer_identity: bool,
+    record_compress: bool,
     context_swap_gen: u64,
 }
 
@@ -4583,6 +4629,7 @@ fn live_full_key<C: Core>(
     rt: &mut Rt<H<C>>,
     lean_first: bool,
     require_pointer_identity: bool,
+    record_compress: bool,
 ) -> LiveFullKey {
     let fvar_map_gen = rt.host.hs.fvar_map_gen();
     let alts_generation = rt.host.hs.alts_generation();
@@ -4601,6 +4648,7 @@ fn live_full_key<C: Core>(
         fvar_of_len,
         lean_first,
         require_pointer_identity,
+        record_compress,
         context_swap_gen,
     }
 }
@@ -4616,7 +4664,17 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     e: E,
 ) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first)
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true, None)
+}
+
+pub(super) fn instantiate_live_mvars_compress<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    e: E,
+    out: &mut Compressed,
+) -> R<Obj<lean::Expr>> {
+    let lean_first = rt.host.hs.lean_assigned_values;
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true, Some(out))
 }
 
 fn instantiate_live_mvars_mode<C: Core>(
@@ -4625,12 +4683,14 @@ fn instantiate_live_mvars_mode<C: Core>(
     e: E,
     lean_first: bool,
     require_pointer_identity: bool,
+    out: Option<&mut Compressed>,
 ) -> R<Obj<lean::Expr>> {
     if (expr_flags(rt, e)? >> 41) & 3 == 0 {
         return Ok(e.to_owned());
     }
+    let record_compress = out.is_some();
     let renames = rt.host.hs.renames();
-    let full_key = live_full_key(rt, lean_first, require_pointer_identity);
+    let full_key = live_full_key(rt, lean_first, require_pointer_identity, record_compress);
     let mut cache = match rt.host.live_inst_cache.take() {
         Some(mut c) => {
             c.refresh(mctx, renames, full_key, rt.host.hs.generated_mvar_gen());
@@ -4638,7 +4698,7 @@ fn instantiate_live_mvars_mode<C: Core>(
         }
         None => LiveInstCache::new(mctx, renames, full_key, rt.host.hs.generated_mvar_gen()),
     };
-    let res = instantiate_live_mvars_with(rt, mctx, e, lean_first, require_pointer_identity, &mut cache);
+    let res = instantiate_live_mvars_with(rt, mctx, e, lean_first, require_pointer_identity, &mut cache, out);
     if res.is_ok() {
         rt.host.live_inst_cache = Some(cache);
     }
@@ -4652,20 +4712,26 @@ fn instantiate_live_mvars_with<C: Core>(
     lean_first: bool,
     require_pointer_identity: bool,
     cache: &mut LiveInstCache,
+    mut compressed: Option<&mut Compressed>,
 ) -> R<Obj<lean::Expr>> {
     if let Some((_, r)) = cache.root_results.get(&e.addr()) {
         return Ok(r.clone());
     }
+    let record_compress = compressed.is_some();
     // Complete-root native fast path: when `e` is a known native expression and `mctx` neither
     // adds nor overrides any reachable assignment, run full Pass 1 + Pass 2 natively in `Store`
     // and store the final result only in `root_results` (never in the Pass-1 cache).
     // When `require_pointer_identity` is false (`instantiate_mvars_in` for info-tree freezing),
     // non-external Lean wrappers around native terms are also converted at the root so nested
     // delayed proofs stay in `Store`.
+    // When `record_compress` is true and `mctx` carries Lean-side assignments, keep the Pass 1/2
+    // walk so Lean-side path compressions are recorded into `compressed`.
     let er = e.erase();
-    let try_native_root = (!require_pointer_identity && rt.host.hs.fvar_alts().is_empty())
-        || er.is_external()
-        || rt.host.hs.has_conv_expr(er.addr());
+    let allow_native_root = !record_compress || (cache.e_assign_empty && cache.l_assign_empty);
+    let try_native_root = allow_native_root
+        && (er.is_external()
+            || (!require_pointer_identity
+                && (rt.host.hs.fvar_alts().is_empty() || rt.host.hs.has_conv_expr(er.addr()))));
     if try_native_root
         && let Some(x) = known_expr(&mut rt.host, e)?
         && native_covers_mctx(
@@ -4675,16 +4741,22 @@ fn instantiate_live_mvars_with<C: Core>(
             Some(&mut cache.coverage),
         )
     {
+        let trail_before = rt.elab().m.trail_len();
         let wb_before = rt.elab().m.delayed_wb_epoch();
         let r = rt.elab().m.instantiate_mvars(x);
-        if rt.elab().m.delayed_wb_epoch() != wb_before {
+        let did_compress = record_compress && rt.elab().m.trail_len() > trail_before;
+        if rt.elab().m.delayed_wb_epoch() != wb_before || did_compress {
             cache.clear_entries();
         }
         let out = if r == x { e.to_owned() } else { lean_term(rt, r)? };
-        cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
+        if !did_compress {
+            cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
+        }
         return Ok(out);
     }
+    let trail_before = rt.elab().m.trail_len();
     let wb_before = rt.elab().m.delayed_wb_epoch();
+    let comp_before = compressed.as_deref().map_or(0, |c| c.exprs.len() + c.levels.len());
     let mut p1 = Pass1Ctx {
         mctx: Some(mctx),
         e_assign_empty: cache.e_assign_empty,
@@ -4696,6 +4768,7 @@ fn instantiate_live_mvars_with<C: Core>(
         coverage: Some(&mut cache.coverage),
         has_unbound_lean_mvar: Some(&mut cache.has_unbound_lean_mvar),
         visiting_lean: Default::default(),
+        compressed: compressed.as_deref_mut(),
     };
     let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
     let out = if !has_del {
@@ -4704,10 +4777,19 @@ fn instantiate_live_mvars_with<C: Core>(
         let mut p2 = LeanDelayedPass2::new(&mut p1);
         p2.visit(rt, e1.borrow(), false)?
     };
-    if rt.elab().m.delayed_wb_epoch() != wb_before {
-        cache.root_results.clear();
+    let did_compress = record_compress
+        && (rt.elab().m.trail_len() > trail_before
+            || compressed.as_deref().map_or(0, |c| c.exprs.len() + c.levels.len()) > comp_before);
+    if did_compress {
+        // Drop cached entries computed against the pre-compression `mctx` so reusing an older
+        // uncompressed `mctx` will not falsely skip recording compression.
+        cache.clear_entries();
+    } else {
+        if rt.elab().m.delayed_wb_epoch() != wb_before {
+            cache.root_results.clear();
+        }
+        cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
     }
-    cache.root_results.insert(e.addr(), (e.to_owned(), out.clone()));
     Ok(out)
 }
 
@@ -6838,6 +6920,47 @@ mod tests {
                         eq(rt, res6.borrow(), prop_lean.borrow(), false).unwrap(),
                         "5h.6: Lean delayed assignment over native ?p := ?q (?q := Prop) must resolve to Prop"
                     );
+
+                    // 5h.7: `instantiate_live_mvars` and `instantiate_live_mvars_compress` must
+                    // preserve pointer identity of unchanged non-external Lean subterms both when
+                    // `lean_assigned_values == false` and after the enclosing non-external Lean
+                    // `App` has crossed to native (`hs.conv`).
+                    let m7_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let m7_id = mvid(m7_e, rt);
+                    rt.elab().m.assign(m7_id, prop_nat);
+                    let m7_lean = lean_term(rt, m7_e).unwrap();
+                    let f7_lean = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat.succ"), Obj::list_of(std::iter::empty())).unwrap();
+                    let sub7_lean = mk_app(rt, f7_lean.clone(), prop_lean.clone()).unwrap();
+                    let app7_lean = mk_app(rt, sub7_lean.clone(), m7_lean.clone()).unwrap();
+                    // Convert shared `app7_lean` to native so `hs.has_conv_expr(app7_lean.addr())` is true.
+                    let _pin7 = app7_lean.clone();
+                    let _ = super::super::handles::to_expr(&mut rt.host, app7_lean.borrow().erase()).unwrap();
+                    assert!(rt.host.hs.has_conv_expr(app7_lean.borrow().addr()));
+                    let outer7_lean = mk_app(rt, f7_lean, app7_lean.clone()).unwrap();
+                    for &lean_vals in &[false, true] {
+                        rt.host.hs.lean_assigned_values = lean_vals;
+                        let r7 = instantiate_live_mvars(rt, mctx.borrow(), app7_lean.borrow()).unwrap();
+                        let ExprView::App(r7a) = r7.borrow().view(rt).unwrap() else { unreachable!() };
+                        assert!(
+                            r7a.fn_(rt).unwrap().same(sub7_lean.borrow()),
+                            "5h.7 (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
+                        );
+                        let mut comp7 = Compressed::default();
+                        let r7c = instantiate_live_mvars_compress(rt, mctx.borrow(), app7_lean.borrow(), &mut comp7).unwrap();
+                        let ExprView::App(r7ca) = r7c.borrow().view(rt).unwrap() else { unreachable!() };
+                        assert!(
+                            r7ca.fn_(rt).unwrap().same(sub7_lean.borrow()),
+                            "5h.7 compress (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
+                        );
+                        let mut comp7o = Compressed::default();
+                        let r7o = instantiate_live_mvars_compress(rt, mctx.borrow(), outer7_lean.borrow(), &mut comp7o).unwrap();
+                        let ExprView::App(r7oa) = r7o.borrow().view(rt).unwrap() else { unreachable!() };
+                        let ExprView::App(r7ia) = r7oa.arg(rt).unwrap().view(rt).unwrap() else { unreachable!() };
+                        assert!(
+                            r7ia.fn_(rt).unwrap().same(sub7_lean.borrow()),
+                            "5h.7 compress interior (lean_assigned_values={lean_vals}): converted interior Lean subterm must keep pointer identity"
+                        );
+                    }
                 }
 
                 rt.elab().m.restore(snap_5g);
