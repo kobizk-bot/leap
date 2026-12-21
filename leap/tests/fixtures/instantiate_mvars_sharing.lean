@@ -58,6 +58,15 @@ unsafe def runEngine : MetaM Unit := do
   let b ← instantiateMVars (mkApp2 (mkConst ``Nat.add) f k)
   same "instantiateMVars keeps the term's own subterm" b.appFn!.appArg! f
   same "instantiateMVars unifier-assigned value across calls" b.appArg! a.appArg!
+  let raw := mkApp2 (mkConst ``Nat.add) f k
+  let _ ← inferType raw
+  let bConv ← instantiateMVars raw
+  same "instantiateMVars keeps subterm after inferType" bConv.appFn!.appArg! f
+  let inner := mkApp (mkConst ``Nat.add) f
+  let rawNested := mkApp2 (mkConst ``Nat.add) (mkNatLit 9) (mkApp inner k)
+  let _ ← inferType rawNested.appArg!
+  let bNested ← instantiateMVars rawNested
+  same "instantiateMVars keeps interior subterm after inferType" bNested.appArg!.appFn! inner
 
 /--
 info: instantiateMVars unifier-assigned value: shared
@@ -65,6 +74,10 @@ info: instantiateMVars unifier-assigned value: shared
 info: instantiateMVars keeps the term's own subterm: shared
 ---
 info: instantiateMVars unifier-assigned value across calls: shared
+---
+info: instantiateMVars keeps subterm after inferType: shared
+---
+info: instantiateMVars keeps interior subterm after inferType: shared
 -/
 #guard_msgs in #eval runEngine
 
@@ -74,9 +87,13 @@ unsafe def runBinder : MetaM Unit := do
     let q ← mkFreshExprMVar nat
     let _ ← isDefEq q (mkApp (mkConst ``Nat.succ) (mkNatLit 4))
     let some qv ← getExprMVarAssignment? q.mvarId! | throwError "unassigned"
+    let f := mkApp (mkConst ``Nat.succ) (mkNatLit 8)
     let body := mkApp2 (mkConst ``Nat.add) q x
     let i ← instantiateMVars body
     same "instantiateMVars of a term with no value Lean code assigned" i.appFn!.appArg! qv
+    let bodySub := mkApp2 (mkConst ``Nat.add) f q
+    let iSub ← instantiateMVars bodySub
+    same "instantiateMVars keeps subterm with no Lean-assigned mvars" iSub.appFn!.appArg! f
     let lam ← mkLambdaFVars #[x] body
     same "mkLambdaFVars body keeps the assigned value" lam.bindingBody!.appFn!.appArg! qv
     let c := mkApp (mkConst ``Nat.succ) (mkNatLit 5)
@@ -85,6 +102,8 @@ unsafe def runBinder : MetaM Unit := do
 
 /--
 info: instantiateMVars of a term with no value Lean code assigned: shared
+---
+info: instantiateMVars keeps subterm with no Lean-assigned mvars: shared
 ---
 info: mkLambdaFVars body keeps the assigned value: shared
 ---

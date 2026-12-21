@@ -2901,7 +2901,7 @@ fn native_covers_mctx_bounded<C: Core>(
                     None => Some(None),
                     Some(lv) => {
                         let fvars_clean = rt.host.hs.fvar_alts().is_empty();
-                        let allow_non_ptr = (!require_pointer_identity || is_wb) && fvars_clean;
+                        let allow_non_ptr = !require_pointer_identity && fvars_clean;
                         if lv.borrow().is_external() {
                             match super::handles::handle_id(lv.borrow().erase()).ok() {
                                 Some((super::handles::K_EXPR, id)) if id == v.0 => Some(None),
@@ -3021,7 +3021,8 @@ fn pass1_direct<C: Core>(
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    let maybe_known = er.is_external() || rt.host.hs.has_conv_expr(er.addr());
+    let maybe_known = er.is_external()
+        || (!ctx.require_pointer_identity && rt.host.hs.has_conv_expr(er.addr()));
     if maybe_known && let Some(x) = known_expr(&mut rt.host, m)? {
         let head_is_mvar = in_app_head && store_head_is_mvar(rt, x);
         if !head_is_mvar {
@@ -4616,7 +4617,7 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     e: E,
 ) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first)
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true)
 }
 
 fn instantiate_live_mvars_mode<C: Core>(
@@ -4663,9 +4664,9 @@ fn instantiate_live_mvars_with<C: Core>(
     // non-external Lean wrappers around native terms are also converted at the root so nested
     // delayed proofs stay in `Store`.
     let er = e.erase();
-    let try_native_root = (!require_pointer_identity && rt.host.hs.fvar_alts().is_empty())
-        || er.is_external()
-        || rt.host.hs.has_conv_expr(er.addr());
+    let try_native_root = er.is_external()
+        || (!require_pointer_identity
+            && (rt.host.hs.fvar_alts().is_empty() || rt.host.hs.has_conv_expr(er.addr())));
     if try_native_root
         && let Some(x) = known_expr(&mut rt.host, e)?
         && native_covers_mctx(
@@ -6838,6 +6839,41 @@ mod tests {
                         eq(rt, res6.borrow(), prop_lean.borrow(), false).unwrap(),
                         "5h.6: Lean delayed assignment over native ?p := ?q (?q := Prop) must resolve to Prop"
                     );
+
+                    // 5h.7: `instantiate_live_mvars` must preserve pointer identity of unchanged
+                    // non-external Lean subterms both when `lean_assigned_values == false` and after
+                    // the enclosing non-external Lean `App` has crossed to native (`hs.conv`).
+                    let m7_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let m7_id = mvid(m7_e, rt);
+                    rt.elab().m.assign(m7_id, prop_nat);
+                    let m7_lean = lean_term(rt, m7_e).unwrap();
+                    let f7_lean = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat.succ"), Obj::list_of(std::iter::empty())).unwrap();
+                    let sub7_lean = mk_app(rt, f7_lean.clone(), constructors::mk_nat_lit(7)).unwrap();
+                    let app7_lean = mk_app(rt, sub7_lean.clone(), m7_lean.clone()).unwrap();
+                    // Convert `app7_lean` to native so `hs.has_conv_expr(app7_lean.addr())` is true.
+                    let _ = to_expr(&mut rt.host, app7_lean.borrow().erase()).unwrap();
+                    assert!(rt.host.hs.has_conv_expr(app7_lean.borrow().addr()));
+                    for &lean_vals in &[false, true] {
+                        rt.host.hs.lean_assigned_values = lean_vals;
+                        let r7 = instantiate_live_mvars(rt, mctx.borrow(), app7_lean.borrow()).unwrap();
+                        let ExprView::App(r7a) = r7.borrow().view(rt).unwrap() else { unreachable!() };
+                        assert!(
+                            r7a.fn_(rt).unwrap().same(sub7_lean.borrow()),
+                            "5h.7 (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
+                        );
+                    }
+                    // Also check interior non-external converted node reached inside `pass1_direct`.
+                    let outer7_lean = mk_app(rt, f7_lean, app7_lean.clone()).unwrap();
+                    for &lean_vals in &[false, true] {
+                        rt.host.hs.lean_assigned_values = lean_vals;
+                        let r7o = instantiate_live_mvars(rt, mctx.borrow(), outer7_lean.borrow()).unwrap();
+                        let ExprView::App(r7oa) = r7o.borrow().view(rt).unwrap() else { unreachable!() };
+                        let ExprView::App(r7ia) = r7oa.arg(rt).unwrap().view(rt).unwrap() else { unreachable!() };
+                        assert!(
+                            r7ia.fn_(rt).unwrap().same(sub7_lean.borrow()),
+                            "5h.7 interior (lean_assigned_values={lean_vals}): converted interior Lean subterm must keep pointer identity"
+                        );
+                    }
                 }
 
                 rt.elab().m.restore(snap_5g);
