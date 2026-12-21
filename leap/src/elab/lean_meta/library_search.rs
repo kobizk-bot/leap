@@ -11,9 +11,9 @@
 //! allocating zero `ConstantInfo` / `Expr` objects) and places surviving constants into compact 8-byte
 //! buckets keyed by `(root_head, eq_ty_and_lhs_or_rhs)`. Stage 2 materializes ONLY the bucket(s)
 //! matching the current query (typically ~200–1000 constants out of ~350k), sorted in exact
-//! `(modIdx, moduleDataOrder)` order. A terminal wildcard needs only the eligibility checks;
-//! remaining declarations run Lean's `addConstImportData` and `addImport`. The imported tree
-//! grows as queries reach new buckets. Lean's `extractKeys` and `getMatch` process both kinds.
+//! `(modIdx, moduleDataOrder)` order. Outside the public scope, a terminal wildcard with simple
+//! domains needs only the eligibility checks. Other declarations run Lean's `addConstImportData`
+//! and `addImport`. Lean's `extractKeys` and `getMatch` process the growing tree.
 #![forbid(unsafe_code)]
 
 use super::MetaHost;
@@ -1560,8 +1560,8 @@ fn index_alias<B: StaticExpr>(
 
 /// Cases where withNewLocalInstancesImp can classify a binder without
 /// reducing its type. Opening the telescope replaces bound variables by
-/// local declarations, which cannot reduce. A rigid constant is already
-/// known in the environment and cannot unfold at reducible transparency.
+/// local declarations, which cannot reduce. A rigid constant cannot
+/// unfold at reducible transparency, but must be visible to the search.
 fn quick_domain<B: StaticExpr>(b: &mut B, mut dom: B::Id) -> bool {
     while let Some((_, body)) = b.peel_pi(dom) { dom = body; }
     while let Some((f, _)) = b.peel_app(dom) { dom = f; }
@@ -2090,8 +2090,11 @@ fn populate_batch<C: Core>(
     let mut cached_mod_idx = u32::MAX;
     let mut cached_mod_name: Option<Obj<lean::Name>> = None;
 
+    // In the public scope even a rigid binder type can come from a private
+    // import. Let forallTelescope report the failed lookup and omit the entry.
+    let all_imports_visible = !super::env::exporting(env.borrow());
     for &e in entries {
-        if rt.host.exts.library_search.as_ref().expect("import index").terminal_stars.contains(&e) {
+        if all_imports_visible && rt.host.exts.library_search.as_ref().expect("import index").terminal_stars.contains(&e) {
             let name = rt.host.elab_ref().m.env().name_at(e.idx());
             let name = super::syntax::lean_name_owned(&mut rt.host, name);
             if calls::lazy_discr_blacklist(rt, env.clone(), name.clone())?
