@@ -8807,7 +8807,6 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
     }
     if let Some(dec) = fast_decoder.as_ref() {
         dec.save_disk_cache(in_lane);
-        dec.report_verify();
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));
@@ -12856,13 +12855,28 @@ fn visible_parser_const_name<C: Core>(
     if !checked_env.engine() || has_lean_async(checked_env) {
         return Ok(None);
     }
+    let id = checked_env.scope();
+    if id != 0 && rt.host.exts.realizations.active() != id {
+        return Ok(None);
+    }
     let n = super::syntax::native_name_ref(&mut rt.host, decl_name);
     let consts = checked_env.constants();
-    if retired_constant(rt, consts, n, checked_env.exporting()).is_some()
-        || extra_constant(consts, n).is_some()
-        || hidden(rt, checked_env, n)
-        || commit_abandoned(&rt.host, n)
-    {
+    // Run the entire visibility guard inside `in_environments_view`, mirroring `lookup_entry` /
+    // `environment_entry` (`env.rs:4275-4343`), so both binding checks and `resolve`/`contains_public`
+    // observe the environment's view rather than any active native `branch_view`.
+    let visible = in_environments_view(rt, |rt| {
+        if kernel_only_binding(rt, consts, n)
+            || retired_constant(rt, consts, n, checked_env.exporting()).is_some()
+            || extra_constant(consts, n).is_some()
+            || hidden(rt, checked_env, n)
+            || commit_abandoned(&rt.host, n)
+        {
+            return false;
+        }
+        matches!(rt.elab().m.resolve(n), Some(Resolved::Indexed { .. }))
+            && (!checked_env.exporting() || rt.elab().m.contains_public(n))
+    });
+    if !visible {
         return Ok(None);
     }
     if !(is_imported_for_eval(rt, env_obj, decl_name)? || ir_decl_map_allows_direct(rt, env_obj, decl_name)?) {
