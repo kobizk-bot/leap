@@ -115,10 +115,10 @@ pub enum Bi {
     ArrayInsert,
     /// `Array.getInternal` and `Array.uget` (owned element), their `Borrowed` forms, by a `Nat` or a `USize` index.
     Get { owned: bool, usize: bool },
-    /// `Array.get!InternalBorrowed`, and `Array.get!Internal` in bounds.
+    /// `Array.get!Internal` and `Array.get!InternalBorrowed`, in bounds.
     GetD { owned: bool },
     Push,
-    /// `Array.set` (by a `Nat` index) and `Array.uset` (by a `USize` index).
+    /// `Array.set`, `Array.set!`, and `Array.setIfInBounds` (by a `Nat` index, in bounds) and `Array.uset` (by a `USize` index).
     Set { usize: bool },
     /// `Array.swap` and `Array.swapIfInBounds`.
     Swap,
@@ -1361,8 +1361,12 @@ mod bi_tests {
         assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e1.borrow().addr() as u64]), Some(1));
         assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e2.borrow().addr() as u64]), Some(0));
         assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e3.borrow().addr() as u64]), None);
+    }
 
-        // `Bi::GetD` and `Bi::Set` fall back on out-of-bounds and non-scalar indices without consuming owned arguments.
+    #[test]
+    fn inline_array_get_and_set_fall_back_out_of_bounds() {
+        let big_nat = Obj::<crate::view::Nat>::of_big(num_bigint::BigInt::from(1u128 << 100));
+        let big_w = big_nat.borrow().addr() as u64;
         let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
         let def = Obj::string("d");
         let val = Obj::string("v");

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) now report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
 - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
 - `leap cache get --baseline=ID` takes a workspace's dependencies as the published producer ID (the nightly build of main) built them, of the same Lean core and artifact format, as the workspace's dependency set, which builds then use as it is: for comparing binaries over the same dependencies. `leap cache build-baseline` and `leap cache pack-baseline DIR` make a baseline of a workspace.
 - What a top package's build derived from its dependency set travels as a pack of the kernel image and one of the snapshot, without the startup caches, and enters a user's cache only for the dependency set the user's own workspace makes of the package's modules, from their sources and the artifacts it took under its own keys, and only when it loads over that set: a kernel image made over it serves a workspace of part of the set only when that workspace imports one of the package's modules.
