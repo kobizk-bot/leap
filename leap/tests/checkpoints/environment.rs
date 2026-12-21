@@ -2569,3 +2569,19 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     }
     run("", 0);
 }
+
+/// The same inference steps after asynchronous declarations must see the
+/// same fractional starting point whether the kernel or info conversion finishes first.
+#[test]
+fn asynchronous_lint_timing_preserves_heartbeat_reads() {
+    let project = fixture(&[("CompPoly", include_str!("../fixtures/lint_heartbeats.lean"))]);
+    let read = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &log), ["CompPoly"]);
+        let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+        assert!(messages.contains("readings #["), "{messages}");
+        messages
+    };
+    assert_eq!(read("sync"), read("defer"));
+}

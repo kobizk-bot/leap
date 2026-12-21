@@ -1912,6 +1912,7 @@ fn convert_keeping<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignme
     // Drop any live instantiation cache populated while freezing Lean info trees so its
     // cached terms and `MetavarContext` maps do not outlive the conversion.
     rt.host.live_inst_cache = None;
+    rt.host.direct_inst_cache.clear();
     rt.elab().m.import_work_end(mark);
     r
 }

@@ -2500,6 +2500,8 @@ struct Pass1Ctx<'a> {
     e_assign_empty: bool,
     d_assign_empty: bool,
     l_assign_empty: bool,
+    lean_only: bool,
+    needs_sync: bool,
     lean_first: bool,
     require_pointer_identity: bool,
     cache: &'a mut FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, bool)>,
@@ -2538,6 +2540,8 @@ pub fn instantiate_mvars<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<Obj<lean::Expr>>
         e_assign_empty: true,
         d_assign_empty: true,
         l_assign_empty: true,
+        lean_only: false,
+        needs_sync: false,
         lean_first: false,
         require_pointer_identity: false,
         cache: &mut cache,
@@ -2665,6 +2669,33 @@ fn direct_mvar_val<C: Core>(
     ctx: &mut Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
 ) -> R<Option<(Obj<lean::Expr>, bool)>> {
+    if ctx.lean_only {
+        if let Some(mctx) = ctx.mctx {
+            if !ctx.e_assign_empty
+                && let Some(val) = super::phm::id_value(mctx.e_assignment(), name)
+            {
+                let key = super::syntax::native_name_ref(&mut rt.host, name);
+                if ctx.visiting_lean.insert(key) {
+                    let res = pass1_direct(rt, val, ctx, false, false);
+                    ctx.visiting_lean.remove(&key);
+                    let (out, has_del) = res?;
+                    if !out.borrow().same(val)
+                        && let Some(comp) = ctx.compressed.as_deref_mut()
+                    {
+                        comp.exprs.push((name.to_owned(), out.clone()));
+                    }
+                    return Ok(Some((out, has_del)));
+                }
+            } else if (ctx.d_assign_empty || super::phm::id_value(mctx.d_assignment(), name).is_none())
+                && super::phm::id_value(mctx.decls(), name).is_none()
+            {
+                // An mvar not declared in `mctx.decls` may be an unexported outer native mvar
+                // whose assignment lives only in `rt.elab().m`; fall back to `state::sync`.
+                ctx.needs_sync = true;
+            }
+        }
+        return Ok(None);
+    }
     let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
     if mid_opt.is_none()
         && let Some(flag) = ctx.has_unbound_lean_mvar.as_deref_mut()
@@ -2758,6 +2789,27 @@ fn check_delayed_mvar_pass1<C: Core>(
     ctx: &mut Pass1Ctx<'_>,
     name: Ref<'_, lean::Name>,
 ) -> bool {
+    if ctx.lean_only {
+        let Some(mctx) = ctx.mctx else { return false };
+        if !ctx.d_assign_empty
+            && let Some(a) = super::phm::id_value(mctx.d_assignment(), name)
+        {
+            let pname = a.mvar_id_pending();
+            if !ctx.e_assign_empty && super::phm::id_value(mctx.e_assignment(), pname).is_some() {
+                return true;
+            }
+            if super::phm::id_value(mctx.decls(), pname).is_none() {
+                ctx.needs_sync = true;
+            }
+            return false;
+        }
+        if (ctx.e_assign_empty || super::phm::id_value(mctx.e_assignment(), name).is_none())
+            && super::phm::id_value(mctx.decls(), name).is_none()
+        {
+            ctx.needs_sync = true;
+        }
+        return false;
+    }
     let mut has_del = false;
     let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
     if mid_opt.is_none()
@@ -2827,6 +2879,15 @@ fn pass1_level<C: Core>(
     ctx: &mut Pass1Ctx<'_>,
     old: Ref<'_, lean::Level>,
 ) -> R<Obj<lean::Level>> {
+    if ctx.lean_only {
+        if let Some(mctx) = ctx.mctx
+            && constructors::level_bits(rt, old)? & (1 << 32) != 0
+        {
+            let comp = ctx.compressed.as_deref_mut().map(|c| &mut c.levels);
+            return levels::instantiate_unsynced_level_compress(rt, mctx, old, comp, &mut ctx.needs_sync);
+        }
+        return Ok(old.to_owned());
+    }
     let mut cur = if constructors::level_bits(rt, old)? & (1 << 32) != 0 {
         if let Some(lu) = super::handles::known_level(&mut rt.host, old.erase())? {
             let l2 = rt.elab().m.instantiate_level(lu);
@@ -3251,7 +3312,7 @@ fn pass1_direct<C: Core>(
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    let maybe_known = er.is_external() || rt.host.hs.has_conv_expr(er.addr());
+    let maybe_known = !ctx.lean_only && (er.is_external() || rt.host.hs.has_conv_expr(er.addr()));
     if maybe_known && let Some(x) = known_expr(&mut rt.host, m)? {
         let head_is_mvar = in_app_head && store_head_is_mvar(rt, x);
         if !head_is_mvar {
@@ -3869,27 +3930,29 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         rt: &mut Rt<H<C>>,
         name: Ref<'_, lean::Name>,
     ) -> R<Option<DelayedEntry>> {
-        let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
-        if mid_opt.is_none()
-            && let Some(flag) = self.p1.has_unbound_lean_mvar.as_deref_mut()
-        {
-            *flag = true;
-        }
-        if let Some(mid) = mid_opt
-            && let Some(d) = rt.elab().m.delayed(mid).cloned()
-        {
-            let fvars = d
-                .fvars
-                .iter()
-                .map(|&fv| FVarKey::Native(rt.elab().m.st_ref().fvar_root(fv)))
-                .collect();
-            let pending_lean_name = (!self.p1.e_assign_empty)
-                .then(|| super::handles::mvar_name(&mut rt.host, d.pending));
-            return Ok(Some(DelayedEntry {
-                fvars,
-                pending_key: MVarKey::Native(d.pending),
-                pending_lean_name,
-            }));
+        if !self.p1.lean_only {
+            let mid_opt = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)).copied();
+            if mid_opt.is_none()
+                && let Some(flag) = self.p1.has_unbound_lean_mvar.as_deref_mut()
+            {
+                *flag = true;
+            }
+            if let Some(mid) = mid_opt
+                && let Some(d) = rt.elab().m.delayed(mid).cloned()
+            {
+                let fvars = d
+                    .fvars
+                    .iter()
+                    .map(|&fv| FVarKey::Native(rt.elab().m.st_ref().fvar_root(fv)))
+                    .collect();
+                let pending_lean_name = (!self.p1.e_assign_empty)
+                    .then(|| super::handles::mvar_name(&mut rt.host, d.pending));
+                return Ok(Some(DelayedEntry {
+                    fvars,
+                    pending_key: MVarKey::Native(d.pending),
+                    pending_lean_name,
+                }));
+            }
         }
         if !self.p1.d_assign_empty
             && let Some(mctx) = self.p1.mctx
@@ -3899,11 +3962,21 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             for fv_e in a.fvars().iter() {
                 let ExprView::Fvar(fv) = fv_e.view(rt)? else { return Ok(None) };
                 let fv_name = fv.fvar_id(rt)?;
-                fvars.push(fvar_key_of(rt, fv_name));
+                let key = if self.p1.lean_only {
+                    FVarKey::Name(super::syntax::native_name_ref(&mut rt.host, fv_name))
+                } else {
+                    fvar_key_of(rt, fv_name)
+                };
+                fvars.push(key);
             }
             let pname = a.mvar_id_pending();
-            let pending_key = mvar_key_of(rt, pname);
-            if matches!(pending_key, MVarKey::Name(_))
+            let pending_key = if self.p1.lean_only {
+                MVarKey::Name(super::syntax::native_name_ref(&mut rt.host, pname))
+            } else {
+                mvar_key_of(rt, pname)
+            };
+            if !self.p1.lean_only
+                && matches!(pending_key, MVarKey::Name(_))
                 && let Some(flag) = self.p1.has_unbound_lean_mvar.as_deref_mut()
             {
                 *flag = true;
@@ -3923,6 +3996,27 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         pending_key: MVarKey,
         pending_lean_name: Option<Ref<'_, lean::Name>>,
     ) -> R<Option<Obj<lean::Expr>>> {
+        if self.p1.lean_only {
+            if let Some(mctx) = self.p1.mctx
+                && let Some(pname) = pending_lean_name
+            {
+                if !self.p1.e_assign_empty
+                    && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
+                {
+                    let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+                    if !v_p1.borrow().same(v_lean)
+                        && let Some(comp) = self.p1.compressed.as_deref_mut()
+                    {
+                        comp.exprs.push((pname.to_owned(), v_p1.clone()));
+                    }
+                    return Ok(Some(v_p1));
+                }
+                if super::phm::id_value(mctx.decls(), pname).is_none() {
+                    self.p1.needs_sync = true;
+                }
+            }
+            return Ok(None);
+        }
         if self.p1.lean_first
             && !self.p1.e_assign_empty
             && let Some(mctx) = self.p1.mctx
@@ -4068,9 +4162,26 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         &mut self,
         rt: &mut Rt<H<C>>,
         pending_key: MVarKey,
+        pending_lean_name: Option<Ref<'_, lean::Name>>,
     ) -> R<()> {
         debug_assert!(self.in_outer_mode());
         if !self.already_normalized.insert(pending_key) {
+            return Ok(());
+        }
+        if self.p1.lean_only {
+            if !self.p1.e_assign_empty
+                && let Some(mctx) = self.p1.mctx
+                && let Some(pname) = pending_lean_name
+                && let Some(v_lean) = super::phm::id_value(mctx.e_assignment(), pname)
+            {
+                let (v_p1, _) = pass1_direct(rt, v_lean, self.p1, false, false)?;
+                let v_new = self.visit(rt, v_p1.borrow(), false)?;
+                if !v_new.borrow().same(v_lean)
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
+                {
+                    comp.exprs.push((pname.to_owned(), v_new));
+                }
+            }
             return Ok(());
         }
         if let MVarKey::Native(p_mid) = pending_key
@@ -4091,48 +4202,54 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 }
             }
             let a_lean = lean_term(rt, a_nat)?;
-            let a_new = self.visit(rt, a_lean.borrow(), false)?;
-            if !a_new.borrow().same(a_lean.borrow())
-                && let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())?
-            {
-                // Keep saved-context normalization isolated from native write-back whenever
-                // `mctx` diverges from the engine's own normalization of `a_nat`. Check
-                // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
-                // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
-                let allow_wb = if self.p1.lean_first
-                    && !self.p1.e_assign_empty
-                    && let Some(mctx) = self.p1.mctx
+            let (a_p1, _) = pass1_direct(rt, a_lean.borrow(), self.p1, false, false)?;
+            let a_new = self.visit(rt, a_p1.borrow(), false)?;
+            if !a_new.borrow().same(a_lean.borrow()) {
+                if let Some(pname) = pending_lean_name
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
                 {
-                    let cov = if self.p1.require_pointer_identity {
-                        None
+                    comp.exprs.push((pname.to_owned(), a_new.clone()));
+                }
+                if let Some(a_new_nat) = known_expr(&mut rt.host, a_new.borrow())? {
+                    // Keep saved-context normalization isolated from native write-back whenever
+                    // `mctx` diverges from the engine's own normalization of `a_nat`. Check
+                    // `native_covers_mctx` first so the normal agreeing case never calls `save`/`restore`
+                    // (which would bump `undo_epoch` and drop `imv_memo` / `LiveInstCache`).
+                    let allow_wb = if self.p1.lean_first
+                        && !self.p1.e_assign_empty
+                        && let Some(mctx) = self.p1.mctx
+                    {
+                        let cov = if self.p1.require_pointer_identity {
+                            None
+                        } else {
+                            self.p1.coverage.as_deref_mut()
+                        };
+                        if native_covers_mctx(
+                            rt,
+                            mctx,
+                            a_nat,
+                            self.p1.e_assign_empty,
+                            self.p1.d_assign_empty,
+                            self.p1.l_assign_empty,
+                            true,
+                            false,
+                            cov,
+                        ) {
+                            true
+                        } else {
+                            let snap = rt.elab().m.save();
+                            let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
+                            rt.elab().m.restore(snap);
+                            a_nat_norm == a_new_nat
+                        }
                     } else {
-                        self.p1.coverage.as_deref_mut()
-                    };
-                    if native_covers_mctx(
-                        rt,
-                        mctx,
-                        a_nat,
-                        self.p1.e_assign_empty,
-                        self.p1.d_assign_empty,
-                        self.p1.l_assign_empty,
-                        true,
-                        false,
-                        cov,
-                    ) {
                         true
-                    } else {
-                        let snap = rt.elab().m.save();
-                        let a_nat_norm = rt.elab().m.instantiate_mvars(a_nat);
-                        rt.elab().m.restore(snap);
-                        a_nat_norm == a_new_nat
-                    }
-                } else {
-                    true
-                };
-                if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
-                    self.p1.cache.clear();
-                    if let Some(mc) = self.p1.coverage.as_deref_mut() {
-                        mc.clear();
+                    };
+                    if allow_wb && rt.elab().m.normalize_pending_assignment(p_mid, a_new_nat) {
+                        self.p1.cache.clear();
+                        if let Some(mc) = self.p1.coverage.as_deref_mut() {
+                            mc.clear();
+                        }
                     }
                 }
             }
@@ -4201,7 +4318,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                     if self.is_resolvable_pending(rt, entry.pending_key, pname)? {
                         return self.visit_delayed(rt, &entry, &args);
                     }
-                    self.normalize_unresolvable_pending(rt, entry.pending_key)?;
+                    self.normalize_unresolvable_pending(rt, entry.pending_key, pname)?;
                 }
             }
         }
@@ -4236,7 +4353,11 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
         let r = match e.view(rt)? {
             ExprView::Fvar(v) => {
                 let fv_name = v.fvar_id(rt)?;
-                let key = fvar_key_of(rt, fv_name);
+                let key = if self.p1.lean_only {
+                    FVarKey::Name(super::syntax::native_name_ref(&mut rt.host, fv_name))
+                } else {
+                    fvar_key_of(rt, fv_name)
+                };
                 let out = if let Some(&(entry_depth, entry_scope, ref val)) = self.fvar_subst.get(&key) {
                     self.result_scope = self.result_scope.max(entry_scope);
                     let d = self.depth - entry_depth;
@@ -4860,6 +4981,176 @@ fn live_full_key<C: Core>(
     }
 }
 
+/// Small LRU instantiation cache for unsynced `MetavarContext` queries (`instantiateExprMVarsImp`).
+const DIRECT_INST_SLOTS: usize = 8;
+const DIRECT_INST_SLOT_CAP: usize = 2_048;
+
+struct DirectInstSlot {
+    decls: Obj,
+    l_decls: Obj,
+    e_assign: Obj,
+    d_assign: Obj,
+    l_assign: Obj,
+    e_assign_empty: bool,
+    d_assign_empty: bool,
+    l_assign_empty: bool,
+    pass1: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, bool)>,
+    root_results: FxHashMap<usize, (Obj<lean::Expr>, Obj<lean::Expr>, Option<Obj<lean::MetavarContext>>)>,
+}
+
+impl DirectInstSlot {
+    fn new(mctx: Ref<lean::MetavarContext>) -> Self {
+        Self {
+            decls: mctx.decls().erase().to_owned(),
+            l_decls: mctx.l_decls().erase().to_owned(),
+            e_assign: mctx.e_assignment().erase().to_owned(),
+            d_assign: mctx.d_assignment().erase().to_owned(),
+            l_assign: mctx.l_assignment().erase().to_owned(),
+            e_assign_empty: super::phm::phm_empty(mctx.e_assignment()),
+            d_assign_empty: super::phm::phm_empty(mctx.d_assignment()),
+            l_assign_empty: super::phm::phm_empty(mctx.l_assignment()),
+            pass1: FxHashMap::default(),
+            root_results: FxHashMap::default(),
+        }
+    }
+
+    #[inline]
+    fn matches(&self, mctx: Ref<lean::MetavarContext>) -> bool {
+        self.decls.borrow().same(mctx.decls().erase())
+            && self.l_decls.borrow().same(mctx.l_decls().erase())
+            && self.e_assign.borrow().same(mctx.e_assignment().erase())
+            && self.d_assign.borrow().same(mctx.d_assignment().erase())
+            && self.l_assign.borrow().same(mctx.l_assignment().erase())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DirectInstCache {
+    slots: Vec<DirectInstSlot>,
+}
+
+impl DirectInstCache {
+    pub(super) fn clear(&mut self) {
+        self.slots.clear();
+    }
+
+    fn take_slot(&mut self, mctx: Ref<lean::MetavarContext>) -> DirectInstSlot {
+        if let Some(pos) = self.slots.iter().position(|s| s.matches(mctx)) {
+            self.slots.remove(pos)
+        } else {
+            if self.slots.len() >= DIRECT_INST_SLOTS {
+                self.slots.remove(0);
+            }
+            DirectInstSlot::new(mctx)
+        }
+    }
+
+    fn put_slot(&mut self, mut slot: DirectInstSlot) {
+        if slot.pass1.len() >= DIRECT_INST_SLOT_CAP {
+            slot.pass1.clear();
+        }
+        if slot.root_results.len() >= DIRECT_INST_SLOT_CAP {
+            slot.root_results.clear();
+        }
+        if self.slots.len() >= DIRECT_INST_SLOTS {
+            self.slots.remove(0);
+        }
+        self.slots.push(slot);
+    }
+}
+
+/// Pure Lean-side two-pass `instantiateExprMVarsImp` against an unsynced `MetavarContext` `mctx`.
+///
+/// Soundness invariant (maintained by `state::write_back_go`): every metavariable declared in a
+/// `MetavarContext` Lean holds (`mctx.decls` / `mctx.l_decls`) has its assignment exported into
+/// `mctx`'s assignment maps (`e_assignment`, `d_assignment`, `l_assignment`); only undeclared
+/// native metavariables can hold unexported assignments in `rt.elab().m`. If any reachable
+/// unassigned metavariable (or delayed pending metavariable) is absent from `mctx.decls` /
+/// `mctx.l_decls`, `needs_sync` triggers fallback to `state::sync`.
+///
+/// Path-compressed assignments discovered while walking `e` are written back into the returned
+/// `MetavarContext` via `state::compress_unsynced` (matching stock `instantiateExprMVarsImp`).
+/// When `mctx` is tracked in `rt.host.sync`, `compress_unsynced` records a `CompressedAlias` so
+/// a subsequent `state::sync` on the returned context restores the tracked version (including any
+/// unexported native state) and replays the compressed reassignments without rolling back now.
+pub(super) fn instantiate_unsynced_mvars<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    e: E,
+) -> R<Option<(Obj<lean::MetavarContext>, Obj<lean::Expr>)>> {
+    if (expr_flags(rt, e)? >> 41) & 3 == 0 {
+        return Ok(Some((mctx.to_owned(), e.to_owned())));
+    }
+    let mut slot = rt.host.direct_inst_cache.take_slot(mctx);
+    if let Some((_, r, cached_mctx)) = slot.root_results.get(&e.addr()) {
+        let alias_ok = match cached_mctx {
+            None => true,
+            Some(om) => !rt.host.sync.tracks_or_aliased(mctx.addr())
+                || rt.host.sync.tracks_or_aliased(om.borrow().addr()),
+        };
+        if alias_ok {
+            let r = r.clone();
+            let out_mctx = cached_mctx.as_ref().map_or_else(|| mctx.to_owned(), Clone::clone);
+            rt.host.direct_inst_cache.put_slot(slot);
+            return Ok(Some((out_mctx, r)));
+        }
+    }
+    let mut needs_sync = false;
+    let mut comp = Compressed::default();
+    let res = (|| -> R<Obj<lean::Expr>> {
+        let mut p1 = Pass1Ctx {
+            mctx: Some(mctx),
+            e_assign_empty: slot.e_assign_empty,
+            d_assign_empty: slot.d_assign_empty,
+            l_assign_empty: slot.l_assign_empty,
+            lean_only: true,
+            needs_sync: false,
+            lean_first: true,
+            require_pointer_identity: false,
+            cache: &mut slot.pass1,
+            coverage: None,
+            has_unbound_lean_mvar: None,
+            visiting_lean: Default::default(),
+            compressed: Some(&mut comp),
+        };
+        let (e1, has_del) = pass1_direct(rt, e, &mut p1, false, true)?;
+        let out = if !has_del || p1.needs_sync {
+            e1
+        } else {
+            let mut p2 = LeanDelayedPass2::new(&mut p1);
+            p2.visit(rt, e1.borrow(), false)?
+        };
+        needs_sync = p1.needs_sync;
+        Ok(out)
+    })();
+    let out = match res {
+        Ok(out) => out,
+        Err(err) => {
+            slot.pass1.clear();
+            rt.host.direct_inst_cache.put_slot(slot);
+            return Err(err);
+        }
+    };
+    if needs_sync {
+        // Partial pass1 entries may have skipped an unexported native assignment; discard them.
+        slot.pass1.clear();
+        rt.host.direct_inst_cache.put_slot(slot);
+        return Ok(None);
+    }
+    if !comp.is_empty() {
+        // Subterms cached in `slot.pass1` during a compressing walk would skip re-recording
+        // compressions if reused by a different root on the original uncompressed `mctx`.
+        slot.pass1.clear();
+        let out_mctx = super::state::compress_unsynced(rt, mctx, comp);
+        slot.root_results.insert(e.addr(), (e.to_owned(), out.clone(), Some(out_mctx.clone())));
+        rt.host.direct_inst_cache.put_slot(slot);
+        return Ok(Some((out_mctx, out)));
+    }
+    slot.root_results.insert(e.addr(), (e.to_owned(), out.clone(), None));
+    rt.host.direct_inst_cache.put_slot(slot);
+    Ok(Some((mctx.to_owned(), out)))
+}
+
 /// Cached two-pass `instantiateExprMVarsImp` for Lean terms under a live (non-frozen) `MetavarContext`.
 /// Pass 1 expands direct and level assignments (preserving Lean-assigned object identity when
 /// `lean_assigned_values` is set) without expanding delayed assignments; Pass 2 runs only when
@@ -4969,6 +5260,8 @@ fn instantiate_live_mvars_with<C: Core>(
         e_assign_empty: cache.e_assign_empty,
         d_assign_empty: cache.d_assign_empty,
         l_assign_empty: cache.l_assign_empty,
+        lean_only: false,
+        needs_sync: false,
         lean_first,
         require_pointer_identity,
         cache: &mut cache.pass1,
