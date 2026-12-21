@@ -812,6 +812,9 @@ fn build_with(
     }
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
+    if matches!(inputs, super::Inputs::Plan { .. }) && !toolchain {
+        crate::elab::lean_meta::set_parser_ft_cache_dir(Some(snap.clone()));
+    }
     if lanes.is_none() {
         set_digests.clear();
         set_digests.shrink_to_fit();
@@ -3681,7 +3684,8 @@ pub(super) fn enter_module_lean_meta(cx: &Cx) {
 fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, drop_export_after_start: bool, stages: &mut Stages, stop_after: Option<usize>) -> Status {
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
-    let i0 = crate::instr::raw();
+    let mut mod_phase = crate::instr::raw();
+    let i0 = mod_phase;
     // Use `file` as supplied by the layout: Lake plans carry Lake's exact lexical `mod.leanFile` (workspace and
     // package roots resolved by Lake, individual file/subdir symlinks preserved), so `getFileName` and relative
     // `include_str` match stock Lake. Synthetic stock-export layouts canonicalize their symlink farms in `Layout::place`.
@@ -3696,28 +3700,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     });
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
-    if let Some(reason) = cx.e.m.import_conflict() {
-        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
-    }
     let text = match text {
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
     };
-    let i0 = crate::instr::count_with_workers();
-    if let Some(kernel) = &mut cx.e.m.kernel {
-        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
-        if let Err(error) = kernel.begin_module_start(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
-            let reason = match error {
-                RequestError::Refused(reason) => reason,
-                RequestError::Irreversible(reason) => {
-                    cx.retire_kernel(reason.clone());
-                    reason
-                }
-            };
-            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
-        }
-    }
-    stages.check += crate::instr::count_with_workers() - i0;
     let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (fe, header) = {
@@ -3733,6 +3719,40 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     cx.e.new_file(name, header.to_syntax().has_atom("module"));
     cx.e.file_text = fe.file.src.clone();
     (*cx.e.file_lines).clone_from(&fe.file.lines);
+    let e = &mut cx.e;
+    // Lean.Language.parseHeader stops at a malformed header before processing
+    // imports or commands. Retain the file map for the parser's diagnostics.
+    if !fe.file.errors.is_empty() {
+        if let Err(reason) = crate::elab::lean_meta::diagnostic_file(e, &file.to_string_lossy(), &text) {
+            return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason };
+        }
+        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
+            if let Err(x) = e.log_parse_error(pos, end, msg) {
+                return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: message(e, x) };
+            }
+        }
+        let errors = e.command_logged_errors();
+        return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: errors.join("\n") };
+    }
+    // Lean's environment construction finds a declaration two imports both define, once the header is processed.
+    if let Some(reason) = e.m.import_conflict() {
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
+    let i0 = crate::instr::count_with_workers();
+    if let Some(kernel) = &mut cx.e.m.kernel {
+        let modules = cx.e.m.modules.as_ref().expect("the build's modules");
+        if let Err(error) = kernel.begin_module_start(cx.e.m.root_kernels.sources.image_module(cx.artifacts.native(k, modules))) {
+            let reason = match error {
+                RequestError::Refused(reason) => reason,
+                RequestError::Irreversible(reason) => {
+                    cx.retire_kernel(reason.clone());
+                    reason
+                }
+            };
+            return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
+        }
+    }
+    stages.check += crate::instr::count_with_workers() - i0;
     let drain_pending_begin = |cx: &mut Cx| {
         if let Some(kernel) = &mut cx.e.m.kernel
             && let Err(RequestError::Irreversible(why)) = kernel.begin_module_finish()
@@ -3751,7 +3771,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         cx.e.m.info.clear_views();
         crate::elab::return_freed_memory();
     }
-    let mut mod_phase = crate::instr::raw();
     startup_phase("module begin", &mut mod_phase);
     // Import initializers register aliases before the imported parser descriptions use them.
     let i0 = crate::instr::raw();

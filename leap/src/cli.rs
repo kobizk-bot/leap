@@ -2391,13 +2391,6 @@ fn cli_standalone_module_name(file: &Path, existing: &[crate::build::plan::Modul
     candidate
 }
 
-fn byte_pos_to_line_col(source: &str, pos: usize) -> (usize, usize) {
-    let prefix = &source[..pos.min(source.len())];
-    let line = prefix.bytes().filter(|&b| b == b'\n').count() + 1;
-    let col = prefix.rsplit('\n').next().map_or(0, |s| s.chars().count());
-    (line, col)
-}
-
 /// Sentinel target spec for `LakeOptions meta` to load root workspace metadata (`rootLeanOptions`,
 /// `rootLeanArgs`, `rootServerOptions`, `moreGlobalServerArgs`) without scanning default targets.
 const NO_TARGETS_SPEC: &str = "--no-targets";
@@ -2643,6 +2636,8 @@ fn run_leap_lean(
     let is_ad_hoc = mode == LeanInvocationMode::RawLean || !defines.is_empty();
     let update_set = !is_ad_hoc;
 
+    // Raw Lean diagnoses the header before workspace resolution. Lake scans it as part of
+    // resolution, including for scratch files that do not belong to a library.
     let raw_header = if mode == LeanInvocationMode::RawLean {
         let bytes = std::fs::read(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
         let decoded = crate::build::driver::decode_lossy_utf8(&bytes);
@@ -2710,6 +2705,14 @@ fn run_leap_lean(
         }
     } else {
         None
+    };
+    let standalone_header = |path: &Path| {
+        if raw_header.is_some() { return raw_header; }
+        let source = std::fs::read_to_string(path).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        crate::build::plan::lake_imports(&source).map_err(|(pos, msg)| {
+            let (line, col) = crate::build::plan::line_col(&source, pos);
+            eprintln!("error: {file}:{line}:{col}: {msg}");
+        }).ok()
     };
 
     if has_lakefile(&ws_abs) {
@@ -2797,20 +2800,7 @@ fn run_leap_lean(
                 }
             }
         }
-        let (is_module, imports) = if let Some(parsed) = raw_header {
-            parsed
-        } else {
-            let source = std::fs::read_to_string(&file_in_ws).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-            match crate::build::plan::parse_imports(&source) {
-                Ok(parsed) => parsed,
-                Err((pos, msg)) => {
-                    let (line, col) = byte_pos_to_line_col(&source, pos);
-                    let shown = file_in_ws.strip_prefix(&ws_abs).unwrap_or(&file_in_ws);
-                    eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
-                    return 1;
-                }
-            }
-        };
+        let Some((is_module, imports)) = standalone_header(&file_in_ws) else { return 1; };
         let ws_imports: Vec<String> = {
             let base_set = load_set(&ws.base);
             let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
@@ -2872,20 +2862,7 @@ fn run_leap_lean(
 
     // Outside a Lake workspace: check standalone file directly over the base toolchain set.
     crate::elab::lean_meta::prepare_script_cache().unwrap_or_else(|e| fail(&e));
-    let (is_module, imports) = if let Some(parsed) = raw_header {
-        parsed
-    } else {
-        let source = std::fs::read_to_string(&file_lex).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-        match crate::build::plan::parse_imports(&source) {
-            Ok(parsed) => parsed,
-            Err((pos, msg)) => {
-                let (line, col) = byte_pos_to_line_col(&source, pos);
-                let shown = file_lex.strip_prefix(&ws_lex).unwrap_or(&file_lex);
-                eprintln!("error: {}:{line}:{col}: {msg}", shown.display());
-                return 1;
-            }
-        }
-    };
+    let Some((is_module, imports)) = standalone_header(&file_lex) else { return 1; };
     let base = toolchain_set();
     use_toolchain(&base);
     let base_set = load_set(&base);
@@ -6535,6 +6512,8 @@ impl Workspace {
                         }
                         Ok(got)
                     })();
+                    // The derived packs' download, whose progress bar may still be drawing, ends before what came is said.
+                    drop(staged);
                     match admitted {
                         Ok(Got::Unpacked { bytes, modules }) => {
                             log_line(cfg, &format!("downloaded {package} ({modules} modules, {} MB) from the leap cache", bytes / 1_000_000));
@@ -7524,11 +7503,11 @@ impl Workspace {
 
 /// The archives of the workspace's dependency packages (`keys`, [`Workspace::archive_keys`]) downloaded and checked, not
 /// yet in the user's cache ([`Workspace::admit_archives`]): a package whose download fails, with a warning, as missing.
-/// The other packages' archives, small beside the top package's, download first, at once, and the top package's after
-/// them: a connection that starts while another carries a large archive slows that one by far more than its own download
-/// takes (on leap-bench, Mathlib's archive of 284 MB took 19 s when eight small ones began beside it and 8 s alone). Each
-/// download runs on its own thread, and they come in the order of `keys`, each as it ends, so that the archives that came
-/// first are admitted while the others still download.
+/// The other packages' archives, small beside the top package's, download first, at once, with the top package's
+/// manifest, and the top package's packs after them: a connection that starts while another carries a large archive
+/// slows that one by far more than its own download takes (on leap-bench, Mathlib's archive of 284 MB took 19 s when
+/// eight small ones began beside it and 8 s alone). Each download runs on its own thread, and they come in the order of
+/// `keys`, each as it ends, so that the archives that came first are admitted while the others still download.
 /// The top package's download also brings what its build derived from the dependency set, for a workspace of the
 /// dependency modules `graph`.
 fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, graph: crate::build::dependency_cache::DependencyGraph, cfg: BuildCfg)
@@ -7547,13 +7526,16 @@ fn download_archives(keys: Vec<(String, crate::artifact::Hash, bool)>, graph: cr
         let others_ended = top.then(|| others_ended.take().expect("one top package"));
         let graph = top.then(|| graph.clone());
         std::thread::spawn(move || {
-            if let Some(others_ended) = others_ended {
-                for _ in 0..others { if others_ended.recv().is_err() { break; } }
-            }
             let fetched = match home {
                 Some(home) => if crate::build::dependency_cache::had(&key, &home) { Fetched::Had } else { Fetched::Missing },
                 None => {
-                    let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+                    // The top package's manifest, small, downloads beside the others' archives, and its packs after them.
+                    let downloading = || {
+                        if let Some(others_ended) = others_ended {
+                            for _ in 0..others { if others_ended.recv().is_err() { break; } }
+                        }
+                        log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+                    };
                     // The top package's archive, the largest, shows its progress.
                     crate::build::dependency_cache::download(&key, &crate::elab::lean_meta::cache_dir(), graph.as_ref(), top, downloading)
                         .unwrap_or_else(|e| { log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")); Fetched::Missing })

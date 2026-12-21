@@ -43,7 +43,25 @@ fn entries() {
     fields.set_scalar_field::<u32>(3, 8, 77);
     let thunk = lean_rt::prims::sys::pure_thunk(Obj::string("forced"));
     let cell = Obj::new_cell(Obj::scalar(4));
-    let root = Obj::array([fields, bytes, thunk, cell, Obj::scalar(7), name, Obj::string("")].into_iter());
+    let mk_ext = |ext: &str, v: usize| {
+        Obj::ctor(0, [Obj::<lean_rt::views::Name>::of_str(ext).erase(), Obj::array([Obj::scalar(v)].into_iter())], 0)
+    };
+    let ext_entries = Obj::array([
+        mk_ext("Lean.Meta.simpExtension", 1),
+        mk_ext(crate::elab::lean_meta::SPEC_CACHE_EXT, 2),
+        mk_ext("Lean.Compiler.LCNF.monoExt", 3),
+        mk_ext("_private.Lean.Compiler.LCNF.ToImpureType.0.Lean.Compiler.LCNF.ctorLayoutExt", 4),
+        mk_ext("Lean.Compiler.inlineAttrs", 5),
+        mk_ext("Lean.declRangeExt", 6),
+        mk_ext("Lean.docStringExt", 7),
+        mk_ext("_private.Lean.DocString.Extension.0.Lean.moduleDocExt", 8),
+        mk_ext("Lean.versoDocStringExt", 9),
+        mk_ext("Lean.Meta.completionBlackListExt", 10),
+        mk_ext("Lean.IR.declMapExt", 11),
+    ].into_iter());
+    let (hot, cold, _, decl_map) = crate::elab::lean_meta::split_entries(ext_entries.borrow(), true);
+    let split = Obj::ctor(0, [hot, cold.unwrap_or_else(|| Obj::scalar(0)), decl_map.unwrap_or_else(|| Obj::scalar(0))], 0);
+    let root = Obj::array([fields, bytes, thunk, cell, Obj::scalar(7), name, Obj::string(""), split].into_iter());
     let compacted = lean_rt::region::compact(root.borrow(), 0x5a5a_0000_0000, &mut |_| unreachable!("no externals")).unwrap();
     assert_format("entries", &compacted.bytes);
 }
