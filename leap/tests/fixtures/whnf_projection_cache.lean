@@ -55,7 +55,7 @@ run_meta do
 run_meta do
   let nat := mkConst ``Nat
   withLetDecl `x nat (mkNatLit 0) fun x => withTrackingZetaDelta do
-    let pair := mkApp4 (mkConst ``Prod.mk [1, 1]) nat nat x x
+    let pair := mkApp4 (mkConst ``Prod.mk [0, 0]) nat nat x x
     let field := mkProj ``Prod 0 pair
     let fail ← tryCatchRuntimeEx (do
       discard <| withRecDepth ((← getMaxRecDepth) - 1) <| whnf field
