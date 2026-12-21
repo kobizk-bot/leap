@@ -478,7 +478,7 @@ pub(super) struct CategoryParsers {
 }
 
 /// Pure, environment-independent summary of folding `Lean.Parser.parserExtension` global entries
-/// from `mkInitial` through a scoped `entry_key`. Contains zero `Thunk`s and captures no
+/// from `mkInitial` through a scoped entry key. Contains zero `Thunk`s and captures no
 /// `Environment` or `Options`, so it can be warmed once in the zygote, marked persistent, and
 /// materialized for each module with its real `(ImportM.Context.env, opts, aliases)`.
 #[derive(Clone)]
