@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashSet;
 
-use super::lean_meta::simp::SymmTrie;
+use super::lean_meta::SymmTrie;
 use super::tactic::{ApplyConfig, ApplyNewGoals, Goals};
 use super::{Elab, Postpone};
 use crate::core::Core;
@@ -68,7 +68,7 @@ enum ConfigKind {
 }
 
 enum SolveSaved<C: Core> {
-    Meta(crate::meta::Saved),
+    Meta(C::Saved),
     Full(super::app::ElabSaved<C>),
 }
 
@@ -330,7 +330,8 @@ impl<C: Core> Elab<C> {
                 if val.kind() != self.k.num {
                     return None;
                 }
-                let s = val.arg(0).atom_val()?;
+                let atom = val.arg(0);
+                let s = atom.atom_val()?;
                 cfg.max_depth = s.parse::<usize>().ok()?;
             }
             "transparency" => {
@@ -817,6 +818,7 @@ impl<C: Core> Elab<C> {
             // Mirror `TermElabM.run'`: keep `pending`/`synth` isolated so unused candidate lemmas never leak
             // synthetic metavariables into the enclosing tactic block.
             let saved_pending = std::mem::take(&mut self.pending);
+            let saved_mvar_errors = std::mem::take(&mut self.mvar_errors);
             let saved_err = std::mem::replace(&mut self.err_to_sorry, false);
             let mvar_mark = self.m.num_mvars() as u32;
             let elab_res: R<()> = (|| {
@@ -844,10 +846,10 @@ impl<C: Core> Elab<C> {
                 Ok(())
             })();
             self.pending = saved_pending;
+            self.mvar_errors = saved_mvar_errors;
             self.err_to_sorry = saved_err;
             self.synth.retain(|&id, _| id < mvar_mark);
             self.synth_refs.retain(|&id, _| id < mvar_mark);
-            self.mvar_errors.retain(|&id, _| id < mvar_mark);
             elab_res?;
         }
         let mut out = Vec::new();
@@ -991,7 +993,7 @@ impl<C: Core> Elab<C> {
                 return Ok(false);
             }
             let sort = self.m.infer(t)?;
-            if matches!(self.m.st_ref().get(sort), E::Sort(l) if l == Level::ZERO) {
+            if matches!(self.m.st_ref().get(sort), E::Sort(l) if l == Level(0)) {
                 return Ok(true);
             }
             if self.is_subsingleton_type(raw_ty)? {
@@ -1074,14 +1076,14 @@ impl<C: Core> Elab<C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::{Const, Env, Hints, Kind, Store};
+    use crate::env::{Const, Env, Kind, Store};
     use crate::meta::Meta;
 
-    fn mk_elab_with_env(consts: Vec<Const>) -> Elab<crate::core::KernelCore> {
+    fn mk_elab_with_env(consts: Vec<Const>) -> Elab<Meta> {
         Elab::new(Meta::new(Store::empty(), Env::new(consts), Default::default()))
     }
 
-    fn mk_empty_elab() -> Elab<crate::core::KernelCore> {
+    fn mk_empty_elab() -> Elab<Meta> {
         mk_elab_with_env(Vec::new())
     }
 
@@ -1162,12 +1164,12 @@ mod tests {
         let false_n = st.names.of("False");
         let false_e = st.cnst(false_n, &[]);
         let u = st.names.of("u");
-        let sort_u = st.sort(st.param(u));
+        let sort_u = st.sort(st.lv.param(u));
         let elim_ty = st.pi(Name::ANON, BI::Implicit, sort_u, st.pi(Name::ANON, BI::Default, false_e, st.bvar(1)));
         let false_elim_n = st.names.of("False.elim");
         let consts = vec![
-            Const { name: false_n, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, ctors: vec![], is_rec: false, is_reflexive: false }, hints: Hints::Opaque },
-            Const { name: false_elim_n, lparams: vec![u], ty: elim_ty, kind: Kind::Axiom, hints: Hints::Opaque },
+            Const { name: false_n, lparams: vec![], ty: prop, kind: Kind::Induct { nparams: 0, nindices: 0, ctors: vec![], is_rec: false, reflexive: false }, unsafe_: false },
+            Const { name: false_elim_n, lparams: vec![u], ty: elim_ty, kind: Kind::Axiom, unsafe_: false },
         ];
         let mut el = Elab::new(Meta::new(st, Env::new(consts), Default::default()));
         let prop = el.m.st.prop();
@@ -1221,8 +1223,8 @@ mod tests {
     #[test]
     fn mvar_dependencies_tracks_indirect_and_delayed_mvars() {
         let mut el = mk_empty_elab();
-        let sort0 = el.m.st.sort(Level::ZERO);
-        let sort1 = el.m.st.sort(el.m.st.succ(Level::ZERO));
+        let sort0 = el.m.st.sort(Level(0));
+        let sort1 = el.m.st.sort(el.m.st.lv.succ(Level(0)));
         let m1 = el.m.new_mvar(sort1, MKind::Natural);
         let m1_id = el.mvar_id(m1);
         let m2 = el.m.new_mvar(m1, MKind::Natural);
