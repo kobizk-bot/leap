@@ -384,6 +384,11 @@ impl Meta {
     /// The `i`-th field of a constructor application (after turning a
     /// literal into one).
     pub fn project_core(&mut self, e: Expr, i: u32) -> R<Option<Expr>> {
+        // A stopped reduction can return the unreduced target. Even if it
+        // is a constructor or literal, Lean never enters its field in this case.
+        if self.hb.timeout == Some(super::Timeout::RecDepth) {
+            return Ok(None);
+        }
         let e = self.to_ctor_if_lit(e)?;
         let (f, arity) = self.st.app_head(e);
         let E::Const(c, _) = self.st.get(f) else { return Ok(None) };
@@ -2469,6 +2474,28 @@ mod tests {
         m.recursion_depth.limit = Some(3);
         assert_eq!(m.is_class(term).unwrap(), Some(class));
         assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+    }
+
+    #[test]
+    fn whnf_retries_interrupted_instance_binders() {
+        let (mut m, _) = nat_variable();
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let ty = m.st.pi(Name::ANON, BI::Inst, nat, nat);
+        let one = m.st.lv.one();
+        let sort = m.st.sort(one);
+        let name = m.n("InstanceBinder");
+        let alias = abbreviation(&mut m, name, sort, ty);
+        let term = m.st.pi(Name::ANON, BI::Inst, nat, alias);
+        let ctx = m.lctx;
+        m.recursion_depth.limit = Some(1);
+        m.inst_binder_positions(term).unwrap();
+        assert!(crate::core::Core::take_rec_depth_exceeded(&mut m));
+        assert_eq!(m.lctx, ctx);
+        assert!(!m.caches.inst_pos.contains_key(&term));
+        m.recursion_depth.limit = Some(3);
+        assert_eq!(m.inst_binder_positions(term).unwrap(), vec![0, 1]);
+        assert!(!crate::core::Core::take_rec_depth_exceeded(&mut m));
+        assert_eq!(m.lctx, ctx);
     }
 
     #[test]

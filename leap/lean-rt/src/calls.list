@@ -577,3 +577,4 @@ Leap.logLibraryFailures as log_library_failures
 Leap.declValueInfo as decl_value_info
 Leap.guardedCommand as guarded_command
 Leap.collectGuardedCommand as collect_guarded_command
+Leap.registerPersistentExtension._redArg as register_persistent_extension
