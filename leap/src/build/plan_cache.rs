@@ -1022,7 +1022,7 @@ fn equals_join(path: &Path, dir: &Path, name: &std::ffi::OsStr) -> bool {
 
 /// Canonicalize `paths` equivalently to `std::fs::canonicalize(p).ok()`, caching canonicalized parent directories
 /// so symlinked package roots are resolved once per directory instead of repeating `readlink` for every file.
-fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
+pub(super) fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
     if paths.len() <= 8 {
         return super::par::map(paths, |p| std::fs::canonicalize(p).ok());
     }
@@ -1033,7 +1033,8 @@ fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
             unique_parents.push(parent);
         }
     }
-    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let resolved_parents = canonicalize_parents(&unique_parents, &never);
     let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
         unique_parents.into_iter().zip(resolved_parents).collect();
     super::par::map(paths, |p| {
@@ -1517,7 +1518,7 @@ fn validate_settled_with_bg<T: Send>(
 /// Canonicalize a batch of parent directory paths with one `lstat` per unique ancestor directory instead of
 /// repeating `readlink` on shared path prefixes inside `std::fs::canonicalize`. Any non-clean, relative, missing,
 /// non-directory, or symlinked path (or path with a symlinked ancestor) falls back to `std::fs::canonicalize`.
-fn canonicalize_parents(
+pub(super) fn canonicalize_parents(
     unique_parents: &[&Path],
     aborted: &std::sync::atomic::AtomicBool,
 ) -> Vec<Option<PathBuf>> {

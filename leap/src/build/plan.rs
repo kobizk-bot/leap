@@ -2012,7 +2012,7 @@ fn resolve_from_meta_with_kept(
         for (_, file) in &batch {
             read_files.push(clean_lexical_path(cwd, file));
         }
-        let results: Vec<(String, PathBuf, super::plan_cache::CapturedRead, Option<PathBuf>, Scanned)> = super::par::map(&batch, |(name, file)| {
+        let results: Vec<(String, PathBuf, super::plan_cache::CapturedRead, Scanned)> = super::par::map(&batch, |(name, file)| {
             let abs = clean_lexical_path(cwd, file);
             let s1 = super::plan_cache::stamp(&abs);
             let bytes_res = std::fs::read(&abs);
@@ -2038,11 +2038,9 @@ fn resolve_from_meta_with_kept(
                     (content, scanned)
                 }
             };
-            let real = std::fs::canonicalize(&abs).ok();
-            (name.clone(), abs, super::plan_cache::CapturedRead { stamp: cap_stamp, content }, real, res)
+            (name.clone(), abs, super::plan_cache::CapturedRead { stamp: cap_stamp, content }, res)
         });
-        for (name, abs, cap, real, res) in results {
-            captured.real.entry(abs.clone()).or_insert(real);
+        for (name, abs, cap, res) in results {
             captured.read.insert(abs, cap);
             if let Scanned::Ok { ref imports, .. } = res {
                 for imp in imports {
@@ -2055,6 +2053,13 @@ fn resolve_from_meta_with_kept(
                 }
             }
             scanned.insert(name, res);
+        }
+    }
+    if !read_files.is_empty() {
+        let refs: Vec<&PathBuf> = read_files.iter().collect();
+        let reals = super::plan_cache::canonicalize_paths(&refs);
+        for (abs, real) in read_files.iter().zip(reals) {
+            captured.real.entry(abs.clone()).or_insert(real);
         }
     }
 

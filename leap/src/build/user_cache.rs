@@ -1918,7 +1918,8 @@ pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)>
             unique_parents.push(parent);
         }
     }
-    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let resolved_parents = super::plan_cache::canonicalize_parents(&unique_parents, &never);
     let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
         unique_parents.into_iter().zip(resolved_parents).collect();
     let reals: Vec<PathBuf> = super::par::map(&norms, |norm| {

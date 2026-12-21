@@ -1980,13 +1980,14 @@ impl std::hash::Hasher for DigestHasher {
     fn finish(&self) -> u64 { self.0 }
     #[inline(always)]
     fn write(&mut self, bytes: &[u8]) {
-        if bytes.len() >= 8 {
-            self.0 = u64::from_ne_bytes(bytes[..8].try_into().unwrap());
+        let word = if bytes.len() >= 8 {
+            u64::from_ne_bytes(bytes[..8].try_into().unwrap())
         } else {
             let mut buf = [0u8; 8];
             buf[..bytes.len()].copy_from_slice(bytes);
-            self.0 = u64::from_ne_bytes(buf);
-        }
+            u64::from_ne_bytes(buf)
+        };
+        self.0 ^= word;
     }
 }
 
@@ -10717,6 +10718,19 @@ mod region_header_cache_tests {
         let (lmk, lmlen, lmmap) = decode_pack_idx_map(&legacy).expect("legacy map decode");
         assert_eq!((lmk, lmlen), (key, 12288));
         assert_eq!(lmmap[&h2], entries[1].1);
+    }
+
+    #[test]
+    fn digest_hasher_preserves_distinct_blake3_keys() {
+        use std::hash::{BuildHasher, BuildHasherDefault};
+        let bh = BuildHasherDefault::<DigestHasher>::default();
+        let hashes: rustc_hash::FxHashSet<u64> = (0u32..100)
+            .map(|i| {
+                let d = *blake3::hash(&i.to_le_bytes()).as_bytes();
+                bh.hash_one(d)
+            })
+            .collect();
+        assert_eq!(hashes.len(), 100);
     }
 
     #[test]
