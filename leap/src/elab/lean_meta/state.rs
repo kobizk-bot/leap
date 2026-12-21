@@ -270,6 +270,10 @@ struct RunContext<P> {
 pub(super) struct CallbackCheckpoint {
     depth: usize,
     seq: u64,
+    /// Pin the callback's entry context while the callback runs so `collect_versions`
+    /// keeps its version and native save point even if Lean immediately derives a new
+    /// context (dropping the entry object), triggers collection, and later restores it.
+    _entry: Obj<lean::MetavarContext>,
 }
 
 /// The synchronized contexts of a suspended Lean caller.
@@ -1968,18 +1972,21 @@ pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize
         };
         if let Some((seq, prev_depth)) = reuse {
             rt.host.sync.depth = rt.elab().m.mctx_depth() as usize;
-            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq }));
+            let entry = r.clone();
+            return Ok((r, CallbackCheckpoint { depth: prev_depth, seq, _entry: entry }));
         }
         let c = r.borrow().copy_ctor();
         drop(r);
         record_now(rt, c.borrow())?;
         let (c, depth) = at_engine_depth(rt, c)?;
         let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
-        return Ok((c, CallbackCheckpoint { depth, seq }));
+        let entry = c.clone();
+        return Ok((c, CallbackCheckpoint { depth, seq, _entry: entry }));
     }
     let (r, depth) = at_engine_depth(rt, r)?;
     let seq = rt.host.sync.versions.last().expect("the callback's entry context").seq;
-    Ok((r, CallbackCheckpoint { depth, seq }))
+    let entry = r.clone();
+    Ok((r, CallbackCheckpoint { depth, seq, _entry: entry }))
 }
 
 /// Resume the enclosing depth and retain changes to the callback's Lean context for later callbacks.

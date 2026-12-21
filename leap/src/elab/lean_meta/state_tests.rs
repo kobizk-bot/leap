@@ -931,6 +931,94 @@ fn callback_frames_continue_while_the_engine_grew() {
     }).unwrap().join().unwrap();
 }
 
+/// While a `simp` callback runs, its entry version stays pinned across `collect_versions()` even if Lean
+/// immediately derives a newer `MetavarContext` (dropping the entry object), saves that derived context,
+/// advances further, and later restores it; both non-empty and empty callback entry contexts preserve
+/// unprojected native metavariable assignments, and the entry version becomes collectible once the callback ends.
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn callback_checkpoint_pins_unprojected_state_across_version_collection() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("LEAP_LEAN_PATH");
+        let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let prop = elab.m.st.prop();
+        let one = elab.m.st.lv.succ(crate::level::Level(0));
+        let ty = elab.m.st.sort(one);
+        let id_of = |el: &Elab<Native>, e: Expr| match el.m.st.get(e) { E::MVar(i) => i, _ => unreachable!() };
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let add_lean_mvar = |rt: &mut Rt<MetaHost<Native>>, m: Obj<lean::MetavarContext>, name_str: &str, idx: usize| {
+                let lctx = lean_lctx(rt, Ctx(0)).unwrap();
+                let insts = lean_insts(rt, Ctx(0)).unwrap();
+                let lean_ty = super::super::boundary::lean_expr(&mut rt.host, ty);
+                let name = Obj::<lean::Name>::of_str(name_str);
+                let anon = super::super::syntax::lean_name_owned(&mut rt.host, crate::name::Name::ANON);
+                let decl = expr_decl(anon, lctx, insts, lean_ty, 0, 0, 1, idx);
+                let m = add_expr_decl(m, name.borrow(), decl);
+                with_counters(m, idx + 1, 0)
+            };
+
+            // Case 1: non-empty callback entry context (`projected` written back, `unprojected` purely native).
+            let outer_mv = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let _entry = initial(rt, &[outer_mv]).unwrap();
+            run_entered(rt, 10);
+            let scope = rt.elab().m.enter_depth_scope();
+            let unprojected = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let projected = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let unprojected_id = id_of(rt.elab(), unprojected);
+            let projected_id = id_of(rt.elab(), projected);
+            rt.elab().m.assign(unprojected_id, prop);
+            rt.elab().m.assign(projected_id, prop);
+            let (cb_ctx, checkpoint) = run_callback_context(rt, 10, &[projected]).unwrap();
+            let cb_idx = rt.host.sync.versions.len() - 1;
+            // Lean derives `saved` and `later` from `cb_ctx` and drops `cb_ctx`.
+            let saved = add_lean_mvar(rt, cb_ctx, "_uniq.9001", 100);
+            let later = add_lean_mvar(rt, saved.clone(), "_uniq.9002", 101);
+            sync(rt, later.borrow()).unwrap();
+            rt.host.sync.collect_versions();
+            assert!(rt.host.sync.versions[cb_idx].obj.is_some(), "active callback entry must survive version collection");
+            // Lean restores `saved` (e.g., exiting `withoutModifyingElabMetaStateWithInfo`).
+            sync(rt, saved.borrow()).unwrap();
+            assert_eq!(rt.elab().m.assignment(unprojected_id), Some(prop), "unprojected native assignment must survive callback restore");
+            assert_eq!(rt.elab().m.assignment(projected_id), Some(prop));
+            run_callback_left(rt, 10, checkpoint, true);
+            drop((saved, later));
+            // Once the callback ends, its entry version is no longer pinned by the checkpoint.
+            let after = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let _next = hand_over(rt, rt.host.sync.versions.last().unwrap().context().to_owned(), &[after]).unwrap();
+            rt.host.sync.collect_versions();
+            assert!(rt.host.sync.versions[cb_idx].obj.is_none(), "callback entry becomes collectible after run_callback_left");
+            drop(run_left(rt, 10));
+            rt.elab().m.exit_depth_scope(scope);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+
+            // Case 2: empty-map callback entry (`initial(rt, &[])`, `roots = &[]`) with unprojected native assignment.
+            let _empty_entry = initial(rt, &[]).unwrap();
+            run_entered(rt, 11);
+            let scope2 = rt.elab().m.enter_depth_scope();
+            let unproj2 = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let unproj2_id = id_of(rt.elab(), unproj2);
+            rt.elab().m.assign(unproj2_id, prop);
+            let (cb_empty, checkpoint2) = run_callback_context(rt, 11, &[]).unwrap();
+            let cb_empty_idx = rt.host.sync.versions.len() - 1;
+            let saved2 = add_lean_mvar(rt, cb_empty, "_uniq.9101", 200);
+            let later2 = add_lean_mvar(rt, saved2.clone(), "_uniq.9102", 201);
+            sync(rt, later2.borrow()).unwrap();
+            rt.host.sync.collect_versions();
+            assert!(rt.host.sync.versions[cb_empty_idx].obj.is_some(), "empty-map callback entry must survive version collection");
+            sync(rt, saved2.borrow()).unwrap();
+            assert_eq!(rt.elab().m.assignment(unproj2_id), Some(prop), "unprojected native assignment must survive empty-map restore");
+            run_callback_left(rt, 11, checkpoint2, true);
+            drop((saved2, later2, run_left(rt, 11)));
+            rt.elab().m.exit_depth_scope(scope2);
+            rt.host.sync.end_declaration();
+            rt.host.hs.end_declaration();
+        });
+    }).unwrap().join().unwrap();
+}
+
 /// An isolated context reads its caller's indices and numbers only the declarations past them, in an overlay of its
 /// own: the caller numbers its declarations afterwards as if the isolated context had not run.
 #[test]
