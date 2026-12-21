@@ -2019,14 +2019,19 @@ fn link(from: &Path, to: &Path) -> std::io::Result<()> {
     match link_err.kind() {
         std::io::ErrorKind::AlreadyExists => {
             // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
-            let Ok(had) = std::fs::metadata(to) else { return Ok(()); };
-            if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
-        }
-        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => {
             if let Ok(had) = std::fs::metadata(to)
                 && !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len())
             {
                 return Ok(());
+            }
+        }
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => {
+            if let Ok(had) = std::fs::metadata(to) {
+                if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) {
+                    return Ok(());
+                }
+            } else {
+                std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
             }
         }
         _ => return Err(link_err),
