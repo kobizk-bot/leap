@@ -121,11 +121,7 @@ impl<C: Core> Elab<C> {
         let printed = self.finish_output(output);
         let r = r.and_then(|v| flushed.and(printed).map(|()| v));
         let mut task = std::mem::replace(&mut self.messages, outer);
-        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
-        self.messages.pending_kernel_markers.extend(std::mem::take(&mut task.pending_kernel_markers));
-        if task.iter().any(|m| !m.reported && (m.severity == super::log::Severity::Error || m.flags.has_sorry)) {
-            self.task_had_err_or_sorry = true;
-        }
+        self.record_task_status(&mut task);
         if use_snapshot_tasks {
             self.append_native_snapshot_task(task, marker_id)?;
         } else {
@@ -137,6 +133,14 @@ impl<C: Core> Elab<C> {
             self.note_decl_kernel(decl);
         }
         r
+    }
+
+    pub(super) fn record_task_status(&mut self, task: &mut super::log::MessageLog) {
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut task.suppressed_kernel_refusals));
+        self.messages.pending_kernel_markers.extend(std::mem::take(&mut task.pending_kernel_markers));
+        if task.iter().any(|m| !m.reported && (m.severity == super::log::Severity::Error || m.flags.has_sorry)) {
+            self.task_had_err_or_sorry = true;
+        }
     }
 
     /// Whether the file command's linters run in place (`runLintersAsync` without `Elab.async` in the command's scope,

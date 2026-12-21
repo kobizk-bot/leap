@@ -760,7 +760,7 @@ impl<C: Core> Elab<C> {
             let red = self.m.info().red.get(&c.name).copied();
             let name = c.name;
             self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone }, mi, red)?;
-            self.fork_on_add(kind, true);
+            self.fork_on_add(kind, false);
             self.compile_later(&[name]);
         }
         Ok(())

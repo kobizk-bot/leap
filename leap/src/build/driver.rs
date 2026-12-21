@@ -3906,7 +3906,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             || (outstanding || last_prepared.is_some()) && (e.lints_in_place()
                 || !proof_command && !e.is_overlap_safe_command(&stx));
         if let Some(work) = last_prepared.take() && !barrier { pipeline.lints.admission.observe(work); }
-        if pipeline.lints.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { pipeline.lints.unavailable = true; }
+        if pipeline.lints.lane.as_ref().is_some_and(|lane| lane.retired()) { pipeline.lints.unavailable = true; }
         let concurrent = reader_available && !pipeline.lints.unavailable && (pipeline.lints.trace || pipeline.lints.admission.admit(start, text.len()));
         if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
@@ -3978,6 +3978,17 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if proof_command && pipeline.proofs.lane.is_none() {
             flush_pending_lint!();
         }
+        let compile = concurrent && !profiling && !terminal && stop_after.is_none()
+            && !crate::tactic_dump::enabled() && e.m.kernel.is_some() && !e.lints_in_place()
+            && e.is_overlap_safe_command(&stx);
+        if compile {
+            pipeline.lints.ensure_reader(e);
+            if pipeline.lints.trace && let Some(lint_worker::Decline::Unexpected(reason)) = &pipeline.lints.start_decline {
+                let reason = format!("command reader unavailable: {reason}");
+                flush_pending_lint!();
+                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
+            }
+        }
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
@@ -4005,18 +4016,42 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     None
                 }
             } else { None };
-            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
+            let compiler = if compile && hscope.is_none() && !pipeline.lints.unavailable {
+                pipeline.lints.lane.clone()
+            } else { None };
+            let trace = pipeline.lints.trace;
+            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>, job: Option<crate::elab::lean_meta::compilation::Pending>| {
+                // Check the declarations while the reader compiles. An
+                // owner retry waits for the preceding linter's effects.
+                let check = if job.is_some() {
+                    if trace { eprintln!("compiler worker: {}:{}", m, k); }
+                    submit_declarations(&mut e.m, &cx.unloaded, stages)
+                } else { Ok(()) };
                 pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
                     .map_err(|status| {
                         failed = Some(status);
                         crate::meta::Ex::abort()
-                    })
+                    })?;
+                let result = match job {
+                    Some(job) => job.finish(e),
+                    None => Ok(()),
+                };
+                if let Err(reason) = check {
+                    failed = Some(Status::Failed { stage: "check", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
+                    return Err(crate::meta::Ex::abort());
+                }
+                result
             };
-            let schedule = match readers {
-                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
-                None => crate::elab::command::Schedule::Ordered,
+            use crate::elab::command::{Compiler, Schedule};
+            let r = if let Some(readers) = readers {
+                e.run_handler_command(cmd, hscope, Schedule::Theorem { readers, finish: &mut |e| finish(e, None) })
+            } else if let Some(reader) = compiler {
+                e.run_handler_command(cmd, hscope, Schedule::Compiler(Compiler {
+                    reader, finish: &mut |e, job| finish(e, Some(job)),
+                }))
+            } else {
+                e.run_handler_command(cmd, hscope, Schedule::Ordered)
             };
-            let r = e.run_handler_command(cmd, hscope, schedule);
             if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
             if let Some(proof) = e.scheduled_proof.take() {
                 assert!(scheduled.is_none());
@@ -4487,7 +4522,11 @@ impl CommandPipeline {
         consts: &mut Vec<crate::env::Const>, first_error: &mut Option<Status>, barrier: bool,
     ) -> Result<(), Status> {
         self.proofs.finish_due(e, unloaded, stages, consts, &mut self.pending_lints, barrier)?;
-        while let Some((through, pending)) = self.pending_lints.pop_due(e.m.kernel.as_ref(), barrier) {
+        // The same reader can compile this command. Queue a captured
+        // earlier lint first so the reader's published prefix only
+        // grows. Only the kernel receipt has to be ready to submit.
+        let submit = barrier || self.pending_lints.last_mut().is_some_and(|p| matches!(p.target, LintTarget::Reader(_)));
+        while let Some((through, pending)) = self.pending_lints.pop_due(e.m.kernel.as_ref(), submit) {
             self.lints.dispatch(e, through, pending, consts, first_error, stages)?;
         }
         while self.lints.running.front_mut().is_some_and(|job| barrier || job.reply.ready()) {
@@ -4702,7 +4741,7 @@ struct LintResults {
     admission: super::completion::ReaderAdmission,
     trace: bool,
     unavailable: bool,
-    lane: Option<crate::elab::lean_meta::Lane>,
+    lane: Option<std::rc::Rc<crate::elab::lean_meta::Lane>>,
     running: std::collections::VecDeque<RunningLint>,
     completed_reader: usize,
     refused_capture: usize,
@@ -4738,10 +4777,10 @@ impl LintResults {
 
     /// Start one reader for the module while admission permits it.
     fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) {
-        if self.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { self.unavailable = true; }
+        if self.lane.as_ref().is_some_and(|lane| lane.retired()) { self.unavailable = true; }
         if self.lane.is_none() && !self.unavailable {
             match crate::elab::lean_meta::Lane::start(e) {
-                Ok(lane) => self.lane = Some(lane),
+                Ok(lane) => self.lane = Some(std::rc::Rc::new(lane)),
                 Err(reason) => {
                     self.decline(&reason);
                     if self.trace { eprintln!("command reader unavailable: {reason}"); }
@@ -4823,7 +4862,7 @@ impl LintResults {
                 {
                     self.finish_one(e, first_error)?;
                 }
-                if self.unavailable || self.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) {
+                if self.unavailable || self.lane.as_ref().is_some_and(|lane| lane.retired()) {
                     self.unavailable = true;
                 } else {
                     let lane = self.lane.as_ref().expect("a running reader");

@@ -313,7 +313,7 @@ impl Realized {
 }
 
 struct Compilation {
-    groups: Vec<(std::ops::Range<usize>, crate::elab::CompileErrors, BranchSyntax, Option<usize>)>,
+    groups: Vec<(std::ops::Range<usize>, crate::elab::CompileErrors, BranchSyntax, Option<usize>, Option<crate::elab::CompileGenerator<usize>>)>,
     inlines: Vec<(usize, u8, bool)>,
     implementations: Vec<(usize, usize)>,
 }
@@ -325,7 +325,8 @@ impl Compilation {
             terms.names.extend_from_slice(&g.names);
             let names = at..terms.names.len();
             let owner = g.realized_for.map(|n| { terms.names.push(n); terms.names.len() - 1 });
-            (names, g.errors, BranchSyntax::capture(&g.reference, &e.m.st, &e.file_text), owner)
+            let generator = g.generator.clone().map(|g| g.map(|n| { terms.names.push(n); terms.names.len() - 1 }));
+            (names, g.errors, BranchSyntax::capture(&g.reference, &e.m.st, &e.file_text), owner, generator)
         }).collect();
         let inlines = e.inline_marks.iter().map(|&(n, k, b)| {
             terms.names.push(n);
@@ -345,11 +346,12 @@ impl Compilation {
         // snapshot, only its first publication applies compiler attributes
         // and generates code. Treat the declaration group as a unit.
         let published = |n: &Name| made.iter().any(|c| c.name == *n);
-        let groups: Vec<_> = self.groups.into_iter().filter_map(|(range, errors, reference, owner)| {
+        let groups: Vec<_> = self.groups.into_iter().filter_map(|(range, errors, reference, owner, generator)| {
             let names = terms.names[range].to_vec();
             if !names.iter().any(published) { return None; }
             Some(crate::elab::CompileGroup {
                 names, errors, reference: reference.replay(&mut e.m.st), realized_for: owner.map(|i| terms.names[i]),
+                generator: generator.map(|g| g.map(|i| terms.names[i])),
             })
         }).collect();
         let inline = self.inlines.into_iter().filter(|(i, _, _)| published(&terms.names[*i]))
