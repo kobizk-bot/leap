@@ -8,6 +8,11 @@
 # reason: native work units at pinned measured path costs (units::PATH_COST; rules 2-4 of ideas/heartbeats.md) replace legacy engine charges (WHNF/DEFEQ/AC_LT/charge_recomputed) and add State/Eqv paths; IO.getNumHeartbeats, IO.setNumHeartbeats, fiber swap_context, and check_system_of synchronize host work units with the runtime counter and Rt::code restores heartbeats around lazy IR decoding so command counts are lane-independent (rules 5-6 of ideas/heartbeats.md)
 # reason: realizations (realizeConst, equation generation, and compiling realized definitions) run in their own heartbeat budget and restore the caller's counter on exit, matching stock Lean's Environment.realizeValue and Meta.realizeConst (rule 5 of ideas/heartbeats.md): enter_realization_heartbeats and leave_realization_heartbeats
 # reason: remove the Meta::uncounted_match interim exemption via visibility-gated trie pruning on shared InstTrie/SimpMatchTree, and charge previously uncounted native traversals, discrimination-tree cached key hits and visible trie walks, simp/dsimp loops, tactic steps, and omega elimination (rules 3, 4 and 6 of ideas/heartbeats.md)
+# reason: The approved import scanner on next uses the native Lean.parseImports' scanner to charge scanned header blocks at their measured Scan cost (rules 3 and 4 of lab/ideas/heartbeats.md)
+# reason: The approved header reuse on next charges the source blocks inspected at their measured Compare cost (rules 3 and 4 of lab/ideas/heartbeats.md)
+# reason: As approved in #288, the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
+# reason: As approved in #294, the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
+# reason: As approved in #333, the borrowed find?, hasMissing and global attribute searches share one SyntaxVisit per syntax node examined, including the match (lab/ideas/heartbeats.md, rules 2–4).
 # reason: approved in #317 on next. rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
@@ -28,6 +33,8 @@ leap/lean-rt/src/tasks/mod.rs	with_task	read		1
 leap/lean-rt/src/tasks/mod.rs	with_task	set	0	1
 leap/lean-rt/src/tasks/mod.rs	with_task	set	heartbeats	1
 leap/src/build/driver.rs	profile_command	read		1
+leap/src/build/plan.rs	parse_header	blocks	crate::units::Path::Scan, bytes	1
+leap/src/build/plan.rs	same_header_input	blocks	crate::units::Path::Compare, bytes	1
 leap/src/core.rs	heartbeats	read	self	1
 leap/src/core.rs	set_heartbeats	set	self, n	1
 leap/src/elab/decl.rs	add_on_branch	read		1
@@ -35,11 +42,13 @@ leap/src/elab/lean_meta.rs	heartbeats	read		2
 leap/src/elab/lean_meta.rs	set_heartbeats	set	n	2
 leap/src/elab/lean_meta/boundary.rs	check_system_of	read		2
 leap/src/elab/lean_meta/boundary.rs	elab_command_of	read		1
+leap/src/elab/lean_meta/guard_msgs.rs	change	unit	crate::units::Path::GuardChar	1
 leap/src/elab/lean_meta/handles.rs	kvmap	read		1
 leap/src/elab/lean_meta/handles.rs	kvmap	set	beats	1
 leap/src/elab/lean_meta/handles.rs	uncounted	read		1
 leap/src/elab/lean_meta/handles.rs	uncounted	set	beats	1
 leap/src/elab/lean_meta/precompiled.rs	install	instructions		2
+leap/src/elab/lean_meta/syntax/find.rs	find_first	unit	crate::units::Path::SyntaxVisit	1
 leap/src/elab/lean_meta/terms.rs	eq	unit	crate::units::Path::Eqv	1
 leap/src/elab/lean_meta/traces.rs	with_trace_node	read		1
 leap/src/elab/omega.rs	fourier_motzkin	unit	crate::units::Path::Order	1

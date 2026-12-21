@@ -435,6 +435,12 @@ fn instantiate_mvars_sharing() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_mvars_sharing.lean"))]);
 }
 
+/// The fast import parser and the state parser agree on names, flags and diagnostic positions.
+#[test]
+fn parse_imports() {
+    check_project(&[("CompPoly", include_str!("../fixtures/parse_imports.lean"))]);
+}
+
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
 #[test]
 fn infer_fvar_scope() {
@@ -866,4 +872,29 @@ fn lazy_imported_parsers_match_stock_when_forced() {
 #[test]
 fn bare_delayed_pending_compression_normalizes_in_pass1() {
     check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
+}
+
+/// Parser and macro output can be leaves. Missing elaborators and elaborators that
+/// decline also have distinct diagnostics. In all cases the next command still runs.
+#[test]
+fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
+    let project = fixture_failing(&[("CompPoly", include_str!("../fixtures/command_recovery.lean"))]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[]);
+    let row = rows(&out).into_iter().find(|r| r["module"] == "CompPoly").unwrap_or_else(|| panic!("{stderr}"));
+    assert_eq!(row["status"], "failed", "{row}\n{stderr}");
+    let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    let errors: Vec<_> = messages.lines().filter_map(|s| s.split_once(": error: ").map(|(_, msg)| msg)).collect();
+    assert_eq!(errors, [
+        "elaboration function for `unhandledCommand` has not been implemented",
+        "unexpected command",
+        "unexpected command",
+        "unexpected command",
+        "unexpected syntax",
+        "elaboration function for `declinedMacro` has not been implemented",
+    ], "{messages}");
+    assert!(messages.contains("unexpected syntax\n  declined\n"), "{messages}");
+    assert_eq!(messages.matches("elaborator tried").count(), 1, "{messages}");
+    assert_eq!(messages.matches("macro tried").count(), 1, "{messages}");
+    assert!(messages.contains(": info: List.{u}"), "{messages}");
 }
