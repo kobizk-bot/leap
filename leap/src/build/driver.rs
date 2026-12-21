@@ -3950,6 +3950,14 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             let proof_width = proofs.width;
             match crate::elab::lean_meta::Lane::pool(e, proof_width) {
                 Ok(lane) => {
+                    // A standalone build has no zygote to shed the pages
+                    // touched by initialization. Before the readers begin
+                    // allocating, keep just the working set they fault in.
+                    if drop_export_after_start {
+                        crate::elab::lean_meta::release_startup_pages(e);
+                        crate::elab::lean_meta::release_image_pages(e);
+                        e.m.env.release_mapped_pages();
+                    }
                     proofs.lane = Some(std::rc::Rc::new(lane));
                     proofs.window = 2 * proof_width;
                 }
