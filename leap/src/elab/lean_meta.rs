@@ -5342,31 +5342,57 @@ pub fn ir_head<C: Core>(e: &mut Elab<C>, definer: crate::name::Name, f: crate::n
     env::ir_head(&mut meta.rt, definer, f, via).map_err(|t| t.0)
 }
 
-/// Of each function of `names`, the interface (LeapMeta's `irSig` and `irVia`) of stock's build of a module, from its
-/// files `files`, read as [`stock_module`] reads them; none for one it has no compiled code of. The image goes once read,
-/// the one image of persistent objects the process frees: what is kept of it is strings made from it, and its objects
-/// reach LeapMeta's `irHeadsAt` only, whose path hands the host none of them, so no address-keyed cache of the host
-/// (`syntax::native_name`'s) names one, which would name another object once its memory is reused. The one host code on
-/// that path is the `Name.append` override `irVia` reaches (`terms::constructors`' `name_append_hygienic`), which reads
-/// the names structurally and keeps nothing of them: a host override added to that path must keep to the same, and the
-/// debug build's check below fails the process when one does not.
-pub fn stock_ir_heads<C: Core>(e: &mut Elab<C>, files: &StockFiles, names: &[crate::name::Name])
-    -> Result<Vec<Option<(String, Option<String>)>>, String>
-{
-    let parts = if files.ir.is_empty() { &files.olean } else { &files.ir };
-    let paths: Vec<(&std::path::Path, u64)> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
-    let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?;
-    let root = image.module_data(parts.len() - 1).map_err(|e| format!("its IR: {e}"))?;
-    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
-    let heads = stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0))?;
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum HelperPhase { Lcnf, Ir }
+
+/// One temporary verified provider image. The only stock objects handed to Lean
+/// are those read by irHeadsAt, whose Name.append override reads structurally.
+/// Keep only native names, strings and verdicts after this image goes away.
+pub(crate) struct StockCode {
+    pub definer: Name,
+    phase: HelperPhase,
+    image: lean_rt::verified::Image,
+}
+
+impl StockCode {
+    pub fn read(files: &StockFiles, definer: Name, phase: HelperPhase) -> Result<Self, String> {
+        let parts = if phase == HelperPhase::Ir && !files.ir.is_empty() { &files.ir } else { &files.olean };
+        let paths: Vec<_> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+        let image = lean_rt::verified::Image::read(&paths, &STOCK_TOOLCHAIN).map_err(|r| r.0)?;
+        Ok(Self { definer, phase, image })
+    }
+
     #[cfg(debug_assertions)]
-    {
-        let host = &meta.rt.host;
-        let inside = |a: usize| image.spans().any(|r| r.contains(&a));
+    fn check_names<C: Core>(&self, host: &MetaHost<C>) {
+        let inside = |a: usize| self.image.spans().any(|r| r.contains(&a));
         assert!(!host.native_names.keys().any(|&a| inside(a)) && !host.persistent_name_memo.iter().any(|&(a, _)| a != 0 && inside(a)),
             "a name of a stock image that goes is in the host's name cache");
     }
-    Ok(heads)
+
+    /// Check helpers and return their dependencies, which the importer resolves in its own view.
+    pub fn helpers<C: Core>(&self, e: &mut Elab<C>, functions: &[Name]) -> Result<Vec<Result<Vec<Name>, String>>, String> {
+        let module = e.module;
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        let rt = &mut meta.rt;
+        let result = match self.phase {
+            HelperPhase::Lcnf => stock::helper_lcnf(rt, &self.image, self.definer, functions),
+            HelperPhase::Ir => stock::helper_ir(rt, &self.image, module, self.definer, functions),
+        };
+        #[cfg(debug_assertions)]
+        self.check_names(&rt.host);
+        result
+    }
+
+    /// Stock's interface for each function (LeapMeta's irSig and irVia), if compiled.
+    pub fn heads<C: Core>(&self, e: &mut Elab<C>, names: &[Name]) -> Result<Vec<Option<(String, Option<String>)>>, String> {
+        assert!(self.phase == HelperPhase::Ir);
+        let root = self.image.module_data(self.image.hashes().len() - 1).map_err(|e| format!("its IR: {e}"))?;
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        let heads = stock::ir_heads_at(&mut meta.rt, root, names).map_err(|t| format!("its IR: {}", t.0));
+        #[cfg(debug_assertions)]
+        self.check_names(&meta.rt.host);
+        heads
+    }
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
