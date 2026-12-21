@@ -431,7 +431,7 @@ impl<C: Core> Elab<C> {
             "Lean.Parser.Command.syntaxAbbrev" => "Lean.Elab.Command.elabSyntaxAbbrev",
             "Lean.Parser.Command.notation" | "Lean.Parser.Command.mixfix" | "Lean.Parser.Command.macro"
             | "Lean.Parser.Command.macro_rules" | "Lean.Parser.Command.elab" | "Lean.Parser.Command.elab_rules" => {
-                return self.lean_meta_command(stx);
+                return self.lean_meta_core_command(stx);
             }
             _ => return None,
         };
