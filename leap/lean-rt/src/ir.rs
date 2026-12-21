@@ -204,6 +204,7 @@ enum Parts {
 }
 
 /// Read `fdecl.info.sorryDep?` directly from an untyped `IrDecl` object without validating `IrFnBody`.
+/// Callers must pass only an already-admitted `IrDecl` from a mapped image or validated `Head`.
 #[inline]
 pub(crate) fn sorry_dep_raw(d: Ref<'_>) -> Option<String> {
     if d.is_scalar() || d.obj_tag() != 0 {
