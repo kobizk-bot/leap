@@ -3707,11 +3707,11 @@ impl<H: Host> Rt<H> {
     unsafe fn eval_bi2(&mut self, bi: Bi, a: [u64; 2]) -> R<Option<u64>> {
         if self.file_name_ptr != 0 {
             match bi {
-                Bi::StrEq => {
+                Bi::StrEq | Bi::StrAppend => {
                     self.observe_str(a[0] as usize);
                     self.observe_str(a[1] as usize);
                 }
-                Bi::StrAtEnd | Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::BytesSize { string: true } => {
+                Bi::StrPush | Bi::StrAtEnd | Bi::StrGet { .. } | Bi::StrNext { .. } | Bi::BytesSize { string: true } => {
                     self.observe_str(a[0] as usize);
                 }
                 Bi::NameStr => {
@@ -3723,6 +3723,8 @@ impl<H: Host> Rt<H> {
         // SAFETY: caller guarantees `a` holds valid live Lean values matching `bi`'s ABI.
         unsafe {
             Ok(match bi {
+                Bi::StrAppend => Some(Obj::from_word(a[0]).cast::<crate::view::Str>().push_str(Ref::from_word(a[1]).cast()).into_raw() as u64),
+                Bi::StrPush => Some(Obj::from_word(a[0]).cast::<crate::view::Str>().push_char(char::from_u32(a[1] as u32).unwrap_or('\u{fffd}')).into_raw() as u64),
                 Bi::ExprApp => Some(self.expr_app(Obj::from_word(a[0]), Obj::from_word(a[1]))?.into_raw() as u64),
                 Bi::ExprCleanup => Some(self.cleanup_annotations(Obj::from_word(a[0]))?.into_raw() as u64),
                 Bi::ExprHash => Some(self.expr_data(Ref::from_word(a[0]))? as u32 as u64),

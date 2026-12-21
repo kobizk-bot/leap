@@ -290,10 +290,22 @@ impl Reducibility {
         self.imported.lookup_visible(n, &self.sources)
     }
     pub fn insert(&mut self, n: Name, value: Red) -> Option<Red> {
+        if !self.entries.is_empty() && self.entries.get(&n) == Some(&Some(value)) {
+            return Some(value);
+        }
         let old = self.get(&n).copied();
         self.entries.insert(n, Some(value));
         if old != Some(value) { self.changed(); }
         old
+    }
+    /// Insert `n -> value` only when the current visible status differs. Safe for temporary native
+    /// overlays (`enter_entries`) that never call `import_source` before restoring `self`.
+    pub fn insert_if_changed(&mut self, n: Name, value: Red) {
+        if self.get(&n).copied() == Some(value) {
+            return;
+        }
+        self.entries.insert(n, Some(value));
+        self.changed();
     }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
         let old = self.get(n).copied();
@@ -3174,6 +3186,8 @@ mod tests {
         base.insert(n, Red::Reducible);
         assert_eq!(base.lookup(n), Red::Reducible);
         let mut branch = base.clone();
+        assert_eq!(branch.insert(n, Red::Reducible), Some(Red::Reducible));
+        assert!(base.same_view(&branch));
         branch.insert(n, Red::Irreducible);
         assert_eq!(base.lookup(n), Red::Reducible);
         assert_eq!(branch.lookup(n), Red::Irreducible);

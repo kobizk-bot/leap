@@ -322,147 +322,77 @@ private theorem fresh_write_finish {input : Kernel.parse.Input} {source : U64 ×
     rw [show DECL_INDEX - 1 = 16 from rfl, hsec 16 (by decide), v16]
   exact fresh_stream_catalogue hok h20 hmax hcv hsD hsW hsB hsI hF hb0 hidxA hasc' hkeys' hlook
 
-/-- `FreshWriter` holds, conditional on the sink premise `SinkFollows`, with the input invariants
-(`WriterInputOK` and the directory checks) as hypotheses whose producers are separate. -/
-theorem fresh_writer : FreshWriter := by
-  intro W wi si abs input source w0 w fp hs hfp hok hbase h hchk
-  unfold Kernel.snapshot.encode.encode' at h
-  obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
-  cases r0 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok x0 =>
-  have hx0 := writer_new hs hr0
-  obtain ⟨bimg, hb, h⟩ := bind_eq_ok h
-  rw [hbase] at hb
-  cases Result.ok_injective hb
-  obtain ⟨pool0, hp0, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r1, x1⟩, h1, h⟩ := bind_eq_ok h
-  cases r1 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok fv =>
-  obtain ⟨fnames, fbounds⟩ := fv
-  obtain ⟨⟨r2, x2⟩, h2, h⟩ := bind_eq_ok h
-  cases r2 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u2 =>
-  obtain ⟨⟨r3, x3⟩, h3, h⟩ := bind_eq_ok h
-  cases r3 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u3 =>
-  obtain ⟨⟨r4, x4⟩, h4, h⟩ := bind_eq_ok h
-  cases r4 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u4 =>
-  obtain ⟨⟨r5, x5, pool1⟩, h5, h⟩ := bind_eq_ok h
-  cases r5 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u5 =>
-  obtain ⟨⟨r6, x6, pool2⟩, h6, h⟩ := bind_eq_ok h
-  cases r6 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u6 =>
-  obtain ⟨⟨r7, x7⟩, h7, h⟩ := bind_eq_ok h
-  cases r7 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok lh =>
-  obtain ⟨a, ha, h⟩ := bind_eq_ok h
-  obtain ⟨tn, htn, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r8, x8, pool3⟩, h8, h⟩ := bind_eq_ok h
-  cases r8 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok hashes =>
-  obtain ⟨nh, dh⟩ := hashes
-  obtain ⟨⟨r9, x9, pool4⟩, h9, h⟩ := bind_eq_ok h
-  cases r9 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok idx =>
+private theorem stream_bootstrap_modules_empty {W : Type}
+    (wi : Kernel.core.io.write.Write W) (si : Kernel.core.io.seek.Seek W)
+    (out : Kernel.flat.writer.Writer W) (input : Kernel.parse.Input)
+    {r : core.result.Result Unit core.io.error.Error}
+    {out' : Kernel.flat.writer.Writer W}
+    (h : Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules wi si out input
+        (Slice.from [] (Nat.zero_le _)) = Result.ok (r, out')) :
+    r = .Ok () ∧ out' = out := by
+  unfold Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules at h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
   simp only [Std.bind_ok] at h
-  obtain ⟨⟨r10, x10⟩, h10, h⟩ := bind_eq_ok h
-  cases r10 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u10 =>
-  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
-  cases Result.ok_injective hs2
-  obtain ⟨⟨r11, x11⟩, h11, h⟩ := bind_eq_ok h
-  cases r11 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u11 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨nc, hnc, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r12, x12⟩, h12, hs5⟩ := bind_eq_ok hs5
-  cases r12 with
-  | Err e =>
-    cases Result.ok_injective hs5
-    exact absurd (Result.ok_injective h) (by simp)
-  | Ok u12 =>
-  cases Result.ok_injective hs5
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r13, x13⟩, h13, h⟩ := bind_eq_ok h
-  cases r13 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u13 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r14, x14⟩, h14, h⟩ := bind_eq_ok h
-  cases r14 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u14 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r15, x15⟩, h15, h⟩ := bind_eq_ok h
-  cases r15 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u15 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r16, x16⟩, h16, h⟩ := bind_eq_ok h
-  cases r16 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u16 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r17, x17⟩, h17, h⟩ := bind_eq_ok h
-  cases r17 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u17 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r18, x18⟩, h18, h⟩ := bind_eq_ok h
-  cases r18 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u18 =>
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨⟨r19, x19⟩, h19, h⟩ := bind_eq_ok h
-  cases r19 with
-  | Err e => exact absurd (Result.ok_injective h) (by simp)
-  | Ok u19 =>
-  have hfin := h
-  clear h
-  -- the declaration visit
+  rw [Kernel.parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0.eq_def] at h
+  have hnext : core.slice.iter.IteratorSliceIter.next
+      { slice := Slice.from ([] : List (U32 × Array U8 32#usize)) (Nat.zero_le _), i := 0 } =
+      Result.ok (none, { slice := Slice.from [] (Nat.zero_le _), i := 0 }) := by
+    unfold core.slice.iter.IteratorSliceIter.next; simp
+  rw [hnext, Std.bind_ok] at h
+  exact Prod.mk.inj (Result.ok_injective h).symm
+
+private theorem fresh_writer_views {W : Type}
+    {wi : Kernel.core.io.write.Write W} {si : Kernel.core.io.seek.Seek W}
+    {abs : W → FileSink} {input : Kernel.parse.Input} {source : U64 × U64}
+    {w : W} {fp : U64}
+    {pool0 pool1 pool2 pool3 pool4 : Kernel.snapshot.encode.Pools}
+    {x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 : Kernel.flat.writer.Writer W}
+    {idx : alloc.vec.Vec U32} {tn : Usize}
+    (hs : SinkFollows wi si abs) (hfp : _root_.flat.fingerprint = Result.ok fp)
+    (hok : WriterInputOK input) (hp0 : Kernel.snapshot.encode.Pools.new 0#u32 0#u64 = Result.ok pool0)
+    (hx0 : WriterAt abs x0 List.nil List.nil)
+    (hf1 : SecFrame abs (· = Kernel.flat.PACKED_NODES.val - 1) x0 x1)
+    (hf2 : SecFrame abs (· = Kernel.flat.EXTRA.val - 1) x1 x2)
+    (hf3 : SecFrame abs (· = Kernel.flat.LEVEL_ARGS.val - 1) x2 x3)
+    (hf4 : SecFrame abs (· = Kernel.flat.WIDE_MASKS.val - 1) x3 x4)
+    (hf5 : SecFrame abs (· = Kernel.flat.NATS.val - 1) x4 x5)
+    (hpe5 : PoolExt pool0 pool1)
+    (hf6 : SecFrame abs (· = Kernel.flat.STRS.val - 1) x5 x6)
+    (hpe6 : PoolExt pool1 pool2)
+    (hf7 : SecFrame abs (· = Kernel.flat.LEVELS.val - 1) x6 x7)
+    (hf8 : SecFrame abs (· = Kernel.flat.NAMES.val - 1) x7 x8)
+    (hpe8 : PoolExt pool2 pool3)
+    (h9 : Kernel.snapshot.encode.write_decls wi si x8 input none pool3 tn = Result.ok (.Ok idx, x9, pool4))
+    (htn32 : tn.val < 2 ^ 32)
+    (h10 : Kernel.flat.writer.Writer.u32s wi si x9 Kernel.flat.WORDS pool4.words.deref = Result.ok (.Ok (), x10))
+    (h11 : Kernel.flat.writer.Writer.put wi si x10 Kernel.flat.BYTES pool4.bytes.deref = Result.ok (.Ok (), x11))
+    (hf12 : SecFrame abs (fun j => j = Kernel.flat.HINTS.val - 1 ∨ j = Kernel.flat.HINT_TABLE.val - 1) x11 x12)
+    (hf13 : SecFrame abs (· = Kernel.flat.LEVEL_TABLE.val - 1) x12 x13)
+    (hf14 : SecFrame abs (· = Kernel.flat.NAME_TABLE.val - 1) x13 x14)
+    (hf15 : SecFrame abs (· = Kernel.flat.DISPLAY_TABLE.val - 1) x14 x15)
+    (h16 : Kernel.flat.writer.Writer.u32s wi si x15 Kernel.flat.DECL_INDEX idx.deref = Result.ok (.Ok (), x16))
+    (hf17 : SecFrame abs (· = Kernel.flat.FREE_NAMES.val - 1) x16 x17)
+    (hf18 : SecFrame abs (· = Kernel.flat.FREE_BOUNDS.val - 1) x17 x18)
+    (hf19 : SecFrame abs (· = Kernel.flat.BOOTSTRAP.val - 1) x18 x19)
+    (hfin : Kernel.flat.writer.Writer.finish wi si x19 input.count source = .ok (.Ok w))
+    (hchk : ∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
+      DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) :
+    ∃ d, loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) = .ok d ∧
+      CatalogueEqAt input (.mapped (bytesOfL (abs w).bytes) d List.nil) := by
   obtain ⟨v, idx0, hv, hidx0, hloop⟩ := decls_fresh h9
   have hasc := (sorted_sources_agrees input.env.decls v hok.flat hv).1
   have hkeys0 := decls_loop0_keys _ _ _ _ _ _ hloop
   simp only [hidx0, List.length_replicate] at hkeys0
-  have htn32 : tn.val < 2 ^ 32 := by rw [← narrow_val hnc]; exact nc.bv.isLt
   have hvlen := ascending_length_le _ tn.val hasc (fun x hx => by
     obtain ⟨e, he, rfl⟩ := List.mem_map.mp hx; exact hkeys0 e he)
   simp only [List.length_map] at hvlen
-  -- the writer's views, section by section
-  obtain ⟨d1, c1, hx1, hv1⟩ := frame_step (write_packed_nodes_frame hs h1) hx0
-  obtain ⟨d2, c2, hx2, hv2⟩ := frame_step (write_extra_frame hs h2) hx1
-  obtain ⟨d3, c3, hx3, hv3⟩ := frame_step (write_level_args_frame hs h3) hx2
-  obtain ⟨d4, c4, hx4, hv4⟩ := frame_step (write_wide_masks_frame hs h4) hx3
-  obtain ⟨hf5, hpe5⟩ := write_nats_frame hs h5
+  obtain ⟨d1, c1, hx1, hv1⟩ := frame_step hf1 hx0
+  obtain ⟨d2, c2, hx2, hv2⟩ := frame_step hf2 hx1
+  obtain ⟨d3, c3, hx3, hv3⟩ := frame_step hf3 hx2
+  obtain ⟨d4, c4, hx4, hv4⟩ := frame_step hf4 hx3
   obtain ⟨d5, c5, hx5, hv5⟩ := frame_step hf5 hx4
-  obtain ⟨hf6, hpe6⟩ := write_strs_frame hs h6
   obtain ⟨d6, c6, hx6, hv6⟩ := frame_step hf6 hx5
-  obtain ⟨d7, c7, hx7, hv7⟩ := frame_step (write_levels_frame hs h7) hx6
-  obtain ⟨hf8, hpe8⟩ := write_names_frame hs h8
+  obtain ⟨d7, c7, hx7, hv7⟩ := frame_step hf7 hx6
   obtain ⟨d8, c8, hx8, hv8⟩ := frame_step hf8 hx7
   have hwr := decls_loop0_writes hs _ _ _ _ _ _ hloop
   simp only at hwr
@@ -470,14 +400,14 @@ theorem fresh_writer : FreshWriter := by
     hwr d8 c8 hx8 (by simp only [show (0#usize : Usize).val = 0 from rfl]; omega)
   obtain ⟨d10, c10, hx10, -, -, hv10⟩ := u32s_view hs hx9 h10
   obtain ⟨d11, c11, hx11, -, -, hv11⟩ := put_view hs hx10 h11
-  obtain ⟨d12, c12, hx12, hv12⟩ := frame_step (hints_frame hs h12) hx11
-  obtain ⟨d13, c13, hx13, hv13⟩ := frame_step (u64s_frame hs h13) hx12
-  obtain ⟨d14, c14, hx14, hv14⟩ := frame_step (u64s_frame hs h14) hx13
-  obtain ⟨d15, c15, hx15, hv15⟩ := frame_step (u64s_frame hs h15) hx14
+  obtain ⟨d12, c12, hx12, hv12⟩ := frame_step hf12 hx11
+  obtain ⟨d13, c13, hx13, hv13⟩ := frame_step hf13 hx12
+  obtain ⟨d14, c14, hx14, hv14⟩ := frame_step hf14 hx13
+  obtain ⟨d15, c15, hx15, hv15⟩ := frame_step hf15 hx14
   obtain ⟨d16, c16, hx16, -, -, hv16⟩ := u32s_view hs hx15 h16
-  obtain ⟨d17, c17, hx17, hv17⟩ := frame_step (u32s_frame hs h17) hx16
-  obtain ⟨d18, c18, hx18, hv18⟩ := frame_step (u32s_frame hs h18) hx17
-  obtain ⟨dF, cF, hxF, hvF⟩ := frame_step (put_frame hs h19) hx18
+  obtain ⟨d17, c17, hx17, hv17⟩ := frame_step hf17 hx16
+  obtain ⟨d18, c18, hx18, hv18⟩ := frame_step hf18 hx17
+  obtain ⟨dF, cF, hxF, hvF⟩ := frame_step hf19 hx18
   have beforeDecls (j : Nat) (hj : 8 ≤ j) : secView d8 c8 j = [] := by
     rw [hv8 j (by simp only [sec_NAMES_val]; omega), hv7 j (by simp only [sec_LEVELS_val]; omega),
       hv6 j (by simp only [sec_STRS_val]; omega), hv5 j (by simp only [sec_NATS_val]; omega),
@@ -511,7 +441,6 @@ theorem fresh_writer : FreshWriter := by
     intro e he
     have := hkeys e he
     simpa [hidx0] using this
-  -- the pool sits in the stream's pools at base zero
   have hb0 : pool4.words_base.val = 0 ∧ pool4.bytes_base.val = 0 := by
     unfold Kernel.snapshot.encode.Pools.new at hp0
     cases Result.ok_injective hp0
@@ -519,6 +448,139 @@ theorem fresh_writer : FreshWriter := by
     exact ⟨by rw [e.1]; rfl, by rw [e.2.1]; rfl⟩
   rw [hidx0, show ((0#usize : Usize).val) = 0 from rfl] at hidxA
   exact fresh_write_finish hs hfp hok hxF hfin hchk v8 v9 v10 v16 hF hb0 hidxA hasc' hkeys' hlook
+
+/-- `FreshWriter` holds, conditional on the sink premise `SinkFollows`, with the input invariants
+(`WriterInputOK` and the directory checks) as hypotheses whose producers are separate. -/
+theorem fresh_writer : FreshWriter := by
+  intro W wi si abs input source w0 w fp hs hfp hok hbase h hchk
+  unfold Kernel.snapshot.encode.encode' at h
+  obtain ⟨r0, hr0, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err e => cases Result.ok_injective h
+  | Ok x0 =>
+  have hx0 := writer_new hs hr0
+  obtain ⟨bimg, hb, h⟩ := bind_eq_ok h
+  rw [hbase] at hb
+  cases Result.ok_injective hb
+  obtain ⟨pool0, hp0, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r1, x1⟩, h1, h⟩ := bind_eq_ok h
+  cases r1 with
+  | Err e => cases Result.ok_injective h
+  | Ok fv =>
+  obtain ⟨fnames, fbounds⟩ := fv
+  obtain ⟨⟨r2, x2⟩, h2, h⟩ := bind_eq_ok h
+  cases r2 with
+  | Err e => cases Result.ok_injective h
+  | Ok u2 =>
+  obtain ⟨⟨r3, x3⟩, h3, h⟩ := bind_eq_ok h
+  cases r3 with
+  | Err e => cases Result.ok_injective h
+  | Ok u3 =>
+  obtain ⟨⟨r4, x4⟩, h4, h⟩ := bind_eq_ok h
+  cases r4 with
+  | Err e => cases Result.ok_injective h
+  | Ok u4 =>
+  obtain ⟨⟨r5, x5, pool1⟩, h5, h⟩ := bind_eq_ok h
+  cases r5 with
+  | Err e => cases Result.ok_injective h
+  | Ok u5 =>
+  obtain ⟨⟨r6, x6, pool2⟩, h6, h⟩ := bind_eq_ok h
+  cases r6 with
+  | Err e => cases Result.ok_injective h
+  | Ok u6 =>
+  obtain ⟨⟨r7, x7⟩, h7, h⟩ := bind_eq_ok h
+  cases r7 with
+  | Err e => cases Result.ok_injective h
+  | Ok lh =>
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨tn, htn, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r8, x8, pool3⟩, h8, h⟩ := bind_eq_ok h
+  cases r8 with
+  | Err e => cases Result.ok_injective h
+  | Ok hashes =>
+  obtain ⟨nh, dh⟩ := hashes
+  obtain ⟨⟨r9, x9, pool4⟩, h9, h⟩ := bind_eq_ok h
+  cases r9 with
+  | Err e => cases Result.ok_injective h
+  | Ok idx =>
+  simp only [Std.bind_ok] at h
+  obtain ⟨⟨r10, x10⟩, h10, h⟩ := bind_eq_ok h
+  cases r10 with
+  | Err e => cases Result.ok_injective h
+  | Ok u10 =>
+  obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hs2
+  obtain ⟨⟨r11, x11⟩, h11, h⟩ := bind_eq_ok h
+  cases r11 with
+  | Err e => cases Result.ok_injective h
+  | Ok u11 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s4, hs4, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨nc, hnc, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s5, hs5, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r12, x12⟩, h12, hs5⟩ := bind_eq_ok hs5
+  cases r12 with
+  | Err e =>
+    cases Result.ok_injective hs5
+    cases Result.ok_injective h
+  | Ok u12 =>
+  cases Result.ok_injective hs5
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r13, x13⟩, h13, h⟩ := bind_eq_ok h
+  cases r13 with
+  | Err e => cases Result.ok_injective h
+  | Ok u13 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r14, x14⟩, h14, h⟩ := bind_eq_ok h
+  cases r14 with
+  | Err e => cases Result.ok_injective h
+  | Ok u14 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r15, x15⟩, h15, h⟩ := bind_eq_ok h
+  cases r15 with
+  | Err e => cases Result.ok_injective h
+  | Ok u15 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r16, x16⟩, h16, h⟩ := bind_eq_ok h
+  cases r16 with
+  | Err e => cases Result.ok_injective h
+  | Ok u16 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r17, x17⟩, h17, h⟩ := bind_eq_ok h
+  cases r17 with
+  | Err e => cases Result.ok_injective h
+  | Ok u17 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r18, x18⟩, h18, h⟩ := bind_eq_ok h
+  cases r18 with
+  | Err e => cases Result.ok_injective h
+  | Ok u18 =>
+  obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r19, x19⟩, h19, h⟩ := bind_eq_ok h
+  cases r19 with
+  | Err e => cases Result.ok_injective h
+  | Ok u19 =>
+  obtain ⟨⟨r20, x20⟩, h20, hfin⟩ := bind_eq_ok h
+  rcases stream_bootstrap_modules_empty wi si x19 input h20 with ⟨rfl, rfl⟩
+  clear h h20
+  have htn32 : tn.val < 2 ^ 32 := by rw [← narrow_val hnc]; exact nc.bv.isLt
+  obtain ⟨hf5, hpe5⟩ := write_nats_frame hs h5
+  obtain ⟨hf6, hpe6⟩ := write_strs_frame hs h6
+  obtain ⟨hf8, hpe8⟩ := write_names_frame hs h8
+  exact fresh_writer_views hs hfp hok hp0 hx0
+    (write_packed_nodes_frame hs h1) (write_extra_frame hs h2) (write_level_args_frame hs h3)
+    (write_wide_masks_frame hs h4) hf5 hpe5 hf6 hpe6 (write_levels_frame hs h7) hf8 hpe8
+    h9 htn32 h10 h11
+    (hints_frame hs h12) (u64s_frame hs h13) (u64s_frame hs h14) (u64s_frame hs h15) h16
+    (u32s_frame hs h17) (u32s_frame hs h18) (put_frame hs h19) hfin hchk
 
 end spine
 

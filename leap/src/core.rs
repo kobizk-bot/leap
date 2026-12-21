@@ -1406,7 +1406,7 @@ impl Core for Meta {
             }
             if red_changes {
                 for &(name, status) in reducibility {
-                    self.info.red.insert(name, status);
+                    self.info.red.insert_if_changed(name, status);
                     self.info.red.add_extra(None, name, status);
                 }
                 self.reducibility_view_changed();
@@ -1431,11 +1431,12 @@ impl Core for Meta {
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
         }
+        let red_before = self.info.red.version();
         for &(name, status) in reducibility {
-            self.info.red.insert(name, status);
+            self.info.red.insert_if_changed(name, status);
             self.info.red.add_extra(None, name, status);
         }
-        if !reducibility.is_empty() {
+        if self.info.red.version() != red_before {
             self.reducibility_view_changed();
         }
         saved

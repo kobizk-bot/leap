@@ -80,10 +80,10 @@ def WriteBootstrapBytes (inp : parse.Input) (secs : List (U32 × Model.Digest))
     (hreg : reg.val.length ≤ Usize.max) (r : Layered.Check.PtrEqReplies)
     (ioErr : MultiProcess.IoError) (buf : ByteBuf),
     parse.Input.ensure_quiescent inp = .ok (.Ok ()) ∧
-    parse.artifact.io.bootstrap.encode_bootstrap_registry
+    parse.artifact.io.bootstrap.encode_bootstrap_registry_head
       inp (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc) = .ok (.Ok reg) ∧
     Layered.Check.encodeReply r (ByteBuf.writeInst ioErr) (ByteBuf.seekInst ioErr)
-      inp (Slice.from reg.val hreg) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf) ∧
+      inp (Slice.from reg.val hreg) (MultiProcess.abiSections secs hsecs) (0#u64, 0#u64) ByteBuf.empty = .ok (.Ok buf) ∧
     bytes = buf.bytes
 
 /-- What `snapshot::load_bootstrap_mapped{,_root}` runs (`snapshot.rs:118-145`). -/
