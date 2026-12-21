@@ -105,6 +105,33 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `String.Slice.trimAscii` trims the start first, so an all-whitespace slice
+    /// ends up empty at its original end. All four whitespace characters are single bytes.
+    fn trim_ascii[C: Core](rt: MetaHost<C>) for lean_rt::overrides::TrimAscii => (s) -> Obj<lean::StringSlice> {
+        use crate::parse::chars::is_whitespace;
+        let slice = s.borrow();
+        rt.observe_str(slice.str().addr());
+        let bytes = slice.str().bytes();
+        let start = slice.start_inclusive().small().expect("slice start fits the string");
+        let end = slice.end_exclusive().small().expect("slice end fits the string");
+        let (mut lo, mut hi) = (start, end);
+        while lo < hi && is_whitespace(char::from(bytes[lo])) {
+            lo += 1;
+        }
+        while lo < hi && is_whitespace(char::from(bytes[hi - 1])) {
+            hi -= 1;
+        }
+        if (lo, hi) == (start, end) {
+            return Ok(s);
+        }
+        let mut s = s.into_mut();
+        s.set_start_inclusive(Obj::small(lo));
+        s.set_end_exclusive(Obj::small(hi));
+        Ok(s.into_obj())
+    }
+}
+
+lean_rt::prim! {
     /// `FileMap.ofString (s)`.
     fn file_map[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FileMapOfString => (s) -> Obj<lean::FileMap> {
         if let Some((cached_s, cached_fm)) = &rt.host.parsing.file_map_cache
@@ -124,6 +151,7 @@ pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(find::global_attribute_in::<C>());
     rt.over_sig(find::find::<C>());
     rt.over_sig(file_map::<C>());
+    rt.over_sig(trim_ascii::<C>());
     rt.over_sig(format_pretty::<C>());
 }
 

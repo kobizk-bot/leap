@@ -1932,13 +1932,17 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: R
     Ok(Some(Obj::<IoResult<Opt<lean::Expr>>>::ok(v)))
 }
 /// `instantiateExprMVarsImp mctx e`: `(mctx, e')`.
-fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, e: Ref<'_, lean::Expr>) -> R<(Obj<lean::MetavarContext>, Obj<lean::Expr>)> {
+pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, e: Ref<'_, lean::Expr>) -> R<(Obj<lean::MetavarContext>, Obj<lean::Expr>)> {
     // Metavariable-free terms leave both the term and Lean's metavariable context unchanged.
     if (handles::expr_flags(rt, e.erase())? >> 41) & 3 == 0 {
         return Ok((mctx.to_owned(), e.to_owned()));
     }
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_mvars(rt, mctx, e)?)
+    } else if !rt.host.sync.cheap_instantiate_sync(mctx)
+        && let Some(pair) = terms::instantiate_unsynced_mvars(rt, mctx, e)?
+    {
+        pair
     } else {
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
@@ -1965,7 +1969,7 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
 }
 
 /// `instantiateLevelMVarsImp mctx l`: `(mctx, l')`.
-fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, l: Ref<'_, lean::Level>) -> R<Obj<Prod<lean::MetavarContext, lean::Level>>> {
+pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarContext>, l: Ref<'_, lean::Level>) -> R<Obj<Prod<lean::MetavarContext, lean::Level>>> {
     let u = l.erase();
     let data = if u.is_scalar() { 0 } else if u.is_external() { handles::level_data(rt, u)? } else { u.scalar_field::<u64>(u.num_objs(), 0) };
     // Metavariable-free levels leave both the level and Lean's metavariable context unchanged.
@@ -1975,17 +1979,38 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_level(rt, mctx, l)?)
     } else {
-        state::sync(rt, mctx)?;
-        let trail_before = rt.elab().m.trail_len();
-        let x = to_level(&mut rt.host, u)?;
-        let r = rt.elab().m.instantiate_level(x);
-        let h = level(&mut rt.host, r);
-        let out_mctx = if rt.elab().m.trail_len() > trail_before {
-            state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+        let direct = if !rt.host.sync.cheap_instantiate_sync(mctx) {
+            let mut needs_sync = false;
+            let mut comp = terms::Compressed::default();
+            let h = terms::levels::instantiate_unsynced_level_compress(rt, mctx, l, Some(&mut comp.levels), &mut needs_sync)?;
+            if needs_sync {
+                None
+            } else {
+                let out_mctx = if comp.is_empty() {
+                    mctx.to_owned()
+                } else {
+                    state::compress_unsynced(rt, mctx, comp)
+                };
+                Some((out_mctx, h))
+            }
         } else {
-            mctx.to_owned()
+            None
         };
-        (out_mctx, h)
+        if let Some(pair) = direct {
+            pair
+        } else {
+            state::sync(rt, mctx)?;
+            let trail_before = rt.elab().m.trail_len();
+            let x = to_level(&mut rt.host, u)?;
+            let r = rt.elab().m.instantiate_level(x);
+            let h = level(&mut rt.host, r);
+            let out_mctx = if rt.elab().m.trail_len() > trail_before {
+                state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+            } else {
+                mctx.to_owned()
+            };
+            (out_mctx, h)
+        }
     };
     Ok(Obj::pair(out_mctx, h))
 }
