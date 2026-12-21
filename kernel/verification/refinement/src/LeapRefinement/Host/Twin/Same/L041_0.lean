@@ -4,13 +4,23 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L041_0
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L033_0
+public import LeapRefinement.Host.Twin.Same.L003_0
+public import LeapRefinement.Host.Twin.Same.L003_1
+public import LeapRefinement.Host.Twin.Same.L005_1
+public import LeapRefinement.Host.Twin.Same.L005_2
+public import LeapRefinement.Host.Twin.Same.L007_2
+public import LeapRefinement.Host.Twin.Same.L009_0
+public import LeapRefinement.Host.Twin.Same.L017_0
+public import LeapRefinement.Host.Twin.Same.L019_0
+public import LeapRefinement.Host.Twin.Same.L021_0
+public import LeapRefinement.Host.Twin.Same.L023_1
+public import LeapRefinement.Host.Twin.Same.L024_0
 public import LeapRefinement.Host.Twin.Same.L040_0
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L041_0 Kernel.inductive.check_block
-derive_same_for LeapRefinement.Host.Twin.Bodies.L041_0 Kernel.parse.Input.check_queued_with_order
+derive_same_for LeapRefinement.Host.Twin.Bodies.L041_0 Kernel.inductive.check_block_with_store
+derive_same_for LeapRefinement.Host.Twin.Bodies.L041_0 Kernel.parse.Input.check_queued_with_order.closure.Insts.CoreOpsFunctionFnOnceTupleMut2InputResultTupleErrorDiagnostic.call_once
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L041_0

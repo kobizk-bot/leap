@@ -965,6 +965,16 @@ def emitConstant (o : MetaOut) (n : Name) : CoreM Unit := do
           o.emit [("noIndex", j), ("inv", toJson inv),
             ("keys", Json.arr (thms.map fun t => toJson (t.keys.map keyToString)))]
 
+/-- The `@[method_specs]` entries of module `i`, from the private `methodSpecsAttr` found by name. -/
+unsafe def methodSpecsEntriesImpl (env : Environment) (i : ModuleIdx) : IO (Array (Name × MethodSpecsAttrData)) := do
+  let name := Name.mkNum `_private.Lean.Meta.MethodSpecs 0 ++ `Lean.methodSpecsAttr
+  let some ext := (← persistentEnvExtensionsRef.get).find? (·.name == name)
+    | throw <| IO.userError s!"no extension {name}"
+  return (ext.getModuleEntries env i).map fun e => unsafeCast e
+
+@[implemented_by methodSpecsEntriesImpl]
+opaque methodSpecsEntries (env : Environment) (i : ModuleIdx) : IO (Array (Name × MethodSpecsAttrData))
+
 /-- Entries that a module adds to extensions, in the order the module adds them. -/
 def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Unit := do
   -- The module's additional import dependencies (`extraModUses`), which its private data level holds.
@@ -1038,6 +1048,9 @@ def emitModuleEntries (o : MetaOut) (env : Environment) (i : ModuleIdx) : IO Uni
       | .target => "target"
     o.emit [("funIndInfo", nameToJson n), ("funName", nameToJson info.funName),
       ("levelMask", toJson info.levelMask), ("params", toJson params)]
+  for (n, info) in ← methodSpecsEntries env i do
+    o.emit [("methodSpecs", nameToJson n), ("class", nameToJson info.clsName),
+      ("privateSpecs", toJson info.privateSpecs)]
   for e in Meta.Rfl.reflExt.ext.getModuleEntries env i do
     let (scope, (decl, keys)) := scopeOf e
     o.emit [("refl", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]

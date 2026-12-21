@@ -39,6 +39,12 @@ checks deps/comppoly
 checks deps/aeneas
 checks projects/CompPoly
 checks aeneas-lib/backends/lean
+# fixture_on_stock reads the pinned module's three .olean parts and its IR when installing a stand-in.
+checks projects/CompPoly/.lake/build/lib/lean/CompPoly/Data/Classes/LawfulBEq.olean
+checks projects/CompPoly/.lake/build/lib/lean/CompPoly/Data/Classes/LawfulBEq.olean.server
+checks projects/CompPoly/.lake/build/lib/lean/CompPoly/Data/Classes/LawfulBEq.olean.private
+checks projects/CompPoly/.lake/build/lib/lean/CompPoly/Data/Classes/LawfulBEq.ir
+checks projects/CompPoly/.lake/build/lib/lean/CompPoly/Data/Classes/LawfulBEq.ir.sig
 mathlib {root}
 mathlib projects/CompPoly/.lake/packages
 mathlib verif-elab/comppoly-env/lean-path.txt

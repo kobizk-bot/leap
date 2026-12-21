@@ -4,15 +4,14 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L018_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L001_2
-public import LeapRefinement.Host.Twin.Same.L004_3
+public import LeapRefinement.Host.Twin.Same.L002_2
+public import LeapRefinement.Host.Twin.Same.L011_0
 public import LeapRefinement.Host.Twin.Same.L012_0
+public import LeapRefinement.Host.Twin.Same.L012_1
 public import LeapRefinement.Host.Twin.Same.L014_0
 public import LeapRefinement.Host.Twin.Same.L015_0
-public import LeapRefinement.Host.Twin.Same.L015_1
 public import LeapRefinement.Host.Twin.Same.L016_0
 public import LeapRefinement.Host.Twin.Same.L016_1
-public import LeapRefinement.Host.Twin.Same.L016_2
 public import LeapRefinement.Host.Twin.Same.L017_0
 public import LeapRefinement.Host.Twin.Same.L017_1
 import all Aeneas.Std.Alloc.Vec.IntoIter
@@ -20,7 +19,6 @@ meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.lt
 derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.mod_fits
 derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.mod_short
 derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.mu
@@ -30,6 +28,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.on
 derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.on_short
 derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.on_zero
 derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.native.Verifier.relation
-derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.nbe.Engine.check_value
-derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.nbe.diagnostic.build_diagnostic
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.nbe.Engine.check_telescope
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.nbe.Engine.check_value_binders
+derive_same_for LeapRefinement.Host.Twin.Bodies.L018_1 Kernel.nbe.diagnostic.diagnostic_term
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L018_1

@@ -243,6 +243,7 @@ pub struct MetaHost<C: Core> {
     unfold_reducible_caches: smallvec::SmallVec<[(usize, terms::transform::UnfoldCache); 2]>,
     ematch_unassigned: Option<Obj<lean_rt::views::Expr>>,
     alpha_share_dummy: Option<Obj<lean_rt::views::Expr>>,
+    alpha_share_scratch: Option<terms::sharing::ShareScratch>,
     smart_unfolding_cache: Option<(Obj<lean_rt::views::Options>, bool)>,
     option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
     simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, u8, Obj<lean_rt::views::MetaConfigWithKey>)>,
@@ -407,6 +408,13 @@ pub struct MetaHost<C: Core> {
     expanded_macro_decls: Vec<crate::name::Name>,
 }
 
+thread_local! {
+    /// Whether this thread's active `MetaHost` currently holds a Lean caller's `Core.State`
+    /// (`replace_core_state`). Lets `Elab::core_env_hides` return `false` without entering the
+    /// meta layer during native elaboration.
+    static CORE_STATE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl<C: Core> MetaHost<C> {
     pub(super) fn core_state(&self) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
         self.core_state.borrow().clone()
@@ -416,6 +424,7 @@ impl<C: Core> MetaHost<C> {
         &self,
         state: Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>>,
     ) -> Option<Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>> {
+        CORE_STATE_ACTIVE.with(|active| active.set(state.is_some()));
         self.core_state.replace(state)
     }
 }
@@ -2487,6 +2496,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         unfold_reducible_caches: smallvec::SmallVec::new(),
         ematch_unassigned: None,
         alpha_share_dummy: None,
+        alpha_share_scratch: None,
         smart_unfolding_cache: None,
         option_diff_cache: None,
         simp_reducible_cfg_cache: None,
@@ -4682,6 +4692,7 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
+    rt.host.alpha_share_scratch = None;
     rt.host.live_inst_cache = None;
     rt.host.direct_inst_cache.clear();
     rt.host.find_neg_cache.clear();
@@ -4748,6 +4759,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
+    rt.host.alpha_share_scratch = None;
     rt.host.live_inst_cache = None;
     rt.host.direct_inst_cache.clear();
     rt.host.find_neg_cache.clear();
@@ -4813,6 +4825,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.frozen_mctxs.clear();
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
+    rt.host.alpha_share_scratch = None;
     rt.host.live_inst_cache = None;
     rt.host.direct_inst_cache.clear();
     rt.host.find_neg_cache.clear();
@@ -6642,6 +6655,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.frozen_mctxs.forget_tactics();
         m.rt.host.reducible_target_cache = None;
         m.rt.host.unfold_reducible_caches.clear();
+        m.rt.host.alpha_share_scratch = None;
         m.rt.host.live_inst_cache = None;
         m.rt.host.direct_inst_cache.clear();
         crate::shared::clear_map(&mut m.rt.host.find_neg_cache);
@@ -6827,11 +6841,11 @@ fn compile_arguments<C: Core>(rt: &mut Rt<MetaHost<C>>, groups: &[super::Compile
 }
 
 
-/// What Lean's `elabCommand` does with a command its macros or command elaborators take: elaborate a macro's
-/// expansion, or take up the records of the elaborator that ran.
-enum CommandStep {
-    Expanded(crate::parse::stx::Stx),
-    Ran(Vec<LeanRecord>),
+/// `elabCommand` reports a missing handler differently from `elabCommandUsing` exhausting its entries.
+pub(super) enum CommandStep {
+    Missing,
+    Declined,
+    Ran,
 }
 
 impl<C: Core> Meta<C> {
@@ -6927,41 +6941,6 @@ impl<C: Core> Meta<C> {
                 Obj::<lean_rt::view::Nat>::small(idx), parents.clone(), lean_rt::typed::Erased,
             )
         })
-    }
-
-    fn lean_meta_command_go(&mut self, kind: &str, stx: &crate::parse::stx::Stx, ms: &[u32], es: &[u32], core: bool) -> R<CommandStep> {
-        use crate::parse::stx::Stx as PStx;
-        for &f in ms {
-            let decl = self.decl_name(f);
-            let el = self.rt.elab();
-            let expansion = match el.native_macro(decl) {
-                Some(native) => native(self.rt.elab(), &stx.to_syntax())?.map(|s| PStx::of_syntax(&s)),
-                None => {
-                    let source = self.rt.host.source.clone();
-                    let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
-                    match self.core_run(core, kind, |meta| meta.expand_one(f, l)) {
-                        Ok(Some(e)) => Some(parser::stx_of(&mut self.rt.host, e.borrow()).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?),
-                        Ok(None) => None,
-                        Err(e) => return Err(e.into_ex()),
-                    }
-                }
-            };
-            if let Some(s) = expansion {
-                return Ok(CommandStep::Expanded(s));
-            }
-        }
-        // Lean's `elabCommandUsing`: an elaborator that throws `unsupportedSyntax` lets the next one run.
-        for &f in es {
-            let source = self.rt.host.source.clone();
-            let l = parser::encode_stx(&mut self.rt.host, source.borrow(), stx);
-            match self.core_run(core, kind, |meta| meta.run_command(f, l)) {
-                Ok(Some(recs)) => return Ok(CommandStep::Ran(recs)),
-                Ok(None) => continue,
-                Err(msg) => return err(msg),
-            }
-        }
-        // Lean's `elabCommand`: elaborators that all decline, or none at all.
-        if es.is_empty() { err(format!("elaboration function for '{kind}' has not been implemented")) } else { err(format!("unexpected syntax {kind}")) }
     }
 }
 
@@ -7089,6 +7068,25 @@ impl<C: Core> Elab<C> {
         let Some(made) = self.realization_of(n) else { return };
         let Some(mut meta) = Meta::enter(self) else { return };
         env::replayed_natively(&mut meta.rt, &made).expect("the running Core state takes the replayed constants");
+    }
+
+    /// Whether the Lean caller's current `Core.State` environment hides `n` (for example, after `SavedState.restore`
+    /// rolled the caller's environment back past a realization that `hidden_constants` keeps visible in `self.m`),
+    /// or a finished Lean frame rolled back and held `n` off the current native branch.
+    pub(in crate::elab) fn core_env_hides(&mut self, n: crate::name::Name) -> bool {
+        if !CORE_STATE_ACTIVE.with(std::cell::Cell::get) {
+            return !self.command.held_realizations.is_empty()
+                && self.command.held_realizations.contains_key(&n)
+                && !self.branch_realized.contains(&n);
+        }
+        if self.is_imported_const(n) || !Meta::<C>::loaded() {
+            return false;
+        }
+        let Some(meta) = Meta::enter(self) else { return false };
+        let rt = &meta.rt;
+        let state = rt.host.core_state.borrow();
+        let Some(state) = state.as_ref() else { return false };
+        state.borrow().with_value(rt, |st| env::hidden(rt, env::Env::lean(st.env()), n))
     }
 
     /// Lean's `compileDecls` on the definitions the command compiles (`compile_queue`), now in the environment: in a
@@ -7887,71 +7885,55 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `elabCommand` on a command whose kind has macros or command elaborators that dependencies declare, else
-    /// Lean's own for a kind the native elaborator does not elaborate (Lean core's code, run from its IR): the latest
-    /// macro that does not reject the command expands it (a native expansion when there is one), and the expansion is
-    /// elaborated; `None` when the kind has neither.
-    pub(super) fn lean_meta_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
-        let k = stx.node_kind()?;
-        let kind = self.m.st_ref().names.display(k);
-        let mut meta = Meta::enter(self)?;
+    /// `elabCommandUsing` tries each entry once. Dependencies and the module come before native command
+    /// elaborators, then the remaining core entries. Macro dispatch is complete before this step.
+    fn try_command_elabs(&mut self, stx: &crate::parse::stx::Stx, core: bool) -> R<CommandStep> {
+        let Some(k) = stx.node_kind() else { return Ok(CommandStep::Missing) };
+        let Some(mut meta) = Meta::enter(self) else { return Ok(CommandStep::Missing) };
         let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
-        let (ms, es) = (meta.imported(Table::Macros, key), meta.imported(Table::Commands, key));
-        let core = ms.is_empty() && es.is_empty();
-        let (ms, es) = if core { (meta.core_imported(Table::Macros, key), meta.core_imported(Table::Commands, key)) } else { (ms, es) };
-        if ms.is_empty() && es.is_empty() {
-            return None;
+        let es = if core { meta.core_imported(Table::Commands, key) } else { meta.imported(Table::Commands, key) };
+        if es.is_empty() {
+            return Ok(CommandStep::Missing);
         }
         if let Some(e) = &meta.rt.host.exts.module_error {
-            return Some(err(e.clone()));
+            return err(e.clone());
         }
+        let kind = meta.rt.elab().m.st_ref().names.display(k);
         let before = meta.rt.elab().aux_decls.len();
-        let step = meta.lean_meta_command_go(&kind, stx, &ms, &es, core);
-        drop(meta);
-        let done = match step {
-            Ok(CommandStep::Expanded(s)) => self.with_macro_expansion_info(&stx.to_syntax(), &s.to_syntax(), |me| me.elab_command(&s)),
-            Ok(CommandStep::Ran(recs)) => self.take_records(recs),
-            Err(e) => Err(e),
-        };
-        Some(done.and_then(|()| self.commit_aux_since(before)))
-    }
-
-    /// Lean's `elabCommandUsing` with the command elaborators a dependency or the module declares for the kind of
-    /// `stx`, which come before Lean's own (the native elaborator's) in `commandElabAttribute`'s entries: `None`
-    /// when there are none or all of them decline (`unsupportedSyntax`).
-    pub(super) fn lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
-        let k = stx.node_kind()?;
-        let kind = self.m.st_ref().names.display(k);
-        let mut meta = Meta::enter(self)?;
-        let key = NameRef(syntax::lean_name_ref(&mut meta.rt.host, k));
-        let es = meta.imported(Table::Commands, key);
-        if es.is_empty() {
-            return None;
-        }
-        let before = meta.rt.elab().aux_decls.len();
-        let mut ran = None;
-        for &f in &es {
-            // Its source information spans the module's text, which `reprint` and `prettyPrint` read.
+        for f in es {
+            // The source information spans the module's text, which `reprint` and `prettyPrint` read.
             let source = meta.rt.host.source.clone();
             let l = parser::encode_stx(&mut meta.rt.host, source.borrow(), stx);
-            match meta.core_run(false, &kind, |meta| meta.run_command(f, l)) {
+            match meta.core_run(core, &kind, |meta| meta.run_command(f, l)) {
                 Ok(Some(recs)) => {
-                    ran = Some(Ok(recs));
-                    break;
+                    drop(meta);
+                    self.take_records(recs)?;
+                    self.commit_aux_since(before)?;
+                    return Ok(CommandStep::Ran);
                 }
                 Ok(None) => continue,
-                Err(msg) => {
-                    ran = Some(Err(msg));
-                    break;
-                }
+                Err(msg) => return err(msg),
             }
         }
-        drop(meta);
-        let done = match ran? {
-            Ok(recs) => self.take_records(recs),
-            Err(msg) => err(msg),
-        };
-        Some(done.and_then(|()| self.commit_aux_since(before)))
+        Ok(CommandStep::Declined)
+    }
+
+    pub(super) fn lean_meta_user_command(&mut self, stx: &crate::parse::stx::Stx) -> R<CommandStep> {
+        self.try_command_elabs(stx, false)
+    }
+
+    pub(super) fn lean_meta_core_command(&mut self, stx: &crate::parse::stx::Stx) -> Option<R<()>> {
+        match self.try_command_elabs(stx, true) {
+            Ok(CommandStep::Missing) => None,
+            Ok(CommandStep::Declined) => Some(self.unexpected_command_syntax(stx)),
+            Ok(CommandStep::Ran) => Some(Ok(())),
+            Err(e) => Some(Err(e)),
+        }
+    }
+
+    pub(super) fn unexpected_command_syntax(&mut self, stx: &crate::parse::stx::Stx) -> R<()> {
+        use crate::meta::msg_data::MsgData;
+        self.throw_msg(crate::md!["unexpected syntax", MsgData::indent_d(MsgData::Syntax(stx.to_syntax()))])
     }
 
     /// Run an interpreted builtin command on the native environment and retain its extension entries.

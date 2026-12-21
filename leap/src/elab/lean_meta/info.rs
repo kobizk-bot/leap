@@ -35,6 +35,14 @@ pub(super) struct Projection {
     next_level: usize,
 }
 
+/// A context requested by a tree owns its Lean value. On the way there keep just
+/// the new declaration, so the hash map and array can extend in place. A second
+/// visit promotes the prefix to a full context, bounding each step to two pushes.
+enum LocalPrefix {
+    Step(Obj<Opt<lean::LocalDecl>>),
+    Full(Obj<lean::LocalContext>),
+}
+
 /// One conversion: its materialized objects, each map holding one reference.
 pub struct Conv {
     /// `_uniq`, the prefix of the names the conversion gives the engine's free variables, metavariables and
@@ -54,8 +62,8 @@ pub struct Conv {
     ngen_prefix: Obj<lean::Name>,
     exprs: FxHashMap<u32, Obj<lean::Expr>>,
     levels: FxHashMap<u32, Obj<lean::Level>>,
-    lctxs: FxHashMap<u32, Obj<lean::LocalContext>>,
-    raw_lctxs: FxHashMap<u32, Obj<lean::LocalContext>>,
+    lctxs: FxHashMap<u32, LocalPrefix>,
+    raw_lctxs: FxHashMap<u32, LocalPrefix>,
     tactic_history: History,
     tactic_contexts: FxHashMap<TacticVersion, usize>,
     pending_contexts: Vec<(TacticVersion, TacticRoots, Shell, Obj<MetavarContext>)>,
@@ -743,21 +751,25 @@ impl Conv {
             return super::state::lean_lctx(rt, c);
         }
         let lookup = if raw { &self.raw_lctxs } else { &self.lctxs };
-        if let Some(l) = lookup.get(&c.0) {
-            return Ok(l.clone());
-        }
-        let mut suffix: smallvec::SmallVec<[(Ctx, u32); 16]> = smallvec::SmallVec::new();
+        let mut suffix = smallvec::SmallVec::<[_; 16]>::new();
         let mut prefix = c;
-        while !lookup.contains_key(&prefix.0) {
-            let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break };
-            suffix.push((prefix, x));
+        let mut l = loop {
+            let step = match lookup.get(&prefix.0) {
+                Some(LocalPrefix::Full(l)) => break l.clone(),
+                Some(LocalPrefix::Step(slot)) => Some(slot.clone()),
+                None => None,
+            };
+            let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break state::lctx_empty_obj() };
+            suffix.push((prefix, x, step));
             prefix = prev;
-        }
-        let mut l = match lookup.get(&prefix.0) {
-            Some(l) => l.clone(),
-            None => state::lctx_empty_obj(),
         };
-        for (ctx, x) in suffix.into_iter().rev() {
+        for (ctx, x, step) in suffix.into_iter().rev() {
+            if let Some(slot) = step {
+                l = state::lctx_reuse_slot(l, slot);
+                let cache = if raw { &mut self.raw_lctxs } else { &mut self.lctxs };
+                cache.insert(ctx.0, LocalPrefix::Full(l.clone()));
+                continue;
+            }
             let d = rt.elab().m.fdecl(x).clone();
             let id = self.fvar(rt, x);
             let un = syntax::lean_name_owned(&mut rt.host, d.name);
@@ -773,8 +785,14 @@ impl Conv {
                     state::lctx_mk_let_decl(l, id, un, ty, v, d.nondep, kind.lean_index() as u8)
                 }
             };
+            // mkAuxDecl also extends auxDeclToFullName, which a slot alone cannot reproduce.
+            let entry = if ctx == c || matches!(d.kind, crate::meta::LocalKind::AuxDecl(Some(_))) {
+                LocalPrefix::Full(l.clone())
+            } else {
+                LocalPrefix::Step(state::pa_last(l.borrow().decls()).expect("just appended a declaration").to_owned())
+            };
             let cache = if raw { &mut self.raw_lctxs } else { &mut self.lctxs };
-            cache.insert(ctx.0, l.clone());
+            cache.insert(ctx.0, entry);
         }
         Ok(l)
     }
@@ -2920,6 +2938,57 @@ mod tests {
                 assert_eq!(decl.is_some(), depth != u32::MAX);
                 assert_eq!(conv.last_projection.as_ref().unwrap().next_level, next);
             }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frozen_local_contexts_share_slots_across_branches() {
+        use crate::elab::lean_meta::lend::Lend as _;
+        use crate::expr::BI;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            meta.rt.with_test_elab(&mut elab, |rt| {
+                let mut conv = Conv::new(std::array::from_fn(|_| Obj::<lean::Name>::of_str("_uniq")),
+                    [0; 3], Obj::scalar(0), None, None, false, false);
+                let m = &mut rt.elab().m;
+                let ty = m.st.sort(Level(0));
+                let name = m.n("rec");
+                m.push_lean_local(name, ty, None, BI::Default, false, crate::meta::LocalKind::AuxDecl(Some(name)));
+                let aux = m.lctx();
+                let mut chain = Vec::new();
+                for i in 0..64 {
+                    let name = m.n(&format!("x{i}"));
+                    m.push_local_raw(name, ty, (i == 16).then_some(ty), BI::Default);
+                    chain.push(m.lctx());
+                }
+                let fork = chain[31];
+                m.set_lctx(fork);
+                let name = m.n("sibling");
+                m.push_local_raw(name, ty, None, BI::Implicit);
+                let sibling = m.lctx();
+
+                for raw in [false, true] {
+                    let a = conv.local_context(rt, chain[63], raw).unwrap();
+                    let cache = if raw { &conv.raw_lctxs } else { &conv.lctxs };
+                    assert!(matches!(cache[&aux.0], LocalPrefix::Full(_)));
+                    assert!(matches!(cache[&fork.0], LocalPrefix::Step(_)));
+                    let b = conv.local_context(rt, sibling, raw).unwrap();
+                    let prefix = conv.local_context(rt, fork, raw).unwrap();
+                    assert!(prefix.borrow().same(conv.local_context(rt, fork, raw).unwrap().borrow()));
+                    assert!(a.borrow().aux_decl_to_full_name().same(b.borrow().aux_decl_to_full_name()));
+                    let (mut left, mut right) = (Vec::new(), Vec::new());
+                    state::pa_elems(a.borrow().decls(), &mut left);
+                    state::pa_elems(b.borrow().decls(), &mut right);
+                    assert_eq!((left.len(), right.len()), (65, 34));
+                    for i in 0..33 { assert!(left[i].same(right[i])); }
+                    assert!(!left[33].same(right[33]));
+                }
+            });
         }).unwrap().join().unwrap();
     }
 

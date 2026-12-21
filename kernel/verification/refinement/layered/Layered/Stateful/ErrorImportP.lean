@@ -600,6 +600,7 @@ resume_proof importExpressionLoop_frame := by
       obtain ⟨i', todo', nd⟩ := payload
       have frame := rebuilt.1.1
       obtain ⟨⟨id, terms⟩, outTail, nodeRun, done⟩ := bind_body_ok write
+      dsimp only at nodeRun
       have nodeEq := Leap.Host.Transfer.term.Terms.node_src
         frame.1.target.store.terms.store frame.1.target.levels.mem
         rebuilt.2 nodeRun
@@ -992,8 +993,7 @@ private theorem diagnosticAttachStorageP {t : term.Terms} {ev : env.Environment}
     obtain ⟨⟨finished, _, _⟩, _, prov, run⟩ := body_bind_ok run
     have frame := attachProvisionals_frame phys names flat frame legal prov
     obtain ⟨_, _, run⟩ := body_bind_lift_ok run
-    obtain ⟨_, _, _, run⟩ := body_bind_ok run
-    iterate 3 obtain ⟨_, _, run⟩ := body_bind_lift_ok run
+    obtain ⟨_, _, run⟩ := body_bind_lift_ok run
     obtain ⟨_, _, _, run⟩ := body_bind_ok run
     obtain ⟨done, _⟩ := body_lift_ok run
     cases Result.ok_injective done

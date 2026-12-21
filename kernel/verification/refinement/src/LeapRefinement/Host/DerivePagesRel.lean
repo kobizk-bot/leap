@@ -1195,7 +1195,8 @@ def proveValCtor (pr : Provers) (ctx : RelCtx) (c : Name) (e qW goalTy : Expr) :
     return some (← pr.proveVal ctx e.appArg! qW.getAppArgs[2]!)
   if c == `Aeneas.Std.core.result.Result.Err && e.getAppArgs.size == 3 && qW.isAppOfArity ``CoreResultOK 4 then
     return some (← pr.proveVal ctx e.appArg! qW.getAppArgs[3]!)
-  if (c == `Kernel.error_ast.Error.Invalid || c == `Kernel.error_ast.Error.Unsupported) &&
+  if (c == `Kernel.error_ast.Error.Invalid || c == `Kernel.error_ast.Error.Unsupported ||
+        c == `Kernel.error_ast.Error.Internal) &&
       e.getAppArgs.size == 2 && qW.isAppOfArity ``ErrorAstOK 2 then
     return some (← pr.proveVal ctx e.appArg! qW.getAppArgs[1]!)
   if c == ``Prod.mk && e.getAppArgs.size == 4 && qW.isAppOfArity ``ProdOK 4 then

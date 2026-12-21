@@ -103,6 +103,7 @@ pub(super) struct EnvSaved {
     marked_meta: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
+    replayed: usize,
     eqn_thm_owner: super::PersistentMap<Name, Name>,
 }
 
@@ -184,6 +185,7 @@ pub(super) struct EnvForward {
     effects: (Vec<crate::env::Const>, super::command::TaggedEntries, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
     realized: Vec<super::RealizationUndo>,
     realized_now: Vec<(Name, bool, bool)>,
+    replayed: Vec<Name>,
     branch_decls: Vec<Name>,
     registrations: Vec<super::decl::AuxRestore>,
 }
@@ -287,6 +289,7 @@ impl<C: Core> Elab<C> {
             marked_meta: self.command.marked_meta.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
+            replayed: self.replayed.len(),
             eqn_thm_owner: self.command.eqn_thm_owner.clone(),
         }
     }
@@ -333,6 +336,7 @@ impl<C: Core> Elab<C> {
             ),
             realized,
             realized_now,
+            replayed: self.replayed[base.replayed.min(self.replayed.len())..].to_vec(),
             branch_decls,
             registrations: self.aux_registrations(base.aux_restore),
         }
@@ -362,6 +366,7 @@ impl<C: Core> Elab<C> {
         self.effects.parser.extend(f.effects.2.iter().cloned());
         self.effects.commands.extend(f.effects.3.iter().cloned());
         self.realized_undo.extend(f.realized.iter().copied());
+        self.replayed.extend(f.replayed.iter().copied());
         for &(n, branch, asynchronous) in &f.realized_now {
             if branch { self.branch_realized.insert(n); } else { self.branch_realized.remove(&n); }
             if asynchronous { self.command.async_realized.insert(n); } else { self.command.async_realized.remove(&n); }
@@ -471,6 +476,7 @@ impl<C: Core> Elab<C> {
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
         self.effects.commands.truncate(s.effects.3);
+        self.replayed.truncate(s.replayed);
         let aux = self.m.aux_len();
         let native_restored = self.m.restore_environment(&s.environment);
         if native_restored {

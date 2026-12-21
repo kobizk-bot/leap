@@ -1,8 +1,8 @@
 import Layered.Stateful.EvalPollSimQuote
-import LeapRefinement.Host.Twin.Bodies.L022_0
 import LeapRefinement.Host.Twin.Bodies.L023_0
 import LeapRefinement.Host.Twin.Bodies.L024_0
 import LeapRefinement.Host.Twin.Bodies.L025_0
+import LeapRefinement.Host.Twin.Bodies.L026_0
 
 /-! Step 2 zero-`sorry` false-poll simulation proofs for the three core engine entries
 (`eval`, `whnf`, `quote`) and all nine `check.Checker.*` polling methods (`whnf`, `infer`,

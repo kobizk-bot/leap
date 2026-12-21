@@ -7,13 +7,15 @@ public import LeapRefinement.Host.SameHistoriesCongr
 public import LeapRefinement.Host.Twin.Same.L000_0
 public import LeapRefinement.Host.Twin.Same.L001_0
 public import LeapRefinement.Host.Twin.Same.L001_1
-public import LeapRefinement.Host.Twin.Same.L001_3
+public import LeapRefinement.Host.Twin.Same.L001_6
+public import LeapRefinement.Host.Twin.Same.L001_7
 public import LeapRefinement.Host.Twin.Same.L001_8
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.check.declaration_error
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.declaration.Input.root_declaration.closure.Insts.CoreOpsFunctionFnOnceTupleShared2Shared0U32Bool.call_once
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.declaration.identical.Equal.expr_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.declaration.identical.Fingerprints.name
@@ -22,8 +24,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.env.Environment.nu
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.env.Environment.str_name_in
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.error.Importer.level_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.flat.Image.load
-derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0U32Bool.call_once
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.inductive.Nested.replace_uncached.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.inductive.Nested.source_error_loop2
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.inductive.Nested.source_error_loop3
-derive_same_for LeapRefinement.Host.Twin.Bodies.L002_0 Kernel.inductive.check_block_closed_loop0
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L002_0

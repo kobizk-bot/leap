@@ -1,7 +1,7 @@
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesC2
 import LeapRefinement.Host.PureRun
-import LeapRefinement.Host.Twin.Bodies.L014_0
+import LeapRefinement.Host.Twin.Bodies.L015_0
 
 /-!
 # Batch C2 Group 2: Iota and Quotient Reduction Step Theorems (`IotaQuot`)

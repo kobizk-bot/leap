@@ -114,7 +114,7 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs1
     cases Result.ok_injective hs1
     obtain ⟨nv, hnv, h⟩ := bind_eq_ok h
-    rw [view_node_free hnv hc0] at h
+    rw [view_node_free hok.terms.store.packed hnv hc0] at h
     dsimp only at h
     obtain ⟨⟨body1, t3⟩, haf, h⟩ := bind_eq_ok h
     obtain ⟨hok3, hx3, hu3, hr3⟩ := abstract_free_ok hok haf

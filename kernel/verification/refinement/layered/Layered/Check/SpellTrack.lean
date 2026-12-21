@@ -11,7 +11,7 @@ import Layered.Check.InternName
 
 set_option autoImplicit false
 
-open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint Leap.EndStatement Leap.Refinement.Terms
 
 namespace Layered.Check
 
@@ -22,23 +22,31 @@ theorem resolve_nonlive_env {ev ev' : env.Environment} {ctx : synthetic.Context}
   simp only [hl, Bool.false_eq_true, ↓reduceIte]
 
 /-- A name that is not a spelling has a text that is not a kernel spelling. -/
-theorem is_spelling_false {ev : env.Environment} {n : U32} (h : synthetic.is_spelling ev n = Result.ok false) :
+theorem is_spelling_false {ev : env.Environment} {n : U32} (hwf : ArenaWF ev.names)
+    (h : synthetic.is_spelling ev n = Result.ok false) :
     ∀ text, arenaCell ev.names n.val = some text → ¬ SpellingText text := by
   intro text hc hs
   have hcv : (UScalar.cast .Usize n).val = n.val := by simp
   unfold synthetic.is_spelling at h
   simp only [env.Environment.impl.names, lift, bind_ok] at h
+  obtain ⟨len, hlen, h⟩ := bind_eq_ok h
+  have hlenVal : len.val = arenaLen ev.names := arena_len_of_bounded hwf.bounded hlen
+  have hlt : (UScalar.cast .Usize n).val < len.val := by
+    rw [hcv, hlenVal]; exact hwf.some_lt hc
+  have hnotge : ¬ ((UScalar.cast .Usize n) ≥ len) := by
+    change ¬ (len.val ≤ (UScalar.cast .Usize n).val); omega
+  simp only [hnotge, ↓reduceIte] at h
+  obtain ⟨er, her, h⟩ := bind_eq_ok h
+  obtain ⟨s, hsref, h⟩ := bind_eq_ok h
+  have hcell : arenaCell ev.names n.val = some s := by
+    have := hwf.arenaCell_of_get_uncached her hsref
+    rwa [hcv] at this
+  have hsame : s = text := Option.some.inj (hcell.symm.trans hc)
+  subst hsame
+  simp only [alloc.sync.Arc.as_ref] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
-  have hsome : o = some text := by
-    rw [← hcv] at hc
-    rw [arena_cell_try_get] at hc
-    exact Result.ok_injective (ho.symm.trans hc)
-  cases hsome
-  simp only [core.option.Option.is_some_and,
-    synthetic.is_spelling.closure.Insts.CoreOpsFunctionFnOnceTupleShared0ArcStrBool.call_once, lift,
-    alloc.sync.Arc.deref, bind_ok] at h
   obtain ⟨i, hi, -⟩ := spelling_position hs
-  rw [hi] at h
+  cases Result.ok_injective (ho.symm.trans hi)
   simp [core.option.Option.is_some] at h
 /-- Under idle views a spelling is the named row when it is present. -/
 theorem spelling_idle_rows {inp : parse.Input} {rows : U32 → Option env.Decl} (hr : EnvRows inp.env rows)
@@ -80,7 +88,7 @@ theorem SpellTrack.insert {e0 e e' : env.Environment} {rows0 rows : U32 → Opti
   refine ⟨fun text h => (hng text).trans (T.names text h), fun text n ht hn => ?_⟩
   have hne : n ≠ d.name := by
     rintro rfl
-    exact is_spelling_false hns text (hnt.2.2.2.2.2.1 text d.name ((T.names text ht).trans hn)) ht
+    exact is_spelling_false hnt.1 hns text (hnt.2.2.2.2.2.1 text d.name ((T.names text ht).trans hn)) ht
   rw [Function.update_of_ne hne]
   exact T.rows text n ht hn
 /-- A step that writes no row and keeps the spelling texts' slots keeps the track. -/

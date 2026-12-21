@@ -3,20 +3,17 @@ module
 
 public import LeapRefinement.Host.Twin.Bodies.L004_8
 public import LeapRefinement.Host.ReadsWithin
+public import LeapRefinement.Host.Twin.Reads.L002_5
+public import LeapRefinement.Host.Twin.Reads.L003_6
 public import LeapRefinement.Host.Twin.Reads.L003_7
-public import LeapRefinement.Host.Twin.Reads.L003_8
-public import LeapRefinement.Host.Twin.Reads.L003_9
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.term.Terms.param_levels
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.term.Terms.rewind_nodes
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.term.Terms.same_structure
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.term.Universes.level_eq
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.term.Universes.subst_level
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.universe.Terms.level_le
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.verified_structural.head_arity
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.verified_structural.spine
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.verified_structural.head_arity_loop
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.verified_structural.same
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L004_8 Kernel.verified_structural.spine_loop
 derive_reads_within Twin LeapRefinement.Host.Twin.Bodies.L004_8

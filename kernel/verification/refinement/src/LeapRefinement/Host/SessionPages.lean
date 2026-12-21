@@ -216,6 +216,7 @@ theorem pagesGet_needs_super (k : PageRecordKind) {p : storage.page_cache.Pages 
     obtain ⟨_, -, h⟩ := FinePages.gbind_lift_ok h
     obtain ⟨_, -, h⟩ := FinePages.gbind_lift_ok h
     obtain ⟨_, -, h⟩ := FinePages.gbind_lift_ok h
+    obtain ⟨_, -, h⟩ := FinePages.gbind_lift_ok h
     obtain ⟨a4, mid', hr, -⟩ := FinePages.gbind_ok h
     obtain ⟨t, rfl⟩ := gread_ok hr
     exact hq _ List.mem_cons_self _ _ _ rfl)

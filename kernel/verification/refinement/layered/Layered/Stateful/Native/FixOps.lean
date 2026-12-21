@@ -3535,6 +3535,7 @@ resume_proof verifier_fix_recursion_schemas_soundP_parts := by
     l16 hmy l17 hms l18 hhy_ty l19 hrec2 l20 hlhs1 l21 hprf l22 hrhs1 l23 hp0 hp1 hp2 hp3 hhold2 l24
 
 resume_proof verifier_fix_recursion_schemas_soundP_parts := by
+  dsimp only at hfc2 hg2 hk2 hhs2 hhy0 hhy1 hmy hms hhy_ty hrec2 hlhs1 hprf hrhs1 hhold2
   obtain ⟨G24, hst24, hx13_24, hn24, hRecBeta⟩ :=
     fix_rec_check3P hst13 (hst.vworld_mono hW hx13) (hF.of_vext hx13) (hX.of_vext hx13) hrN13 hrSig13 (by omega)
       l13 l14 l15 l16 l17 l18 l19 l20 l21 l22 l23
@@ -6669,6 +6670,7 @@ resume_proof fix_logic_rawP := by
   obtain ⟨⟨o2, v15⟩, _, hty2, l15, hcall⟩ := body_bind_legal l14 hcall
   rcases o2 with _ | _
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
+  dsimp only at hh5 hh6 hk1 harr hty2
   obtain ⟨hst11, hx11, hn11, hp1B⟩ := v_hole_rawP hst10 (by omega) l10 hh5
   obtain ⟨hst12, hx12, hn12, ha1B⟩ := v_hole_rawP hst11 (by rw [hn11]; omega) l11 hh6
   obtain ⟨hst13, hx13, hn13, he1B, -⟩ := v_konst_rawP hst12 (termLen_mono_of_vext hst11 hst12 hx12 hp1B) ha1B l12 hk1
@@ -7044,6 +7046,7 @@ finish_proof fix_step_rawP := by
   rcases o4 with _ | _
   · obtain ⟨fin, _⟩ := body_lift_ok hcall; cases (Prod.mk.inj (Result.ok_injective fin)).1
   obtain ⟨fin, _⟩ := body_lift_ok hcall; obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  dsimp only at hfuty hh13 hh14 hh15 hh16 hst1' happ4 hty4
   obtain ⟨hst34, hx34, hn34, hfutyB⟩ := v_fuel_ty_rawP hst33 (hst.vworld_mono hW hx1_33) (by omega) l33 hfuty
   obtain ⟨hst35, hx35, hn35, hh1B⟩ := v_hole_rawP hst34 (by rw [hn34]; omega) l34 hh13
   obtain ⟨hst36, hx36, hn36, hm3B⟩ := v_hole_rawP hst35 (by rw [hn35, hn34]; omega) l35 hh14
@@ -7907,6 +7910,7 @@ private theorem spine_loop_prefix {sc : scope_backend.Storage} :
 top-level `App left f` for some `left`. -/
 private theorem spine_fourth_is_app_right {t : term.Terms} {body head f : U32}
     {args : small_args.Arguments} {sl : Slice U32}
+    (hwf : Leap.Refinement.Terms.TermStoreWF t.scope)
     (hspine : term.Terms.spine t body = .ok (head, args))
     (hsliced : small_args.Arguments.Insts.CoreOpsDerefDerefSliceU32.deref args = .ok sl)
     (hfour : sl.val.length = 4) (hlast : sl.val[3]? = some f) :
@@ -7938,7 +7942,7 @@ private theorem spine_fourth_is_app_right {t : term.Terms} {body head f : U32}
       simp [hlenT]
     rw [hidx] at hlast
     cases Option.some.inj hlast
-    exact ⟨left, Layered.Terms.view_node_spec hnv⟩
+    exact ⟨left, Layered.Terms.view_node_spec hwf.packed hwf.extra hnv⟩
   | _ =>
     cases Result.ok_injective hloop
     obtain ⟨hok2, hv2⟩ := Layered.Terms.args_reverse hok0 hrev
@@ -7987,10 +7991,10 @@ theorem fix_functional_closed_readP {v : native.Verifier} {G : Ghost} {Δ : Laye
   obtain ⟨rows, st⟩ := hst.vs
   have hsrc := Layered.Check.native_fix_functional_srcP st.store.terms.store st.envOK legal hcall
   obtain ⟨d, val, hints, body, head, args, sl, hrow, hkind, harm, hspine, hsliced, hfour, hlast⟩ :=
-    Layered.Check.fix_functional_row st.envOK.table hsrc
+    Layered.Check.fix_functional_row st.store.terms.store st.envOK.table hsrc
   rcases harm with ⟨-, -, hbv⟩ | ⟨habs, _⟩; swap; cases habs
   subst body
-  obtain ⟨left, happ⟩ := spine_fourth_is_app_right hspine hsliced hfour hlast
+  obtain ⟨left, happ⟩ := spine_fourth_is_app_right st.store.terms.store hspine hsliced hfour hlast
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl unary = some (Layered.Check.declInfo d) := by
     rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table]
     change (Layered.Check.engineWorld v.en).decl unary = _
@@ -8127,11 +8131,11 @@ theorem fix_functional_wrapped_readP {v : native.Verifier} {G : Ghost} {Δ : Lay
   obtain ⟨rows, st⟩ := hst.vs
   have hsrc := Layered.Check.native_fix_functional_srcP st.store.terms.store st.envOK legal1 hcall
   obtain ⟨d, val, hints, body, head, args, sl, hrow, hkind, harm, hspine, hsliced, hfour, hlast⟩ :=
-    Layered.Check.fix_functional_row st.envOK.table hsrc
+    Layered.Check.fix_functional_row st.store.terms.store st.envOK.table hsrc
   rcases harm with ⟨habs, _⟩ | ⟨-, dom', hdomEq, hlamCell⟩
   · cases habs
   cases Option.some.inj hdomEq
-  obtain ⟨left, happ⟩ := spine_fourth_is_app_right hspine hsliced hfour hlast
+  obtain ⟨left, happ⟩ := spine_fourth_is_app_right st.store.terms.store hspine hsliced hfour hlast
   have hnodeSrc : term.Terms.node v.en.t (.Lam dom functional) = .ok (wrapped, t') :=
     Leap.Host.Transfer.term.Terms.node_src st.store.terms.store st.levels.mem
       legal2 hlam
@@ -8184,7 +8188,7 @@ theorem bitwise_function_closed_readP {v : native.Verifier} {G : Ghost} {Δ : La
   have hsrc := Leap.Host.Transfer.native.bitwise_function_src st.store.terms.store.packed
     st.store.terms.store.extra st.envOK.declsFlat legal hcall
   obtain ⟨d, val, hints, head, empty, hrow, hkind, happ, _⟩ :=
-    Layered.Check.bitwise_function_row st.envOK.table hsrc
+    Layered.Check.bitwise_function_row st.store.terms.store st.envOK.table hsrc
   have hdeclPhys : (natFreeWorld v.en.t v.en.env v.en.known).decl op = some (Layered.Check.declInfo d) := by
     rw [natFreeWorld_eq_natFree_engineWorld st.envOK.table]
     change (Layered.Check.engineWorld v.en).decl op = _
@@ -9053,7 +9057,7 @@ start_proof verifier_gcd_soundP_parts {v w : native.Verifier} {G : Ghost} {Δ : 
     obtain ⟨rows1, st1⟩ := hst1.vs
     have hsrc := Layered.Check.native_fix_functional_srcP st1.store.terms.store st1.envOK l1 hff'
     obtain ⟨_, _, _, _, _, _, _, _, _, harm, _, _, _, _⟩ :=
-      Layered.Check.fix_functional_row st1.envOK.table hsrc
+      Layered.Check.fix_functional_row st1.store.terms.store st1.envOK.table hsrc
     rcases harm with ⟨-, h, -⟩ | ⟨h, _⟩
     · exact h
     · cases h
@@ -9423,6 +9427,7 @@ private theorem v_bits_right_rawP {v w : native.Verifier} {G : Ghost} {Δ : Laye
   obtain ⟨⟨j, v9⟩, _, hcd, _, hcall⟩ := body_bind_legal l8 hcall
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective fin); cases Option.some.inj h1
+  dsimp only at hzero hb1 hb2 hm0 hd ht hift hst_ hcd
   obtain ⟨hst1, hx1, hn1, hrZ⟩ := v_litP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hzero
   obtain ⟨hst2, hx2, hn2, htrB⟩ := v_bool_lit_rawP hst1 l1 hb1
   obtain ⟨hst3, hx3, hn3, hflB⟩ := v_bool_lit_rawP hst2 l2 hb2
@@ -9549,6 +9554,7 @@ private theorem v_bits_body_rawP {v w : native.Verifier} {G : Ghost} {Δ : Layer
   obtain ⟨⟨j, v10⟩, _, hdite, _, hcall⟩ := body_bind_legal l9 hcall
   obtain ⟨fin, _⟩ := body_lift_ok hcall
   obtain ⟨h1, rfl⟩ := Prod.mk.inj (Result.ok_injective fin); cases Option.some.inj h1
+  dsimp only at hzero hb1 hb2 hn0 hd ht hift hkn hof hdite
   obtain ⟨hst1, hx1, hn1, hrZ⟩ := v_litP (ps := List.nil) (Γ := .nil) hst hW ⟨List.nodup_nil, by simp⟩ legal hzero
   obtain ⟨hst2, hx2, hn2, htrB⟩ := v_bool_lit_rawP hst1 l1 hb1
   obtain ⟨hst3, hx3, hn3, hflB⟩ := v_bool_lit_rawP hst2 l2 hb2

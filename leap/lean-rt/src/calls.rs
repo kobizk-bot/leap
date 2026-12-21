@@ -3465,28 +3465,34 @@ pub fn log_library_failures<H: Host>(rt: &mut Rt<H>, failures: Ref<'_, Array<Laz
     rt.call_stub(575, (failures, a, a2, a3, a4, field5, ))
 }
 
+/// `Leap.methodSpecsEntries : Lean.Name → Lean.Name → Bool → IO (Array Leap.RecordEntry)`
+#[inline(always)]
+pub fn method_specs_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name>, private_specs: bool, field3: Erased) -> R<Obj<EstOut<Any, Any, Array<Any>>>> {
+    rt.call_stub(576, (n, cls, private_specs, field3, ))
+}
+
 /// `Leap.declValueInfo : Lean.Syntax → Lean.Name → Lean.Syntax → Bool → Lean.Elab.Info`
 #[inline(always)]
 pub fn decl_value_info<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, decl_name: Obj<Name>, header_ref: Obj<Syntax>, is_proof: bool) -> R<Obj<Info>> {
-    rt.call_stub(576, (stx, decl_name, header_ref, is_proof, ))
+    rt.call_stub(577, (stx, decl_name, header_ref, is_proof, ))
 }
 
 /// `Leap.guardedCommand : Lean.Syntax → Bool`
 #[inline(always)]
 pub fn guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>) -> R<bool> {
-    rt.call_stub(577, (stx, ))
+    rt.call_stub(578, (stx, ))
 }
 
 /// `Leap.collectGuardedCommand : Lean.Syntax → Lean.Options → List Lean.Name → IO Bool`
 #[inline(always)]
 pub fn collect_guarded_command<H: Host>(rt: &mut Rt<H>, stx: Obj<Syntax>, opts: Obj<Options>, traces: Obj<List<Name>>, field3: Erased) -> R<Obj<EstOut<Any, Any, Any>>> {
-    rt.call_stub(578, (stx, opts, traces, field3, ))
+    rt.call_stub(579, (stx, opts, traces, field3, ))
 }
 
 /// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
 #[inline(always)]
 pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
-    rt.call_stub(579, (descr, field1, ))
+    rt.call_stub(580, (descr, field1, ))
 }
 
 /// Each function's name and signature, by its index.
@@ -4067,6 +4073,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.extendLibraryTree", Sig { params: &[<Erased as Param>::PASS, <Obj<Opt<LazyDiscrTree<Prod<Nat, Any>>>> as Param>::PASS, <Ref<'static, Array<Prod<Nat, LazyPreDiscrTree<Any>>>> as Param>::PASS], result: <Obj<LazyDiscrTree<Prod<Nat, Any>>> as Param>::PASS }),
     ("Lean.Meta.LibrarySearch.libSearchFindDecls", Sig { params: &[<Obj<Expr> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Prod<Name, Any>>>> as Param>::PASS }),
     ("Leap.logLibraryFailures", Sig { params: &[<Ref<'static, Array<LazyImportFailure>> as Param>::PASS, <Ref<'static, MetaContext> as Param>::PASS, <Ref<'static, StRef<MetaState>> as Param>::PASS, <Ref<'static, CoreContext> as Param>::PASS, <Ref<'static, StRef<CoreState>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
+    ("Leap.methodSpecsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
     ("Leap.declValueInfo", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Name> as Param>::PASS, <Obj<Syntax> as Param>::PASS, <bool as Param>::PASS], result: <Obj<Info> as Param>::PASS }),
     ("Leap.guardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.collectGuardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
