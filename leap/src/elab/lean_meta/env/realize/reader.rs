@@ -914,12 +914,6 @@ impl Image {
 /// Jobs reuse immutable projections and the imported program. Scratch
 /// lookup keys, cached extension answers and realized values are local to
 /// the version just read, including when Lean raised an exception.
-pub(in crate::elab::lean_meta) fn cache_sizes(x: &super::super::Exts) -> [usize; 11] {
-    let a = &x.published_declarations;
-    let b = &x.published_extensions;
-    [a.published.len(),a.installed.values.len(),a.contexts.values.len(),a.memos.values.len(),b.published.len(),b.parts.len(),b.installed.values.len(),x.realizations.memo_cells.len(),x.retired_bindings.values.len(),x.journal_payloads.values.len(),x.realizations.contexts.len()]
-}
-
 pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     rt.host.frozen_mctxs.clear();
     rt.host.info_elaborators.clear();
