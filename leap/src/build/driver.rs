@@ -6412,7 +6412,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             };
             cx.e.m.root_kernels.close();
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-            leap_sys::process::exit_now(code)
+            leap_sys::process::exit_flushing_stdio(code)
         }
         Ok(Some(child)) => {
             let status = leap_sys::process::wait(child)

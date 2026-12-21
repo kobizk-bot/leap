@@ -535,6 +535,7 @@ pub(super) const NEXT_MODULE: i32 = 75;
 pub(super) fn end_lane(code: i32) -> ! {
     use std::io::Write;
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    leap_sys::stdio::flush_all();
     // Done with its module: the lanes' parent takes what it learned while this one's memory is unmapped.
     if code == NEXT_MODULE && let Some(mut done) = LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = done.write_all(b"1");
