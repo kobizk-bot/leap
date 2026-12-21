@@ -172,8 +172,10 @@ impl<T: Copy> MapPrefix<T> {
         Self { mapping, len }
     }
 
-    pub fn release_file_pages(&self) -> io::Result<()> {
-        if let Some(image) = &self.mapping.file {
+    pub fn release_file_pages(&mut self) -> io::Result<()> {
+        if let Some(mapping) = Arc::get_mut(&mut self.mapping)
+            && let Some(image) = &mapping.file
+        {
             release_mmap_pages(image)?;
         }
         Ok(())

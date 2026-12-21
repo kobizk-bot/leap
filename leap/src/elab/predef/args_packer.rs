@@ -8,7 +8,7 @@ use crate::meta::{R, err};
 use crate::name::Name;
 
 /// The varying parameter names of each function of a recursive group (Lean's `ArgsPacker`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArgsPacker {
     pub var_namess: Vec<Vec<Name>>,
 }

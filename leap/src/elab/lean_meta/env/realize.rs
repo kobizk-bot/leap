@@ -1040,7 +1040,7 @@ pub(in crate::elab::lean_meta) fn with_command_context<C: Core, T>(
     result
 }
 
-/// A proof reader already entered the exact published native environment.
+/// A command reader already entered the exact published native environment.
 /// Enter its Lean projection in that elaborator. No parent native scope or
 /// metavariable state needs to be suspended in a dedicated reader.
 pub(in crate::elab::lean_meta) fn with_reader_context<T>(
