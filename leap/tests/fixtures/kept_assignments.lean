@@ -77,4 +77,38 @@ private def checkErased : MetaM Unit := do
 
 run_meta checkErased
 
+-- An assignment can arrive at the native boundary before either declaration.
+-- Put a delayed assignment and its pending value in separate snapshots.
+private def checkAssignmentMaps : MetaM Unit := withLocalDeclD `y (mkConst ``Nat) fun y => do
+  let base ← getMCtx
+  let d : MVarId := ⟨← mkFreshId⟩
+  let p : MVarId := ⟨← mkFreshId⟩
+  let x : MVarId := ⟨← mkFreshId⟩
+  let u : LMVarId := ⟨← mkFreshId⟩
+  let tmp ← mkFreshExprMVar (some (mkConst ``Nat))
+  assignDelayedMVar d #[y] p
+  let app := mkApp (mkMVar d) (mkNatLit 17)
+  unless ← isDefEq tmp (mkNatLit 2) do throwError "could not assign unrelated variable"
+  let held ← getMCtx
+  x.assign (mkNatLit 23)
+  p.assign (mkMVar x)
+  assignLevelMVar u (.succ .zero)
+  let marker ← mkFreshExprMVar (some (mkConst ``Nat))
+  unless ← isDefEq marker (mkNatLit 4) do throwError "second marker failed"
+  let result ← instantiateMVars app
+  let level ← instantiateLevelMVars (.mvar u)
+  unless result == mkNatLit 23 && level == .succ .zero do throwError "bad delayed value {result}, level {level}"
+  let saved ← getMCtx
+  setMCtx held
+  unless (← instantiateMVars app) == app do throwError "escaped pending assignment"
+  setMCtx saved
+  unless (← instantiateMVars app) == mkNatLit 23 do throwError "lost pending assignment"
+  setMCtx base
+
+run_meta checkAssignmentMaps
+
+example : True := by
+  run_tac checkAssignmentMaps
+  trivial
+
 end KeptAssignments
