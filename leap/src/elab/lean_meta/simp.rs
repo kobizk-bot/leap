@@ -1601,21 +1601,19 @@ impl<C: Core> crate::elab::Elab<C> {
     /// `FVarId` numbering (whose hash otherwise splits buckets and reorders declarations) does not affect the order.
     pub(in crate::elab) fn simp_use_decls(&mut self, origins: &[crate::elab::simp_stats::Origin]) -> crate::meta::R<Vec<Name>> {
         use crate::elab::simp_stats::Origin;
-        let decl_origins: Vec<&Origin> = origins.iter().filter(|o| matches!(o, Origin::Decl { .. })).collect();
-        if decl_origins.len() < 2 {
-            return Ok(decl_origins.into_iter().filter_map(|o| match o {
-                Origin::Decl { name, .. } => Some(*name),
-                _ => None,
-            }).collect());
+        let decls: Vec<Name> = origins.iter().filter_map(|o| match o {
+            Origin::Decl { name, .. } => Some(*name),
+            _ => None,
+        }).collect();
+        if decls.len() < 2 {
+            return Ok(decls);
         }
-        let Some(mut meta) = super::Meta::enter(self) else {
-            return Ok(decl_origins.into_iter().filter_map(|o| match o {
-                Origin::Decl { name, .. } => Some(*name),
-                _ => None,
-            }).collect());
-        };
+        let Some(mut meta) = super::Meta::enter(self) else { return Ok(decls) };
         let rt = &mut meta.rt;
-        let origins: Vec<_> = decl_origins.into_iter().map(|o| lean_origin(rt, &[], o)).collect();
+        let origins: Vec<_> = origins.iter()
+            .filter(|o| matches!(o, Origin::Decl { .. }))
+            .map(|o| lean_origin(rt, &[], o))
+            .collect();
         let origins = Obj::array_of(origins.into_iter());
         let decls = lean_rt::calls::simp_use_decls(rt, origins.borrow())
             .map_err(|e| crate::meta::Ex::error(format!("meta layer: {}", e.0)))?;
