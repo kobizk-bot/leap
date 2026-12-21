@@ -1880,6 +1880,7 @@ pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lea
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
         let mut comp = terms::Compressed::default();
+        terms::collect_prior_expr_compressions(rt, mctx, e, &mut comp)?;
         let h = if e.is_external() {
             match handles::known_expr(&mut rt.host, e.erase())? {
                 Some(x) => {
@@ -1914,11 +1915,13 @@ pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, le
     } else {
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
+        let mut comp = terms::Compressed::default();
+        terms::collect_prior_level_compressions(rt, mctx, l, &mut comp.levels)?;
         let x = to_level(&mut rt.host, u)?;
         let r = rt.elab().m.instantiate_level(x);
         let h = level(&mut rt.host, r);
-        let out_mctx = if rt.elab().m.trail_len() > trail_before {
-            state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+        let out_mctx = if !comp.is_empty() || rt.elab().m.trail_len() > trail_before {
+            state::record_compression(rt, mctx.to_owned(), trail_before, comp)?
         } else {
             mctx.to_owned()
         };

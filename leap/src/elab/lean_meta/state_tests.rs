@@ -1146,7 +1146,80 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             sync(rt, out_mctx2.borrow()).unwrap();
             assert_eq!(rt.elab().m.undo_epoch(), undo_before2);
 
-            drop((mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, pair, out_mctx, out_expr, prop_lean, lpair, out_mctx2));
+            // Prior-compression parity: when the engine compresses `?c1 := ?c2 := ?c3 := Prop` and
+            // `?l1 := ?l2 := ?l3 := 0` before `instantiateMVars` runs (leaving no new trail entry
+            // during the call), `instantiate_mvars_of` and `instantiate_lmvars_of` still write the
+            // compressed assignments back into the returned `MetavarContext` along the whole chain.
+            let c1 = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let c2 = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let c3 = rt.elab().m.new_mvar(ty, MKind::Natural);
+            let (c1_id, c2_id, c3_id) = (id_of(rt.elab(), c1), id_of(rt.elab(), c2), id_of(rt.elab(), c3));
+            rt.elab().m.assign(c1_id, c2);
+            rt.elab().m.assign(c2_id, c3);
+            rt.elab().m.assign(c3_id, prop);
+            let l1 = rt.elab().m.new_lmvar();
+            let l2 = rt.elab().m.new_lmvar();
+            let l3 = rt.elab().m.new_lmvar();
+            let (l1_id, l2_id, l3_id) = match (
+                rt.elab().m.st.lv.get(l1),
+                rt.elab().m.st.lv.get(l2),
+                rt.elab().m.st.lv.get(l3),
+            ) {
+                (crate::level::LNode::MVar(a), crate::level::LNode::MVar(b), crate::level::LNode::MVar(c)) => (a, b, c),
+                _ => unreachable!(),
+            };
+            rt.elab().m.lassign_set(l1_id, l2);
+            rt.elab().m.lassign_set(l2_id, l3);
+            rt.elab().m.lassign_set(l3_id, crate::level::Level(0));
+            let c1_name = mvar_name(&mut rt.host, c1_id);
+            let c2_name = mvar_name(&mut rt.host, c2_id);
+            let l1_name = super::super::handles::lmvar_name(&mut rt.host, l1_id);
+            let l2_name = super::super::handles::lmvar_name(&mut rt.host, l2_id);
+            let l3_name = super::super::handles::lmvar_name(&mut rt.host, l3_id);
+            let l1_l = super::super::handles::level(&mut rt.host, l1);
+            let l2_l = super::super::handles::level(&mut rt.host, l2);
+            let l3_l = super::super::handles::level(&mut rt.host, l3);
+            let prior_mc = write_back(rt, out_mctx2.clone(), &[c1, c2, c3]).unwrap();
+            let prior_mc = add_level_decl(prior_mc, l1_name.borrow(), 0, 2);
+            let prior_mc = add_level_decl(prior_mc, l2_name.borrow(), 0, 3);
+            let prior_mc = add_level_decl(prior_mc, l3_name.borrow(), 0, 4);
+            let prior_mc = assign_level(prior_mc, l1_name.borrow(), l2_l);
+            let prior_mc = assign_level(prior_mc, l2_name.borrow(), l3_l);
+            let prior_mc = assign_level(prior_mc, l3_name.borrow(), zero_l.clone());
+            sync(rt, prior_mc.borrow()).unwrap();
+            // Pre-compress both chains natively before Lean calls `instantiateMVars`.
+            assert_eq!(rt.elab().m.instantiate_mvars(c1), prop);
+            assert_eq!(rt.elab().m.instantiate_level(l1), crate::level::Level(0));
+            let trail_after_precomp = rt.elab().m.trail_len();
+            let c1_handle = super::super::boundary::lean_expr(&mut rt.host, c1);
+            let pair_p = super::super::boundary::instantiate_mvars_of(rt, prior_mc.borrow(), c1_handle.borrow()).unwrap();
+            assert_eq!(rt.elab().m.trail_len(), trail_after_precomp, "no new native trail entry during call");
+            let out_p: Obj<lean::MetavarContext> = pair_p.borrow().fst().to_owned();
+            for (label, nm) in [("?c1", &c1_name), ("?c2", &c2_name)] {
+                let val = super::super::phm::id_value(out_p.borrow().e_assignment(), nm.borrow())
+                    .expect("pre-compressed expression entry in eAssignment");
+                assert!(
+                    super::super::terms::eq(rt, val, prop_lean.borrow(), false).unwrap(),
+                    "{label} must be compressed to Prop even when engine compressed it earlier",
+                );
+            }
+            let lpair_p = super::super::boundary::instantiate_lmvars_of(rt, out_p.borrow(), l1_l.borrow()).unwrap();
+            let out_p2: Obj<lean::MetavarContext> = lpair_p.borrow().fst().to_owned();
+            for (label, nm) in [("?l1", &l1_name), ("?l2", &l2_name)] {
+                let val = super::super::phm::id_value(out_p2.borrow().l_assignment(), nm.borrow())
+                    .expect("pre-compressed level entry in lAssignment");
+                assert_eq!(
+                    super::super::handles::to_level(&mut rt.host, val.erase()).unwrap(),
+                    crate::level::Level(0),
+                    "{label} must be compressed to 0 even when engine compressed it earlier",
+                );
+            }
+
+            drop((
+                mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, pair, out_mctx, out_expr,
+                prop_lean, lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
+                prior_mc, c1_handle, pair_p, out_p, lpair_p, out_p2,
+            ));
             rt.host.sync.end_declaration();
             rt.host.hs.end_declaration();
         });

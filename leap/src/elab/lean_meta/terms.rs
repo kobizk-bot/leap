@@ -2502,6 +2502,11 @@ fn direct_mvar_val<C: Core>(
                 && (expr_flags(rt, head.borrow())? >> 41) & 3 != 0
             {
                 let (h2, d2) = pass1_direct(rt, head.borrow(), ctx, false, false)?;
+                if !h2.borrow().same(head.borrow())
+                    && let Some(comp) = ctx.compressed.as_deref_mut()
+                {
+                    comp.exprs.push((name.to_owned(), h2.clone()));
+                }
                 head = h2;
                 has_del |= d2;
             }
@@ -2512,7 +2517,13 @@ fn direct_mvar_val<C: Core>(
             let raw_obj = lean_term(rt, raw_val)?;
             let res = pass1_direct(rt, raw_obj.borrow(), ctx, false, false);
             ctx.visiting_lean.remove(&key);
-            return res.map(Some);
+            let (out, has_del) = res?;
+            if !out.borrow().same(raw_obj.borrow())
+                && let Some(comp) = ctx.compressed.as_deref_mut()
+            {
+                comp.exprs.push((name.to_owned(), out.clone()));
+            }
+            return Ok(Some((out, has_del)));
         }
     }
     if !ctx.lean_first
@@ -3737,6 +3748,12 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 && rt.elab().m.st_ref().ex.has_any_mvar(v_nat)
             {
                 let (v_p1, _) = pass1_direct(rt, v_obj.borrow(), self.p1, false, false)?;
+                if !v_p1.borrow().same(v_obj.borrow())
+                    && let Some(pname) = pending_lean_name
+                    && let Some(comp) = self.p1.compressed.as_deref_mut()
+                {
+                    comp.exprs.push((pname.to_owned(), v_p1.clone()));
+                }
                 return Ok(Some(v_p1));
             }
             return Ok(Some(v_obj));
@@ -4652,20 +4669,297 @@ fn live_full_key<C: Core>(
     }
 }
 
+/// Drain `todo_levels` and `todo_lean_levels`, collecting any universe metavariables already
+/// path-compressed natively (`is_reassigned_lmvar`) whose `mctx.l_assignment` entry still holds
+/// an older uncompressed level, and following those stale entries transitively.
+fn drain_prior_level_compressions<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<'_, lean::MetavarContext>,
+    todo_levels: &mut smallvec::SmallVec<[crate::level::Level; 8]>,
+    todo_lean_levels: &mut smallvec::SmallVec<[Obj<lean::Level>; 8]>,
+    seen_native: &mut FxHashSet<crate::level::Level>,
+    seen_lean: &mut FxHashSet<usize>,
+    seen_lmvar: &mut FxHashSet<u32>,
+    out: &mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+) -> R<()> {
+    use crate::level::LNode;
+    loop {
+        if let Some(u) = todo_levels.pop() {
+            if !rt.elab().m.st_ref().lv.has_mvar(u) || !seen_native.insert(u) {
+                continue;
+            }
+            match rt.elab().m.st_ref().lv.get(u) {
+                LNode::MVar(mid) => {
+                    if !seen_lmvar.insert(mid) {
+                        continue;
+                    }
+                    if let Some(lv_nat) = rt.elab().m.lassignment(mid) {
+                        if rt.elab().m.is_reassigned_lmvar(mid)
+                            && let Some(v_mctx) = phm_lmvar_value(&rt.host.hs, mctx.l_assignment(), mid).map(Ref::to_owned)
+                            && constructors::level_bits(rt, v_mctx.borrow())? & (1 << 32) != 0
+                            && super::handles::known_level(&mut rt.host, v_mctx.borrow().erase())? != Some(lv_nat)
+                        {
+                            todo_lean_levels.push(v_mctx);
+                            let name = super::handles::lmvar_name(&mut rt.host, mid);
+                            let lv_lean = super::handles::level(&mut rt.host, lv_nat);
+                            out.push((name, lv_lean));
+                        }
+                        if rt.elab().m.st_ref().lv.has_mvar(lv_nat) {
+                            todo_levels.push(lv_nat);
+                        }
+                    }
+                }
+                LNode::Succ(a) => todo_levels.push(a),
+                LNode::Max(a, b) | LNode::IMax(a, b) => {
+                    todo_levels.push(b);
+                    todo_levels.push(a);
+                }
+                LNode::Zero | LNode::Param(_) => {}
+            }
+            continue;
+        }
+        let Some(ul) = todo_lean_levels.pop() else { break };
+        let er = ul.borrow().erase();
+        if let Some((kf, _)) = er.external_word() && kf & 0xff == super::handles::K_LEVEL {
+            todo_levels.push(crate::level::Level((kf >> 32) as u32));
+            continue;
+        }
+        if constructors::level_bits(rt, ul.borrow())? & (1 << 32) == 0 || !seen_lean.insert(er.addr()) {
+            continue;
+        }
+        match ul.borrow().view(rt)? {
+            lean::LevelView::Mvar(v) => {
+                let id = v.field0(rt)?;
+                if let Some(&mid) = rt.host.hs.lmvar_bindings().get(&lean_rt::name::NameRef(id)) {
+                    let lv = rt.elab().m.st().lv.mvar(mid);
+                    todo_levels.push(lv);
+                } else if let Some(v_mctx) = super::phm::id_value(mctx.l_assignment(), id) {
+                    todo_lean_levels.push(v_mctx.to_owned());
+                }
+            }
+            lean::LevelView::Succ(v) => todo_lean_levels.push(v.field0(rt)?.to_owned()),
+            lean::LevelView::Max(v) => {
+                todo_lean_levels.push(v.field1(rt)?.to_owned());
+                todo_lean_levels.push(v.field0(rt)?.to_owned());
+            }
+            lean::LevelView::Imax(v) => {
+                todo_lean_levels.push(v.field1(rt)?.to_owned());
+                todo_lean_levels.push(v.field0(rt)?.to_owned());
+            }
+            lean::LevelView::Zero | lean::LevelView::Param(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Collect universe metavariables reachable from `root` that the engine already path-compressed
+/// before this `instantiateLevelMVarsImp` call, while `mctx.l_assignment` still holds an older
+/// uncompressed level.
+pub(super) fn collect_prior_level_compressions<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<'_, lean::MetavarContext>,
+    root: Ref<'_, lean::Level>,
+    out: &mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>,
+) -> R<()> {
+    if !rt.elab().m.has_reassigned_lmvars() || super::phm::phm_empty(mctx.l_assignment()) {
+        return Ok(());
+    }
+    let mut todo_levels = smallvec::SmallVec::new();
+    let mut todo_lean_levels = smallvec::smallvec![root.to_owned()];
+    let mut seen_native = FxHashSet::default();
+    let mut seen_lean = FxHashSet::default();
+    let mut seen_lmvar = FxHashSet::default();
+    drain_prior_level_compressions(
+        rt, mctx, &mut todo_levels, &mut todo_lean_levels,
+        &mut seen_native, &mut seen_lean, &mut seen_lmvar, out,
+    )
+}
+
+/// Collect expression and universe metavariables reachable from `root` that the engine already
+/// path-compressed before this `instantiateExprMVarsImp` call, while `mctx` still holds older
+/// uncompressed entries (following pre-compression chains stored in `mctx`).
+pub(super) fn collect_prior_expr_compressions<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<'_, lean::MetavarContext>,
+    root: E,
+    comp: &mut Compressed,
+) -> R<()> {
+    let check_e = rt.elab().m.has_reassigned_mvars() && !super::phm::phm_empty(mctx.e_assignment());
+    let check_l = rt.elab().m.has_reassigned_lmvars() && !super::phm::phm_empty(mctx.l_assignment());
+    if !check_e && !check_l {
+        return Ok(());
+    }
+    let d_empty = super::phm::phm_empty(mctx.d_assignment());
+    let mut seen_lean: FxHashSet<usize> = FxHashSet::default();
+    let mut seen_native: FxHashSet<crate::expr::Expr> = FxHashSet::default();
+    let mut seen_mvar: FxHashSet<u32> = FxHashSet::default();
+    let mut todo_lean: smallvec::SmallVec<[Obj<lean::Expr>; 16]> = smallvec::smallvec![root.to_owned()];
+    let mut todo_native: smallvec::SmallVec<[crate::expr::Expr; 16]> = smallvec::SmallVec::new();
+    let mut todo_levels: smallvec::SmallVec<[crate::level::Level; 8]> = smallvec::SmallVec::new();
+    let mut todo_lean_levels: smallvec::SmallVec<[Obj<lean::Level>; 8]> = smallvec::SmallVec::new();
+
+    let mut visit_native_mvar = |rt: &mut Rt<H<C>>,
+                                 mid: u32,
+                                 seen_mvar: &mut FxHashSet<u32>,
+                                 todo_lean: &mut smallvec::SmallVec<[Obj<lean::Expr>; 16]>,
+                                 todo_native: &mut smallvec::SmallVec<[crate::expr::Expr; 16]>,
+                                 comp: &mut Compressed|
+     -> R<()> {
+        if !seen_mvar.insert(mid) {
+            return Ok(());
+        }
+        if let Some(v_nat) = rt.elab().m.assignment(mid) {
+            if check_e
+                && rt.elab().m.is_reassigned_mvar(mid)
+                && let Some(v_mctx) = phm_mvar_value(&rt.host.hs, mctx.e_assignment(), mid).map(Ref::to_owned)
+                && (expr_flags(rt, v_mctx.borrow())? >> 41) & 3 != 0
+                && known_expr(&mut rt.host, v_mctx.borrow())? != Some(v_nat)
+            {
+                let v_lean = rt.host.hs.conv_rev_expr(v_nat)
+                    .unwrap_or_else(|| super::boundary::lean_expr(&mut rt.host, v_nat));
+                if !eq(rt, v_mctx.borrow(), v_lean.borrow(), false)? {
+                    todo_lean.push(v_mctx);
+                    let name = super::handles::mvar_name(&mut rt.host, mid);
+                    comp.exprs.push((name, v_lean));
+                }
+            }
+            if rt.elab().m.st_ref().ex.has_any_mvar(v_nat) {
+                todo_native.push(v_nat);
+            }
+        }
+        if let Some(pending) = rt.elab().m.delayed(mid).map(|d| d.pending) {
+            let p_expr = rt.elab().m.st().mvar(pending);
+            todo_native.push(p_expr);
+        } else if !d_empty
+            && let Some(da) = phm_mvar_value(&rt.host.hs, mctx.d_assignment(), mid)
+        {
+            todo_lean.push(mk_mvar(da.mvar_id_pending().to_owned()));
+        }
+        Ok(())
+    };
+
+    loop {
+        if let Some(x) = todo_native.pop() {
+            if !rt.elab().m.st_ref().ex.has_any_mvar(x) || !seen_native.insert(x) {
+                continue;
+            }
+            use crate::expr::E as NE;
+            match rt.elab().m.st_ref().get(x) {
+                NE::MVar(mid) => {
+                    visit_native_mvar(rt, mid, &mut seen_mvar, &mut todo_lean, &mut todo_native, comp)?;
+                }
+                NE::Sort(u) => {
+                    if check_l && rt.elab().m.st_ref().lv.has_mvar(u) {
+                        todo_levels.push(u);
+                    }
+                }
+                NE::Const(_, us) => {
+                    if check_l && rt.elab().m.st_ref().lv.list_flags(us) & crate::level::HAS_MVAR != 0 {
+                        let mut cur = us;
+                        while let Some((u, rest)) = rt.elab().m.st_ref().lv.uncons(cur) {
+                            if rt.elab().m.st_ref().lv.has_mvar(u) {
+                                todo_levels.push(u);
+                            }
+                            cur = rest;
+                        }
+                    }
+                }
+                NE::App(f, a) => {
+                    todo_native.push(a);
+                    todo_native.push(f);
+                }
+                NE::Lam(_, _, t, b) | NE::Pi(_, _, t, b) => {
+                    todo_native.push(b);
+                    todo_native.push(t);
+                }
+                NE::Let(_, t, v, b, _) => {
+                    todo_native.push(b);
+                    todo_native.push(v);
+                    todo_native.push(t);
+                }
+                NE::MData(_, b) | NE::Proj(_, _, b) => {
+                    todo_native.push(b);
+                }
+                NE::BVar(_) | NE::FVar(_) | NE::Lit(_) => {}
+            }
+            continue;
+        }
+        let Some(e) = todo_lean.pop() else { break };
+        let er = e.borrow().erase();
+        if let Some((kf, _)) = er.external_word() && kf & 0xff == super::handles::K_EXPR {
+            todo_native.push(crate::expr::Expr((kf >> 32) as u32));
+            continue;
+        }
+        if (expr_flags(rt, e.borrow())? >> 41) & 3 == 0 || !seen_lean.insert(er.addr()) {
+            continue;
+        }
+        match e.borrow().view(rt)? {
+            ExprView::Mvar(v) => {
+                let name = v.mvar_id(rt)?;
+                if let Some(&mid) = rt.host.hs.mvar_bindings().get(&lean_rt::name::NameRef(name)) {
+                    visit_native_mvar(rt, mid, &mut seen_mvar, &mut todo_lean, &mut todo_native, comp)?;
+                } else {
+                    if let Some(val) = super::phm::id_value(mctx.e_assignment(), name) {
+                        todo_lean.push(val.to_owned());
+                    }
+                    if !d_empty
+                        && let Some(da) = super::phm::id_value(mctx.d_assignment(), name)
+                    {
+                        todo_lean.push(mk_mvar(da.mvar_id_pending().to_owned()));
+                    }
+                }
+            }
+            ExprView::Sort(v) => {
+                if check_l {
+                    todo_lean_levels.push(v.u(rt)?.to_owned());
+                }
+            }
+            ExprView::Const(v) => {
+                if check_l {
+                    for u in v.us(rt)?.iter() {
+                        todo_lean_levels.push(u.to_owned());
+                    }
+                }
+            }
+            ExprView::App(v) => {
+                todo_lean.push(v.arg(rt)?.to_owned());
+                todo_lean.push(v.fn_(rt)?.to_owned());
+            }
+            ExprView::Lam(v) => {
+                todo_lean.push(v.body(rt)?.to_owned());
+                todo_lean.push(v.binder_type(rt)?.to_owned());
+            }
+            ExprView::ForallE(v) => {
+                todo_lean.push(v.body(rt)?.to_owned());
+                todo_lean.push(v.binder_type(rt)?.to_owned());
+            }
+            ExprView::LetE(v) => {
+                todo_lean.push(v.body(rt)?.to_owned());
+                todo_lean.push(v.value(rt)?.to_owned());
+                todo_lean.push(v.type_(rt)?.to_owned());
+            }
+            ExprView::Mdata(v) => todo_lean.push(v.expr(rt)?.to_owned()),
+            ExprView::Proj(v) => todo_lean.push(v.struct_(rt)?.to_owned()),
+            ExprView::Bvar(_) | ExprView::Fvar(_) | ExprView::Lit(_) => {}
+        }
+    }
+    if check_l && (!todo_levels.is_empty() || !todo_lean_levels.is_empty()) {
+        let mut seen_lv_nat = FxHashSet::default();
+        let mut seen_lv_lean = FxHashSet::default();
+        let mut seen_lmvar = FxHashSet::default();
+        drain_prior_level_compressions(
+            rt, mctx, &mut todo_levels, &mut todo_lean_levels,
+            &mut seen_lv_nat, &mut seen_lv_lean, &mut seen_lmvar, &mut comp.levels,
+        )?;
+    }
+    Ok(())
+}
+
 /// Cached two-pass `instantiateExprMVarsImp` for Lean terms under a live (non-frozen) `MetavarContext`.
 /// Pass 1 expands direct and level assignments (preserving Lean-assigned object identity when
 /// `lean_assigned_values` is set) without expanding delayed assignments; Pass 2 runs only when
 /// Pass 1 encounters a delayed assignment, using `DelayedPass2`'s resolvability, fused fvar
 /// substitution, and write-back rules across both engine and Lean-context assignments.
-pub(super) fn instantiate_live_mvars<C: Core>(
-    rt: &mut Rt<H<C>>,
-    mctx: Ref<lean::MetavarContext>,
-    e: E,
-) -> R<Obj<lean::Expr>> {
-    let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first, None)
-}
-
 pub(super) fn instantiate_live_mvars_compress<C: Core>(
     rt: &mut Rt<H<C>>,
     mctx: Ref<lean::MetavarContext>,
@@ -5215,7 +5509,7 @@ mod tests {
                 let unknown_fv = constructors::mk_fvar(Obj::<lean::Name>::of_str("live.unknown.fv"));
                 let app_obj = mk_app(rt, mvar_obj.clone(), unknown_fv.clone()).unwrap();
 
-                let r1 = instantiate_live_mvars(rt, mctx.borrow(), app_obj.borrow()).unwrap();
+                let r1 = instantiate_live_mvars_compress(rt, mctx.borrow(), app_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r1.borrow().same(app_obj.borrow()), "unassigned mvar leaves app unchanged");
                 assert!(rt.host.live_inst_cache.as_ref().is_some_and(|c| c.root_results.contains_key(&app_obj.borrow().addr())));
 
@@ -5226,11 +5520,11 @@ mod tests {
                     crate::name::Name::ANON, prop_nat, prop_nat, lam, false,
                 ));
                 rt.elab().m.assign(mid, let_val);
-                let r2 = instantiate_live_mvars(rt, mctx.borrow(), app_obj.borrow()).unwrap();
+                let r2 = instantiate_live_mvars_compress(rt, mctx.borrow(), app_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r2.borrow(), prop.borrow(), false).unwrap(), "beta_zeta should reduce to Prop");
 
                 // Second call under same state hits root_results cache with identical pointer.
-                let r2_again = instantiate_live_mvars(rt, mctx.borrow(), app_obj.borrow()).unwrap();
+                let r2_again = instantiate_live_mvars_compress(rt, mctx.borrow(), app_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r2_again.borrow().same(r2.borrow()), "repeated live call should hit root cache");
 
                 // 2. Native delayed assignment with unknown fvar arg, AND direct mvar assigned to delayed mvar
@@ -5247,7 +5541,7 @@ mod tests {
                 let dname = super::super::handles::mvar_name(&mut rt.host, delayed_m);
                 let dmvar_obj = mk_mvar(dname);
                 let dapp = mk_app(rt, dmvar_obj, unknown_fv.clone()).unwrap();
-                let r3 = instantiate_live_mvars(rt, mctx.borrow(), dapp.borrow()).unwrap();
+                let r3 = instantiate_live_mvars_compress(rt, mctx.borrow(), dapp.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r3.borrow().same(unknown_fv.borrow()), "delayed assignment should substitute unknown fvar arg");
 
                 let m_to_d_e = rt.elab().m.new_mvar(fn_ty, crate::meta::MKind::Natural);
@@ -5255,7 +5549,7 @@ mod tests {
                 rt.elab().m.assign(m_to_d, delayed_e);
                 let m_to_d_name = super::super::handles::mvar_name(&mut rt.host, m_to_d);
                 let m_to_d_app = mk_app(rt, mk_mvar(m_to_d_name), unknown_fv.clone()).unwrap();
-                let r3b = instantiate_live_mvars(rt, mctx.borrow(), m_to_d_app.borrow()).unwrap();
+                let r3b = instantiate_live_mvars_compress(rt, mctx.borrow(), m_to_d_app.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r3b.borrow().same(unknown_fv.borrow()), "direct assignment to delayed mvar must resolve applied result");
 
                 // 3. Level metavariable instantiation inside Sort.
@@ -5263,11 +5557,11 @@ mod tests {
                 let crate::level::LNode::MVar(lmid) = rt.elab().m.st_ref().lv.get(lm_nat) else { unreachable!() };
                 let lm_obj = super::super::handles::level(&mut rt.host, lm_nat);
                 let sort_lm = constructors::mk_sort(rt, lm_obj).unwrap();
-                let r4a = instantiate_live_mvars(rt, mctx.borrow(), sort_lm.borrow()).unwrap();
+                let r4a = instantiate_live_mvars_compress(rt, mctx.borrow(), sort_lm.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r4a.borrow().same(sort_lm.borrow()));
                 let one_lv = rt.elab().m.st().lv.one();
                 rt.elab().m.lassign_set(lmid, one_lv);
-                let r4b = instantiate_live_mvars(rt, mctx.borrow(), sort_lm.borrow()).unwrap();
+                let r4b = instantiate_live_mvars_compress(rt, mctx.borrow(), sort_lm.borrow(), &mut Compressed::default()).unwrap();
                 let lv_one = constructors::mk_level_succ(rt, prop_l).unwrap();
                 let sort_one = constructors::mk_sort(rt, lv_one).unwrap();
                 assert!(eq(rt, r4b.borrow(), sort_one.borrow(), false).unwrap(), "level mvar should instantiate to 1");
@@ -5295,18 +5589,18 @@ mod tests {
                 rt.host.hs.lean_assigned_values = true;
 
                 let lean_mvar_obj = mk_mvar(lean_key);
-                let r5a = instantiate_live_mvars(rt, mctx_assigned.borrow(), lean_mvar_obj.borrow()).unwrap();
+                let r5a = instantiate_live_mvars_compress(rt, mctx_assigned.borrow(), lean_mvar_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r5a.borrow().same(lean_val.borrow()), "Lean-first pass must preserve assigned Lean object identity");
 
                 // Unassigned mvar under non-empty mctx: Pass 1 leaves unchanged, Pass 2a leaves unchanged, Pass 2b skipped.
                 let unass_mvar = mk_mvar(Obj::<lean::Name>::of_str("live.unassigned.other"));
                 let pair_app = mk_app(rt, unass_mvar.clone(), lean_mvar_obj).unwrap();
-                let r5b = instantiate_live_mvars(rt, mctx_assigned.borrow(), pair_app.borrow()).unwrap();
+                let r5b = instantiate_live_mvars_compress(rt, mctx_assigned.borrow(), pair_app.borrow(), &mut Compressed::default()).unwrap();
                 let ExprView::App(r5b_app) = r5b.borrow().view(rt).unwrap() else { panic!("expected App") };
                 assert!(r5b_app.fn_(rt).unwrap().same(unass_mvar.borrow()));
                 assert!(r5b_app.arg(rt).unwrap().same(lean_val.borrow()));
                 // Bare unassigned mvar exercises the exact `lean_pass_ran && e2.same(lean)` path.
-                let r5c = instantiate_live_mvars(rt, mctx_assigned.borrow(), unass_mvar.borrow()).unwrap();
+                let r5c = instantiate_live_mvars_compress(rt, mctx_assigned.borrow(), unass_mvar.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r5c.borrow().same(unass_mvar.borrow()));
 
                 // 5. Differential delayed-assignment tests against `Meta::instantiate_mvars` under BOTH an empty
@@ -5425,12 +5719,12 @@ mod tests {
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5a.borrow())] {
                     let snap = rt.elab().m.save();
-                    let live_first = instantiate_live_mvars(rt, mc, pair_outer_obj.borrow()).unwrap();
+                    let live_first = instantiate_live_mvars_compress(rt, mc, pair_outer_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, live_first.borrow(), pair_outer_obj.borrow(), false).unwrap(),
                         "5a ({label}): first live call must keep unresolvable nested outer delayed applications");
                     assert_eq!(rt.elab().m.assignment(p_id), ref_p_after_first,
                         "5a ({label}): first live call must write back normalized pending assignment");
-                    let live_followup = instantiate_live_mvars(rt, mc, outer_c_obj.borrow()).unwrap();
+                    let live_followup = instantiate_live_mvars_compress(rt, mc, outer_c_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, live_followup.borrow(), exp_followup.borrow(), false).unwrap(),
                         "5a ({label}): follow-up live call must observe written-back pending assignment");
                     rt.elab().m.restore(snap);
@@ -5488,7 +5782,7 @@ mod tests {
                 let exp_res = lean_term(rt, ref_res).unwrap();
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5b.borrow())] {
-                    let live_res = instantiate_live_mvars(rt, mc, res_a_obj.borrow()).unwrap();
+                    let live_res = instantiate_live_mvars_compress(rt, mc, res_a_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, live_res.borrow(), exp_res.borrow(), false).unwrap(),
                         "5b ({label}): resolvable nested delayed assignment must match native engine");
                     assert_eq!(rt.elab().m.assignment(p_res_id), ref_p_res,
@@ -5543,7 +5837,7 @@ mod tests {
                 let m_dir_d_b_obj = mk_app(rt, mk_mvar(m_dir_name.clone()), d_b_obj).unwrap();
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5c.borrow())] {
-                    let live_5c = instantiate_live_mvars(rt, mc, m_dir_d_b_obj.borrow()).unwrap();
+                    let live_5c = instantiate_live_mvars_compress(rt, mc, m_dir_d_b_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, live_5c.borrow(), a_obj.borrow(), false).unwrap(),
                         "5c ({label}): delayed argument must resolve after direct beta reduction to a");
                 }
@@ -5602,7 +5896,7 @@ mod tests {
                 let outer_b_id_obj = mk_app(rt, mk_mvar(outer_b_name), id_lam_obj.clone()).unwrap();
 
                 for (label, mc) in [("empty mctx", mctx.borrow()), ("populated mctx", mctx_5d.borrow())] {
-                    let live_5d = instantiate_live_mvars(rt, mc, outer_b_id_obj.borrow()).unwrap();
+                    let live_5d = instantiate_live_mvars_compress(rt, mc, outer_b_id_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, live_5d.borrow(), a_obj.borrow(), false).unwrap(),
                         "5d ({label}): nested delayed application must substitute outer fvars before inner extra-arg beta");
                 }
@@ -5675,13 +5969,13 @@ mod tests {
                     let snap = rt.elab().m.save();
                     assert!(!rt.elab().m.is_delayed_written_back(p_e_id));
                     // Pre-warm Pass-1 cache with `?p_e` before `?outer_e b` writes it back.
-                    let _ = instantiate_live_mvars(rt, mc, p_e_obj.borrow()).unwrap();
-                    let _ = instantiate_live_mvars(rt, mc, outer_e_b_obj.borrow()).unwrap();
+                    let _ = instantiate_live_mvars_compress(rt, mc, p_e_obj.borrow(), &mut Compressed::default()).unwrap();
+                    let _ = instantiate_live_mvars_compress(rt, mc, outer_e_b_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
                         "5e ({label}): ?outer_e b must write back ?p_e := fun z => z");
                     assert!(rt.elab().m.is_delayed_written_back(p_e_id),
                         "5e ({label}): live write-back must mark ?p_e");
-                    let live_5e = instantiate_live_mvars(rt, mc, m_dir_p_e_obj.borrow()).unwrap();
+                    let live_5e = instantiate_live_mvars_compress(rt, mc, m_dir_p_e_obj.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, live_5e.borrow(), exp_5e_obj.borrow(), false).unwrap(),
                         "5e ({label}): ?m ?p after pending write-back must retain (fun z => z) a");
                     rt.elab().m.restore(snap);
@@ -5701,7 +5995,7 @@ mod tests {
 
                 let snap_5f = rt.elab().m.save();
                 let pt_before = rt.elab().m.point();
-                let _ = instantiate_live_mvars(rt, mctx_5e.borrow(), outer_e_b_obj.borrow()).unwrap();
+                let _ = instantiate_live_mvars_compress(rt, mctx_5e.borrow(), outer_e_b_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(rt.elab().m.is_delayed_written_back(p_e_id));
                 let pt_after_wb = rt.elab().m.point();
 
@@ -5709,7 +6003,7 @@ mod tests {
                 rt.elab().m.goto_point(&pt_before);
                 assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
                     "5f: goto_point before write-back must clear marker");
-                let r_before = instantiate_live_mvars(rt, mctx_5f_same.borrow(), p_e_obj.borrow()).unwrap();
+                let r_before = instantiate_live_mvars_compress(rt, mctx_5f_same.borrow(), p_e_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r_before.borrow().same(fresh_lean_same.borrow()),
                     "5f: restored state must retain exact Lean pointer");
 
@@ -5717,7 +6011,7 @@ mod tests {
                 rt.elab().m.goto_point(&pt_after_wb);
                 assert!(rt.elab().m.is_delayed_written_back(p_e_id),
                     "5f: goto_point replay must restore write-back marker");
-                let r_replayed = instantiate_live_mvars(rt, mctx_5e.borrow(), m_dir_p_e_obj.borrow()).unwrap();
+                let r_replayed = instantiate_live_mvars_compress(rt, mctx_5e.borrow(), m_dir_p_e_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r_replayed.borrow(), exp_5e_obj.borrow(), false).unwrap(),
                     "5f: replayed write-back must still retain (fun z => z) a");
 
@@ -5727,7 +6021,7 @@ mod tests {
                 rt.elab().m.set_assignment(p_e_id, id_lam_nat);
                 assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
                     "5f: set_assignment(same) must clear write-back marker");
-                let r_same = instantiate_live_mvars(rt, mctx_5f_same.borrow(), p_e_obj.borrow()).unwrap();
+                let r_same = instantiate_live_mvars_compress(rt, mctx_5f_same.borrow(), p_e_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r_same.borrow().same(fresh_lean_same.borrow()),
                     "5f: set_assignment(same) must preserve exact Lean pointer");
                 rt.elab().m.restore(snap_same);
@@ -5738,7 +6032,7 @@ mod tests {
                 rt.elab().m.set_assignment(p_e_id, b_fv);
                 assert!(!rt.elab().m.is_delayed_written_back(p_e_id),
                     "5f: set_assignment(new) must clear write-back marker");
-                let r_new = instantiate_live_mvars(rt, mctx_5f_new.borrow(), p_e_obj.borrow()).unwrap();
+                let r_new = instantiate_live_mvars_compress(rt, mctx_5f_new.borrow(), p_e_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r_new.borrow().same(fresh_lean_new.borrow()),
                     "5f: set_assignment(new) must preserve exact Lean pointer");
                 rt.elab().m.restore(snap_5f);
@@ -5824,7 +6118,7 @@ mod tests {
                 let mix_app = mk_app(rt, mk_mvar(m_mix_name), d_mix_b_handle).unwrap();
                 for lf in [false, true] {
                     rt.host.hs.lean_assigned_values = lf;
-                    let r_mix = instantiate_live_mvars(rt, mctx_mix.borrow(), mix_app.borrow()).unwrap();
+                    let r_mix = instantiate_live_mvars_compress(rt, mctx_mix.borrow(), mix_app.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, r_mix.borrow(), a_obj_g.borrow(), false).unwrap(),
                         "5g.5 (lean_first={lf}): mixed Lean ?m (K_EXPR ?d b) must reduce to a");
                 }
@@ -5875,7 +6169,7 @@ mod tests {
                 let pair_head = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Pair"), Obj::list_of(std::iter::empty())).unwrap();
                 let pair_ab_1 = mk_app(rt, pair_head, outer_a_handle.clone()).unwrap();
                 let pair_ab_mixed = mk_app(rt, pair_ab_1, outer_b_handle.clone()).unwrap();
-                let r_5g8 = instantiate_live_mvars(rt, mctx.borrow(), pair_ab_mixed.borrow()).unwrap();
+                let r_5g8 = instantiate_live_mvars_compress(rt, mctx.borrow(), pair_ab_mixed.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r_5g8.borrow(), pair_ab_mixed.borrow(), false).unwrap(),
                     "5g.8: both K_EXPR subtrees must stay unresolved during the write-back call");
                 assert_eq!(rt.elab().m.assignment(p_e_id), Some(id_lam_nat),
@@ -5921,16 +6215,16 @@ mod tests {
                 let outer_10_b_nat = rt.elab().m.st().app(outer_10, b_fv);
                 let outer_10_b_handle = super::super::boundary::lean_expr(&mut rt.host, outer_10_b_nat);
                 rt.host.hs.lean_assigned_values = true;
-                let r_10_first = instantiate_live_mvars(rt, mctx_10_saved.borrow(), outer_10_b_handle.borrow()).unwrap();
+                let r_10_first = instantiate_live_mvars_compress(rt, mctx_10_saved.borrow(), outer_10_b_handle.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r_10_first.borrow(), outer_10_b_handle.borrow(), false).unwrap(),
                     "5g.10: unresolvable ?outer_10 b must remain unchanged on first call");
                 assert_eq!(rt.elab().m.assignment(p_10_id), Some(inner_10_u),
                     "5g.10: diverging saved ?q := A must not corrupt native ?p_10");
-                let r_10_empty_1 = instantiate_live_mvars(rt, mctx.borrow(), outer_10_b_handle.borrow()).unwrap();
+                let r_10_empty_1 = instantiate_live_mvars_compress(rt, mctx.borrow(), outer_10_b_handle.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r_10_empty_1.borrow(), outer_10_b_handle.borrow(), false).unwrap());
                 assert_eq!(rt.elab().m.assignment(p_10_id), Some(b_fv),
                     "5g.10: empty-context call normalizes native ?p_10 to native B");
-                let r_10_empty_2 = instantiate_live_mvars(rt, mctx.borrow(), outer_10_b_handle.borrow()).unwrap();
+                let r_10_empty_2 = instantiate_live_mvars_compress(rt, mctx.borrow(), outer_10_b_handle.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r_10_empty_2.borrow(), b_obj_g.borrow(), false).unwrap(),
                     "5g.10: subsequent empty-context call must observe native B, not saved A");
                 rt.elab().m.restore(snap_5g10);
@@ -5988,10 +6282,10 @@ mod tests {
                 let outer_12_b_nat = rt.elab().m.st().app(outer_12, b_fv);
                 let outer_12_b_handle = super::super::boundary::lean_expr(&mut rt.host, outer_12_b_nat);
                 rt.host.hs.lean_assigned_values = true;
-                let _ = instantiate_live_mvars(rt, mctx_12_saved.borrow(), outer_12_b_handle.borrow()).unwrap();
+                let _ = instantiate_live_mvars_compress(rt, mctx_12_saved.borrow(), outer_12_b_handle.borrow(), &mut Compressed::default()).unwrap();
                 assert!(!rt.elab().m.is_delayed_written_back(p_12_id),
                     "5g.12: saved ?p_12 := ?z_12 must prevent write-back marking on ?p_12");
-                let r_12_p = instantiate_live_mvars(rt, mctx_12_saved.borrow(), p_12_obj.borrow()).unwrap();
+                let r_12_p = instantiate_live_mvars_compress(rt, mctx_12_saved.borrow(), p_12_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(eq(rt, r_12_p.borrow(), z_12_obj.borrow(), false).unwrap(),
                     "5g.12: subsequent lookup of ?p_12 under saved context must still observe ?z_12");
                 rt.elab().m.restore(snap_5g12);
@@ -6013,7 +6307,7 @@ mod tests {
                 let sync_m_obj = mk_mvar(sync_m_name);
                 rt.host.hs.lean_assigned_values = true;
                 // `instantiate_live_mvars` must preserve `a_plain`'s exact pointer identity.
-                let r_13_live = instantiate_live_mvars(rt, mctx_13_sync.borrow(), sync_m_obj.borrow()).unwrap();
+                let r_13_live = instantiate_live_mvars_compress(rt, mctx_13_sync.borrow(), sync_m_obj.borrow(), &mut Compressed::default()).unwrap();
                 assert!(r_13_live.borrow().same(a_plain.borrow()),
                     "5g.13: instantiate_live_mvars must preserve exact Lean pointer identity");
                 // `instantiate_mvars_in` must treat synced non-external `a_plain` as covered
@@ -6266,7 +6560,7 @@ mod tests {
                     cur_dag = mk_app(rt, p_lhs, rhs_pair).unwrap();
                 }
                 rt.host.hs.lean_assigned_values = true;
-                let r_15 = instantiate_live_mvars(rt, mctx_5e.borrow(), cur_dag.borrow()).unwrap();
+                let r_15 = instantiate_live_mvars_compress(rt, mctx_5e.borrow(), cur_dag.borrow(), &mut Compressed::default()).unwrap();
                 assert!((expr_flags(rt, r_15.borrow()).unwrap() >> 41) & 3 == 0,
                     "5g.15: depth-25 shared delayed DAG must resolve linearly without mvars");
                 rt.elab().m.restore(snap_5g15);
@@ -6446,9 +6740,9 @@ mod tests {
                     let r_18a_in = instantiate_mvars_in(rt, mctx_18a.borrow(), p_18_handle.borrow()).unwrap();
                     assert!(eq(rt, r_18a_in.borrow(), b_obj_g.borrow(), false).unwrap(),
                         "5g.18a: instantiate_mvars_in(?p_18) must return b, not stale written-back a");
-                    let r_18a_live = instantiate_live_mvars(rt, mctx_18a.borrow(), p_18_handle.borrow()).unwrap();
+                    let r_18a_live = instantiate_live_mvars_compress(rt, mctx_18a.borrow(), p_18_handle.borrow(), &mut Compressed::default()).unwrap();
                     assert!(eq(rt, r_18a_live.borrow(), b_obj_g.borrow(), false).unwrap(),
-                        "5g.18a: instantiate_live_mvars(?p_18) must return b, not stale written-back a");
+                        "5g.18a: instantiate_live_mvars_compress(?p_18, &mut Compressed::default()) must return b, not stale written-back a");
                     let p_18_lean = mk_mvar(p_18_name);
                     let r_18a_lean = instantiate_mvars_in(rt, mctx_18a.borrow(), p_18_lean.borrow()).unwrap();
                     assert!(eq(rt, r_18a_lean.borrow(), b_obj_g.borrow(), false).unwrap(),
@@ -6671,7 +6965,7 @@ mod tests {
                     mc = add_e(mc, root_n.clone(), root_val);
 
                     let root_e = mk_mvar(root_n);
-                    let res_5h1 = instantiate_live_mvars(rt, mc.borrow(), root_e.borrow()).unwrap();
+                    let res_5h1 = instantiate_live_mvars_compress(rt, mc.borrow(), root_e.borrow(), &mut Compressed::default()).unwrap();
                     let succ_b0 = mk_app(rt, succ_c.clone(), b0.clone()).unwrap();
                     let pair_succ_b0 = mk_app(rt, pair_c.clone(), succ_b0.clone()).unwrap();
                     let exp_body_5h1 = mk_app(rt, pair_succ_b0, succ_b0.clone()).unwrap();
@@ -6724,7 +7018,7 @@ mod tests {
                     mc2 = add_d(mc2, root_aux_n, vec![s_fv], body2_n);
                     mc2 = add_e(mc2, root2_n.clone(), root2_val);
 
-                    let res_5h2 = instantiate_live_mvars(rt, mc2.borrow(), mk_mvar(root2_n).borrow()).unwrap();
+                    let res_5h2 = instantiate_live_mvars_compress(rt, mc2.borrow(), mk_mvar(root2_n).borrow(), &mut Compressed::default()).unwrap();
                     let ExprView::Lam(rl) = res_5h2.borrow().view(rt).unwrap() else { panic!("5h.2: expected Lam") };
                     let ob = rl.body(rt).unwrap().to_owned();
                     let ExprView::App(oa) = ob.borrow().view(rt).unwrap() else { panic!("5h.2: expected outer Pair") };
@@ -6782,7 +7076,7 @@ mod tests {
                     mc3 = add_e(mc3, sh_body.clone(), sh_body_val);
                     mc3 = add_d(mc3, sh_d1, vec![sx_fv], sh_body);
                     mc3 = add_e(mc3, sh_root.clone(), sh_root_val);
-                    let res_sh = instantiate_live_mvars(rt, mc3.borrow(), mk_mvar(sh_root).borrow()).unwrap();
+                    let res_sh = instantiate_live_mvars_compress(rt, mc3.borrow(), mk_mvar(sh_root).borrow(), &mut Compressed::default()).unwrap();
                     let succ_succ_b0 = mk_app(rt, succ_c.clone(), succ_b0.clone()).unwrap();
                     let exp_sh_pair = mk_app(rt, pair_c.clone(), succ_b0).unwrap();
                     let exp_sh_body = mk_app(rt, exp_sh_pair, succ_succ_b0).unwrap();
@@ -6809,7 +7103,7 @@ mod tests {
                     mc3b = add_e(mc3b, lb_body.clone(), lb_body_val);
                     mc3b = add_d(mc3b, lb_d1, vec![lx_fv], lb_body);
                     mc3b = add_e(mc3b, lb_root.clone(), lb_root_val);
-                    let res_lb = instantiate_live_mvars(rt, mc3b.borrow(), mk_mvar(lb_root).borrow()).unwrap();
+                    let res_lb = instantiate_live_mvars_compress(rt, mc3b.borrow(), mk_mvar(lb_root).borrow(), &mut Compressed::default()).unwrap();
                     let succ_succ_ly = mk_app(rt, succ_c.clone(), succ_ly.clone()).unwrap();
                     let exp_lb_pair = mk_app(rt, pair_c.clone(), succ_ly).unwrap();
                     let exp_lb_body = mk_app(rt, exp_lb_pair, succ_succ_ly).unwrap();
@@ -6832,7 +7126,7 @@ mod tests {
                     mc4 = add_e(mc4, lf_pending.clone(), lf_inner_lam);
                     mc4 = add_d(mc4, lf_d, vec![lf_fv], lf_pending);
                     mc4 = add_e(mc4, lf_root.clone(), lf_root_val);
-                    let res_lf = instantiate_live_mvars(rt, mc4.borrow(), mk_mvar(lf_root).borrow()).unwrap();
+                    let res_lf = instantiate_live_mvars_compress(rt, mc4.borrow(), mk_mvar(lf_root).borrow(), &mut Compressed::default()).unwrap();
                     let succ_b1 = mk_app(rt, succ_c, b1).unwrap();
                     let exp_lf_pair_1 = mk_app(rt, pair_c, succ_b1.clone()).unwrap();
                     let exp_lf_pair = mk_app(rt, exp_lf_pair_1, succ_b1).unwrap();
@@ -6886,10 +7180,11 @@ mod tests {
                     let p_name = pv.mvar_id(rt).unwrap().to_owned();
                     let d1_name = Obj::<lean::Name>::of_str("mv.5h5.d1");
                     let fv_x_lean = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h5.x"));
-                    let mc5 = add_d(mctx.clone(), d1_name.clone(), vec![fv_x_lean], p_name);
+                    let mc5 = add_d(mctx.clone(), d1_name.clone(), vec![fv_x_lean], p_name.clone());
                     let prop_lean = lean_term(rt, prop_nat).unwrap();
                     let d1_app_lean = mk_app(rt, mk_mvar(d1_name), prop_lean.clone()).unwrap();
-                    let _ = instantiate_live_mvars(rt, mc5.borrow(), d1_app_lean.borrow()).unwrap();
+                    let mut comp5 = Compressed::default();
+                    let _ = instantiate_live_mvars_compress(rt, mc5.borrow(), d1_app_lean.borrow(), &mut comp5).unwrap();
                     let prop_u = rt.elab().m.st.app(prop_nat, u_e);
                     let expected_p = rt.elab().m.st.app(prop_nat, prop_u);
                     assert_eq!(
@@ -6897,11 +7192,18 @@ mod tests {
                         Some(expected_p),
                         "5h.5: normalize_unresolvable_pending must instantiate both direct and delayed mvars"
                     );
+                    let expected_p_lean = lean_term(rt, expected_p).unwrap();
+                    assert!(
+                        comp5.exprs.last().is_some_and(|(n, v)| n.borrow().eq(p_name.borrow())
+                            && eq(rt, v.borrow(), expected_p_lean.borrow(), false).unwrap()),
+                        "5h.5: normalized pending assignment must be recorded in Compressed::exprs"
+                    );
 
                     // 5h.6: pending_assignment must run pass1_direct on a native pending value when
                     // d_assignment is non-empty (even with empty e_assignment/l_assignment), so a
                     // Lean-context delayed assignment whose native pending value chains through an
-                    // assigned native mvar (?p := ?q, ?q := Prop) is recognized as resolvable.
+                    // assigned native mvar (?p := ?q, ?q := Prop) is recognized as resolvable and
+                    // records its pass-1 compression in `Compressed::exprs`.
                     let p6_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
                     let q6_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
                     let (p6_id, q6_id) = (mvid(p6_e, rt), mvid(q6_e, rt));
@@ -6912,12 +7214,18 @@ mod tests {
                     let p6_name = p6v.mvar_id(rt).unwrap().to_owned();
                     let d6_name = Obj::<lean::Name>::of_str("mv.5h6.d");
                     let fv6_x = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h6.x"));
-                    let mc6 = add_d(mctx.clone(), d6_name.clone(), vec![fv6_x], p6_name);
+                    let mc6 = add_d(mctx.clone(), d6_name.clone(), vec![fv6_x], p6_name.clone());
                     let d6_app = mk_app(rt, mk_mvar(d6_name), prop_lean.clone()).unwrap();
-                    let res6 = instantiate_live_mvars(rt, mc6.borrow(), d6_app.borrow()).unwrap();
+                    let mut comp6 = Compressed::default();
+                    let res6 = instantiate_live_mvars_compress(rt, mc6.borrow(), d6_app.borrow(), &mut comp6).unwrap();
                     assert!(
                         eq(rt, res6.borrow(), prop_lean.borrow(), false).unwrap(),
                         "5h.6: Lean delayed assignment over native ?p := ?q (?q := Prop) must resolve to Prop"
+                    );
+                    assert!(
+                        comp6.exprs.iter().any(|(n, v)| n.borrow().eq(p6_name.borrow())
+                            && eq(rt, v.borrow(), prop_lean.borrow(), false).unwrap()),
+                        "5h.6: pending_assignment native branch must record pass-1 compression of ?p6"
                     );
                 }
 
