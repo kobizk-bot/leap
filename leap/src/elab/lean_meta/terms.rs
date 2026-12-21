@@ -3733,7 +3733,7 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
             && let Some(v_nat) = rt.elab().m.assignment(p_mid)
         {
             let v_obj = lean_term(rt, v_nat)?;
-            if (!self.p1.e_assign_empty || !self.p1.l_assign_empty)
+            if (!self.p1.e_assign_empty || !self.p1.l_assign_empty || !self.p1.d_assign_empty)
                 && rt.elab().m.st_ref().ex.has_any_mvar(v_nat)
             {
                 let (v_p1, _) = pass1_direct(rt, v_obj.borrow(), self.p1, false, false)?;
@@ -3877,7 +3877,8 @@ impl<'a, 'b> LeanDelayedPass2<'a, 'b> {
                 }
             }
             let a_lean = lean_term(rt, a_nat)?;
-            let a_new = self.visit(rt, a_lean.borrow(), false)?;
+            let (a_p1, _) = pass1_direct(rt, a_lean.borrow(), self.p1, false, false)?;
+            let a_new = self.visit(rt, a_p1.borrow(), false)?;
             if !a_new.borrow().same(a_lean.borrow()) {
                 if let Some(pname) = pending_lean_name
                     && let Some(comp) = self.p1.compressed.as_deref_mut()
@@ -6850,6 +6851,74 @@ mod tests {
                     let lhs = pa2.arg(rt).unwrap().to_owned();
                     assert!(lhs.borrow().same(rhs.borrow()),
                         "5h.4: repeated lift of compound substituted value must be ptrEq");
+
+                    // 5h.5: normalize_unresolvable_pending must run pass1_direct before pass2 visit
+                    // so direct-assigned mvars inside an unresolvable pending value are instantiated
+                    // alongside nested delayed assignments before native write-back.
+                    // Place d1's delayed assignment in the Lean context (leaving e_assignment empty)
+                    // so pass 1 takes the d_assignment branch without native pre-normalization and
+                    // LeanDelayedPass2::normalize_unresolvable_pending sees the raw native pending value.
+                    let prop_nat = rt.elab().m.st.prop();
+                    let one_lvl = rt.elab().m.st.lv.succ(crate::level::Level(0));
+                    let ty0 = rt.elab().m.st.sort(one_lvl);
+                    let p_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let d2_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let p2_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let q_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let u_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let mvid = |e: crate::expr::Expr, rt: &Rt<H<Native>>| match rt.host.elab_ref().m.st.get(e) {
+                        crate::expr::E::MVar(id) => id,
+                        _ => unreachable!(),
+                    };
+                    let (p_id, d2_id, p2_id, q_id) = (
+                        mvid(p_e, rt), mvid(d2_e, rt), mvid(p2_e, rt), mvid(q_e, rt),
+                    );
+                    let fv_y = rt.elab().m.st.fvar(202);
+                    rt.elab().m.assign(q_id, prop_nat);
+                    rt.elab().m.assign(p2_id, fv_y);
+                    rt.elab().m.assign_delayed(d2_id, vec![202], p2_id);
+                    let d2_prop = rt.elab().m.st.app(d2_e, prop_nat);
+                    let q_u = rt.elab().m.st.app(q_e, u_e);
+                    let p_val = rt.elab().m.st.app(d2_prop, q_u);
+                    rt.elab().m.assign(p_id, p_val);
+                    let p_lean = lean_term(rt, p_e).unwrap();
+                    let ExprView::Mvar(pv) = p_lean.borrow().view(rt).unwrap() else { unreachable!() };
+                    let p_name = pv.mvar_id(rt).unwrap().to_owned();
+                    let d1_name = Obj::<lean::Name>::of_str("mv.5h5.d1");
+                    let fv_x_lean = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h5.x"));
+                    let mc5 = add_d(mctx.clone(), d1_name.clone(), vec![fv_x_lean], p_name);
+                    let prop_lean = lean_term(rt, prop_nat).unwrap();
+                    let d1_app_lean = mk_app(rt, mk_mvar(d1_name), prop_lean.clone()).unwrap();
+                    let _ = instantiate_live_mvars(rt, mc5.borrow(), d1_app_lean.borrow()).unwrap();
+                    let prop_u = rt.elab().m.st.app(prop_nat, u_e);
+                    let expected_p = rt.elab().m.st.app(prop_nat, prop_u);
+                    assert_eq!(
+                        rt.elab().m.assignment(p_id),
+                        Some(expected_p),
+                        "5h.5: normalize_unresolvable_pending must instantiate both direct and delayed mvars"
+                    );
+
+                    // 5h.6: pending_assignment must run pass1_direct on a native pending value when
+                    // d_assignment is non-empty (even with empty e_assignment/l_assignment), so a
+                    // Lean-context delayed assignment whose native pending value chains through an
+                    // assigned native mvar (?p := ?q, ?q := Prop) is recognized as resolvable.
+                    let p6_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let q6_e = rt.elab().m.new_mvar(ty0, crate::meta::MKind::Natural);
+                    let (p6_id, q6_id) = (mvid(p6_e, rt), mvid(q6_e, rt));
+                    rt.elab().m.assign(q6_id, prop_nat);
+                    rt.elab().m.assign(p6_id, q6_e);
+                    let p6_lean = lean_term(rt, p6_e).unwrap();
+                    let ExprView::Mvar(p6v) = p6_lean.borrow().view(rt).unwrap() else { unreachable!() };
+                    let p6_name = p6v.mvar_id(rt).unwrap().to_owned();
+                    let d6_name = Obj::<lean::Name>::of_str("mv.5h6.d");
+                    let fv6_x = constructors::mk_fvar(Obj::<lean::Name>::of_str("fv.5h6.x"));
+                    let mc6 = add_d(mctx.clone(), d6_name.clone(), vec![fv6_x], p6_name);
+                    let d6_app = mk_app(rt, mk_mvar(d6_name), prop_lean.clone()).unwrap();
+                    let res6 = instantiate_live_mvars(rt, mc6.borrow(), d6_app.borrow()).unwrap();
+                    assert!(
+                        eq(rt, res6.borrow(), prop_lean.borrow(), false).unwrap(),
+                        "5h.6: Lean delayed assignment over native ?p := ?q (?q := Prop) must resolve to Prop"
+                    );
                 }
 
                 rt.elab().m.restore(snap_5g);
