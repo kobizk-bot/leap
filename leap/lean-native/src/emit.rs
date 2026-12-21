@@ -204,11 +204,12 @@ impl Form {
             | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. }
             | Form::NameHash { .. } | Form::ExprHash | Form::ExprHas { .. } | Form::ExprIs(_) | Form::ExprIsAtomic
+            | Form::ExprCleanup { strip_mdata: true }
             | Form::ExprConsumeMData | Form::ExprAppFn { .. } | Form::ExprAppNumArgs { .. }
             | Form::ExprIsConstOf | Form::ExprIsAppOf
             | Form::LevelBeq | Form::ExprHasLooseBVar | Form::ArrayMkEmpty | Form::RefPtrEq => "B",
-            Form::Bi(Bi::IntOfNat | Bi::IntNegSucc) | Form::ExprCleanup { .. } => "o",
-            Form::ExprAppFnCleanup => "o-",
+            Form::Bi(Bi::IntOfNat | Bi::IntNegSucc) | Form::ExprCleanup { strip_mdata: false } => "o",
+            Form::ExprAppFnCleanup => "b-",
             Form::ExprIsAppOfArity { .. } => "bbo",
             Form::StrAppend => "ob",
             Form::StrPush => "o-",
@@ -1479,13 +1480,18 @@ impl Fun<'_> {
                 let (ok, slow, done) = (self.l(), self.l(), self.l());
                 self.branch_if_unannotated(o, strip_mdata, &ok, &slow);
                 self.begin(&ok);
+                if strip_mdata {
+                    // `Lean.Expr.cleanupAnnotations` borrows `e` in Lean 4.37; return an owned reference.
+                    self.inc_n(o, 1);
+                }
+                let ok_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&slow);
                 let s = self.call_slot(k, vs, false);
                 let slow_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&done);
-                return self.phi((o, &ok), (&s, &slow_end));
+                return self.phi((o, &ok_end), (&s, &slow_end));
             }
             Form::ExprAppFnCleanup => {
                 let e = &vs[0];
@@ -1499,8 +1505,8 @@ impl Fun<'_> {
                 let f = self.load("i64", e, layout::ctor_word(0));
                 self.branch_if_unannotated(&f, true, &ok, &slow);
                 self.begin(&ok);
+                // `Lean.Expr.appFnCleanup` borrows `e` in Lean 4.37; retain `f` without releasing `e`.
                 self.inc_n(&f, 1);
-                self.dec_obj(e);
                 let ok_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&slow);

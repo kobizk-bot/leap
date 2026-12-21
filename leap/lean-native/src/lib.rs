@@ -1125,10 +1125,10 @@ mod tests {
         let u8t = || Obj::<IrType>::uint8();
         let erased = || Obj::<IrType>::erased();
         let decls = vec![
-            mk_wrap("T.cleanup", "Lean.Expr.cleanupAnnotations", &[(false, obj())], obj()),
+            mk_wrap("T.cleanup", "Lean.Expr.cleanupAnnotations", &[(true, obj())], obj()),
             mk_wrap("T.consumeTypeAnn", "Lean.Expr.consumeTypeAnnotations", &[(false, obj())], obj()),
             mk_wrap("T.consumeMData", "Lean.Expr.consumeMData", &[(true, obj())], obj()),
-            mk_wrap("T.appFnCleanup", "Lean.Expr.appFnCleanup", &[(false, obj()), (false, erased())], obj()),
+            mk_wrap("T.appFnCleanup", "Lean.Expr.appFnCleanup", &[(true, obj()), (false, erased())], obj()),
             mk_wrap("T.getAppFn", "Lean.Expr.getAppFn", &[(true, obj())], obj()),
             mk_wrap("T.getAppFn'", "Lean.Expr.getAppFn'", &[(true, obj())], obj()),
             mk_wrap("T.getAppNumArgs", "Lean.Expr.getAppNumArgs", &[(true, obj())], tobj()),
@@ -1195,7 +1195,7 @@ mod tests {
             }
         }
         lean_rt::prim! {
-            fn stub_owned_erased(_rt, _e: Obj, _h: Obj) -> Obj {
+            fn stub_borrow_erased(_rt, _e: Ref<'_>, _h: Obj) -> Obj {
                 SLOW_CALLS.with(|c| c.set(c.get() + 1));
                 Ok(SLOW_SENTINEL.with(|c| c.borrow().as_ref().unwrap().clone()))
             }
@@ -1226,10 +1226,10 @@ mod tests {
         }
 
         let mut rt = Rt::new(TestHost);
-        rt.over_typed("Lean.Expr.cleanupAnnotations", stub_owned1());
+        rt.over_typed("Lean.Expr.cleanupAnnotations", stub_borrow1());
         rt.over_typed("Lean.Expr.consumeTypeAnnotations", stub_owned1());
         rt.over_typed("Lean.Expr.consumeMData", stub_borrow1());
-        rt.over_typed("Lean.Expr.appFnCleanup", stub_owned_erased());
+        rt.over_typed("Lean.Expr.appFnCleanup", stub_borrow_erased());
         rt.over_typed("Lean.Expr.getAppFn", stub_borrow1());
         rt.over_typed("Lean.Expr.getAppFn'", stub_borrow1());
         rt.over_typed("Lean.Expr.getAppNumArgs", stub_num_args());
