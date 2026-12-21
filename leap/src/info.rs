@@ -324,8 +324,7 @@ impl Reducibility {
         self.memo.take();
         self.changed();
     }
-    fn import_source(&mut self, index: &RedIndex, source: u32) {
-        self.imported = index.clone();
+    fn import_source(&mut self, source: u32) {
         let word = source as usize / 64;
         if self.sources.len() <= word { self.sources.resize(word + 1, 0); }
         self.sources[word] |= 1 << (source % 64);
@@ -2691,9 +2690,13 @@ impl Info {
             live_views, self.views.layers.len(), self.views.project_views.len(), self.views.bases.len(),
         )
     }
+    /// Cached prefixes retain the visible sources and overrides. Keeping the imported index
+    /// here would pin a different persistent map root at every checkpoint as the project grows.
     fn capture_view(&self) -> View {
+        let mut red = self.red.clone();
+        red.set_imported(RedIndex::default());
         View {
-            red: self.red.clone(),
+            red,
             default_instances: self.default_instances.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
             ext_theorems: self.ext_theorems.clone(),
@@ -2708,8 +2711,11 @@ impl Info {
             scoped_instances: self.scoped_instances.clone(),
         }
     }
-    fn restore_view(&mut self, view: &View) {
+    fn restore_view(&mut self, view: &View, views: &Views) {
         self.red = view.red.clone();
+        // Dependencies are immutable and project prefix keys include each source's entry counts.
+        // Entries added for other sources are invisible through this prefix's source bits.
+        if views.disk.is_some() { self.red.set_imported(views.red.clone()); }
         self.default_instances = view.default_instances.clone();
         self.custom_eliminators = view.custom_eliminators.clone();
         self.ext_theorems = view.ext_theorems.clone();
@@ -2778,9 +2784,7 @@ impl Info {
         if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
             let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
             let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
-            // Dependency entries are immutable; every resident view can share their source index.
-            view.red.set_imported(views.red.clone());
+            let view: View = bincode::deserialize(&bytes).expect("dependency view");
             layer = views.alloc_layer(Box::new(view));
             views.bases.insert(key, layer);
             prefix = count;
@@ -2789,10 +2793,10 @@ impl Info {
         for (i, &(_, key)) in dependencies.iter().enumerate().skip(prefix) {
             let count = i + 1;
             if !views.materializes(count, dependencies.len(), key) { continue; }
-            self.restore_view(views.layers[layer].as_ref().expect("live import view"));
+            self.restore_view(views.layers[layer].as_ref().expect("live import view"), &views);
             for &(m, _) in &dependencies[first..count] {
                 let (added, imported) = views.source_runs(m).expect("indexed source");
-                if views.disk.is_some() { self.red.import_source(&views.red, views.source_pos(m)); }
+                if views.disk.is_some() { self.red.import_source(views.source_pos(m)); }
                 self.apply_view_source(names, modules, visible, m, &added, &imported, views.disk.is_some());
             }
             layer = views.alloc_layer(Box::new(self.capture_view()));
@@ -2800,9 +2804,8 @@ impl Info {
             first = count;
             if count.is_power_of_two() && !views.disk_keys.contains(&key) {
                 if let Some(disk) = &views.disk {
-                    let mut saved = views.layers[layer].as_ref().expect("live import view").clone();
-                    saved.red.set_imported(RedIndex::default());
-                    let bytes = bincode::serialize(&saved).expect("serialize dependency view");
+                    let saved = views.layers[layer].as_ref().expect("live import view");
+                    let bytes = bincode::serialize(saved).expect("serialize dependency view");
                     crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
                     views.disk_keys.insert(key);
                 }
@@ -2854,29 +2857,28 @@ impl Info {
         let shared_red = views.disk.is_some();
         if let Some(cp) = proj_checkpoint {
             let base = views.layers[cp].as_ref().expect("live import view");
-            self.restore_view(base);
+            self.restore_view(base, &views);
         } else {
             if let Some((count, key)) = saved.filter(|(count, _)| *count > prefix * 2) {
                 let path = views.disk.as_ref().expect("dependency view cache").join(format!("{key:016x}.bin"));
                 let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-                let mut view: View = bincode::deserialize(&bytes).expect("dependency view");
-                view.red.set_imported(views.red.clone());
-                self.restore_view(&view);
+                let view: View = bincode::deserialize(&bytes).expect("dependency view");
+                self.restore_view(&view, &views);
                 prefix = count;
             } else if let Some(Some(base)) = views.layers.get(layer) {
-                self.restore_view(base);
+                self.restore_view(base, &views);
             } else {
-                self.restore_view(&View::default());
+                self.restore_view(&View::default(), &views);
             }
             for &m in &dependencies[prefix..] {
                 let (added, imported) = views.source_runs(m).expect("indexed source");
-                if shared_red { self.red.import_source(&views.red, views.source_pos(m)); }
+                if shared_red { self.red.import_source(views.source_pos(m)); }
                 self.apply_view_source(names, modules, visible, m, &added, &imported, shared_red);
             }
         }
         for m in pending {
             let (added, instances) = views.source_runs(m).expect("indexed source");
-            if shared_red { self.red.import_source(&views.red, views.source_pos(m)); }
+            if shared_red { self.red.import_source(views.source_pos(m)); }
             self.apply_view_source(names, modules, visible, m, &added, &instances, shared_red);
         }
         self.views = views;
@@ -3042,14 +3044,14 @@ impl Info {
             pending.push((m, prefix));
         }
         let base = views.layers[checkpoint].as_ref().expect("live import view");
-        self.restore_view(base);
+        self.restore_view(base, views);
         if pending.is_empty() { return; }
         // Short suffixes are cheaper to replay than to keep as persistent maps and tries.
         const ENTRIES_PER_CHECKPOINT: usize = 256;
         let mut entries = 0;
         for (m, step_prefix) in pending {
             let (added, instances) = views.source_runs(m).expect("indexed source");
-            if views.disk.is_some() { self.red.import_source(&views.red, views.source_pos(m)); }
+            if views.disk.is_some() { self.red.import_source(views.source_pos(m)); }
             self.apply_view_source(names, modules, visible, m, &added, &instances, views.disk.is_some());
             entries += added.len() + instances.len();
             if !planned || entries >= ENTRIES_PER_CHECKPOINT {
@@ -3213,16 +3215,54 @@ mod tests {
     }
 
     #[test]
+    fn cached_prefix_uses_the_current_index_with_its_own_visibility() {
+        let mut names = Names::new();
+        let mut modules = crate::modules::Modules::empty();
+        let a = modules.add_module(names.of("A"), &[], false);
+        let b = modules.add_module(names.of("B"), &[(a, false, false, true)], false);
+        let target = names.of("target");
+        let record = |status: &str| crate::record::Record::Reducibility {
+            name: target, status: status.into(), scope: None,
+        };
+        let mut info = Info::default();
+        let dir = std::env::temp_dir().join(format!("leap-red-prefix-{}", std::process::id()));
+        info.cache_views(&dir);
+        info.add_record(&mut names, &record("reducible"), a);
+        info.module_view(&names, &modules, &modules.visible(a));
+        assert_eq!(info.red(target), Red::Reducible);
+        let saved = info.red.clone();
+        info.add_record(&mut names, &record("irreducible"), b);
+        info.module_view(&names, &modules, &modules.visible(b));
+        assert_eq!(info.red(target), Red::Irreducible);
+        assert_eq!(saved.lookup(target), Red::Reducible);
+        assert_eq!(info.views.project_views.len(), 2);
+        for layer in info.views.layers.iter().flatten() {
+            assert!(layer.red.imported.links.is_empty());
+        }
+        info.module_view(&names, &modules, &modules.visible(a));
+        assert_eq!(info.red(target), Red::Reducible);
+        assert!(info.red.imported.ptr_eq(&info.views.red));
+        info.layer_for_lane();
+        for (m, status) in [(b, Red::Irreducible), (a, Red::Reducible)] {
+            info.module_view(&names, &modules, &modules.visible(m));
+            assert_eq!(info.red(target), status);
+            assert!(info.red.imported.ptr_eq(&info.views.red));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn imported_reducibility_views_share_entries_and_isolate_overrides() {
         let n = Name(1);
         let mut index = RedIndex::default();
         index.insert_source(n, 0, Red::Reducible);
         index.insert_source(n, 65, Red::Irreducible);
         let mut base = Reducibility::default();
-        base.import_source(&index, 0);
+        base.set_imported(index.clone());
+        base.import_source(0);
         assert_eq!(base.lookup(n), Red::Reducible);
         let mut branch = base.clone();
-        branch.import_source(&index, 65);
+        branch.import_source(65);
         assert_eq!(branch.lookup(n), Red::Irreducible);
         assert_eq!(base.lookup(n), Red::Reducible);
         assert!(base.imported.ptr_eq(&branch.imported));
@@ -3235,14 +3275,16 @@ mod tests {
         assert_eq!(restored.lookup(n), Red::ImplicitReducible);
         index.insert_source(n, 0, Red::InstanceReducible);
         let mut updated = base.clone();
-        updated.import_source(&index, 0);
+        updated.set_imported(index.clone());
+        updated.import_source(0);
         assert_eq!(updated.lookup(n), Red::InstanceReducible);
         assert_eq!(base.lookup(n), Red::Reducible);
         // Out-of-order source insertion still prefers the highest visible source.
         index.insert_source(n, 10, Red::Reducible);
         let mut multi = Reducibility::default();
-        multi.import_source(&index, 10);
-        multi.import_source(&index, 65);
+        multi.set_imported(index.clone());
+        multi.import_source(10);
+        multi.import_source(65);
         assert_eq!(multi.lookup(n), Red::Irreducible);
         branch.clear();
         assert_eq!(branch.get(&n), None);
