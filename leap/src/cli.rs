@@ -2812,7 +2812,7 @@ fn run_leap_lean(
             }
         };
         let ws_imports: Vec<String> = {
-            let base_set = load_set(&ws.base);
+            let base_set = load_manifest(&ws.base);
             let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
             imports.iter().map(|i| i.module.clone()).filter(|m| !base_names.contains(m.as_str())).collect()
         };
@@ -2888,7 +2888,7 @@ fn run_leap_lean(
     };
     let base = toolchain_set();
     use_toolchain(&base);
-    let base_set = load_set(&base);
+    let base_set = load_manifest(&base);
     let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
     if let Some(missing) = imports.iter().find(|i| !base_names.contains(i.module.as_str())) {
         fail(&format!(
@@ -3697,7 +3697,7 @@ impl Workspace {
         announced_resolving: &mut bool,
     ) -> Option<Result<Plan, PlanError>> {
         let githash = resolver_githash(resolver);
-        let tc_key = crate::artifact::hex(&load_set(&self.base).key());
+        let tc_key = crate::artifact::hex(&load_manifest(&self.base).key());
         let frontend = load_frontend_options(resolver);
         let crate::build::toml_workspace::NativeTomlResult::Resolved {
             catalog,
@@ -4069,14 +4069,14 @@ impl Workspace {
                                     &verified_natives,
                                     inline_natives_sent,
                                 );
-                                let base_set = load_set(&self.base);
+                                let base_set = load_manifest(&self.base);
                                 let cache = crate::build::user_cache::UserCache::open();
                                 let settings = plan.settings();
                                 let preferred_stand_ins = self.prior_stand_ins(true);
                                 let prior_set = self.set();
                                 let cached_hits = cached_prefix(
                                     &cache,
-                                    &base_set,
+                                    crate::build::deps::SetView::Manifest(&base_set),
                                     &all_mods,
                                     &settings,
                                     &known_native_keys,
@@ -4324,7 +4324,7 @@ impl Workspace {
                     && !self.lake_config_dir().join("has-messages").exists()
                     && plan_cache::can_cache(&catalog_obs)
                 {
-                    let tc_key = crate::artifact::hex(&load_set(&self.base).key());
+                    let tc_key = crate::artifact::hex(&load_manifest(&self.base).key());
                     crate::build::toml_workspace::store_lean_pkg_configs(&tc_key, &pkg_configs, &catalog_obs);
                 }
                 plan_observed.clear_captured();
@@ -4790,7 +4790,8 @@ impl Workspace {
         // The earlier build's outputs and log go: what the parts' logs hold is this build's.
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
         let _ = std::fs::remove_file(out.with_extension("log"));
-        let base_set = load_set(base);
+        let base_set = load_manifest(base);
+        let base_view = crate::build::deps::SetView::Manifest(&base_set);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
         let scope = ReportScope::new(plan, requested, raw_target_file);
         let unbuilt: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).collect();
@@ -4850,7 +4851,7 @@ impl Workspace {
             self.prior_stand_ins(is_deps)
         };
         let prior_set = (!is_deps).then(|| self.set());
-        let hits = cached_prefix(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir, prior_set.as_deref(), cfg.no_olean, true, !is_deps, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, base_view, &unbuilt, &settings, native_keys, &self.dir, prior_set.as_deref(), cfg.no_olean, true, !is_deps, &preferred_stand_ins);
         let any_required_iface_hit = match exact_set {
             ExactSet::None => false,
             ExactSet::All => hits.iter().any(|(_, _, _, is_iface)| *is_iface),
@@ -4879,7 +4880,7 @@ impl Workspace {
         } else {
             let cached: rustc_hash::FxHashSet<&str> = hits.iter().map(|(m, _, _, _)| m.as_str()).collect();
             let oleans = self.compute_plan_oleans(&unbuilt, &cached, cfg);
-            if cfg.olean_only && oleans.is_empty() && !has_any_cached_artifact(&cache, &base_set, &unbuilt, &settings, native_keys, &self.dir) {
+            if cfg.olean_only && oleans.is_empty() && !has_any_cached_artifact(&cache, base_view, &unbuilt, &settings, native_keys, &self.dir) {
                 std::fs::create_dir_all(out).expect("create the build directory");
                 std::fs::write(out.join("status.jsonl"), "").expect("write empty status");
                 for m in &unbuilt {
@@ -4914,12 +4915,12 @@ impl Workspace {
                 && exact_hits.len() >= WS_PREFIX_MIN_MODULES
             {
                 let prefix_hits = common_ws_prefix_hits(&unbuilt, &exact_hits, &uncached_names);
-                let covered = crate::build::covers_workspace_hits(&base_set, &exact_hits, &uncached_names);
+                let covered = crate::build::covers_workspace_hits(base_view, &exact_hits, &uncached_names);
                 if covered && (uncached_names.len() != 1 || prefix_hits.len() != exact_hits.len()) {
                     None
                 } else {
                     let min = if covered { prefix_hits.len() } else { WS_PREFIX_MIN_MODULES };
-                    select_or_create_ws_prefix_set_in(&ws_sets_root(), workspace_hash(&self.dir), &base_set,
+                    select_or_create_ws_prefix_set_in(&ws_sets_root(), workspace_hash(&self.dir), base_view,
                         cache.store(), &prefix_hits, cfg.no_olean, min)
                 }
             } else {
@@ -6337,7 +6338,7 @@ impl Workspace {
         } else {
             self.prior_dep_stand_ins()
         };
-        let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, None, leap_only, check_stock_oleans, false, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, crate::build::deps::SetView::Full(&base), &dependencies, &settings, native_keys, &self.dir, None, leap_only, check_stock_oleans, false, &preferred_stand_ins);
         if hits.len() < dependencies.len() {
             if !allow_partial || hits.len() < PARTIAL_DEP_MIN_MODULES {
                 return DependencySetMatch::None;
@@ -6437,7 +6438,7 @@ impl Workspace {
         let read = |path: &Path| std::fs::read_to_string(path).ok();
         let Some(manifest) = read(&self.dir.join("lake-manifest.json")) else { return Vec::new() };
         let pins = crate::build::dependency_cache::pinned(&manifest).unwrap_or_default();
-        let base = load_set(&self.base).key();
+        let base = load_manifest(&self.base).key();
         let mut packages: Vec<&str> = packages_by_size(&plan.dependencies()).into_iter().map(|(p, _)| p).collect();
         for (name, _) in &pins {
             if !packages.contains(&name.as_str()) { packages.push(name); }
@@ -6593,7 +6594,7 @@ impl Workspace {
         }
         let toolchain = load_set(&self.base);
         let user = crate::build::user_cache::UserCache::open();
-        let hits = cached_prefix(&user, &toolchain, &closure, &plan.settings(), native_keys, &self.dir, None, true, true, false, &Default::default());
+        let hits = cached_prefix(&user, crate::build::deps::SetView::Full(&toolchain), &closure, &plan.settings(), native_keys, &self.dir, None, true, true, false, &Default::default());
         if !hits.iter().map(|(name, ..)| name.as_str()).eq(closure.iter().map(|m| m.name.as_str())) {
             return Err(format!("{} of the set's {} modules are not in the user's cache", closure.len() - hits.len(), closure.len()));
         }
@@ -6651,7 +6652,7 @@ impl Workspace {
                 modules.iter().filter(|m| m.package.as_deref() == Some(package)).map(|m| m.name.as_str()).collect();
             let cache = crate::build::user_cache::UserCache::with_staged(staged.index());
             let no_stand_ins = rustc_hash::FxHashMap::default();
-            cached_prefix(&cache, &load_set(&self.base), &modules, &plan.settings(), native_keys, &self.dir, None, true, true, false, &no_stand_ins)
+            cached_prefix(&cache, crate::build::deps::SetView::Manifest(&load_manifest(&self.base)), &modules, &plan.settings(), native_keys, &self.dir, None, true, true, false, &no_stand_ins)
                 .into_iter().filter(|(name, ..)| own.contains(name.as_str())).map(|(_, key, _, _)| key).collect()
         };
         let mut keys = keys_of(plan, native_keys);
@@ -7184,7 +7185,7 @@ impl Workspace {
         }
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
         let build_id = env!("LEAP_BUILD_ID");
-        let base = load_set(&self.base).key();
+        let base = load_manifest(&self.base).key();
         let mut listed = String::new();
         for (package, rev, modules) in &packages {
             let dir = out.join(package).join(env!("LEAN_VERSION"));
@@ -7342,7 +7343,7 @@ impl Workspace {
         } else {
             self.prior_dep_stand_ins()
         };
-        let hits = cached_prefix(&cache, &load_set(&self.base), &dependencies, &plan.settings(), native_keys, &self.dir, None, leap_only, true, false, &preferred_stand_ins);
+        let hits = cached_prefix(&cache, crate::build::deps::SetView::Manifest(&load_manifest(&self.base)), &dependencies, &plan.settings(), native_keys, &self.dir, None, leap_only, true, false, &preferred_stand_ins);
         (hits.into_iter().map(|(_, _, entry, _)| entry.artifact).collect(), dependencies.len())
     }
 
@@ -8694,7 +8695,7 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
     workspace: &Path, leap_only: bool, check_stock_oleans: bool,
     preferred_stand_ins: &rustc_hash::FxHashMap<String, crate::artifact::Hash>) -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
 {
-    let entries = cached_prefix(cache, base, modules, settings, native_keys, workspace, None, leap_only, check_stock_oleans, false, preferred_stand_ins);
+    let entries = cached_prefix(cache, crate::build::deps::SetView::Full(base), modules, settings, native_keys, workspace, None, leap_only, check_stock_oleans, false, preferred_stand_ins);
     (entries.len() == modules.len()).then(|| entries.into_iter().map(|(m, k, e, _)| (m, k, e)).collect())
 }
 
@@ -8739,7 +8740,7 @@ fn optimistic_native_fingerprints(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
+fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: crate::build::deps::SetView<'_>,
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path, prior_set: Option<&Path>, leap_only: bool, check_stock_oleans: bool, allow_interface: bool,
@@ -8758,8 +8759,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     // prior artifact hashes from `prior_set/modules.txt`; Phase 2 verifies exact keys before accepting any hit.
     let raw_paths: Vec<&Path> = modules.iter().map(|m| m.file.as_path()).collect();
     let canon_paths = crate::build::user_cache::canonicalize_sources(&raw_paths);
-    let base_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
-        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let base_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base.hashes_map();
     let prior_ws_hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> = if modules.len() >= 16
         && let Some(set_dir) = prior_set
     {
@@ -8834,6 +8834,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
 
     // Phase 2: topological index walk to collect candidate entries without reading/hashing `stock_files` or `reads`.
     let mut hashes = base_hashes;
+    let mut full_base_holder: Option<std::rc::Rc<crate::build::deps::DependencySet>> = None;
     let mut digests: Option<rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests>> = None;
     let mut iface_hit: rustc_hash::FxHashSet<&str> = Default::default();
     let mut candidates: Vec<Option<(crate::artifact::Hash, crate::build::user_cache::CandidateEntry, bool)>> =
@@ -8868,10 +8869,14 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
             (exact_key, c, false)
         } else if allow_interface && cache.has_module(mk) {
             if digests.is_none() {
-                let mut map: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = base
+                let full_base: &crate::build::deps::DependencySet = match base.as_full() {
+                    Some(s) => s,
+                    None => full_base_holder.get_or_insert_with(|| load_set(base.dir())),
+                };
+                let mut map: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = full_base
                     .modules
                     .iter()
-                    .zip(crate::build::interface::dep_set_digests(base))
+                    .zip(crate::build::interface::dep_set_digests(full_base))
                     .map(|(bm, d)| (bm.header.module.as_str(), d))
                     .collect();
                 for (prev_m, prev_slot) in modules[..idx].iter().zip(&candidates[..idx]) {
@@ -9016,10 +9021,17 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
     // Rare Phase 4: at least one candidate failed `stock_files`/`reads` validation (e.g. a stock `.olean` or
     // `include_str` file changed while `.lean` source stayed unchanged). Re-check failed modules and their
     // transitive dependents sequentially with exact `lookup_in_precomputed` (handling source->stand-in fallback).
-    let mut final_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
-        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut final_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base.hashes_map();
+    let full_base_p4;
     let mut final_digests: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = if allow_interface {
-        base.modules.iter().zip(crate::build::interface::dep_set_digests(base))
+        let full_base: &crate::build::deps::DependencySet = match base.as_full() {
+            Some(s) => s,
+            None => {
+                full_base_p4 = load_set(base.dir());
+                &full_base_p4
+            }
+        };
+        full_base.modules.iter().zip(crate::build::interface::dep_set_digests(full_base))
             .map(|(m, d)| (m.header.module.as_str(), d))
             .collect()
     } else {
@@ -9288,7 +9300,7 @@ fn common_ws_prefix_hits<'a>(
 fn select_or_create_ws_prefix_set_in(
     root: &Path,
     workspace: crate::artifact::Hash,
-    base_set: &crate::build::deps::DependencySet,
+    base_set: crate::build::deps::SetView<'_>,
     store: &Path,
     exact_hits: &[(&str, &crate::build::user_cache::Entry)],
     no_olean: bool,
@@ -9421,13 +9433,21 @@ fn select_or_create_ws_prefix_set_in(
             self_digests: entry.self_digests,
         })
         .collect();
+    let loaded_full;
+    let full_base = match base_set.as_full() {
+        Some(s) => s,
+        None => {
+            loaded_full = load_set(base_set.dir());
+            &loaded_full
+        }
+    };
     crate::build::deps::DependencySet::write_from_stores(
         &dir,
-        base_set,
+        full_base,
         &[store],
         &pairs,
-        &base_set.dir.join("head.jsonl"),
-        Some(crate::build::deps::Layers::over(base_set)),
+        &full_base.dir.join("head.jsonl"),
+        Some(crate::build::deps::Layers::over(full_base)),
     ).ok()?;
     let meta = crate::build::deps::WsSetMeta { base_key, workspace, modules: meta_modules };
     if crate::build::deps::WsSetMeta::write_atomic(&dir, &meta).is_err() {
@@ -9584,6 +9604,8 @@ fn maximal_dep_roots(names: &[&str], edges: &[Vec<(u32, bool, bool, bool)>]) -> 
 thread_local! {
     /// The dependency sets this command has loaded, by directory ([`load_set`]).
     static LOADED_SETS: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
+    /// Lightweight manifests of dependency sets loaded without `set-index.bin` ([`load_manifest`]).
+    static LOADED_MANIFESTS: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::SetManifest>>> = Default::default();
 }
 
 /// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
@@ -9594,10 +9616,18 @@ fn load_set(dir: &Path) -> std::rc::Rc<crate::build::deps::DependencySet> {
         .or_insert_with(|| std::rc::Rc::new(crate::build::deps::DependencySet::load(dir))).clone())
 }
 
-/// Forget the sets [`load_set`] holds: a command that waits for a build process holds none of them meanwhile (a set
-/// over Mathlib is a few hundred MiB), and loads a set again if it reads one after.
+/// Lightweight manifest (`format`, `modules.txt`, `layers`, keys) for the dependency set in `dir`, loaded once per
+/// command without deserializing `set-index.bin` or opening `.oleap` headers.
+fn load_manifest(dir: &Path) -> std::rc::Rc<crate::build::deps::SetManifest> {
+    LOADED_MANIFESTS.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
+        .or_insert_with(|| std::rc::Rc::new(crate::build::deps::SetManifest::load(dir))).clone())
+}
+
+/// Forget the sets [`load_set`] and [`load_manifest`] hold: a command that waits for a build process holds none of
+/// them meanwhile (a set over Mathlib is a few hundred MiB), and loads a set again if it reads one after.
 fn release_loaded_sets() {
     LOADED_SETS.with_borrow_mut(|loaded| loaded.clear());
+    LOADED_MANIFESTS.with_borrow_mut(|loaded| loaded.clear());
 }
 
 /// Deterministic path to the resolver program set for `base`, without compiling or materializing it.
@@ -9680,7 +9710,7 @@ pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<Stri
             break;
         }
         let githash = resolver_githash(&resolver_path);
-        let tc_key = crate::artifact::hex(&load_set(&toolchain).key());
+        let tc_key = crate::artifact::hex(&load_manifest(&toolchain).key());
         let frontend = load_frontend_options(&resolver_path);
         let given = resolver_given(&resolver_path, &toolchain);
         let native = match crate::build::toml_workspace::resolve_workspace(dir, &prefix, &githash, &tc_key, frontend.as_ref(), &given) {
@@ -9764,7 +9794,7 @@ pub fn lake_options_command(args: &[String]) -> i32 {
 /// (`FORMAT/producers/ID.json`) is them, which `leap cache get --baseline=ID` reads.
 pub fn cache_identity_command() -> i32 {
     let toolchain = toolchain_set();
-    let base = load_set(&toolchain).key();
+    let base = load_manifest(&toolchain).key();
     let core = crate::build::deps::core_id(&toolchain);
     println!("{}", serde_json::json!({"buildId": env!("LEAP_BUILD_ID"), "baseKey": crate::artifact::hex(&base), "coreId": core}));
     0
@@ -11105,7 +11135,7 @@ fn try_workspace_plan_with_progress(
         return Ok(plan);
     }
     crate::build::lsp_env::lsp_phase("plan: cache miss");
-    let tc_key = crate::artifact::hex(&load_set(&ws.base).key());
+    let tc_key = crate::artifact::hex(&load_manifest(&ws.base).key());
     let frontend = load_frontend_options(&resolver_path);
     if let crate::build::toml_workspace::NativeTomlResult::Resolved {
         catalog,
@@ -11508,15 +11538,14 @@ fn ws_imports_up_to_date(
 
 fn has_any_cached_artifact(
     cache: &crate::build::user_cache::UserCache,
-    base: &crate::build::deps::DependencySet,
+    base: crate::build::deps::SetView<'_>,
     modules: &[&crate::build::plan::Module],
     settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
     native_keys: &std::collections::HashMap<String, String>,
     workspace: &Path,
 ) -> bool {
     let key = base.toolchain_key();
-    let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
-        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> = base.hashes_map();
     for m in modules {
         let Ok(source) = std::fs::read(&m.file) else { continue };
         let Some(imports) = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<Vec<_>>>() else {
@@ -11551,12 +11580,12 @@ fn ws_has_any_cached_import(
     } else if let Some(packed) = ws.dependency_set(plan, native_keys, false, false) {
         packed.dir
     } else {
-        let base_set = load_set(&ws.base);
+        let base_set = load_manifest(&ws.base);
         let deps: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         let cache = crate::build::user_cache::UserCache::open();
-        return has_any_cached_artifact(&cache, &base_set, &deps, &plan.settings(), native_keys, &ws.dir);
+        return has_any_cached_artifact(&cache, crate::build::deps::SetView::Manifest(&base_set), &deps, &plan.settings(), native_keys, &ws.dir);
     };
-    let base_set = load_set(&base_dir);
+    let base_set = load_manifest(&base_dir);
     let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
     let needed_own: Vec<&crate::build::plan::Module> = plan
         .modules
@@ -11567,7 +11596,7 @@ fn ws_has_any_cached_import(
         return true;
     }
     let cache = crate::build::user_cache::UserCache::open();
-    has_any_cached_artifact(&cache, &base_set, &needed_own, &plan.settings(), native_keys, &ws.dir)
+    has_any_cached_artifact(&cache, crate::build::deps::SetView::Manifest(&base_set), &needed_own, &plan.settings(), native_keys, &ws.dir)
 }
 
 /// Check existing cached plans in `plans_dir` for `file_in_ws` without spawning the Lake resolver.
@@ -14164,7 +14193,8 @@ package dep
         let ws_a = [0xAA; 32];
         let ws_b = [0xBB; 32];
         let hits = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.D", &e_d)];
-        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits, false, 2)
+        let base_view = crate::build::deps::SetView::Full(&base);
+        let sel1 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, base_view, &store, &hits, false, 2)
             .expect("create ws-set");
         assert_eq!(sel1.covered.len(), 4);
         assert_eq!(sel1.stand_in.get("Ws.D"), Some(&true));
@@ -14180,7 +14210,7 @@ package dep
 
         // 2. Sibling build with only 3 of 4 modules rejects superset sel1 (must not leak Ws.D) and creates a clean ws-set.
         let hits2 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c)];
-        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits2, false, 2)
+        let sel2 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, base_view, &store, &hits2, false, 2)
             .expect("create subset-clean ws-set");
         assert_ne!(sel2.dir, sel1.dir);
         assert_eq!(sel2.covered.len(), 3);
@@ -14190,20 +14220,20 @@ package dep
         let h_e = make_art("Ws.E", b"e1", Origin::Built);
         let e_e = mk_entry(h_e, None);
         let hits3 = vec![("Ws.A", &e_a), ("Ws.B", &e_b), ("Ws.C", &e_c), ("Ws.E", &e_e)];
-        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits3, false, 2)
+        let sel3 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, base_view, &store, &hits3, false, 2)
             .expect("reuse subset ws-set");
         assert_eq!(sel3.dir, sel2.dir);
         assert_eq!(sel3.covered.len(), 3);
 
         // 4. `--no-olean` rejects sel1 (contains stand-in Ws.D) and reuses sel2 (all leap-built).
-        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, &base, &store, &hits2, true, 2)
+        let sel4 = super::select_or_create_ws_prefix_set_in(&ws_root, ws_a, base_view, &store, &hits2, true, 2)
             .expect("reuse non-stand-in ws-set under --no-olean");
         assert_eq!(sel4.dir, sel2.dir);
 
         // 5. Interrupted retirement (`<hex>.stale.<pid>.<seq>` with empty `artifacts/` but intact metadata)
         //    is never selected and is cleaned up during pruning once unleased.
         let stale_root = dir.join("ws-sets-stale");
-        let sel_stale_src = super::select_or_create_ws_prefix_set_in(&stale_root, ws_a, &base, &store, &hits, false, 2)
+        let sel_stale_src = super::select_or_create_ws_prefix_set_in(&stale_root, ws_a, base_view, &store, &hits, false, 2)
             .expect("create ws-set for interrupted-retirement test");
         let stale_orig_dir = sel_stale_src.dir.clone();
         drop(sel_stale_src);
@@ -14216,7 +14246,7 @@ package dep
             let _ = std::fs::remove_file(entry.path());
         }
         assert!(DependencySet::is_complete(&stale_dir), "interrupted retirement still looks structurally complete");
-        let sel_after_stale = super::select_or_create_ws_prefix_set_in(&stale_root, ws_a, &base, &store, &hits, false, 2)
+        let sel_after_stale = super::select_or_create_ws_prefix_set_in(&stale_root, ws_a, base_view, &store, &hits, false, 2)
             .expect("must ignore stale dir and recreate canonical ws-set");
         assert_ne!(sel_after_stale.dir, stale_dir);
         assert_eq!(sel_after_stale.dir, stale_orig_dir);
@@ -14259,7 +14289,7 @@ package dep
         let h_f = make_art("Ws.F", b"f1", Origin::Built);
         let e_f = mk_entry(h_f, None);
         let hits_b = vec![("Ws.A", &e_a), ("Ws.F", &e_f)];
-        let sel_b = super::select_or_create_ws_prefix_set_in(&ws_root, ws_b, &base, &store, &hits_b, false, 2)
+        let sel_b = super::select_or_create_ws_prefix_set_in(&ws_root, ws_b, base_view, &store, &hits_b, false, 2)
             .expect("create ws-b set");
         drop(sel3);
         drop(sel4);
