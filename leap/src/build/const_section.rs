@@ -1028,11 +1028,12 @@ impl<'a> ConstSection<'a> {
         if let Some(&n) = memo.names.get(&id) { return n; }
         let mut chain = smallvec::SmallVec::<[u32; 8]>::new();
         let mut cur = id;
-        while cur != 0 && !memo.names.contains_key(&cur) {
+        let mut pre = loop {
             chain.push(cur);
             cur = self.name_node(cur).pre;
-        }
-        let mut pre = if cur == 0 { Name::ANON } else { memo.names[&cur] };
+            if cur == 0 { break Name::ANON; }
+            if let Some(&n) = memo.names.get(&cur) { break n; }
+        };
         for cur in chain.into_iter().rev() {
             let ln = self.name_node(cur);
             pre = if ln.num == 0 {
@@ -1184,21 +1185,40 @@ impl<'a> ConstSection<'a> {
     }
 
     pub(crate) fn decode_expr(&self, id: u32, sink: &mut impl InternSink, memo: &mut DecodeMemo) -> Expr {
-        if let Some(&e) = memo.exprs.get(&id) { return e; }
-        let mut stack = vec![(id, false)];
+        // Postorder traversal of the section DAG. A visit supplies one result, either
+        // from the memo or from interning the node after all its children. Carry those
+        // results to the parent so finishing it needs no further memo lookups.
+        let mut stack = smallvec::SmallVec::<[(u32, bool); 16]>::new();
+        let mut values = smallvec::SmallVec::<[Expr; 8]>::new();
+        stack.push((id, false));
         while let Some((x, ready)) = stack.pop() {
-            if memo.exprs.contains_key(&x) { continue; }
+            if !ready && let Some(&e) = memo.exprs.get(&x) {
+                values.push(e);
+                continue;
+            }
             let node = self.expr_node(x).view();
             if !ready {
-                stack.push((x, true));
                 match node {
-                    E::App(f, a) => { stack.push((a.0, false)); stack.push((f.0, false)); }
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => { stack.push((b.0, false)); stack.push((t.0, false)); }
-                    E::Let(_, t, v, b, _) => { stack.push((b.0, false)); stack.push((v.0, false)); stack.push((t.0, false)); }
-                    E::Proj(_, _, y) | E::MData(_, y) => stack.push((y.0, false)),
+                    E::App(f, a) | E::Lam(_, _, f, a) | E::Pi(_, _, f, a) => {
+                        stack.push((x, true));
+                        stack.push((a.0, false));
+                        stack.push((f.0, false));
+                        continue;
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        stack.push((x, true));
+                        stack.push((b.0, false));
+                        stack.push((v.0, false));
+                        stack.push((t.0, false));
+                        continue;
+                    }
+                    E::Proj(_, _, y) | E::MData(_, y) => {
+                        stack.push((x, true));
+                        stack.push((y.0, false));
+                        continue;
+                    }
                     _ => {}
                 }
-                continue;
             }
             let e = match node {
                 E::BVar(i) => E::BVar(i),
@@ -1207,25 +1227,40 @@ impl<'a> ConstSection<'a> {
                 E::Str(i) => E::Str(self.decode_str_lit(i, sink, memo)),
                 E::Sort(l) => E::Sort(self.decode_level(l.0, sink, memo)),
                 E::Const(n, us) => E::Const(self.decode_decl_name(n.0, sink, memo), self.decode_level_list(us.0, sink, memo)),
-                E::App(f, a) => E::App(memo.exprs[&f.0], memo.exprs[&a.0]),
-                E::Lam(n, bi, t, b) => E::Lam(self.decode_name(n.0, sink, memo), bi, memo.exprs[&t.0], memo.exprs[&b.0]),
-                E::Pi(n, bi, t, b) => E::Pi(self.decode_name(n.0, sink, memo), bi, memo.exprs[&t.0], memo.exprs[&b.0]),
-                E::Let(n, t, v, b, nd) => E::Let(self.decode_name(n.0, sink, memo), memo.exprs[&t.0], memo.exprs[&v.0], memo.exprs[&b.0], nd),
-                E::Proj(s, idx, y) => {
+                E::App(_, _) => {
+                    let a = values.pop().unwrap();
+                    E::App(values.pop().unwrap(), a)
+                }
+                E::Lam(n, bi, _, _) => {
+                    let b = values.pop().unwrap();
+                    E::Lam(self.decode_name(n.0, sink, memo), bi, values.pop().unwrap(), b)
+                }
+                E::Pi(n, bi, _, _) => {
+                    let b = values.pop().unwrap();
+                    E::Pi(self.decode_name(n.0, sink, memo), bi, values.pop().unwrap(), b)
+                }
+                E::Let(n, _, _, _, nd) => {
+                    let b = values.pop().unwrap();
+                    let v = values.pop().unwrap();
+                    E::Let(self.decode_name(n.0, sink, memo), values.pop().unwrap(), v, b, nd)
+                }
+                E::Proj(s, idx, _) => {
                     let s = self.decode_decl_name(s.0, sink, memo);
                     let idx = match idx {
                         ProjIndex::Small(i) => ProjIndex::Small(i),
                         ProjIndex::Big(i) => ProjIndex::Big(self.decode_bignat(i, sink, memo)),
                     };
-                    E::Proj(s, idx, memo.exprs[&y.0])
+                    E::Proj(s, idx, values.pop().unwrap())
                 }
-                E::MData(kv, y) => E::MData(self.decode_kv(kv.0, sink, memo), memo.exprs[&y.0]),
+                E::MData(kv, _) => E::MData(self.decode_kv(kv.0, sink, memo), values.pop().unwrap()),
                 E::FVar(_) | E::MVar(_) => unreachable!("no fvars or mvars in constants section"),
             };
             let expr = sink.intern_node(Node::of(e));
             memo.exprs.insert(x, expr);
+            values.push(expr);
         }
-        memo.exprs[&id]
+        debug_assert_eq!(values.len(), 1);
+        values.pop().unwrap()
     }
 
     /// Constant `idx`'s kind as [`ConstSection::decode_const`] reads it ([`Kind::tag`]), without decoding its names or
@@ -1643,6 +1678,45 @@ mod tests {
             assert_eq!(visits() - start, 7);
         }
         assert_eq!(reader.ex.persisted_len(), before);
+    }
+
+    #[test]
+    fn decode_shared_terms_across_a_frozen_memo_preserves_operand_order() {
+        use crate::expr::BI;
+
+        fn terms(st: &mut Store) -> (Expr, Expr) {
+            let name = st.names.of("M.shared");
+            let ty = st.cnst(name, &[]);
+            let n = st.names.of("M.x");
+            let shared = st.proj(name, 1, ty);
+            let mut body = st.nat_lit(37);
+            for _ in 0..1024 {
+                body = st.app(shared, body);
+            }
+            let annotated = st.mark_borrowed(body);
+            let binding = st.mk(E::Let(n, ty, shared, annotated, false));
+            let lam = st.lam(n, BI::Implicit, ty, binding);
+            (shared, st.pi(n, BI::Default, ty, lam))
+        }
+
+        let mut st = Store::empty();
+        let (ty, value) = terms(&mut st);
+        let c = Const {
+            name: st.names.of("M.t"), lparams: vec![], ty,
+            kind: Kind::Thm { value: LazyExpr::ready(value), all: Block::Alone }, unsafe_: false,
+        };
+        let bytes = write(&st, &[&c], &Env::new(Vec::new()));
+        let sec = ConstSection::parse(&bytes).unwrap();
+        let mut reader = Store::empty();
+        let mut memo = DecodeMemo::default();
+        let mut sink = MutStoreSink { st: &mut reader, persist: false, renamed: &FxHashMap::default() };
+        let c = sec.decode_const(0, Some(0), &mut sink, &mut memo);
+        let Kind::Thm { value, .. } = c.kind else { unreachable!() };
+        let root = value.source().unwrap().1;
+        memo.freeze_for_lane();
+        let result = sec.decode_expr(root, &mut sink, &mut memo);
+        assert_eq!(sec.decode_expr(root, &mut sink, &mut memo), result);
+        assert_eq!((c.ty, result), terms(&mut reader));
     }
 
     #[test]

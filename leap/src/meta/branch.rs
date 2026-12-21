@@ -347,6 +347,40 @@ mod tests {
     }
 
     #[test]
+    fn replay_uses_the_receiving_stores_free_variable_indices() {
+        let mut source = meta();
+        let name = source.n("x");
+        let ty = source.st.sort(Level(0));
+        // The packet omits open terms from an unrelated context.
+        let other = source.n("other");
+        for _ in 0..16 {
+            source.push_local(other, ty, None, BI::Default, false);
+        }
+        source.lctx = Ctx(0);
+        let root = source.push_local(name, ty, None, BI::Default, false);
+        let id = source.fvar_id(root);
+        let original = source.lctx;
+        source.lctx = Ctx(0);
+        let alias = source.push_local_alias(original, id, ty, None, false);
+        let changed = source.lctx;
+        let body = TermRoots {
+            names: vec![],
+            levels: vec![],
+            exprs: vec![alias, root],
+        };
+        let packet = BranchContext::capture(&source, body);
+        let mut target = meta();
+        let roots = packet.replay(&mut target);
+        assert!(roots.exprs[1].0 < root.0);
+        let (alias, root) = (roots.exprs[0], roots.exprs[1]);
+
+        assert_eq!(target.fvars_in_context(original, alias), root);
+        assert_eq!(target.fvars_in_context(changed, root), alias);
+        let abstracted = target.abstract_fvars_newer(alias, &[id]);
+        assert_eq!(target.st.get(abstracted), E::BVar(0));
+    }
+
+    #[test]
     fn alias_bounds_use_the_receiving_store() {
         let mut source = meta();
         for i in 0..100 { source.st.mk(E::Nat(i)); }

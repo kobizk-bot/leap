@@ -31,14 +31,27 @@ scratch=$HOME/code/leap-scratch
 toolchain=$(cat leap/lean-meta/lean-toolchain)
 lmkey() { python3 -B bench/leapmeta-key.py dir HEAD; }
 
+# by_core PROJECT...: the sets of PROJECT... over the Lean core of the merge's toolchain set (deps/by-core/CORE/P), for
+# each project whose shared set (deps/P) is over another core, once the toolchain set and that project's set are here
+# (a later round of needs): the fixture and project builds take the set of their toolchain's core (deps.rs's for_core).
+by_core() {
+  local set=$scratch/deps/leap/$(lmkey) cid p
+  [ -s "$set/modules.txt" ] || return 0
+  cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
+  for p in "$@"; do
+    [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || echo "deps/by-core/$cid/$p"
+  done
+}
+
 needs() {
   local paths=() native=true exclude=()
   case $job in
     checks) native=false ;;
     cli) mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$(lmkey)") ;;
     # The checkpoint suite reads the checks shard's data: the fixtures' stock exports, CompPoly's and Aeneas's
-    # environments and sets, and stock's CompPoly module the stand-ins use.
-    fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)") ;;
+    # environments and sets (over another Lean core than theirs the sets of its core), and stock's CompPoly module the
+    # stand-ins use.
+    fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)"; by_core comppoly aeneas) ;;
     # The unit tests read the Lean core sets and sources core-tests reads.
     unit) native=false; mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
     core-tests)
@@ -49,7 +62,7 @@ needs() {
       # The projects' dependency sets: the published baseline when it fits the merge's toolchain set
       # (bench/ci/baseline.sh choose, recorded in ~/.ci/baseline for the run); otherwise the shared data's, and over
       # another Lean core than theirs the sets of its core. Until the toolchain set has arrived (the first round) none.
-      local set=$scratch/deps/leap/$(lmkey) cid p choice=
+      local set=$scratch/deps/leap/$(lmkey) choice=
       mapfile -t paths < <(printf '%s\n' "${paths[@]}" | grep -vx 'deps/comppoly\|deps/compstark\|deps/aeneas')
       rm -f "$HOME/.ci/baseline"
       if [ -s "$set/modules.txt" ]; then
@@ -58,10 +71,7 @@ needs() {
           echo "$choice" > "$HOME/.ci/baseline"
         else
           paths+=(deps/comppoly deps/compstark deps/aeneas)
-          cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
-          for p in comppoly compstark aeneas; do
-            [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || paths+=("deps/by-core/$cid/$p")
-          done
+          mapfile -t -O "${#paths[@]}" paths < <(by_core comppoly compstark aeneas)
         fi
       fi
       ;;
