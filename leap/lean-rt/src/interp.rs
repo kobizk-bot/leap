@@ -765,6 +765,14 @@ impl<H: Host> ImportedFunctions<H> {
         }
     }
 
+    #[inline]
+    fn check_sig(&self, id: usize, sig: &crate::typed::Sig) -> Option<Result<(), String>> {
+        match &self.storage {
+            ImportedStorage::Eager(fns) => fns[id].head.as_ref().map(|h| h.check_sig(sig)),
+            ImportedStorage::Mapped { src, .. } => src.quick_sig_bytes(id).map(|b| sig.check_packed(b)),
+        }
+    }
+
     #[inline(always)]
     fn quick_slot_meta(&self, id: usize) -> (u16, bool, bool, bool) {
         match &self.storage {
@@ -1066,6 +1074,20 @@ impl<H: Host> Functions<H> {
             }
         } else {
             self.added[id - n].head.as_ref().and_then(Head::sorry_dep)
+        }
+    }
+
+    #[inline]
+    pub(crate) fn check_sig(&self, id: usize, sig: &crate::typed::Sig) -> Option<Result<(), String>> {
+        let n = self.imported.len();
+        if id < n {
+            if !self.is_changed(id) {
+                self.imported.check_sig(id, sig)
+            } else {
+                self.changed[&(id as u32)].head.as_ref().map(|h| h.check_sig(sig))
+            }
+        } else {
+            self.added[id - n].head.as_ref().map(|h| h.check_sig(sig))
         }
     }
 
@@ -2764,14 +2786,29 @@ impl<H: Host> Rt<H> {
         self.imported_names.find_hashed(hash, &self.fns, matches)
     }
 
-    /// Find a function by dot-separated string components, releasing the temporary lookup name.
+    /// Find a function by dot-separated string components without allocating temporary `Name` objects.
     pub fn find_str(&self, name: &str) -> Option<u32> {
+        use std::hash::BuildHasher as _;
         // A numeric component is a number (a private name's).
-        let name = name.split('.').fold(Obj::<crate::views::Name>::anonymous_impl(), |n, c| match c.parse::<u64>() {
-            Ok(k) => crate::name::mk_num(n, k),
-            Err(_) => crate::name::mk_str(n, c),
-        });
-        self.find_name(name.borrow())
+        let mut lean_hash = 1723u64;
+        for comp in name.split('.') {
+            let k = match comp.parse::<u64>() {
+                Ok(num) => num,
+                Err(_) => crate::name::string_hash(comp.as_bytes()),
+            };
+            lean_hash = crate::name::mix_hash(lean_hash, k);
+        }
+        let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
+        self.find_hashed(hash, |mut cand| {
+            for comp in name.rsplit('.') {
+                cand = match (comp.parse::<u64>(), cand.view()) {
+                    (Ok(num), crate::views::NameView::Num(x)) if x.i().to_machine::<u64>() == Some(num) => x.pre(),
+                    (Err(_), crate::views::NameView::Str(x)) if x.str().bytes() == comp.as_bytes() => x.pre(),
+                    _ => return false,
+                };
+            }
+            cand.is_scalar()
+        })
     }
 
     pub fn name_of(&self, f: u32) -> String {
@@ -3110,8 +3147,9 @@ impl<H: Host> Rt<H> {
         let mut wrong = Vec::new();
         let calls = crate::calls::CALLS.iter().map(|(name, sig)| {
             let Some(f) = self.find_str(name) else { return UNRESOLVED };
-            match &self.fns[f as usize].head {
-                Some(h) => if let Err(e) = sig.check(h) { wrong.push(format!("{name}: {e}")) },
+            match self.fns.check_sig(f as usize, sig) {
+                Some(Ok(())) => {}
+                Some(Err(e)) => wrong.push(format!("{name}: {e}")),
                 None => wrong.push(format!("{name} has no declaration")),
             }
             f
@@ -7065,6 +7103,40 @@ mod tests {
         let arg = Obj::scalar(42);
         let out = rt.call(caller, &[arg.into_raw() as u64, closure.into_raw() as u64]).unwrap();
         assert_eq!(out, Obj::scalar(42).into_raw() as u64);
+    }
+
+    #[test]
+    fn find_str_matches_find_name() {
+        struct DummyHost;
+        impl Host for DummyHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        let mut rt = Rt::new(DummyHost);
+        let samples = [
+            "",
+            "Lean",
+            "0",
+            "42",
+            "Lean.00",
+            "_private.Lean.Namespace.0.Lean.namespacesExt",
+            "a.b.c.123.d.e.f.g.h",
+        ];
+        let ids: Vec<u32> = samples.iter().map(|s| {
+            let name = s.split('.').fold(Obj::<crate::views::Name>::anonymous_impl(), |n, c| match c.parse::<u64>() {
+                Ok(k) => crate::name::mk_num(n, k),
+                Err(_) => crate::name::mk_str(n, c),
+            });
+            rt.fun_id_of(name.borrow())
+        }).collect();
+        for (&s, &id) in samples.iter().zip(&ids) {
+            assert_eq!(rt.find_str(s), Some(id), "lookup {s:?}");
+        }
+        assert_eq!(rt.find_str("Lean.0"), Some(ids[4]));
+        assert_eq!(rt.find_str("Missing.Name"), None);
+        assert_eq!(rt.find_str("Lean.Namespace"), None);
     }
 
     #[test]

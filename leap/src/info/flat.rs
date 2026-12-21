@@ -2363,7 +2363,7 @@ fn write_aligned(out: &mut Vec<u8>, bytes: &[u8]) -> (u32, u32) {
     (off, len)
 }
 
-pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> std::io::Result<()> {
+pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64, full_red_from_added: bool) -> std::io::Result<()> {
     let mut set_descs = [SetDesc { kind: SET_EMPTY, len: 0, start: 0, count: 0 }; NUM_SETS];
     let mut set_bits: Vec<u64> = Vec::new();
     let mut set_sorted: Vec<Name> = Vec::new();
@@ -2629,10 +2629,12 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     }
 
     // Added log + RedIndex + DepSources + NamespaceIndex
+    let skip_red_diff = full_red_from_added && info.red.entries.is_empty();
     let mut added_recs: Vec<AddedRec> = Vec::with_capacity(info.added.len());
     let mut added_payload: Vec<u8> = Vec::new();
     let mut red_head_map: FxHashMap<Name, u32> = FxHashMap::default();
     let mut red_latest: FxHashMap<Name, (u32, Red)> = FxHashMap::default();
+    let mut max_red_pos: u32 = 0;
     let mut red_links: Vec<RedLinkRec> = Vec::new();
     let mut ns_head_map: FxHashMap<Name, u32> = FxHashMap::default();
     let mut ns_links: Vec<NsLinkRec> = Vec::new();
@@ -2656,14 +2658,21 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
                     let link = red_links.len() as u32;
                     red_links.push(RedLinkRec { source: pos, red: red_to_u32(red), prev });
                     red_head_map.insert(name, link);
-                    red_latest
-                        .entry(name)
-                        .and_modify(|cur| {
-                            if pos >= cur.0 {
-                                *cur = (pos, red);
-                            }
-                        })
-                        .or_insert((pos, red));
+                    if skip_red_diff {
+                        assert!(pos >= max_red_pos, "save_snapshot_view requires Added::Red in non-decreasing source order");
+                        max_red_pos = pos;
+                    } else {
+                        red_latest
+                            .entry(name)
+                            .and_modify(|cur| {
+                                if pos >= cur.0 {
+                                    *cur = (pos, red);
+                                }
+                            })
+                            .or_insert((pos, red));
+                    }
+                } else {
+                    assert!(!skip_red_diff, "save_snapshot_view saw Added::Red for module {module} missing from source_order");
                 }
                 AddedRec { module, tag_and_flags: ADDED_RED | (red_to_u32(red) << 8), a: name.0, b: 0 }
             }
@@ -2783,16 +2792,18 @@ pub(super) fn save_elab(info: &Info, path: &Path, stamp: u64, schema: u64) -> st
     {
         // Keep only `red.entries` that differ from the full-snapshot FlatRedIndex view (empty for normal snapshots).
         let mut red_entries = SharedMap::default();
-        for (&name, &val) in &info.red.entries {
-            if val != red_latest.get(&name).map(|&(_, r)| r) {
-                red_entries.insert(name, val);
+        if !skip_red_diff {
+            for (&name, &val) in &info.red.entries {
+                if val != red_latest.get(&name).map(|&(_, r)| r) {
+                    red_entries.insert(name, val);
+                }
             }
-        }
-        // Also record any name present in `red_latest` whose current `info.red.get(&name)` differs (e.g. removed or empty view).
-        for (&name, &(_, red)) in &red_latest {
-            let current = info.red.get(&name).copied();
-            if current != Some(red) {
-                red_entries.insert(name, current);
+            // Also record any name present in `red_latest` whose current `info.red.get(&name)` differs (e.g. removed or empty view).
+            for (&name, &(_, red)) in &red_latest {
+                let current = info.red.get(&name).copied();
+                if current != Some(red) {
+                    red_entries.insert(name, current);
+                }
             }
         }
         drop(red_latest);
@@ -3945,6 +3956,23 @@ mod tests {
         full.view(&names, |_, _| true);
         full.save(&full_dir, 99).unwrap();
 
+        // 3b. Snapshot fast path (`save_snapshot_view`) produces byte-identical `elab.bin`
+        // for incremental extension from a base snapshot (fresh case runs below after the last `&names` use).
+        let snap_ext_dir = dir.join("snap_ext");
+        std::fs::create_dir_all(&snap_ext_dir).unwrap();
+        let mut snap_ext = Info::try_read(&base_dir, 42).expect("try_read base");
+        let sfa = snap_ext.added_len();
+        let sfi = snap_ext.instances.len();
+        for (m, r) in &suffix_recs {
+            snap_ext.apply_record(&mut names, r, *m, None, false);
+        }
+        snap_ext.save_snapshot_view(Names::new(), Some((sfa, sfi)), &snap_ext_dir, 99).unwrap();
+        assert_eq!(
+            std::fs::read(snap_ext_dir.join("elab.bin")).unwrap(),
+            std::fs::read(ext_dir.join("elab.bin")).unwrap(),
+            "incremental save_snapshot_view must write identical elab.bin"
+        );
+
         // 4. Reload both and assert exact equivalence across all view & indexed structures.
         let e = Info::read(&ext_dir, 99);
         let f = Info::read(&full_dir, 99);
@@ -4090,6 +4118,18 @@ mod tests {
             );
         }
         idx_info.view(&names, |_, _| true);
+        let snap_full_dir = dir.join("snap_full");
+        std::fs::create_dir_all(&snap_full_dir).unwrap();
+        let mut snap_full = Info::default();
+        for (m, r) in base_recs.iter().chain(&suffix_recs) {
+            snap_full.apply_record(&mut names, r, *m, None, false);
+        }
+        snap_full.save_snapshot_view(names, None, &snap_full_dir, 99).unwrap();
+        assert_eq!(
+            std::fs::read(snap_full_dir.join("elab.bin")).unwrap(),
+            std::fs::read(full_dir.join("elab.bin")).unwrap(),
+            "fresh save_snapshot_view must write identical elab.bin"
+        );
         idx_info.save(&indexed_dir, 42).unwrap();
         assert!(Info::try_read(&indexed_dir, 42).is_some(), "valid indexed fixture must pass Info::try_read");
 
