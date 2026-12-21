@@ -7083,12 +7083,12 @@ mod tests {
         }
         let mut rt = Rt::new(LazyHost { resolved: 0 });
         rt.prim("Lazy.spec", delegating_prim, Own::Borrow);
+        rt.prim("Lazy.inspect", inspecting_prim, Own::Borrow);
         let f = rt.fun_id_of(Obj::<crate::views::Name>::of_str("Lazy.spec").persist());
         assert!(rt.fns[f as usize].head.is_none());
         assert_eq!(rt.call(f, &[99]).unwrap(), 99);
         assert_eq!(rt.host.resolved, 1);
         assert!(rt.fns[f as usize].head.is_some());
-        rt.prim("Lazy.inspect", inspecting_prim, Own::Borrow);
         let g = rt.fun_id_of(Obj::<crate::views::Name>::of_str("Lazy.inspect").persist());
         assert!(rt.fns[g as usize].head.is_none());
         assert_eq!(rt.call(g, &[99]).unwrap(), 99);
