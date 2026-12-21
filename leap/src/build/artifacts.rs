@@ -56,10 +56,10 @@ pub(super) struct Artifacts {
     partial_axioms: Vec<(u32, WireName)>,
     /// Non-partial definitions exported as axioms, grouped by owning module index.
     unexposed_defs: HiddenByModule,
-    /// Lazily computed topological visibility projection keyed by `Modules::graph_gen()` for fast bulk
-    /// partial-axiom filtering; built only once a wave issues enough `module` queries at the same `graph_gen`
-    /// (so small 1..15-module waves avoid paying a full matrix build) and cleared before forking lanes.
-    dep_vis: std::cell::RefCell<Option<(u64, crate::modules::DepVisibility)>>,
+    /// Lazily computed topological visibility projection keyed by `(Modules::graph_gen(), partial_axioms.len())`
+    /// for fast bulk partial-axiom filtering; built only once a wave issues enough `module` queries at the same
+    /// `graph_gen` (so small 1..15-module waves avoid paying a topological pass) and cleared before forking lanes.
+    dep_vis: std::cell::RefCell<Option<(u64, usize, PartialAxiomIndex)>>,
     dep_vis_queries: std::cell::Cell<(u64, u32)>,
 }
 
@@ -467,10 +467,11 @@ impl Artifacts {
         if (current as usize) >= self.names.len() {
             return module_partial_axioms(&self.partial_axioms, modules, k);
         }
-        const DEP_VIS_THRESHOLD: u32 = 16;
+        const DEP_VIS_THRESHOLD: u32 = PARTIAL_AXIOM_BATCH_THRESHOLD as u32;
         let graph_gen = modules.graph_gen();
+        let pa_len = self.partial_axioms.len();
         let mut slot = self.dep_vis.borrow_mut();
-        if slot.as_ref().is_none_or(|(g, _)| *g != graph_gen) {
+        if slot.as_ref().is_none_or(|(g, n, _)| *g != graph_gen || *n != pa_len) {
             let (q_gen, count) = self.dep_vis_queries.get();
             let next = if q_gen == graph_gen { count.saturating_add(1) } else { 1 };
             self.dep_vis_queries.set((graph_gen, next));
@@ -478,19 +479,10 @@ impl Artifacts {
                 drop(slot);
                 return module_partial_axioms(&self.partial_axioms, modules, k);
             }
-            *slot = Some((graph_gen, modules.dep_visibility(modules.len())));
+            *slot = Some((graph_gen, pa_len, PartialAxiomIndex::new(&self.partial_axioms, modules)));
         }
-        let (_, dv) = slot.as_ref().expect("computed dep_vis");
-        let (vis, priv_bits) = dv.slices(current);
-        self.partial_axioms.iter()
-            .filter(|&&(m, _)| {
-                let idx = modules.index(modules.name(m)).expect("known module") as usize;
-                let w = idx >> 6;
-                let bit = 1u64 << (idx & 63);
-                (vis[w] & bit) != 0 && (priv_bits[w] & bit) == 0
-            })
-            .cloned()
-            .collect()
+        let (_, _, index) = slot.as_ref().expect("computed dep_vis");
+        index.seen_axioms(&self.partial_axioms, modules, k)
     }
 
     /// Rebuild the module descriptor for a saved kernel section. Its direct imports are settled before it is
@@ -574,6 +566,8 @@ pub(super) fn bootstrap_sections_from<T>(
     modules: &crate::modules::Modules,
     start: usize,
 ) -> BootstrapSections {
+    let batch_index = (!partial_axioms.is_empty() && placed.len().saturating_sub(start) >= PARTIAL_AXIOM_BATCH_THRESHOLD)
+        .then(|| PartialAxiomIndex::new(partial_axioms, modules));
     let sections = placed.iter().enumerate().map(|(k, at)| {
         if k < start {
             let native = NativeModule {
@@ -587,7 +581,10 @@ pub(super) fn bootstrap_sections_from<T>(
             };
             return (native, at.clone());
         }
-        let seen = seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect();
+        let seen = match &batch_index {
+            Some(index) => index.seen_indices(modules, k as u32),
+            None => seen_by_module(partial_axioms, modules, k as u32).into_iter().map(|i| i as u32).collect(),
+        };
         let (expose_all, expose_private_of) = modules.body_visibility(k as u32);
         let imports = direct[k].iter().map(|&(j, _)| (j as u32, placed[j].hash)).collect();
         let native = NativeModule {
@@ -605,6 +602,71 @@ pub(super) fn bootstrap_sections_from<T>(
         partial_axioms: partial_axioms.to_vec(),
         unexposed_defs: unexposed_defs.clone(),
         sections,
+    }
+}
+
+/// Minimum number of module queries in a batch before building a [`PartialAxiomIndex`] topological projection.
+pub(crate) const PARTIAL_AXIOM_BATCH_THRESHOLD: usize = 16;
+
+/// Precomputed `(visible && !private)` projection for a slice of exported partial axioms across all modules,
+/// avoiding repeated per-module `Modules::visible` DFS traversals and `MAX_CLOSURES` cache thrashing.
+pub(crate) struct PartialAxiomIndex {
+    vis: crate::modules::TargetVisibility,
+    /// Consecutive runs `(target_bit, start_idx, end_idx)` in the `partial_axioms` slice.
+    runs: Vec<(u32, u32, u32)>,
+}
+
+impl PartialAxiomIndex {
+    pub(crate) fn new(all: &[(u32, WireName)], modules: &crate::modules::Modules) -> Self {
+        let mut owner_to_slot: rustc_hash::FxHashMap<u32, u32> = rustc_hash::FxHashMap::default();
+        let mut targets: Vec<u32> = Vec::new();
+        let mut runs: Vec<(u32, u32, u32)> = Vec::new();
+        for (i, &(owner, _)) in all.iter().enumerate() {
+            let resolved = modules.index(modules.name(owner)).expect("known partial axiom owner");
+            let slot = *owner_to_slot.entry(resolved).or_insert_with(|| {
+                let s = u32::try_from(targets.len()).expect("partial axiom owner count");
+                targets.push(resolved);
+                s
+            });
+            let idx = u32::try_from(i).expect("partial axiom index");
+            if let Some(last) = runs.last_mut() && last.0 == slot && last.2 == idx {
+                last.2 = idx + 1;
+            } else {
+                runs.push((slot, idx, idx + 1));
+            }
+        }
+        let vis = modules.target_axiom_visibility(&targets);
+        Self { vis, runs }
+    }
+
+    pub(crate) fn seen_indices(&self, modules: &crate::modules::Modules, k: u32) -> Vec<u32> {
+        let current = modules.index(modules.name(k)).expect("known module");
+        let mask = self.vis.mask(current);
+        if mask.is_empty() || mask.iter().all(|&w| w == 0) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for &(slot, start, end) in &self.runs {
+            if (mask[(slot >> 6) as usize] & (1u64 << (slot & 63))) != 0 {
+                out.extend(start..end);
+            }
+        }
+        out
+    }
+
+    pub(crate) fn seen_axioms(&self, all: &[(u32, WireName)], modules: &crate::modules::Modules, k: u32) -> Vec<(u32, WireName)> {
+        let current = modules.index(modules.name(k)).expect("known module");
+        let mask = self.vis.mask(current);
+        if mask.is_empty() || mask.iter().all(|&w| w == 0) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for &(slot, start, end) in &self.runs {
+            if (mask[(slot >> 6) as usize] & (1u64 << (slot & 63))) != 0 {
+                out.extend(all[start as usize..end as usize].iter().cloned());
+            }
+        }
+        out
     }
 }
 
@@ -828,14 +890,14 @@ mod tests {
         for _ in 0..16 {
             let _ = artifacts.partial_axioms_for(m1, &modules);
         }
-        let gen_before_standin = artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g);
+        let gen_before_standin = artifacts.dep_vis.borrow().as_ref().map(|(g, _, _)| *g);
         assert_eq!(gen_before_standin, Some(modules.graph_gen()));
 
         let s0 = modules.stand_in(m0);
         // Querying m0 (whose `by_name` is now `s0 >= names.len()`) must NOT rebuild `dep_vis`.
         let s0_ref = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(s0));
         assert_eq!(artifacts.partial_axioms_for(m0, &modules), s0_ref);
-        assert_eq!(artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g), gen_before_standin);
+        assert_eq!(artifacts.dep_vis.borrow().as_ref().map(|(g, _, _)| *g), gen_before_standin);
         // Querying non-stand-in importers crosses threshold at the new `graph_gen`, rebuilds, and agrees with `seen_as_axioms`.
         for _ in 0..4 {
             for k in [m0, m1, m2, m3, m4] {
@@ -855,7 +917,7 @@ mod tests {
                 assert_eq!(artifacts.partial_axioms_for(k, &modules), reference, "after rollback_stand_in mismatch for {k}");
             }
         }
-        let gen_after_rollback = artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g);
+        let gen_after_rollback = artifacts.dep_vis.borrow().as_ref().map(|(g, _, _)| *g);
         assert_eq!(gen_after_rollback, Some(modules.graph_gen()));
 
         let s1 = modules.stand_in(m1);
@@ -863,7 +925,7 @@ mod tests {
         // Querying m1 (now stand-in `s1 >= names.len()`) takes the single-module path without rebuilding `dep_vis`.
         let s1_ref = seen_as_axioms(&artifacts.partial_axioms, &modules, &modules.visible(s1));
         assert_eq!(artifacts.partial_axioms_for(m1, &modules), s1_ref);
-        assert_eq!(artifacts.dep_vis.borrow().as_ref().map(|(g, _)| *g), gen_after_rollback);
+        assert_eq!(artifacts.dep_vis.borrow().as_ref().map(|(g, _, _)| *g), gen_after_rollback);
         // Querying all modules (including M3 which imports M1 -> s1) invalidates via `graph_gen` and matches.
         for _ in 0..4 {
             for k in [m0, m1, m2, m3, m4] {
@@ -873,5 +935,52 @@ mod tests {
             }
         }
         assert_eq!(artifacts.partial_axioms_for(m3, &modules), vec![(m0, ax0), (m1, ax1)]);
+    }
+
+    #[test]
+    fn bootstrap_sections_batch_matches_seen_by_module() {
+        use crate::kernel::worker::Component;
+        let mut st = crate::env::Store::empty();
+        let mut modules = crate::modules::Modules::empty();
+        let mut names = Vec::new();
+        let mut direct: Vec<Vec<(usize, u8)>> = Vec::new();
+        let mut placed = Vec::new();
+        let n = 32usize;
+        for i in 0..n {
+            let is_mod = i % 5 != 4;
+            let mut imps = Vec::new();
+            let mut dimps = Vec::new();
+            if i > 0 {
+                imps.push((i as u32 - 1, i % 3 != 0, i % 7 == 0, false));
+                dimps.push((i - 1, 0u8));
+            }
+            if i > 3 {
+                imps.push((i as u32 - 4, true, false, false));
+                dimps.push((i - 4, 0u8));
+            }
+            let name = format!("B{i}");
+            modules.add_module(st.names.of(&name), &imps, is_mod);
+            names.push(name);
+            direct.push(dimps);
+            placed.push(SectionAt { path: PathBuf::new(), hash: [i as u8; 32], offset: 0, len: 0 });
+        }
+        // Include repeated and out-of-order owners in `partial_axioms`.
+        let partial_axioms: Vec<(u32, WireName)> = vec![
+            (0, vec![Component::Str("a0".into())]),
+            (0, vec![Component::Str("a1".into())]),
+            (5, vec![Component::Str("b0".into())]),
+            (0, vec![Component::Str("a2".into())]),
+            (11, vec![Component::Str("c0".into())]),
+        ];
+        let hidden = HiddenByModule::default();
+        let bs = bootstrap_sections_from(&names, &direct, &partial_axioms, &hidden, &placed, &modules, 0);
+        assert_eq!(bs.sections.len(), n);
+        for (k, (native, _)) in bs.sections.iter().enumerate() {
+            let expected: Vec<u32> = seen_by_module(&partial_axioms, &modules, k as u32)
+                .into_iter()
+                .map(|i| i as u32)
+                .collect();
+            assert_eq!(native.partial_axioms, expected, "bootstrap mismatch at module {k}");
+        }
     }
 }
