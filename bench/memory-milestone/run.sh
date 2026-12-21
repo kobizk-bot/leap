@@ -218,7 +218,8 @@ a, b = read(before), read(after)
     'reclaimPages': {k: b[k] - a[k] for k in a},
     'calibrationSeconds': [float(c) for c in calibrated.split()],
     'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
-    # What the build took from the leap cache rather than building it (its log's downloads): none in a measurement.
+    # The build's lines of leap cache activity (anything it took from the leap cache rather than built): none in a
+    # measurement.
     'cacheDownloads': sum('from the leap cache' in l for l in (out / 'build.out').read_text(errors='replace').splitlines()),
 }, indent=1) + '\n')
 print((out / 'result.json').read_text())

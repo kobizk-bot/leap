@@ -148,7 +148,7 @@ def mathlib(arm, d):
         return {'ok': False, 'why': f'run.sh exited {r.returncode}'}
     x = json.loads(res.read_text())
     if x['cacheDownloads']:
-        return {'ok': False, 'why': f"the build downloaded {x['cacheDownloads']} packages from the leap cache: not cold"}
+        return {'ok': False, 'why': f"the build's log shows leap cache activity ({x['cacheDownloads']} lines): not cold"}
     return {'ok': x['exit'] == 0, 'lanes': x['effectiveLanes'], 'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'],
             'peakPss': x['peakPss'], 'window': x['window'],
             'calibrationSeconds': x['calibrationSeconds'], 'stealPercent': x['stealPercent']}
