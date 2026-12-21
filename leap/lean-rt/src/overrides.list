@@ -378,6 +378,10 @@ _private.Lean.Compiler.LCNF.ExplicitBoxing.0.Lean.Compiler.LCNF.run as LcnfExpli
 Leap.foldConstsResult._redArg as FoldConstsResult
 Lean.Expr.getUsedConstants as ExprUsedConstants
 Lean.Elab.InfoTree.substitute as InfoTreeSubstitute
+String.Slice.trimAscii as TrimAscii
+Lean.registerPersistentEnvExtensionUnsafe._redArg as RegisterPersistentExtension
+Lean.Syntax.Traverser.left as SyntaxLeft
+Lean.PrettyPrinter.Formatter.concat as FormatterConcat
 Lean.parseImports' as ParseImports
 Lean.Syntax.find? as SyntaxFind
 Lean.Elab.Tactic.GuardMsgs.revealTrailingWhitespace as GuardReveal
