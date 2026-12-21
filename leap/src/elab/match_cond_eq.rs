@@ -80,8 +80,8 @@ impl<C: Core> Elab<C> {
         let ite = self.m.k().ite;
         let dite = self.m.k().dite;
         if self.mentions_any(target, &[ite, dite]) {
-            if self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs))?.is_ok() {
-                return Ok(gs);
+            if let Some(next) = self.simplify_or_split_matcher_if(g)? {
+                return Ok(next);
             }
         } else {
             // `simpIfTarget` without a conditional rewrites nothing, but its simp pass realizes the congruence
@@ -100,6 +100,27 @@ impl<C: Core> Elab<C> {
         self.throw_msg(crate::md![
             "failed to generate equality theorems for `match` expression `", MsgData::Name(matcher), "`\n", MsgData::Goal(g),
         ])
+    }
+
+    /// Lean's `proveCondEqThm` `simpIfTarget`/`splitIfTarget?` steps (native replacement for
+    /// `Leap.simplifyOrSplitMatcherIf`): try `simpIfTarget (useDecide := true) (useNewSemantics := true)`,
+    /// and if unchanged (keeping any realized congruence theorems) or on catchable error, try
+    /// `splitIfTarget? (useNewSemantics := true)` followed by `trySubst` on the positive branch.
+    fn simplify_or_split_matcher_if(&mut self, g: u32) -> R<Option<Goals>> {
+        let mut gs = vec![g];
+        let simp_res = self.backtracking(&mut gs, |me, _| me.simp_if_goal(g, None, true, true))?;
+        if let Ok(new_g) = simp_res && new_g != g {
+            return Ok(Some(vec![new_g]));
+        }
+        if let Some((pos_g, pos_fvar, neg_g)) = self.split_if_target_with_fvar(g, true)? {
+            let mut pos_gs = vec![pos_g];
+            let _ = self.backtracking(&mut pos_gs, |me, gs| {
+                gs[0] = me.subst(pos_g, pos_fvar)?;
+                Ok(())
+            })?;
+            return Ok(Some(vec![pos_gs[0], neg_g]));
+        }
+        Ok(None)
     }
 
     /// `casesOnStuckLHS.findFVar?` follows projections to the major premise of the head recursor.

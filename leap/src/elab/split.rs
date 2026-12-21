@@ -205,6 +205,15 @@ impl<C: Core> Elab<C> {
     }
 
     fn split_if_at(&mut self, g: u32, hyp: Option<u32>, use_new_semantics: bool) -> R<Option<Goals>> {
+        Ok(self.split_if_at_with_fvar(g, hyp, use_new_semantics)?.map(|(gp, _, gn)| vec![gp, gn]))
+    }
+
+    /// Lean's `splitIfTarget?` (returning `(pos_mvar, pos_fvar, neg_mvar)` under `commitWhenSome?`).
+    pub(super) fn split_if_target_with_fvar(&mut self, g: u32, use_new_semantics: bool) -> R<Option<(u32, u32, u32)>> {
+        self.commit_split(|el| el.split_if_at_with_fvar(g, None, use_new_semantics))
+    }
+
+    fn split_if_at_with_fvar(&mut self, g: u32, hyp: Option<u32>, use_new_semantics: bool) -> R<Option<(u32, u32, u32)>> {
         let target = self.goal_type(g);
         let ty = hyp.map_or(target, |x| self.m.fdecl(x).ty);
         let Some(Split::If { cond, inst, .. }) = self.find_split_kind(ty, false, &[])? else {
@@ -221,7 +230,7 @@ impl<C: Core> Elab<C> {
         }
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
-        let (gp, gn) = self.by_cases_dec(g, cond, inst, u, h, tags)?;
+        let ((gp, pos_fvar), (gn, _)) = self.by_cases_dec_with_fvars(g, cond, inst, u, h, tags)?;
         let new_gp = self.simp_if_goal(gp, hyp, false, use_new_semantics)?;
         let new_gn = self.simp_if_goal(gn, hyp, false, use_new_semantics)?;
         if new_gp == gp && new_gn == gn {
@@ -233,7 +242,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(None);
         }
-        Ok(Some(vec![new_gp, new_gn]))
+        Ok(Some((new_gp, pos_fvar, new_gn)))
     }
 
     /// Lean's `splitLocalDecl?`: after failed discriminant generalization, an asserted copy keeps
@@ -276,7 +285,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `commitWhenSome?`, which leaves a declined split's metavariables and environment where they were.
-    fn commit_split(&mut self, run: impl FnOnce(&mut Self) -> R<Option<Goals>>) -> R<Option<Goals>> {
+    fn commit_split<T>(&mut self, run: impl FnOnce(&mut Self) -> R<Option<T>>) -> R<Option<T>> {
         let saved = self.save_elab();
         let result = run(self);
         match &result {
@@ -446,7 +455,7 @@ impl<C: Core> Elab<C> {
 
     fn discharge_split_cond(&mut self, ctx: &mut SimpCtx, prop: Expr, use_decide: bool) -> R<Option<Expr>> {
         let prop = self.m.instantiate_mvars(prop);
-        if use_decide && !self.m.st_ref().has_fvar(prop) && !self.m.st_ref().has_mvar(prop) {
+        if use_decide && !self.m.st_ref().has_fvar(prop) && !self.m.st_ref().ex.has_any_mvar(prop) {
             let dec = self.mk_const_app("Decidable", &[], &[prop]);
             let Some(inst) = self.m.synth_instance(dec)? else { return err("failed to synthesize Decidable instance") };
             let d = self.mk_const_app("Decidable.decide", &[], &[prop, inst]);

@@ -780,3 +780,9 @@ fn solve_by_elim_edge_cases_match_stock() {
 fn wrapper_builtins_match_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/wrapper_builtins.lean"))]);
 }
+
+/// Conditional match equation proving (`proveCondEqThm`) handles `simpIfTarget` and `splitIfTarget?` + `trySubst` natively.
+#[test]
+fn match_cond_eq_if_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_if.lean"))]);
+}
