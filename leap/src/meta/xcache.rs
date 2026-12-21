@@ -1637,9 +1637,9 @@ mod tests {
             }
         };
         check(&mut m);
-        m.lassign[ui as usize] = Some(zero);
+        m.lassign.set(ui as usize, Some(zero));
         check(&mut m);
-        m.lassign[ui as usize] = None;
+        m.lassign.set(ui as usize, None);
         check(&mut m);
     }
 

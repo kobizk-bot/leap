@@ -435,6 +435,11 @@ fn instantiate_mvars_sharing() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_mvars_sharing.lean"))]);
 }
 
+#[test]
+fn unassigned_metavariables_follow_the_callers_assignments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unassigned_metavariables.lean"))]);
+}
+
 /// The fast import parser and the state parser agree on names, flags and diagnostic positions.
 #[test]
 fn parse_imports() {
