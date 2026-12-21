@@ -194,6 +194,8 @@ pub struct MetaHost<C: Core> {
     frozen_mctxs: info::FrozenContexts,
     /// Cross-call instantiation cache for the active non-frozen `MetavarContext`.
     live_inst_cache: Option<terms::LiveInstCache>,
+    /// Small LRU instantiation cache for unsynced `MetavarContext` queries (`instantiateExprMVarsImp`).
+    direct_inst_cache: terms::DirectInstCache,
     /// Per-declaration negative-result bitmask cache for pure `Expr.findImpl?` predicates on shared `Expr`s.
     find_neg_cache: FxHashMap<usize, (Obj<lean_rt::views::Expr>, u16)>,
     /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
@@ -602,6 +604,7 @@ impl<C: Core> TaskContext<C> {
         h.elab_held().m.swap_branch_view(&mut c.branch_view);
         h.reducible_target_cache = None;
         h.live_inst_cache = None;
+        h.direct_inst_cache.clear();
         h.find_neg_cache.clear();
         let e = &mut self.elaboration;
         h.hs.exchange_task_bindings(&mut e.bindings);
@@ -2452,6 +2455,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         can_unfold_elabs: Default::default(),
         frozen_mctxs: Default::default(),
         live_inst_cache: None,
+        direct_inst_cache: Default::default(),
         find_neg_cache: FxHashMap::default(),
         info_projection: None,
         info_history: Default::default(),
@@ -4673,6 +4677,7 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
+    rt.host.direct_inst_cache.clear();
     rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -4738,6 +4743,7 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
+    rt.host.direct_inst_cache.clear();
     rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();
@@ -4802,6 +4808,7 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.reducible_target_cache = None;
     rt.host.unfold_reducible_caches.clear();
     rt.host.live_inst_cache = None;
+    rt.host.direct_inst_cache.clear();
     rt.host.find_neg_cache.clear();
     rt.host.info_projection = None;
     rt.host.info_history = Default::default();

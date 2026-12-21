@@ -685,6 +685,25 @@ impl Fns {
 }
 
 impl<C: Core> Sync<C> {
+    /// Whether `m` is already the currently synchronized top `MetavarContext`, or a small
+    /// monotonic declaration extension of it (normal forward tactic execution). Sibling or
+    /// disjoint large contexts (e.g. Aesop proof extraction) return `false` so pure
+    /// `instantiateMVars` queries read `m` directly without thrashing `versions`.
+    pub(super) fn cheap_instantiate_sync(&self, m: Ref<'_, lean::MetavarContext>) -> bool {
+        const IMPORT_LIMIT: usize = 64;
+        let Some(last) = self.versions.last() else { return false };
+        if last.addr() == m.addr() { return true; }
+        let base = last.context();
+        if base.decls().same(m.decls()) { return true; }
+        if m.mvar_counter().small().is_some_and(|n| n < IMPORT_LIMIT) { return true; }
+        if let (Some(a), Some(b)) = (base.mvar_counter().small(), m.mvar_counter().small())
+            && b.saturating_sub(a) >= IMPORT_LIMIT
+        {
+            return false;
+        }
+        super::phm::phm_extension(base.decls(), m.decls(), &|x, y| x.eq(y), &|_| false, IMPORT_LIMIT, &mut 0)
+    }
+
     /// A one-off reduction can cost more to synchronize than to run in Lean. Keep the
     /// engine for small contexts, saved versions and small extensions of its current
     /// declarations. This only predicts cost. Entry still synchronizes assignments.
@@ -2947,8 +2966,31 @@ fn base_of<'m, C: Core>(
         let Some(base) = rt.host.sync.versions[i].obj.as_ref() else { continue };
         // Every context extends an empty one: skip detached empty versions above the floor.
         if i > floor && is_empty(base.borrow()) { continue; }
+        let base_counter = base.borrow().mvar_counter().small();
         let Some(mut a) = extension(base.borrow(), m) else { continue };
         if !a.reassigns() || equal_reassignments(rt, &mut a)? {
+            let cost = a.decls.len() + a.assigns.len() + a.ldecls.len();
+            if cost > 32 && !rt.host.sync.held.is_empty() {
+                let target_counter = m.mvar_counter().small();
+                let mut held: Vec<(u64, usize)> = rt.host.sync.held.iter()
+                    .filter(|(_, v)| {
+                        v.seq >= watermark
+                            && base_counter.zip(v.context().mvar_counter().small()).is_none_or(|(b, h)| h >= b)
+                            && v.context().mvar_counter().small().zip(target_counter).is_none_or(|(h, t)| h <= t)
+                    })
+                    .map(|(&k, v)| (v.seq, k))
+                    .collect();
+                held.sort_unstable_by(|a, b| b.cmp(a));
+                for (_, k) in held.into_iter().take(32) {
+                    let Some(mut ha) = extension(rt.host.sync.held[&k].context(), m) else { continue };
+                    let hcost = ha.decls.len() + ha.assigns.len() + ha.ldecls.len();
+                    if hcost < cost && (!ha.reassigns() || equal_reassignments(rt, &mut ha)?) {
+                        let v = rt.host.sync.held.remove(&k).expect("a held version");
+                        with_postponed(rt, |rt| restore_held(rt, v));
+                        return Ok(Base::Extend(rt.host.sync.versions.len() - 1, ha));
+                    }
+                }
+            }
             return Ok(Base::Extend(i, a));
         }
         sibling = true;

@@ -1940,6 +1940,10 @@ fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::MetavarC
     }
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_mvars(rt, mctx, e)?)
+    } else if !rt.host.sync.cheap_instantiate_sync(mctx)
+        && let Some(h) = terms::instantiate_unsynced_mvars(rt, mctx, e)?
+    {
+        (mctx.to_owned(), h)
     } else {
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
@@ -1976,17 +1980,28 @@ fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lean::Metavar
     let (out_mctx, h) = if rt.host.frozen_mctxs.is_frozen(mctx) {
         (mctx.to_owned(), terms::instantiate_frozen_level(rt, mctx, l)?)
     } else {
-        state::sync(rt, mctx)?;
-        let trail_before = rt.elab().m.trail_len();
-        let x = to_level(&mut rt.host, u)?;
-        let r = rt.elab().m.instantiate_level(x);
-        let h = level(&mut rt.host, r);
-        let out_mctx = if rt.elab().m.trail_len() > trail_before {
-            state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+        let direct = if !rt.host.sync.cheap_instantiate_sync(mctx) {
+            let mut needs_sync = false;
+            let h = terms::levels::instantiate_unsynced_level_compress(rt, mctx, l, None, &mut needs_sync)?;
+            (!needs_sync).then(|| (mctx.to_owned(), h))
         } else {
-            mctx.to_owned()
+            None
         };
-        (out_mctx, h)
+        if let Some(pair) = direct {
+            pair
+        } else {
+            state::sync(rt, mctx)?;
+            let trail_before = rt.elab().m.trail_len();
+            let x = to_level(&mut rt.host, u)?;
+            let r = rt.elab().m.instantiate_level(x);
+            let h = level(&mut rt.host, r);
+            let out_mctx = if rt.elab().m.trail_len() > trail_before {
+                state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+            } else {
+                mctx.to_owned()
+            };
+            (out_mctx, h)
+        }
     };
     Ok(Obj::pair(out_mctx, h))
 }
