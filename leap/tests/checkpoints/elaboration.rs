@@ -983,6 +983,16 @@ fn whnf_caches_projection_targets_and_smart_unfolding_steps() {
     check_project(&[("CompPoly", include_str!("../fixtures/whnf_projection_cache.lean"))]);
 }
 
+#[test]
+fn deep_inference_shares_arguments_and_respects_the_cache_setting() {
+    check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
+}
+
+#[test]
+fn budgeted_equality_visits_children_before_binder_names() {
+    check_project(&[("CompPoly", include_str!("../fixtures/budgeted_equality.lean"))]);
+}
+
 /// `elabAppArgs` enables `resultIsOutParamSupport` only when `Lean.Internal.coeM` is in scope, matching
 /// stock Lean's expected-type propagation of `@&` (`borrowed`) metadata in prelude modules.
 #[test]

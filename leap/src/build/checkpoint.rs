@@ -3390,6 +3390,8 @@ impl<'a> Zygote<'a> {
             self.cx.e.m.env.release_mapped_pages();
         }
         if installed_elab && self.installed_count / 200 > installed_before / 200 {
+            // Only named parsers need their token and syntax information across forks.
+            self.cx.ps.g.retain_decl_infos();
             if !restaged_heap {
                 crate::elab::return_freed_memory();
             }

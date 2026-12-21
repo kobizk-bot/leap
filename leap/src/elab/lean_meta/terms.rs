@@ -1162,7 +1162,22 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
     enum Work<'a, 'b> {
         Pair(E<'a>, E<'b>, bool),
         AppSpine(E<'a>, E<'b>),
+        Fields(E<'a>, E<'b>),
         MData(Ref<'a, lean::KVMap>, Ref<'b, lean::KVMap>),
+    }
+    // A non-application shared head is free. An application in the function
+    // spine still consumes a step, even when both pointers are identical.
+    #[inline]
+    fn push_spine<'a, 'b, C: Core>(
+        rt: &mut Rt<H<C>>,
+        todo: &mut smallvec::SmallVec<[Work<'a, 'b>; 16]>,
+        a: E<'a>,
+        b: E<'b>,
+    ) -> R<()> {
+        if !a.same(b) || a.is_external() || matches!(a.view(rt)?, ExprView::App(_)) {
+            todo.push(Work::AppSpine(a, b));
+        }
+        Ok(())
     }
     let mut todo: smallvec::SmallVec<[Work<'a, 'b>; 16]> = smallvec::smallvec![Work::Pair(a, b, true)];
     let mut seen: Option<FxHashSet<(usize, usize)>> = None;
@@ -1230,11 +1245,29 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                     if !consume_n(&mut remaining, 1) {
                         return Ok(2);
                     }
-                    todo.push(Work::AppSpine(xa.fn_(rt)?, xb.fn_(rt)?));
+                    let (fa, fb) = (xa.fn_(rt)?, xb.fn_(rt)?);
+                    push_spine(rt, &mut todo, fa, fb)?;
                     todo.push(Work::Pair(xa.arg(rt)?, xb.arg(rt)?, false));
                 } else {
                     todo.push(Work::Pair(ca, cb, false));
                 }
+                continue;
+            }
+            // Lean checks these fields after the children. An exhausted
+            // comparison of a child must win over a mismatch here.
+            Work::Fields(a, b) => {
+                let equal = match (a.view(rt)?, b.view(rt)?) {
+                    (ExprView::Lam(x), ExprView::Lam(y)) =>
+                        name_eq(x.binder_name(rt)?, y.binder_name(rt)?) && x.binder_info(rt)? == y.binder_info(rt)?,
+                    (ExprView::ForallE(x), ExprView::ForallE(y)) =>
+                        name_eq(x.binder_name(rt)?, y.binder_name(rt)?) && x.binder_info(rt)? == y.binder_info(rt)?,
+                    (ExprView::LetE(x), ExprView::LetE(y)) =>
+                        x.nondep(rt)? == y.nondep(rt)? && (!binders || name_eq(x.decl_name(rt)?, y.decl_name(rt)?)),
+                    (ExprView::Proj(x), ExprView::Proj(y)) =>
+                        name_eq(x.type_name(rt)?, y.type_name(rt)?) && x.idx(rt)?.eq(y.idx(rt)?),
+                    _ => unreachable!("fields scheduled for matching expression constructors"),
+                };
+                if !equal { return Ok(0); }
                 continue;
             }
             Work::MData(mut ia, mut ib) => {
@@ -1367,7 +1400,10 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
             }
             _ => {}
         }
-        if !root && ra.is_shared() && rb.is_shared() {
+        if std::mem::discriminant(&va) != std::mem::discriminant(&vb) { return Ok(0); }
+        // A descendant cannot revisit its ancestor in the expression DAG.
+        // Without any pending siblings or previous pairs, no cache is needed.
+        if !root && (!todo.is_empty() || seen.is_some()) && ra.is_shared() && rb.is_shared() {
             let set = seen.get_or_insert_with(FxHashSet::default);
             if !set.insert((ra.addr(), rb.addr())) {
                 continue;
@@ -1387,37 +1423,26 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 }
             }
             (ExprView::App(x), ExprView::App(y)) => {
-                todo.push(Work::AppSpine(x.fn_(rt)?, y.fn_(rt)?));
+                let (fa, fb) = (x.fn_(rt)?, y.fn_(rt)?);
+                push_spine(rt, &mut todo, fa, fb)?;
                 todo.push(Work::Pair(x.arg(rt)?, y.arg(rt)?, false));
             }
             (ExprView::Lam(x), ExprView::Lam(y)) => {
-                if binders && (x.binder_info(rt)? != y.binder_info(rt)?
-                    || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
-                {
-                    return Ok(0);
-                }
+                if binders { todo.push(Work::Fields(a, b)); }
                 let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
                 if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::ForallE(x), ExprView::ForallE(y)) => {
-                if binders && (x.binder_info(rt)? != y.binder_info(rt)?
-                    || !name_eq(x.binder_name(rt)?, y.binder_name(rt)?))
-                {
-                    return Ok(0);
-                }
+                if binders { todo.push(Work::Fields(a, b)); }
                 let (ta, tb) = (x.binder_type(rt)?, y.binder_type(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
                 if !ta.same(tb) { todo.push(Work::Pair(ta, tb, false)); }
             }
             (ExprView::LetE(x), ExprView::LetE(y)) => {
-                if x.nondep(rt)? != y.nondep(rt)?
-                    || (binders && !name_eq(x.decl_name(rt)?, y.decl_name(rt)?))
-                {
-                    return Ok(0);
-                }
+                todo.push(Work::Fields(a, b));
                 let (ta, tb) = (x.type_(rt)?, y.type_(rt)?);
                 let (va, vb) = (x.value(rt)?, y.value(rt)?);
                 let (ba, bb) = (x.body(rt)?, y.body(rt)?);
@@ -1431,9 +1456,7 @@ pub(super) fn eq_budgeted<'a, 'b, C: Core>(
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
             }
             (ExprView::Proj(x), ExprView::Proj(y)) => {
-                if !name_eq(x.type_name(rt)?, y.type_name(rt)?) || !x.idx(rt)?.eq(y.idx(rt)?) {
-                    return Ok(0);
-                }
+                todo.push(Work::Fields(a, b));
                 let (ba, bb) = (x.struct_(rt)?, y.struct_(rt)?);
                 if !ba.same(bb) { todo.push(Work::Pair(ba, bb, false)); }
             }
@@ -3192,7 +3215,7 @@ fn native_covers_mctx_bounded<C: Core>(
                     None => Some(None),
                     Some(lv) => {
                         let fvars_clean = rt.host.hs.fvar_alts().is_empty();
-                        let allow_non_ptr = (!require_pointer_identity || is_wb) && fvars_clean;
+                        let allow_non_ptr = !require_pointer_identity && fvars_clean;
                         if lv.borrow().is_external() {
                             match super::handles::handle_id(lv.borrow().erase()).ok() {
                                 Some((super::handles::K_EXPR, id)) if id == v.0 => Some(None),
@@ -3312,7 +3335,8 @@ fn pass1_direct<C: Core>(
     if cacheable && !ctx.cache.is_empty() && let Some((_, r, has_del)) = ctx.cache.get(&m.addr()) {
         return Ok((r.clone(), *has_del));
     }
-    let maybe_known = !ctx.lean_only && (er.is_external() || rt.host.hs.has_conv_expr(er.addr()));
+    let maybe_known = !ctx.lean_only
+        && (er.is_external() || (!ctx.require_pointer_identity && rt.host.hs.has_conv_expr(er.addr())));
     if maybe_known && let Some(x) = known_expr(&mut rt.host, m)? {
         let head_is_mvar = in_app_head && store_head_is_mvar(rt, x);
         if !head_is_mvar {
@@ -4511,6 +4535,19 @@ fn expr_lbr<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u32> {
     }
 }
 
+/// Instantiate index `i` at or above the first substituted variable `s1`,
+/// lifting the argument over the `off` binders crossed during traversal.
+#[inline]
+pub(super) fn instantiate_bvar<C: Core>(rt: &mut Rt<H<C>>, i: u32, s1: u32, off: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
+    let k = (i - s1) as usize;
+    let n = subst.len();
+    if k >= n {
+        return mk_bvar(rt, i as usize - n);
+    }
+    let v = subst[if rev { n - 1 - k } else { k }];
+    if off == 0 { Ok(v.to_owned()) } else { lift(rt, v, 0, off) }
+}
+
 /// `instantiate e s subst`: a loose bound variable `s + i` becomes `subst[i]` (or `subst[n - 1 - i]` when
 /// `rev`), lifted under binders; those beyond are lowered by `n`.
 pub fn instantiate<C: Core>(rt: &mut Rt<H<C>>, e: E, s: u32, subst: &[E], rev: bool) -> R<Obj<lean::Expr>> {
@@ -4536,14 +4573,7 @@ fn instantiate_go<C: Core>(
         match e.view(rt)? {
             ExprView::Bvar(v) => {
                 if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                    let n = subst.len();
-                    let k = (i - s1) as usize;
-                    return Ok(Some(if k < n {
-                        let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                        if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                    } else {
-                        mk_bvar(rt, i as usize - n)?
-                    }));
+                    return Ok(Some(instantiate_bvar(rt, i, s1, off, subst, rev)?));
                 }
                 return Ok(None);
             }
@@ -4644,14 +4674,7 @@ fn instantiate_go<C: Core>(
     let r = match e.view(rt)? {
         ExprView::Bvar(v) => {
             if let Some(i) = v.de_bruijn_index(rt)?.to_machine::<u32>() && i >= s1 {
-                let n = subst.len();
-                let k = (i - s1) as usize;
-                Some(if k < n {
-                    let sv = if rev { subst[n - 1 - k] } else { subst[k] };
-                    if off == 0 { sv.to_owned() } else { lift(rt, sv, 0, off)? }
-                } else {
-                    mk_bvar(rt, i as usize - n)?
-                })
+                Some(instantiate_bvar(rt, i, s1, off, subst, rev)?)
             } else {
                 return Ok(None);
             }
@@ -5162,7 +5185,7 @@ pub(super) fn instantiate_live_mvars<C: Core>(
     e: E,
 ) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first, None)
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true, None)
 }
 
 pub(super) fn instantiate_live_mvars_compress<C: Core>(
@@ -5172,7 +5195,7 @@ pub(super) fn instantiate_live_mvars_compress<C: Core>(
     out: &mut Compressed,
 ) -> R<Obj<lean::Expr>> {
     let lean_first = rt.host.hs.lean_assigned_values;
-    instantiate_live_mvars_mode(rt, mctx, e, lean_first, lean_first, Some(out))
+    instantiate_live_mvars_mode(rt, mctx, e, lean_first, true, Some(out))
 }
 
 fn instantiate_live_mvars_mode<C: Core>(
@@ -5227,9 +5250,9 @@ fn instantiate_live_mvars_with<C: Core>(
     let er = e.erase();
     let allow_native_root = !record_compress || (cache.e_assign_empty && cache.l_assign_empty);
     let try_native_root = allow_native_root
-        && ((!require_pointer_identity && rt.host.hs.fvar_alts().is_empty())
-            || er.is_external()
-            || rt.host.hs.has_conv_expr(er.addr()));
+        && (er.is_external()
+            || (!require_pointer_identity
+                && (rt.host.hs.fvar_alts().is_empty() || rt.host.hs.has_conv_expr(er.addr()))));
     if try_native_root
         && let Some(x) = known_expr(&mut rt.host, e)?
         && native_covers_mctx(
@@ -7493,6 +7516,44 @@ mod tests {
                     assert!(lhs.borrow().same(rhs.borrow()),
                         "5h.4: repeated lift of compound substituted value must be ptrEq");
                 }
+
+                // 5h.5: `instantiate_live_mvars` and `instantiate_live_mvars_compress` must
+                // preserve pointer identity of unchanged non-external Lean subterms both when
+                // `lean_assigned_values == false` and after the enclosing non-external Lean `App`
+                // has crossed to native (`hs.conv`).
+                let snap_5h4 = rt.elab().m.save();
+                let prev_lav4 = rt.host.hs.lean_assigned_values;
+                let m4_e = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let m4_id = match rt.elab().m.st_ref().get(m4_e) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(m4_id, b_fv);
+                let m4_lean = super::super::boundary::lean_expr(&mut rt.host, m4_e);
+                let f4_lean = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat.succ"), Obj::list_of(std::iter::empty())).unwrap();
+                let sub4_lean = mk_app(rt, f4_lean.clone(), a_obj_g.clone()).unwrap();
+                let app4_lean = mk_app(rt, sub4_lean.clone(), m4_lean.clone()).unwrap();
+                // Convert shared `app4_lean` to native so `hs.has_conv_expr(app4_lean.addr())` is true.
+                let _pin4 = app4_lean.clone();
+                let _ = super::super::handles::to_expr(&mut rt.host, app4_lean.borrow().erase()).unwrap();
+                assert!(rt.host.hs.has_conv_expr(app4_lean.borrow().addr()));
+                let outer4_lean = mk_app(rt, f4_lean, app4_lean.clone()).unwrap();
+                for &lean_vals in &[false, true] {
+                    rt.host.hs.lean_assigned_values = lean_vals;
+                    let r4 = instantiate_live_mvars(rt, mctx.borrow(), app4_lean.borrow()).unwrap();
+                    let ExprView::App(r4a) = r4.borrow().view(rt).unwrap() else { unreachable!() };
+                    assert!(
+                        r4a.fn_(rt).unwrap().same(sub4_lean.borrow()),
+                        "5h.5 (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
+                    );
+                    let mut comp4 = Compressed::default();
+                    let r4c = instantiate_live_mvars_compress(rt, mctx.borrow(), outer4_lean.borrow(), &mut comp4).unwrap();
+                    let ExprView::App(r4oa) = r4c.borrow().view(rt).unwrap() else { unreachable!() };
+                    let ExprView::App(r4ia) = r4oa.arg(rt).unwrap().view(rt).unwrap() else { unreachable!() };
+                    assert!(
+                        r4ia.fn_(rt).unwrap().same(sub4_lean.borrow()),
+                        "5h.5 compress interior (lean_assigned_values={lean_vals}): converted interior Lean subterm must keep pointer identity"
+                    );
+                }
+                rt.host.hs.lean_assigned_values = prev_lav4;
+                rt.elab().m.restore(snap_5h4);
 
                 rt.elab().m.restore(snap_5g);
             });
