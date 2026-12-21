@@ -22,6 +22,7 @@
 - Warm incremental builds skip redundant background startup prefetch reads when files are already resident in the page cache and reduce elaboration overlay and immutability-walk overhead (#305).
 - Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source-digest caching, and typed index reads (#312).
 - Incremental builds cut CLI manifest hashing/hex-decoding overhead and startup image-entry, prepared-cache, and native-range lookup overhead (#322).
+- Known issue: a first Mathlib build after `leap cache get` takes about 2 s longer than with 4.36-0.12: the Mathlib cache no longer carries the module visibility data, which the build then computes. Fixed in 4.36-0.14.
 
 ## 4.36-0.12
 
