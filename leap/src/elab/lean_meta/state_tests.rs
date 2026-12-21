@@ -2594,7 +2594,7 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let lean::ExprView::Sort(sc) = comp_val.view(rt).unwrap() else { panic!("expected compressed Prop in e_assignment") };
         assert!(matches!(sc.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
         let orig_val = phm::id_value(ctx_b.borrow().e_assignment(), b_chain_name.borrow()).unwrap();
-        assert!(matches!(orig_val.view(rt).unwrap(), lean::ExprView::MVar(_)), "original tracked ctx_b must not be mutated");
+        assert!(matches!(orig_val.view(rt).unwrap(), lean::ExprView::Mvar(_)), "original tracked ctx_b must not be mutated");
 
         // Syncing `out_comp_mctx` restores `ctx_b`'s tracked version via `CompressedAlias` and replays compression.
         sync(rt, out_comp_mctx.borrow()).unwrap();
