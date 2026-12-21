@@ -17,11 +17,15 @@ macro "badMissing" : command => pure ⟨Syntax.missing⟩
 badMissing
 
 syntax (name := declinedCommand) "declined" : command
-@[command_elab declinedCommand] def decline : CommandElab := fun _ => throwUnsupportedSyntax
+@[command_elab declinedCommand] def decline : CommandElab := fun _ => do
+  IO.println "elaborator tried"
+  throwUnsupportedSyntax
 declined
 
 syntax (name := declinedMacro) "declined_macro" : command
-@[macro declinedMacro] def declineMacro : Macro := fun _ => Macro.throwUnsupported
+@[macro declinedMacro] def declineMacro : Macro := fun _ => do
+  dbg_trace "macro tried"
+  Macro.throwUnsupported
 declined_macro
 
 #check List

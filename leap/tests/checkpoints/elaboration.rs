@@ -887,5 +887,7 @@ fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
         "elaboration function for `declinedMacro` has not been implemented",
     ], "{messages}");
     assert!(messages.contains("unexpected syntax\n  declined\n"), "{messages}");
+    assert_eq!(messages.matches("elaborator tried").count(), 1, "{messages}");
+    assert_eq!(messages.matches("macro tried").count(), 1, "{messages}");
     assert!(messages.contains(": info: List.{u}"), "{messages}");
 }

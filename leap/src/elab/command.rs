@@ -727,7 +727,7 @@ impl<C: Core> Elab<C> {
                         return self.elab_command_expansion(syntax, &x, schedule);
                     }
                     Some(Err(e)) => return Err(e),
-                    _ => {}
+                    None => {}
                 }
             } else if k == self.k.declaration || k == self.k.mutual_cmd {
                 // Lean's builtin macros of these kinds are the native elaborator's (`expandDefContract`,
@@ -853,8 +853,10 @@ impl<C: Core> Elab<C> {
             return self.elab_namespaced_declaration(syntax, ns, &decl);
         }
         // Command elaborators a dependency or the module declares for a kind the native elaborator takes come first.
-        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_user_command(stx)) {
-            return r;
+        use super::lean_meta::CommandStep;
+        let user = self.with_command_aux_names(|me| me.lean_meta_user_command(stx))?;
+        if matches!(user, CommandStep::Ran) {
+            return Ok(());
         }
         if let Some(r) = self.with_scope_options(|me| me.syntax_command(stx)) {
             return r;
@@ -919,8 +921,11 @@ impl<C: Core> Elab<C> {
         }
         // Lean's command elaborators run on the command state's name generator, with terms as written
         // so quotation expansion and recovery take place during term elaboration.
-        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_command(stx)) {
+        if let Some(r) = self.with_command_aux_names(|me| me.lean_meta_core_command(stx)) {
             return r;
+        }
+        if matches!(user, CommandStep::Declined) {
+            return self.unexpected_command_syntax(stx);
         }
         use crate::meta::msg_data::MsgData;
         self.throw_msg(crate::md!["elaboration function for `", MsgData::Name(kind), "` has not been implemented"])
