@@ -204,9 +204,10 @@ PY
 }
 
 # 1. The shipped image: a build that reads no proof fetches nothing. The snapshot came with the visibility cache the
-# producer's build added to it, which this build reads rather than makes.
+# producer's build added to it and its parser caches, which this build reads rather than makes.
 consumer image
 ls "$HOME"/.cache/leap/snapshots/*/module-visibility.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its visibility cache"
+ls "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its parser import plan"
 before=$(partial)
 stop
 leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "image: the build over the shipped image failed with the server down"; }
