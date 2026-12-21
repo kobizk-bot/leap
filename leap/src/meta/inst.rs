@@ -79,8 +79,6 @@ pub struct Caches {
     /// Discrimination-tree keys and arguments of metavariable-free terms, by term, root position, match mode,
     /// transparency and configuration.
     pub dt_key: FxHashMap<(Expr, u32), (super::discr::Key, Vec<Expr>)>,
-    /// Lazy per-node subtree visibility caches for shared discrimination tries (`InstTrie`, `SimpMatchTree`).
-    pub flat_vis: super::discr::TrieVisCaches,
     /// The constructor's type instantiated with the parameters, by structure type (of a projected term).
     pub ctor_type: FxHashMap<Expr, Expr>,
     /// Reusable scratch buffers for `DelayedPass2`.
@@ -105,7 +103,6 @@ impl Caches {
         crate::shared::clear_map(&mut self.inst_pos);
         crate::shared::clear_map(&mut self.inst_levels);
         crate::shared::clear_map(&mut self.dt_key);
-        self.flat_vis.clear();
         crate::shared::clear_map(&mut self.ctor_type);
         self.pass2.clear();
         self.ticks = 0;
@@ -130,7 +127,6 @@ impl Default for Caches {
             inst_pos: FxHashMap::default(),
             inst_levels: FxHashMap::default(),
             dt_key: FxHashMap::default(),
-            flat_vis: super::discr::TrieVisCaches::default(),
             ctor_type: FxHashMap::default(),
             pass2: Pass2Buffers::default(),
             ticks: 0,
