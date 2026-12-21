@@ -357,17 +357,34 @@ impl Frontend {
         };
         let mut cats: rustc_hash::FxHashSet<Name> = self.scope().cats.keys().copied().collect();
         let mut compiled = im::Vector::new();
-        for (module, e) in raw.iter() {
-            match ps.read(src, &cats, e) {
-                Ok(x) => {
-                    if let crate::parse::engine::Scoped::Category(c, _) = &x {
+        for item in raw.iter() {
+            match item {
+                crate::parse::engine::DeferredScoped::Flat(flat_entry) => {
+                    let prev_len = compiled.len();
+                    ps.decode_deferred_flat(*flat_entry, &mut compiled);
+                    for entry in compiled.iter().skip(prev_len) {
+                        if let crate::parse::engine::Scoped::Category(c, _) = entry {
+                            cats.insert(*c);
+                        }
+                    }
+                }
+                crate::parse::engine::DeferredScoped::Decoded(entry) => {
+                    if let crate::parse::engine::Scoped::Category(c, _) = entry {
                         cats.insert(*c);
                     }
-                    compiled.push_back(x);
+                    ps.push_deferred_scoped(entry.clone(), &mut compiled);
                 }
-                Err(err) => {
-                    ps.failures.push((Name::ANON, format!("{module}: {err}")));
-                }
+                crate::parse::engine::DeferredScoped::Raw(module, e) => match ps.read(src, &cats, e) {
+                    Ok(x) => {
+                        if let crate::parse::engine::Scoped::Category(c, _) = &x {
+                            cats.insert(*c);
+                        }
+                        compiled.push_back(x);
+                    }
+                    Err(err) => {
+                        ps.failures.push((Name::ANON, format!("{module}: {err}")));
+                    }
+                },
             }
         }
         for scope_rc in &mut self.scopes {

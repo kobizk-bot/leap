@@ -107,10 +107,11 @@ pub(crate) fn set_next_scope(n: u64) {
     });
 }
 
-/// The command-local quotation context fields (`idx`, `next`, `realizing`), leaving the monotonic
-/// `used` set shared across the module untouched.
+/// The quotation context of a command, including the module qualifying
+/// its scopes on a reader thread. The owner allocates context indices.
 #[derive(Clone, Copy)]
 pub(crate) struct SavedQuotScope {
+    module: Option<Name>,
     idx: Option<u32>,
     next: u64,
     realizing: bool,
@@ -119,7 +120,7 @@ pub(crate) struct SavedQuotScope {
 pub(crate) fn save_quot_scope() -> SavedQuotScope {
     QUOT.with(|q| {
         let q = q.borrow();
-        SavedQuotScope { idx: q.idx, next: q.next, realizing: q.realizing }
+        SavedQuotScope { module: q.module, idx: q.idx, next: q.next, realizing: q.realizing }
     })
 }
 
@@ -127,6 +128,7 @@ pub(crate) fn with_quot_scope<T>(saved: SavedQuotScope, f: impl FnOnce() -> T) -
     let prev = QUOT.with(|q| {
         let mut q = q.borrow_mut();
         SavedQuotScope {
+            module: std::mem::replace(&mut q.module, saved.module),
             idx: std::mem::replace(&mut q.idx, saved.idx),
             next: std::mem::replace(&mut q.next, saved.next),
             realizing: std::mem::replace(&mut q.realizing, saved.realizing),
@@ -135,6 +137,7 @@ pub(crate) fn with_quot_scope<T>(saved: SavedQuotScope, f: impl FnOnce() -> T) -
     let r = f();
     QUOT.with(|q| {
         let mut q = q.borrow_mut();
+        q.module = prev.module;
         q.idx = prev.idx;
         q.next = prev.next;
         q.realizing = prev.realizing;

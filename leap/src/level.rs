@@ -84,9 +84,38 @@ pub(crate) struct PublishedLevels {
     list_map: Arc<RwLock<hashbrown::HashTable<Levels>>>,
 }
 
+/// A reader owns the reservations and front caches across jobs. There
+/// must be no live entries or references into the previous environment.
+pub(crate) struct LevelBuffers(LevelStore);
+
+impl Default for LevelBuffers {
+    fn default() -> Self { Self(LevelStore::empty()) }
+}
+
+impl LevelStore {
+    pub(crate) fn into_buffers(mut self) -> LevelBuffers {
+        self.prefix = None;
+        self.nodes.truncate(0);
+        self.flags.truncate(0);
+        self.lists.truncate(0);
+        self.list_data.truncate(0);
+        self.list_flags.truncate(0);
+        self.pnodes.truncate(0);
+        self.pflags.truncate(0);
+        self.plists.truncate(0);
+        self.plist_data.truncate(0);
+        self.plist_flags.truncate(0);
+        self.map.write(|map| map.clear());
+        self.list_map.write(|map| map.clear());
+        self.invalidate_front();
+        self.invalidate_list_front();
+        self.base = (0, 0, 0);
+        LevelBuffers(self)
+    }
+}
+
 impl PublishedLevels {
-    pub(crate) fn branch(self) -> LevelStore {
-        let mut store = LevelStore::empty();
+    pub(crate) fn branch(self, LevelBuffers(mut store): LevelBuffers) -> LevelStore {
         store.first = (self.base.nodes.as_slice().len(), self.base.lists.as_slice().len());
         store.pfirst = (self.persisted.nodes.as_slice().len(), self.persisted.lists.as_slice().len());
         store.prefix = Some(Box::new(self));
@@ -1009,7 +1038,7 @@ mod publication_tests {
         let later = owner.param(Name(2));
         let later_list = owner.list(&[later]);
         let reader = std::thread::spawn(move || {
-            let mut reader = published.branch();
+            let mut reader = published.branch(Default::default());
             assert_eq!(reader.mk(LNode::Zero), Level::default());
             assert_eq!(reader.param(Name(1)), base);
             assert_eq!(reader.list(&[base]), base_list);

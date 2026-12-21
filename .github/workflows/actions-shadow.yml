@@ -1,0 +1,44 @@
+# The CI's checks job (bench/ci/job.sh run checks) on GitHub's hosted runners, beside the host's CI: the non-required
+# check `Actions / checks` of each pull request to main or next and each merge group, with no secrets and a read-only
+# token (bench-internal's actions-ci.md). Actions and Lean's installer are pinned by commit.
+name: Actions shadow
+on:
+  pull_request:
+    branches: [main, next]
+  merge_group:
+    branches: [main, next]
+permissions:
+  contents: read
+concurrency:
+  group: actions-shadow-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: Actions / checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      # The merge (a pull request's merge with its base, or the merge group) with the whole history: the landing guards
+      # read the base branch's last two weeks.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Type-check and test the CI's Python
+        run: |
+          python -m pip install --require-hashes -r bench/ci/requirements-mypy.txt
+          python -m mypy --strict bench/ci/actions_job.py bench/ci/test_actions_job.py
+          python -B -m unittest discover -s bench/ci -p 'test_actions_job.py'
+      - name: Lean's toolchain manager
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $RUNNER_TEMP/elan-init.sh" | sha256sum -c
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          # leap's and lean-rt's build scripts run the pinned toolchain's lean by its path, not through elan's shims.
+          "$HOME/.elan/bin/elan" toolchain install "$(cat leap/lean-meta/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: checks
+        run: python bench/ci/actions_job.py checks "$RUNNER_TEMP/out"
