@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 //! A lane cannot rely on its log, a checkpoint or even a new directory entry to report a full disk.
 //! Linux abstract sockets carry complete diagnostics from workers to the supervisor and from there to the
-//! CLI. Only the supervisor decides which warning to keep. A required write failure takes precedence.
+//! CLI. Only the supervisor decides which warning to keep. A fatal build error takes precedence.
 
 use std::io::{self, Write};
 use std::os::linux::net::SocketAddrExt;
@@ -124,11 +124,19 @@ fn stop(parent: Option<&str>, message: &str) -> ! {
 
 pub(crate) fn fatal(what: impl std::fmt::Display, error: io::Error) -> ! {
     let message = format!("{what}: {error}");
+    fail_if_supervised(&message);
+    stop(None, &message)
+}
+
+/// Abort a supervised build with a single diagnostic. An editor handles the error in its own session.
+pub(crate) fn fail_if_supervised(message: &str) {
     if let Some(s) = supervisor() {
         check();
-        stop(s.parent.as_deref(), &message);
+        stop(s.parent.as_deref(), message);
     }
-    stop(std::env::var(DESTINATION).ok().as_deref(), &message)
+    if let Ok(parent) = std::env::var(DESTINATION) {
+        stop(Some(&parent), message);
+    }
 }
 
 pub(super) fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {

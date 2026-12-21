@@ -480,6 +480,11 @@ fn a_constant_realized_twice_has_one_exported_axioms_entry() {
     ]);
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
     assert!(messages.contains("names 1, constants 1, axiom entries 1"), "{messages}");
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert!(log.contains("proof reader: completed=2 resumed=0 "), "{log}");
+    let from_readers = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    assert_eq!(messages, from_readers, "{log}");
 }
 
 /// The splitter an attribute realizes after its definition compiles (`@[grind]`'s equations of an overlapping match)
@@ -549,4 +554,296 @@ fn restored_module_keeps_method_specs() {
         ("LEAP_BUILD_CHECKPOINTS", checkpoints),
     ]);
     assert_eq!(statuses(&second, &stderr), ["CompPoly"], "Bias is restored from checkpoint, not re-elaborated");
+}
+
+/// A declaration's type can have its own auxiliaries. An attribute can also
+/// generate new declarations using the proof. Check the owner, readers,
+/// kernel and frontend linters together across both ordering boundaries.
+#[test]
+fn shared_proof_versions_match_owner_messages_and_checked_output() {
+    let source = include_str!("../fixtures/published_proofs.lean");
+    let project = fixture(&[("CompPoly", source)]);
+    let owner = project.0.join("owner");
+    let workers = project.0.join("readers");
+    let run = |out: &std::path::Path, width: &str| {
+        let stderr = run_build(&project, out, "CompPoly", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        assert_eq!(statuses(out, &stderr), ["CompPoly"], "{stderr}");
+        (stderr, rows(out).remove(0))
+    };
+    let (_, reference) = run(&owner, "0");
+    let (stderr, actual) = run(&workers, "2");
+    for key in ["irCompatible", "irDifference"] {
+        assert_eq!(actual[key], reference[key], "{key}: {stderr}");
+    }
+    assert!(stderr.contains("proof reader: completed=15 "), "{stderr}");
+    let messages = |out: &std::path::Path| std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+    let expected = messages(&owner);
+    assert!(expected.contains("from the proof"), "{expected}");
+    assert_eq!(expected.matches("is not explicitly referenced").count(), 1, "{expected}");
+    assert_eq!(messages(&workers), expected);
+    for filename in ["CompPoly.jsonl", "CompPoly.bin"] {
+        let a = std::fs::read(owner.join(filename)).unwrap();
+        let b = std::fs::read(workers.join(filename)).unwrap();
+        if a != b {
+            let at = a.iter().zip(b.iter()).position(|(x, y)| x != y).unwrap_or(a.len());
+            panic!("different {filename} from byte {at} out of {} and {}: {stderr}", a.len(), b.len());
+        }
+    }
+    assert_eq!(actual["selfDigests"], reference["selfDigests"]);
+}
+
+/// A proof can run user-defined metaprograms. Its writes are visible
+/// exactly once, including through an explicit demand for the proof.
+#[test]
+fn a_proof_with_an_initialized_reference_finishes_on_the_owner() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+initialize observations : IO.Ref Nat ← IO.mkRef 0
+
+elab "observeProof" : tactic => do
+  observations.modify (· + 1)
+  logInfo "observed proof"
+
+elab "checkedType " n:ident : term => do
+  let .thmInfo info ← getConstInfo n.getId | throwError "expected theorem"
+  if info.value.hasSorry then throwError "missing proof in the next header"
+  return info.type
+"#;
+    let use_proof = r#"import Aeneas
+open Lean Elab Command
+
+theorem beforeEffect : True := by trivial
+theorem effectful : True := by
+  observeProof
+  exact beforeEffect
+theorem afterEffect (p : True) : checkedType effectful := p
+
+run_cmd do
+  let .thmInfo info ← getConstInfo `effectful | throwError "expected theorem"
+  if info.value.hasSorry then throwError "missing proof"
+  logInfo m!"observations {← observations.get}"
+"#;
+    let files = [("Aeneas", source), ("AeneasMeta", use_proof)];
+    let project = fixture(&files);
+    let uses = |path: &std::path::Path| {
+        std::fs::read_to_string(path.join("AeneasMeta.jsonl")).unwrap().lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record.get("extraModUse").is_some()).collect::<Vec<_>>()
+    };
+    let expected = uses(&scratch().join("fixture-stock").join(stock_key(&project, &files)));
+    let run = |width: &str| {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+        assert_eq!(row["status"], "built", "{row}\n{log}");
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert!(messages.contains("observations 1"), "{messages}");
+        assert_eq!(messages.matches("observed proof").count(), 1, "{messages}");
+        if width == "2" { assert!(log.contains("command reader retired: initialized reference write"), "{log}"); }
+        let actual = uses(&out);
+        assert_eq!(actual, expected, "proof readers {width}");
+        (messages, row["selfDigests"].clone())
+    };
+    assert_eq!(run("0"), run("2"));
+}
+
+/// An initialized reference can hold expressions from a native lookup.
+/// After an owner update the next proof must read those same Lean terms.
+#[test]
+fn proof_readers_resume_after_owner_caches_terms() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+initialize cachedTypes : IO.Ref (Array Expr) ← IO.mkRef #[]
+
+elab "checkCached " n:ident : tactic => do
+  let some type := (← cachedTypes.get).back? | throwError "empty cache"
+  unless type == (← getConstInfo n.getId).type do throwError "different cached type"
+  evalTactic (← `(tactic| trivial))
+"#;
+    let use_cache = r#"import Aeneas
+open Lean Elab Command
+
+theorem beforeCache : True := by trivial
+run_cmd do
+  let type := (← getConstInfo ``List.map).type
+  cachedTypes.modify (·.push type)
+theorem firstRead : True := by checkCached List.map
+run_cmd do
+  let type := (← getConstInfo ``Nat.add).type
+  cachedTypes.modify (·.push type)
+theorem secondRead : True := by checkCached Nat.add
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_cache)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert!(log.contains("proof reader: completed=3 resumed=0 "), "{log}");
+    let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+    assert_eq!(row["status"], "built", "{row}\n{log}");
+    for file in ["AeneasMeta.jsonl", "AeneasMeta.bin"] {
+        assert_eq!(std::fs::read(project.0.join("out").join(file)).unwrap(), std::fs::read(out.join(file)).unwrap());
+    }
+}
+
+/// A declaration attribute can use the proof immediately, including the
+/// matchers that were created inside the theorem's asynchronous branch.
+#[test]
+fn an_attribute_sees_the_proofs_nested_declarations() {
+    let source = r#"import Lean
+open Lean
+
+syntax (name := check_nested) "check_nested" : attr
+
+initialize registerBuiltinAttribute {
+  name := `check_nested
+  descr := "read a matcher's declaration from the proof"
+  add := fun decl _ _ => do
+    let .thmInfo info ← getConstInfo decl | throwError "expected a theorem"
+    let mut found := false
+    for name in info.value.getUsedConstants do
+      if (privateToUserName decl).isPrefixOf (privateToUserName name) then
+        let _ ← getConstInfo name
+        if (← Meta.getMatcherInfo? name).isSome then
+          found := true
+    unless found do throwError "missing matcher metadata"
+}
+"#;
+    let use_attr = r#"import Aeneas
+
+@[check_nested] theorem casesNat (n : Nat) : n = n :=
+  match n with
+  | 0 => rfl
+  | k+1 => congrArg Nat.succ (Eq.refl k)
+
+@[check_nested] private theorem casesBool (b : Bool) : b = b :=
+  match b with
+  | true => rfl
+  | false => rfl
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_attr)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert!(log.contains("proof reader: completed=2 resumed=0 "), "{log}");
+    let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+    assert_eq!(row["status"], "built", "{row}\n{log}");
+    for file in ["AeneasMeta.jsonl", "AeneasMeta.bin"] {
+        assert_eq!(std::fs::read(project.0.join("out").join(file)).unwrap(), std::fs::read(out.join(file)).unwrap());
+    }
+}
+
+/// A tactic can catch an immediate kernel refusal. The branch keeps
+/// the preliminary declaration while the kernel retains its axiom.
+#[test]
+fn an_interrupted_proof_keeps_the_checked_auxiliary() {
+    let source = r#"import Lean
+open Lean Elab Tactic
+
+elab "refuseAux" : tactic => do
+  let some parent ← Term.getDeclName? | throwError "expected declaration"
+  let name := parent ++ `bad
+  let check : CoreM Unit := do
+    let returned ← try
+      withOptions (Elab.async.set · false) do
+        addDecl (.thmDecl { name, levelParams := [], type := mkConst ``True, value := mkNatLit 0 })
+      pure true
+    catch _ => pure false
+    if returned then throwError "accepted invalid declaration"
+    unless (← getEnv).contains name do throwError "missing preliminary constant"
+  liftM check
+"#;
+    let use_aux = r#"import Aeneas
+open Lean
+
+theorem catches : True := by
+  refuseAux
+  trivial
+
+run_meta do
+  let some (.axiomInfo _) := (← getEnv).toKernelEnv.find? `catches.bad
+    | throwError "missing checked axiom"
+"#;
+    let project = check_project(&[("Aeneas", source), ("AeneasMeta", use_aux)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert!(log.contains("proof reader: completed=0 resumed=1 "), "{log}");
+    let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+    assert_eq!(row["status"], "built", "{row}\n{log}");
+    for file in ["AeneasMeta.jsonl", "AeneasMeta.bin"] {
+        assert_eq!(std::fs::read(project.0.join("out").join(file)).unwrap(), std::fs::read(out.join(file)).unwrap());
+    }
+}
+
+/// A proof first requests a congruence theorem. An attribute on its
+/// statement then requests the same name on the main branch.
+#[test]
+fn an_attribute_promotes_a_realization_read_from_a_proof() {
+    let source = r#"module
+public import Init
+public section
+
+namespace CheckedIndex
+
+def descend (n : Nat) (i : Nat) (_h : i < n) : Nat :=
+  if step : i + 1 < n then descend n (i + 1) step else n
+termination_by n - i
+decreasing_by exact Nat.sub_succ_lt_self _ _ _h
+
+@[simp, grind =]
+theorem descend_eq (n i : Nat) (h : i < n) : descend n i h = n := by
+  induction i, h using descend.induct with
+  | case1 i h step ih =>
+    unfold descend
+    simp [step, ih]
+  | case2 i h step =>
+    unfold descend
+    simp [step]
+
+end CheckedIndex
+"#;
+    let project = check_project(&[("CompPoly", source)]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert!(log.contains("proof reader: completed=1 resumed=0 "), "{log}");
+    assert_eq!(statuses(&out, &log), ["CompPoly"], "{log}");
+    let expected = rows(&project.0.join("out")).remove(0);
+    let actual = rows(&out).remove(0);
+    assert_eq!(actual["selfDigests"], expected["selfDigests"], "{log}");
+}
+
+/// A macro can leave exactly one theorem or introduce declarations that
+/// need to finish together. The syntax before expansion is only a hint.
+#[test]
+fn proof_admission_checks_macro_expansions() {
+    let source = r#"import Lean
+open Lean Parser Command
+
+syntax (name := claim) declModifiers group("claim " declId ppIndent(declSig) declVal) : command
+@[macro «claim»] def expandClaim : Macro := fun stx => do
+  let stx := stx.modifyArg 1 fun stx =>
+    let stx := stx.modifyArg 0 (mkAtomFrom · "theorem" (canonical := true))
+    stx.setKind ``Parser.Command.theorem
+  pure <| stx.setKind ``Parser.Command.declaration
+
+syntax (name := pairCmd) declModifiers group("pairOf " declId ppIndent(declSig) declVal) : command
+macro_rules
+  | `(pairOf $n:ident : $ty := $t) => `(theorem $n : $ty := helper where helper : $ty := $t)
+"#;
+    let use_macro = r#"import Aeneas
+
+claim one : True := by trivial
+claim two : True := one
+pairOf three : True := two
+claim four : True := three
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", use_macro)]);
+    let run = |width: &str| {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+        assert_eq!(row["status"], "built", "{row}\n{log}");
+        if width == "2" { assert!(log.contains("proof reader: completed=3 resumed=0 "), "{log}"); }
+        (row["selfDigests"].clone(), std::fs::read(out.join("AeneasMeta.jsonl")).unwrap())
+    };
+    assert_eq!(run("0"), run("2"));
 }

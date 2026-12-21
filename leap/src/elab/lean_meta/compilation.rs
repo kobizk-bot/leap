@@ -2,7 +2,7 @@
 //! checked extension writes and snapshot tasks belong to that command,
 //! even if the command thread has already advanced to its next phase.
 #![forbid(unsafe_code)]
-use super::{COMPILER_CELLS, Elab, Meta, MetaHost, command_runtime, env, frame, lend::Lend, lint_worker::LogRoots};
+use super::{COMPILER_CELLS, Elab, Meta, MetaHost, command_runtime, env, frame, lend::Lend, lint_worker::LogRoots, options};
 use crate::core::Core;
 use crate::elab::{command_state::PublishedCommand, hygiene};
 use crate::meta::Meta as Native;
@@ -15,6 +15,15 @@ use lean_rt::views::{FrameSpec, Syntax};
 
 type Runtime<C> = Rt<MetaHost<C>>;
 type Result<T> = std::result::Result<T, String>;
+
+/// A command frame keeps its quotation scope and name generator. Its
+/// metavariable checkpoint belongs to the runtime executing it, including
+/// when a reader yields the command back to the owner.
+fn enter_frame<C: Core>(rt: &mut Runtime<C>, spec: Obj<FrameSpec>) -> lean_rt::interp::R<Obj<FrameSpec>> {
+    let mut frame = spec.into_mut();
+    frame.set_mctx(super::state::initial(rt, &[])?);
+    Ok(frame.into_obj())
+}
 
 /// State shared by successive compiler invocations: the closed-term
 /// cache at declaration time and occurrences of each declaration group.
@@ -58,6 +67,9 @@ impl Cells {
 struct Input {
     command: PublishedCommand,
     spec: usize,
+    frozen: usize,
+    opts: crate::meta::Opts,
+    options: options::PublishedOptions,
     action: usize,
     cells: Cells,
     messages: LogRoots,
@@ -86,7 +98,9 @@ pub(crate) struct Pending {
 impl Input {
     fn capture<C: Core>(
         rt: &mut Runtime<C>, spec: &Obj<FrameSpec>, action: &Obj,
-    ) -> Result<(Self, command_runtime::Version, Vec<env::State>)> {
+    ) -> Result<(Self, command_runtime::Prepared, Vec<env::State>)> {
+        let opts = *rt.elab().m.opts();
+        let options = options::SavedOptions::capture().publish(rt).map_err(|Trap(t)| t)?;
         let command = rt.elab().command.publish().ok_or("pending realization diagnostics")?;
         let module = rt.elab().module;
         let frozen = env::freeze_current(rt, module).map_err(|Trap(t)| t)?;
@@ -100,72 +114,67 @@ impl Input {
         let position = rt.elab().command_pos;
         let scope = rt.elab().command_scope;
         let quotation = hygiene::save_quot_scope();
-        let version = command_runtime::Version::capture(rt, frozen.borrow(), &roots)?;
-        Ok((Self { command, spec, action, cells, messages, position, scope, quotation }, version, roots.into_values()))
+        let environment = roots.add(frozen.borrow());
+        let version = command_runtime::Version::capture(rt, frozen.borrow(), &mut roots)?.prepare(rt)?;
+        Ok((Self { command, spec, frozen: environment, opts, options, action, cells, messages, position, scope, quotation },
+            version, roots.into_values()))
     }
 
     fn run(self, e: &mut Elab<Native>, values: Vec<Obj>) -> std::result::Result<Output, command_runtime::Decline> {
         let spec = values[self.spec].clone().downcast::<FrameSpec>()?;
         let action = values[self.action].clone();
-        let frozen = spec.borrow().env().to_owned();
-        let messages = self.messages.read(&values)?;
+        e.command = self.command.into_local();
+        e.command_pos = self.position;
+        e.command_scope = self.scope;
+        e.messages = self.messages.read(&values)?;
+        e.m.opts = self.opts;
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
+        let rt = &mut layer.rt;
         let position = Obj::<Nat>::small(self.position as usize);
-        lean_rt::calls::set_command_pos(&mut layer.rt, position, Erased).map_err(|Trap(t)| t)?;
-        let saved_cells = Cells::current(&mut layer.rt)?;
-        if let Err(error) = self.cells.install(&mut layer.rt, &values) {
-            Cells::restore(&mut layer.rt, saved_cells)?;
-            return Err(error.into());
-        }
-        let result = env::with_command_context(
-            &mut layer.rt,
-            frozen.borrow(),
-            |e, outer| {
-                e.command = self.command.into_local();
-                e.command_pos = self.position;
-                e.command_scope = self.scope;
-                e.in_file = outer.in_file;
-                e.file_text = outer.file_text.clone();
-                std::mem::swap(&mut e.file_lines, &mut outer.file_lines);
-                std::mem::swap(&mut e.project_options, &mut outer.project_options);
-                e.messages = messages;
-            },
-            |e| hygiene::with_quot_scope(self.quotation, || {
-                let mut meta = Meta::<Native>::enter(e).ok_or("no compiler runtime")?;
-                let mut roots = env::reader::Roots::default();
-                let before = {
-                    let e = meta.rt.elab();
-                    (e.effects.consts.len(), e.effects.entries.len(), e.command.realized_consts.len(),
-                        e.m.env().len(), e.info.trees.len())
-                };
-                let changes = meta.run_lean_command_impl(
-                    |_| Ok(spec),
-                    |rt, spec| lean_rt::calls::run_command(rt, spec, action.clone(), Obj::<Syntax>::missing(), Erased),
-                    |rt, before, after, _| {
-                        env::CheckedChanges::capture(rt, before.ref_handle(), after, &mut roots).map_err(|Trap(t)| t)
-                    },
-                ).map_err(command_runtime::Decline::Unexpected)?.ok_or_else(|| command_runtime::Decline::Unexpected("compileDecls: unsupported syntax".into()))?;
-                let rt = &mut meta.rt;
-                let e = rt.elab();
-                let after = (e.effects.consts.len(), e.effects.entries.len(), e.command.realized_consts.len(),
-                    e.m.env().len(), e.info.trees.len());
-                if after != before {
-                    return Err(command_runtime::Decline::Capture("compiler reader added declarations, realizations, entries or info trees".into()));
-                }
-                let cells = Cells::capture(rt, &mut roots)?;
-                let messages = LogRoots::capture(&rt.elab().messages, &mut roots)?;
-                let values = env::reader::Returned::capture(rt, &roots, &values)
-                    .map_err(command_runtime::Decline::Capture)?;
-                Ok(Output { changes, cells, messages, values })
-            }),
-            |e, outer| {
-                std::mem::swap(&mut e.file_lines, &mut outer.file_lines);
-                std::mem::swap(&mut e.project_options, &mut outer.project_options);
-            },
-        ).map_err(|Trap(t)| command_runtime::Decline::Unexpected(t));
-        Cells::restore(&mut layer.rt, saved_cells)?;
-        result?
+        drop(lean_rt::calls::set_command_pos(rt, position, Erased).map_err(|Trap(t)| t)?);
+        let saved_cells = Cells::current(rt)?;
+        let run = || -> std::result::Result<Output, command_runtime::Decline> {
+            self.cells.install(rt, &values)?;
+            env::with_reader_context(rt, values[self.frozen].borrow(), |rt| {
+                Ok(hygiene::with_quot_scope(self.quotation, || self.options.install().with(|| {
+                    compile(rt, spec, action, &values, self.frozen)
+                })))
+            }).map_err(|Trap(t)| command_runtime::Decline::Unexpected(t))?
+        };
+        let result = run();
+        Cells::restore(rt, saved_cells)?;
+        result
     }
+}
+
+fn compile(
+    rt: &mut Runtime<Native>, spec: Obj<FrameSpec>, action: Obj, inputs: &[Obj], frozen: usize,
+) -> std::result::Result<Output, command_runtime::Decline> {
+    use command_runtime::Decline;
+    let mut meta = Meta::<Native>::enter(rt.elab()).ok_or("no compiler runtime")?;
+    let mut roots = env::reader::Roots::default();
+    let effects = |e: &Elab<Native>| {
+        (e.effects.consts.len(), e.effects.entries.len(), e.command.realized_consts.len(),
+            e.m.env().len(), e.info.trees.len(), e.effects.parser.len(), e.realized_undo.len())
+    };
+    let before = effects(meta.rt.elab());
+    let changes = meta.run_lean_command_impl(
+        |rt| enter_frame(rt, spec),
+        |rt, spec| lean_rt::calls::run_command(rt, spec, action.clone(), Obj::<Syntax>::missing(), Erased),
+        |rt, before, after, _| {
+            env::CheckedChanges::capture(rt, before.ref_handle(), after, &mut roots).map_err(|Trap(t)| t)
+        },
+    )?.ok_or("compileDecls: unsupported syntax")?;
+    let rt = &mut meta.rt;
+    // A compiler plugin may demand a realization or add declarations.
+    // These have their own journal and kernel work on the owner.
+    if effects(rt.elab()) != before {
+        return Err(Decline::Capture("compiler changed the elaborator state".into()));
+    }
+    let cells = Cells::capture(rt, &mut roots)?;
+    let messages = LogRoots::capture(&rt.elab().messages, &mut roots)?;
+    let values = env::reader::Returned::capture(rt, &roots, inputs, frozen).map_err(Decline::Capture)?;
+    Ok(Output { changes, cells, messages, values })
 }
 
 impl Pending {
@@ -189,7 +198,7 @@ impl Pending {
                     let mut meta = Meta::<Native>::enter(e).ok_or("no command runtime")
                         .map_err(crate::meta::Ex::error)?;
                     let records = meta.run_lean_command_impl(
-                        |_| Ok(self.spec),
+                        |rt| enter_frame(rt, self.spec),
                         |rt, spec| lean_rt::calls::run_command(rt, spec, self.action.clone(), Obj::<Syntax>::missing(), Erased),
                         |rt, before, after, parser| super::take_up_environment(rt, before, after, Some(parser)),
                     ).map_err(crate::meta::Ex::error)?.ok_or("compileDecls: unsupported syntax")
@@ -209,7 +218,7 @@ impl Pending {
         };
         let mut layer = Meta::<Native>::enter(e).ok_or("no command runtime")?;
         let rt = &mut layer.rt;
-        let values = output.values.install(rt, &self.inputs)?;
+        let (values, _shared) = output.values.install(rt, &self.inputs)?;
         let messages = output.messages.read(&values)?;
         for &slot in &output.cells.0 {
             super::handles::make_lasting(&mut rt.host, values[slot].borrow(), lean_rt::obj::Ref::scalar(0))
@@ -246,7 +255,7 @@ pub(super) fn run<C: Core>(
     match Input::capture(rt, &spec, &action) {
         Ok((input, version, inputs)) => {
             let before = env::State::of(spec.borrow().env());
-            let result = match lane.submit(rt, version, move |e, values| input.run(e, values)) {
+            let result = match lane.submit(version, move |e, values| input.run(e, values)) {
                 Ok(result) => result,
                 Err(reason) => {
                     if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
@@ -264,6 +273,10 @@ pub(super) fn run<C: Core>(
                     return fallback;
                 }
             };
+            // The owner built a frame but did not run the action.
+            // Close the producing checkpoint before another callback.
+            super::state::restore_base(rt);
+            rt.host.sync.clear();
             let e = rt.elab();
             assert!(e.compilation.is_none());
             e.compilation = Some(Pending { before, inputs, result, spec, action: action.clone(), quotation, class_checks: Vec::new() });

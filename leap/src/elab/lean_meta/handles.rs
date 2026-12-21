@@ -544,30 +544,11 @@ impl Handles {
         assert!(self.retained_lmvars.iter().all(|&name| st.names.is_stable(name)));
     }
 
-    /// A command reader's private term and level IDs expire with its job.
-    /// Retire their handles after job roots have been released, so a later
-    /// job cannot reuse the same numeric ID for a different object.
+    /// Terms, levels, literals and lists enter the lasting tables only
+    /// after a stability check. Temporary names made while closing level
+    /// metavariables belong to the job even when retention failed.
     pub(super) fn retire_reader_private(&mut self, st: &crate::env::Store) {
-        self.lits.retain(|&id, _| st.ex.is_stable(Expr(id)));
-        self.lists.retain(|&id, _| st.lv.list_is_stable(crate::level::Levels(id)));
         self.retained_lmvars.retain(|&name| st.names.is_stable(name));
-        self.collect_lasting();
-        self.applications.clear();
-        self.term_front.clear();
-        let private_exprs: Vec<_> = self.lasting.iter()
-            .filter_map(|(&id, &slot)| (!st.ex.is_stable(Expr(id))).then_some((id, slot))).collect();
-        let private_levels: Vec<_> = self.lasting_lv.iter()
-            .filter_map(|(&id, &slot)| (!st.lv.is_stable(Level(id))).then_some((id, slot))).collect();
-        for (expr, id, slot) in private_exprs.into_iter().map(|(id, slot)| (true, id, slot))
-            .chain(private_levels.into_iter().map(|(id, slot)| (false, id, slot)))
-        {
-            if expr { self.lasting.remove(&id); } else { self.lasting_lv.remove(&id); }
-            if let Some(entry) = self.entries[slot].take() {
-                if let Some(live) = entry.retire_if_used(K_DEAD) { self.retired.push(live); }
-            }
-            self.free_lasting_slots.push(slot);
-        }
-        self.collect_lasting();
     }
 
     /// End the declaration: its handles become dead, its names are forgotten.
@@ -653,6 +634,10 @@ const CONV_FVAR_ALT: u8 = 4;
 const CONV_BUCKETS: usize = (CONV_MVAR | CONV_FVAR | CONV_FVAR_ALT) as usize + 1;
 
 impl Handles {
+    pub(super) fn fvar_alts_of(&self, id: Ref<'_, lean_rt::views::Name>) -> Option<&[u32]> {
+        self.fvar_alts.get(&NameRef(id)).map(Vec::as_slice)
+    }
+
     /// The engine's variable `x` for Lean's free variable ID `id` from now on. Converted terms that mention `id` stand
     /// for the variable it named before, so the conversions are released when that changes.
     pub fn map_fvar(&mut self, id: NameKey, x: u32) -> Option<u32> {
@@ -1519,7 +1504,7 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
     }
     match k {
         // `ModuleData`'s one constructor.
-        super::env::K_MODULE_DATA => Ok(0),
+        super::env::K_MODULE_DATA | super::env::reader::K_SAVED_REALIZATION => Ok(0),
         // `DiscrTree.Trie` has two constructors (`chain` = 0, `node` = 1).
         super::simp::trie::lazy::K_LAZY_TRIE | super::simp::trie::lazy::K_LAZY_INST_TRIE => {
             super::simp::trie::lazy::tag(rt, o)

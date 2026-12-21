@@ -27,6 +27,8 @@ pub use abi::*;
 
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
+/// Direct-mapped cache size for `image_ranges` lookups (power of two).
+const RANGE_CACHE_LEN: usize = 4096;
 
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
@@ -207,6 +209,9 @@ pub struct State {
     by_desc: rustc_hash::FxHashMap<usize, usize>,
     /// Sorted non-overlapping IR image address ranges of loaded image modules, for lazy `FunDesc` lookup.
     image_ranges: Vec<ImageRange>,
+    /// Direct-mapped cache of `partition_point(|r| r.end <= decl_addr)` indices in `image_ranges`
+    /// (`u16::MAX` = empty), turning both repeated module hits and non-native module gap misses into O(1) lookups.
+    range_cache: Box<[std::cell::Cell<u16>]>,
     /// The modules by the address of their initialized table, for the module of a slot.
     by_table: std::collections::BTreeMap<usize, usize>,
     /// Distinct `(prim_name, rule)` pairs already validated for this runtime.
@@ -266,6 +271,7 @@ impl State {
             modules: Vec::new(),
             by_desc: Default::default(),
             image_ranges: Vec::new(),
+            range_cache: (0..RANGE_CACHE_LEN).map(|_| std::cell::Cell::new(u16::MAX)).collect(),
             by_table: Default::default(),
             checked_prims: Default::default(),
             trap: None,
@@ -543,7 +549,11 @@ impl<H: Host> Rt<H> {
             }
         }
         if added_ranges {
-            self.native.as_mut().unwrap().image_ranges.sort_unstable_by_key(|r| r.begin);
+            let st = self.native.as_mut().unwrap();
+            st.image_ranges.sort_unstable_by_key(|r| r.begin);
+            for slot in st.range_cache.iter() {
+                slot.set(u16::MAX);
+            }
         }
         // Slots resolved before point at stubs, which reach the new native code too; linking them skips the stub.
         if decl_installed > 0 {
@@ -556,14 +566,35 @@ impl<H: Host> Rt<H> {
     #[inline]
     pub(crate) fn lookup_image_native_at(&self, decl_addr: usize) -> Option<(usize, NativeFn, bool)> {
         let st = self.native.as_ref()?;
-        if st.image_ranges.is_empty() {
+        let ranges = &st.image_ranges;
+        if ranges.is_empty() {
             return None;
         }
-        let i = st.image_ranges.partition_point(|r| r.end <= decl_addr);
-        let r = st.image_ranges.get(i)?;
-        if decl_addr < r.begin {
+        let slot = ((decl_addr >> 13).wrapping_mul(0x9e37_79b9)) & (RANGE_CACHE_LEN - 1);
+        let cached = st.range_cache[slot].get() as usize;
+        let r = if cached != u16::MAX as usize
+            && cached < ranges.len()
+            && decl_addr >= ranges[cached].begin
+            && decl_addr < ranges[cached].end
+        {
+            &ranges[cached]
+        } else if cached != u16::MAX as usize
+            && cached <= ranges.len()
+            && (cached == ranges.len() || decl_addr < ranges[cached].begin)
+            && (cached == 0 || decl_addr >= ranges[cached - 1].end)
+        {
             return None;
-        }
+        } else {
+            let i = ranges.partition_point(|r| r.end <= decl_addr);
+            if i < u16::MAX as usize {
+                st.range_cache[slot].set(i as u16);
+            }
+            let r = ranges.get(i)?;
+            if decl_addr < r.begin {
+                return None;
+            }
+            r
+        };
         let off = u32::try_from(decl_addr - r.begin).ok()?;
         let funs = st.modules[r.module].desc.funs();
         let j = funs.binary_search_by_key(&off, |fd| fd.decl).ok()?;

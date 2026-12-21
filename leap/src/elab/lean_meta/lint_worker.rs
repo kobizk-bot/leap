@@ -25,6 +25,7 @@ pub(crate) use command_runtime::Decline;
 /// The worker needs the current message log and the snapshot tasks before
 /// the linter adds its own tasks. A pending kernel failure stays with the
 /// owner, whose declaration slots determine where its messages go.
+#[derive(Clone, Copy)]
 pub(super) struct LogRoots {
     messages: Option<usize>,
     tasks: Option<usize>,
@@ -38,6 +39,24 @@ impl LogRoots {
         }
         Ok(Self {
             messages: log.lean.as_ref().map(|l| roots.add(l.0.borrow().erase())),
+            tasks: log.snapshot_tasks.as_ref().map(|t| roots.tasks(t.0.borrow())).transpose()?,
+            reported_errors: log.reported_errors,
+        })
+    }
+
+    /// A proof task inherits reported errors and the Lean log from its
+    /// header. Native diagnostics and older tasks stay with their owner.
+    pub(super) fn proof_parent(log: &MessageLog, roots: &mut env::reader::Roots) -> Self {
+        Self {
+            messages: log.lean.as_ref().map(|l| roots.add(l.0.borrow().erase())),
+            tasks: None,
+            reported_errors: log.has_errors(),
+        }
+    }
+
+    pub(super) fn proof_output(log: &MessageLog, roots: &mut env::reader::Roots) -> Result<Self> {
+        Ok(Self {
+            messages: None,
             tasks: log.snapshot_tasks.as_ref().map(|t| roots.tasks(t.0.borrow())).transpose()?,
             reported_errors: log.reported_errors,
         })
@@ -84,7 +103,7 @@ impl Input {
             Ok((t.lean_before, LogRoots::capture(&t.log, &mut roots)?))
         }).collect::<Result<_>>()?;
         let options = lint.saved_options.publish(rt).map_err(|Trap(t)| t)?;
-        let version = command_runtime::Version::capture(rt, lint.frozen_env.borrow(), &roots)?;
+        let version = command_runtime::Version::capture(rt, lint.frozen_env.borrow(), &mut roots)?;
         Ok(Self { version, command, options, info, frozen, messages, task_logs })
     }
 }
@@ -164,7 +183,8 @@ impl Input {
         let mut layer = Meta::<Native>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
         let info = pending.info;
         let frame = pending.frame;
-        let result = lane.submit(&mut layer.rt, self.version, move |e, values| {
+        let input = self.version.prepare(&mut layer.rt).map_err(Decline::Capture)?;
+        let result = lane.submit(input, move |e, values| {
             (|| -> Result<Output> {
             let task_logs = self.task_logs.into_iter().map(|(lean_before, log)| {
                 Ok(crate::elab::TaskLog { lean_before, log: log.read(&values)? })

@@ -345,6 +345,28 @@ impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
         Self { mapping, ptr, len: 0, plen: Cell::new(0), published: Cell::new(0), persistent_capacity, truncated: 0 }
     }
 
+    /// Start a new independent pair of segments. A published prefix can
+    /// outlive the writer, in which case its reservation stays with it.
+    pub fn recycle(mut self, persistent_capacity: usize) -> Self {
+        let cap = LOCAL_CAP.checked_add(persistent_capacity).expect("slab capacity overflow");
+        if self.published.get() != 0 || Arc::get_mut(&mut self.mapping).is_none()
+            || cap > self.mapping.bytes / size_of::<T>()
+        {
+            return Self::new(persistent_capacity);
+        }
+        self.truncate(0);
+        let persisted = self.plen.replace(0);
+        let size = size_of::<T>();
+        if self.truncated * size > 1 << 20 {
+            self.release_unused();
+        }
+        if persisted * size > 1 << 20 {
+            self.mapping.release_pages(LOCAL_CAP * size + (1 << 20), (LOCAL_CAP + persisted) * size);
+        }
+        self.persistent_capacity = persistent_capacity;
+        self
+    }
+
     #[inline(always)]
     fn slice(&self, start: usize, len: usize) -> &[T] {
         // SAFETY: callers only index initialized elements in the local or persistent segment.
@@ -615,6 +637,31 @@ pub fn collapse_heap() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recycling_a_slab_never_reuses_a_live_view() {
+        let mut slab = Slab::<u32, 16>::new(4);
+        slab.push(1);
+        slab.persist(2);
+        let view = slab.persisted_prefix();
+        let mut slab = slab.recycle(3);
+        assert!(slab.is_empty());
+        assert_eq!(slab.plen(), 0);
+        slab.persist(3);
+        assert_eq!(view.as_slice(), &[2]);
+        slab.push(4);
+        let local = slab.publish_prefix(1);
+        let mut slab = slab.recycle(2);
+        slab.push(5);
+        assert_eq!(local.as_slice(), &[4]);
+        let ptr = slab.ptr;
+        let mut slab = slab.recycle(1);
+        assert_eq!(ptr, slab.ptr);
+        assert_eq!(slab.persistent_capacity(), 1);
+        slab = slab.recycle(6);
+        for i in 0..6 { slab.persist(i); }
+        assert_eq!(slab.persisted(), &[0, 1, 2, 3, 4, 5]);
+    }
 
     #[test]
     fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {

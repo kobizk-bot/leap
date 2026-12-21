@@ -46,14 +46,115 @@ impl Block {
     }
 }
 
-/// A theorem either carries its term or points into an artifact. Decoding the
-/// latter memoizes the term in the reading runtime. The same source can have
-/// different expression IDs in two readers' private stores.
+/// The proof of a theorem. An artifact node or a pending installation
+/// can have different expression IDs in different readers' stores.
 #[derive(Clone, Copy, Debug)]
 pub enum LazyExpr {
     Ready(Expr),
     Mapped { module: u32, node: u32 },
+    Pending(usize),
 }
+
+/// A proof is relative to the store prefix at its signature. Completion
+/// never publishes an expression ID allocated after that prefix.
+#[derive(Clone, Default)]
+pub(crate) struct Proof(Arc<OnceLock<Attempt>>);
+
+pub(crate) struct ProofValue {
+    pub(crate) value: crate::branch_terms::BranchTerms,
+    pub(crate) nested: Option<Arc<crate::branch_terms::BranchDeclarations>>,
+}
+
+/// The owner can resume an effectful body using its original command
+/// version. Readers already in flight must leave before the write, so
+/// they only wait for the attempt and discard their speculative results.
+enum Attempt {
+    Complete(Option<ProofValue>),
+    Owner(OnceLock<Option<ProofValue>>),
+}
+
+pub(crate) struct ProofWriter(Proof);
+
+impl Proof {
+    pub(crate) fn channel() -> (Self, ProofWriter) {
+        let proof = Self::default();
+        (proof.clone(), ProofWriter(proof))
+    }
+
+    pub(crate) fn needs_owner(&self) -> bool {
+        matches!(self.0.wait(), Attempt::Owner(value) if value.get().is_none())
+    }
+
+    pub(crate) fn finish_on_owner(&self, value: Option<ProofValue>) {
+        let Attempt::Owner(cell) = self.0.wait() else { unreachable!("proof already completed") };
+        assert!(cell.set(value).is_ok(), "one owner per task");
+    }
+
+    fn result(&self, reader: bool) -> Option<&ProofValue> {
+        match self.0.wait() {
+            Attempt::Complete(value) => value.as_ref(),
+            Attempt::Owner(_) if reader => None,
+            Attempt::Owner(cell) => cell.get().expect("owner resolves the proof before reading its value").as_ref(),
+        }
+    }
+
+    fn abandoned(&self) -> bool {
+        match self.0.get() {
+            Some(Attempt::Complete(value)) => value.is_none(),
+            Some(Attempt::Owner(cell)) => cell.get().is_some_and(Option::is_none),
+            None => false,
+        }
+    }
+}
+
+impl ProofWriter {
+    pub(crate) fn finish(self, value: Option<ProofValue>) {
+        assert!(self.0.0.set(Attempt::Complete(value)).is_ok(), "one completion per proof");
+    }
+
+    pub(crate) fn request_owner(self) {
+        assert!(self.0.0.set(Attempt::Owner(OnceLock::new())).is_ok(), "one attempt per proof");
+    }
+}
+
+impl Drop for ProofWriter {
+    fn drop(&mut self) {
+        // Cancellation and a disconnected worker release every waiter.
+        let _ = self.0.0.set(Attempt::Complete(None));
+    }
+}
+
+/// Full declaration lookups can expose a matcher or auxiliary lemma
+/// before the command has reached the front of the kernel queue.
+struct NestedConstant {
+    constant: Const,
+    exported: crate::modules::Exported,
+    axiom: OnceLock<Box<Const>>,
+}
+
+impl NestedConstant {
+    fn get(&self, public: bool) -> Option<&Const> {
+        use crate::modules::Exported;
+        match (public, self.exported) {
+            (true, Exported::Absent) => None,
+            (true, Exported::Axiom) => Some(self.axiom.get_or_init(|| Box::new(self.constant.exported_axiom()))),
+            _ => Some(&self.constant),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ProofView {
+    nested: OnceLock<Vec<NestedConstant>>,
+    realizations: OnceLock<Vec<NestedConstant>>,
+}
+
+struct PendingTheorem {
+    signature: Const,
+    proof: Proof,
+}
+
+type PendingTheorems = im::HashMap<usize, Arc<PendingTheorem>, rustc_hash::FxBuildHasher>;
 
 impl From<Expr> for LazyExpr {
     #[inline]
@@ -70,7 +171,7 @@ impl LazyExpr {
     pub fn get_ready(&self) -> Option<Expr> {
         match *self {
             Self::Ready(e) => Some(e),
-            Self::Mapped { .. } => None,
+            Self::Mapped { .. } | Self::Pending(_) => None,
         }
     }
 
@@ -82,7 +183,7 @@ impl LazyExpr {
     #[inline]
     pub fn source(&self) -> Option<(u32, u32)> {
         match *self {
-            Self::Ready(_) => None,
+            Self::Ready(_) | Self::Pending(_) => None,
             Self::Mapped { module, node } => Some((module, node)),
         }
     }
@@ -92,6 +193,7 @@ impl LazyExpr {
     pub fn identity(&self) -> (u32, u32) {
         match *self {
             Self::Ready(e) => (e.0, u32::MAX),
+            Self::Pending(i) => (u32::MAX, u32::try_from(i).expect("constant index")),
             Self::Mapped { module, node } => (module, node),
         }
     }
@@ -237,9 +339,28 @@ pub(crate) struct PublishedStore {
     expressions: crate::expr::PublishedExpressions,
 }
 
+/// Reserved space for one reader's private suffix, independent of any prefix.
+#[derive(Default)]
+pub(crate) struct ReaderBuffers {
+    names: crate::name::NameBuffers,
+    levels: crate::level::LevelBuffers,
+    expressions: crate::expr::ExprBuffers,
+}
+
 impl PublishedStore {
-    pub(crate) fn branch(self) -> Store {
-        Store::from_parts(self.names.branch(), self.levels.branch(), self.expressions.branch())
+    pub(crate) fn branch(self, buffers: ReaderBuffers) -> Store {
+        Store::from_parts(self.names.branch(buffers.names), self.levels.branch(buffers.levels),
+            self.expressions.branch(buffers.expressions))
+    }
+}
+
+impl Store {
+    pub(crate) fn into_buffers(self) -> ReaderBuffers {
+        ReaderBuffers {
+            names: self.names.into_buffers(),
+            levels: self.lv.into_buffers(),
+            expressions: self.ex.into_buffers(),
+        }
     }
 }
 
@@ -1103,6 +1224,7 @@ impl<T: Copy> std::ops::Index<usize> for Journal<T> {
 }
 
 struct PublishedLocal {
+    pending: PendingTheorems,
     constants: ConstantPrefix,
     meta: MapPrefix<LocalMeta>,
     wide_lparams: crate::shared::Shared<rustc_hash::FxHashMap<usize, u32>>,
@@ -1110,6 +1232,10 @@ struct PublishedLocal {
 
 #[derive(Default)]
 struct LocalConstants {
+    pending: PendingTheorems,
+    // These terms have been interned in this store. An older version on
+    // another runtime decodes the same relative packet in its own store.
+    views: rustc_hash::FxHashMap<usize, ProofView>,
     inherited: ConstantPrefix,
     own: ConstantPrefix,
     meta: Journal<LocalMeta>,
@@ -1118,12 +1244,13 @@ struct LocalConstants {
 
 impl LocalConstants {
     fn publish(&self) -> PublishedLocal {
-        PublishedLocal { constants: self.own.clone(), meta: self.meta.publish(), wide_lparams: self.wide_lparams.clone() }
+        PublishedLocal { pending: self.pending.clone(), constants: self.own.clone(), meta: self.meta.publish(), wide_lparams: self.wide_lparams.clone() }
     }
 
     fn branch(view: PublishedLocal) -> Self {
         Self {
-            inherited: view.constants, own: ConstantPrefix::default(),
+            views: view.pending.keys().map(|&i| (i, ProofView::default())).collect(),
+            pending: view.pending, inherited: view.constants, own: ConstantPrefix::default(),
             meta: Journal::branch(view.meta), wide_lparams: view.wide_lparams,
         }
     }
@@ -1152,12 +1279,17 @@ impl LocalConstants {
         self.own.slot(index - self.inherited.len)
     }
 
-    fn push(&mut self, constant: Const) {
+    fn push(&mut self, constant: Const, proof: Option<Proof>) {
         let name = constant.name;
         let lparams = constant.lparams.len() as u32;
         let index = self.reserve_slot();
         self.push_meta(index, name, LOCAL_META_EAGER_MOD, 0, lparams);
-        self.own_slot(index).set(Box::new(constant)).expect("a new constant position");
+        if let Some(proof) = proof {
+            self.views.insert(index, ProofView::default());
+            self.pending.insert(index, Arc::new(PendingTheorem { signature: constant, proof }));
+        } else {
+            self.own_slot(index).set(Box::new(constant)).expect("a new constant position");
+        }
     }
 
     fn push_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) {
@@ -1184,6 +1316,11 @@ impl LocalConstants {
 
     #[inline]
     fn get_if_decoded(&self, index: usize) -> Option<&Const> {
+        // An older version must keep its own view even after the owner
+        // fills the slot with a term outside the older store prefix.
+        if !self.pending.is_empty() && let Some(p) = self.pending.get(&index) {
+            return Some(&p.signature);
+        }
         let slot = if index < self.inherited.len {
             self.inherited.get_slot(index)
         } else {
@@ -1205,7 +1342,7 @@ impl LocalConstants {
 impl FromIterator<Const> for LocalConstants {
     fn from_iter<T: IntoIterator<Item = Const>>(constants: T) -> Self {
         let mut out = Self::default();
-        for constant in constants { out.push(constant); }
+        for constant in constants { out.push(constant, None); }
         out
     }
 }
@@ -1582,7 +1719,51 @@ impl Env {
         match *value {
             LazyExpr::Ready(e) => e,
             LazyExpr::Mapped { module, node } => self.decode_lazy_expr(st, module, node),
+            LazyExpr::Pending(i) => self.proof_value(st, i, true),
         }
+    }
+
+    #[cold]
+    fn proof_value(&self, st: &Store, i: usize, projection: bool) -> Expr {
+        let Some(p) = self.consts.pending.get(&(i - self.imported_len())) else {
+            return self.at_eager(i).ready_value().expect("finished theorem");
+        };
+        if let Some(terms) = p.proof.result(st.names.is_reader()) {
+            if projection && let Some(nested) = &terms.nested {
+                self.read_realizations(st, i, &nested.realizations);
+            }
+            return terms.value.read(st).exprs[0];
+        }
+        // An abandoned branch keeps the signature for elaboration. The
+        // kernel never sees the fallback, as for an inline proof failure.
+        use crate::build::const_section::{InternSink, SharedStoreSink};
+        use crate::expr::E;
+        let mut sink = SharedStoreSink { st };
+        let sorry = sink.intern_name_str(Name::ANON, "sorryAx");
+        let bool_ = sink.intern_name_str(Name::ANON, "Bool");
+        let tt = sink.intern_name_str(bool_, "true");
+        let zero = sink.intern_level_list(&[LevelStore::ZERO]);
+        let nil = sink.intern_level_list(&[]);
+        let sorry = sink.intern_node(Node::of(E::Const(sorry, zero)));
+        let tt = sink.intern_node(Node::of(E::Const(tt, nil)));
+        let f = sink.intern_node(Node::of(E::App(sorry, p.signature.ty)));
+        sink.intern_node(Node::of(E::App(f, tt)))
+    }
+
+    /// Finalize the one slot allocated by the signature. Versions which
+    /// already hold it keep their own relative view of the same proof.
+    pub(crate) fn complete_proof(&mut self, st: &Store, i: usize) -> bool {
+        let local = i - self.imported_len();
+        let value = self.proof_value(st, i, false);
+        let pending = self.consts.pending.remove(&local).expect("pending theorem");
+        self.consts.views.remove(&local);
+        let mut c = pending.signature.clone();
+        let Kind::Thm { value: proof, .. } = &mut c.kind else { unreachable!() };
+        *proof = value.into();
+        self.consts.own_slot(local).set(Box::new(c)).expect("one completion per signature");
+        let committed = !pending.proof.abandoned();
+        if !committed { self.mark_commit_abandoned(i); }
+        committed
     }
 
     pub(crate) fn lazy_constants(&self, st: &Store, module: u32, root: u32) -> Vec<Name> {
@@ -1626,7 +1807,18 @@ impl Env {
     }
 
     pub(crate) fn is_commit_abandoned(&self, i: usize) -> bool {
-        !self.tables.commit_abandoned.is_empty() && self.tables.commit_abandoned.contains(&i)
+        (!self.tables.commit_abandoned.is_empty() && self.tables.commit_abandoned.contains(&i))
+            || self.pending_signature(i).is_some_and(|p| p.proof.abandoned())
+    }
+
+    fn pending_signature(&self, i: usize) -> Option<&PendingTheorem> {
+        if self.consts.pending.is_empty() { return None; }
+        self.consts.pending.get(&i.checked_sub(self.imported_len())?).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn has_pending_theorems(&self) -> bool { !self.consts.pending.is_empty() }
+    pub(crate) fn pending_theorem(&self, i: usize) -> Option<&Const> {
+        self.pending_signature(i).map(|p| &p.signature)
     }
 
     #[inline(always)]
@@ -1634,26 +1826,100 @@ impl Env {
         self.tables.kernel_only.len()
     }
 
+    /// A declaration read on another branch can mention realizations
+    /// outside its prefix. Keep their lookup view with that installation
+    /// until the module owner commits them in source order.
+    fn read_realizations(&self, st: &Store, i: usize, packet: &crate::branch_terms::BranchRealizations) {
+        use crate::build::const_section::{ConstSection, DecodeMemo, SharedStoreSink};
+        if packet.constants.is_empty() { return; }
+        self.consts.views[&(i - self.imported_len())].realizations.get_or_init(|| {
+            let sec = ConstSection::parse(&packet.constants).expect("a proof's declaration section");
+            let mut memo = DecodeMemo::default();
+            let mut sink = SharedStoreSink { st };
+            packet.exports.iter().enumerate().map(|(i, &exported)| NestedConstant {
+                constant: sec.decode_const(i, None, &mut sink, &mut memo), exported, axiom: OnceLock::new(),
+            }).collect()
+        });
+    }
+
+    pub(crate) fn proof_realization(&self, name: Name, public: bool) -> Option<(Name, usize, &Const)> {
+        self.consts.pending.iter().filter_map(|(&local, p)| {
+            let realized = self.consts.views[&local].realizations.get()?;
+            if self.index_of(p.signature.name) != Some(local + self.imported_len()) { return None; }
+            let c = realized.iter().find(|c| c.constant.name == name)?.get(public)?;
+            Some((p.signature.name, local + self.imported_len(), c))
+        }).min_by_key(|&(_, i, _)| i)
+    }
+
+    pub(crate) fn proof_declarations(&self, st: &Store, i: usize) -> Option<Arc<crate::branch_terms::BranchDeclarations>> {
+        let p = self.pending_signature(i)?;
+        p.proof.result(st.names.is_reader())?.nested.clone()
+    }
+
+    /// Lean's AsyncConsts.findRec? follows only branches whose user
+    /// prefix can contain the requested name, including private helpers
+    /// of public theorems. A lookup never forces an unrelated proof.
+    pub(crate) fn proof_parent(&self, st: &Store, name: Name) -> Option<(Name, usize)> {
+        if self.consts.pending.is_empty() || name == Name::ANON { return None; }
+        let names = &st.names;
+        let name = names.erase_macro_scopes(name);
+        let private = names.is_private(name);
+        self.consts.pending.iter().filter_map(|(&local, p)| {
+            let parent = names.erase_macro_scopes(p.signature.name);
+            if self.index_of(p.signature.name) != Some(local + self.imported_len()) { return None; }
+            if parent == name { return None; }
+            if !names.is_prefix_of(parent, name) {
+                if !private && !names.is_private(parent) { return None; }
+                let user = |n| {
+                    let mut parts = names.parts(n);
+                    if names.is_private(n) && let Some(i) = parts.iter().position(|p| matches!(p, crate::name::Part::Num(0))) {
+                        parts.drain(..=i);
+                    }
+                    parts
+                };
+                if !user(name).starts_with(&user(parent)) { return None; }
+            }
+            Some((p.signature.name, local + self.imported_len()))
+        }).max_by_key(|&(parent, _)| names.parts(parent).len())
+    }
+
+    pub(crate) fn nested_constant(&self, st: &Store, index: usize, n: Name, public: bool) -> Option<&Const> {
+        let local = index - self.imported_len();
+        let pending = self.consts.pending.get(&local)?;
+        let packet = pending.proof.result(st.names.is_reader())?.nested.as_ref()?;
+        let declarations = self.consts.views[&local].nested.get_or_init(|| {
+            let roots = packet.terms.read(st);
+            packet.entries.iter().map(|d| NestedConstant {
+                constant: d.constant(&roots), exported: d.exported, axiom: OnceLock::new(),
+            }).collect()
+        });
+        declarations.iter().find(|c| c.constant.name == n)?.get(public)
+    }
+
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
-    pub fn push(&mut self, c: Const) -> usize {
+    pub fn push(&mut self, c: Const) -> usize { self.push_with_proof(c, None) }
+
+    pub(crate) fn push_with_proof(&mut self, c: Const, proof: Option<Proof>) -> usize {
         let (i, n) = (self.len(), c.name.0 as usize);
         while self.index.len() <= n {
             self.index.push(u32::MAX);
         }
         assert!(self.index[n] == u32::MAX, "a second constant of one name");
         self.revise(c.name, i as u32);
-        self.consts.push(c);
+        self.consts.push(c, proof);
         i
     }
     /// Add a constant whose name a constant the current module does not see already has: both are kept, and the
     /// index has the new one ([`Env::point`] selects another).
-    pub fn push_repeated(&mut self, c: Const) -> usize {
+    pub fn push_repeated(&mut self, c: Const) -> usize { self.push_repeated_with_proof(c, None) }
+
+    pub(crate) fn push_repeated_with_proof(&mut self, c: Const, proof: Option<Proof>) -> usize {
         let i = self.len();
         let old = self.index_of(c.name).expect("a constant of the name") as u32;
         self.tables.repeated.entry(c.name).or_insert_with(|| vec![old]).push(i as u32);
         self.revise(c.name, i as u32);
-        self.consts.push(c);
+        self.consts.push(c, proof);
         i
     }
     /// How many constants the snapshot has (the dependencies', the kernel's base).
@@ -1873,6 +2139,7 @@ impl Env {
     pub(crate) fn stable_slot(&self, i: usize) -> bool {
         self.revisions.prefix.is_none() ||
             (i < self.tables.imported.len() + self.consts.inherited.len &&
+                self.pending_signature(i).is_none() &&
                 !self.lane_decoded.as_ref().is_some_and(|lane| lane.get(i).is_some()))
     }
 
@@ -3002,6 +3269,95 @@ mod structural_source_tests {
     use super::*;
 
     #[test]
+    fn recycled_reader_has_no_answers_for_reassigned_private_ids() {
+        let mut owner = Store::empty();
+        let base = owner.names.of("base");
+        owner.set_checkpoint();
+        let mut first = owner.publish().branch(Default::default());
+        let name = first.names.of("private");
+        let u = first.lv.param(name);
+        let levels = first.lv.list(&[u]);
+        let term = first.cnst_l(name, levels);
+        let buffers = first.into_buffers();
+
+        assert_eq!(owner.names.of("published"), name);
+        assert_eq!(owner.lv.param(base), u);
+        assert_eq!(owner.lv.list(&[u, u]), levels);
+        assert_eq!(owner.sort(u), term);
+        let mut next = owner.publish().branch(buffers);
+        assert_eq!(next.names.display(name), "published");
+        assert_ne!(next.names.of("private"), name);
+        assert_ne!(next.lv.param(name), u);
+        assert_eq!(next.lv.list_get(levels), &[u, u]);
+        assert_ne!(next.lv.list(&[u]), levels);
+        assert_eq!(next.get(term), expr::E::Sort(u));
+        assert_ne!(next.cnst_l(name, levels), term);
+    }
+
+    #[test]
+    fn proof_completion_keeps_the_signature_and_the_readers_store_prefix() {
+        let mut st = Store::empty();
+        let name = st.names.of("result");
+        let ty = st.prop();
+        let ty = st.persist(ty).unwrap();
+        st.set_checkpoint();
+        let mut env = Env::new(Vec::new());
+        let before = env.publish();
+        let mut worker = st.publish().branch(Default::default());
+        let (proof, writer) = Proof::channel();
+        let i = env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+        }, Some(proof));
+        assert!(before.branch(&mut None).index_of(name).is_none());
+        let revision = env.revision();
+        let reader = env.publish().branch(&mut None);
+        let mut reader_store = st.publish().branch(Default::default());
+        assert_eq!(reader.get(&reader_store, name).unwrap().ty, ty);
+        assert!(reader.get(&reader_store, name).unwrap().eager_value().is_none());
+        let proof_name = worker.names.of("proof");
+        let body = worker.cnst(proof_name, &[]);
+        let other_name = reader_store.names.of("another");
+        st.names.of("owner");
+        writer.finish(Some(ProofValue {
+            value: crate::branch_terms::BranchTerms::relative(&worker, &crate::branch_terms::TermRoots {
+                exprs: vec![body], ..Default::default()
+            }), nested: None,
+        }));
+        drop(worker);
+        assert!(env.complete_proof(&st, i));
+        assert_eq!(env.revision(), revision);
+        assert_eq!(env.index_of(name), Some(i));
+        assert_eq!(env.len(), 1);
+        assert!(env.at_eager(i).eager_value().is_some());
+        assert!(reader.at_eager(i).eager_value().is_none());
+        let read = reader.value(&reader_store, reader.at_eager(i)).unwrap();
+        let expr::E::Const(actual, _) = reader_store.get(read) else { panic!("proof term") };
+        assert_ne!(actual, other_name);
+        assert_eq!(reader_store.names.display(actual), "proof");
+    }
+
+    #[test]
+    fn dropping_a_proof_task_releases_all_signature_readers() {
+        let mut st = Store::empty();
+        let name = st.names.of("cancelled");
+        let ty = st.prop();
+        let ty = st.persist(ty).unwrap();
+        let mut env = Env::new(Vec::new());
+        let (proof, writer) = Proof::channel();
+        let i = env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+        }, Some(proof));
+        let reader = env.publish().branch(&mut None);
+        drop(writer);
+        assert!(reader.is_commit_abandoned(i));
+        assert!(!env.complete_proof(&st, i));
+        assert!(env.is_commit_abandoned(i));
+        assert_eq!(env.at_eager(i).ty, ty);
+    }
+
+    #[test]
     fn published_constant_index_switches_between_branches() {
         let declaration = |id| Const {
             name: Name(id), lparams: Vec::new(), ty: Expr(0), kind: Kind::Axiom, unsafe_: false,
@@ -3307,7 +3663,7 @@ mod structural_source_tests {
         let c_thm = env2.get(&st2, thm_name).unwrap();
         let materialized = env2.value(&st2, c_thm).unwrap();
         std::thread::spawn(move || {
-            let mut st = store.branch();
+            let mut st = store.branch(Default::default());
             let reader = constants.branch(&mut None);
             let c = reader.get(&st, thm_name).unwrap();
             assert_eq!(c as *const Const as usize, shell);
@@ -3385,7 +3741,7 @@ mod structural_source_tests {
             ty: Expr(0),
             kind: Kind::Axiom,
             unsafe_: false,
-        });
+        }, None);
         let eager_idx = lc.len() - 1;
         assert_eq!(reader.len(), eager_idx);
         assert_eq!(lc.name_at(eager_idx), Name(999_999));

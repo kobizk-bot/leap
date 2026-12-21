@@ -28,6 +28,42 @@ impl std::ops::DerefMut for CommandState {
     fn deref_mut(&mut self) -> &mut Self::Target { &mut self.roots }
 }
 
+pub(super) type ModUse = (Name, bool, bool);
+
+/// The synchronous extension exports every proof's entries. Its local
+/// state contains only entries from the command prefix or this branch.
+/// A later command's use stays visible when an earlier proof finishes.
+#[derive(Clone, Default)]
+pub(super) struct ModUses {
+    /// Count new main-branch registrations of each entry. An earlier
+    /// registration can belong to a discarded environment.
+    main: PersistentMap<ModUse, usize>,
+    proofs: PersistentMap<ModUse, PersistentSet<Name>>,
+}
+
+impl ModUses {
+    pub(super) fn record(&mut self, key: ModUse, proof: Option<Name>) {
+        if let Some(name) = proof {
+            // The local extension did not contain this entry at the fork.
+            self.proofs.entry(key).or_default().insert(name);
+        } else {
+            *self.main.entry(key).or_default() += 1;
+            self.proofs.remove(&key);
+        }
+    }
+
+    /// Preserve any main-branch registration made after this proof forked.
+    pub(super) fn merge_proof(&mut self, key: ModUse, proof: Name, start: &Self) {
+        if self.main.get(&key) == start.main.get(&key) {
+            self.record(key, Some(proof));
+        }
+    }
+
+    pub(super) fn hidden(&self, key: ModUse, proof: Option<Name>) -> bool {
+        self.proofs.get(&key).is_some_and(|branches| !proof.is_some_and(|n| branches.contains(&n)))
+    }
+}
+
 /// The roots a reader can use without entering the command's runtime.
 #[derive(Clone, Default)]
 pub struct CommandRoots {
@@ -57,6 +93,9 @@ pub struct CommandRoots {
     /// The module's realizations made on an asynchronous proof's branch only: a later declaration's branch lacks them,
     /// and its `realizeConst` realizes them again.
     pub(super) async_realized: PersistentSet<Name>,
+    /// Realizations requested on the main branch after reading a proof
+    /// but before its declarations reached the module's ordered journal.
+    pub(super) main_projections: PersistentSet<Name>,
     /// Realizations an asynchronous proof made that stay on its branch (not reserved names): the module's
     /// environment does not contain them, so map-declaration extensions export no entry of theirs.
     pub(super) branch_only_realized: PersistentSet<Name>,
@@ -75,10 +114,9 @@ pub struct CommandRoots {
     pub(super) realized_consts: PersistentSet<Name>,
     pub(super) realization_env_len: PersistentMap<Name, usize>,
     pub(super) realization_owners_generation: u64,
-    /// The `extraModUses` entries only asynchronous proofs recorded, with the declarations whose proofs did: the
-    /// extension's local state of the main branch, and of every other proof branch, does not have them, though the
-    /// module exports them (`asyncMode := .sync`).
-    pub(super) proof_mod_uses: PersistentMap<(Name, bool, bool), smallvec::SmallVec<[Name; 1]>>,
+    /// The branch visibility of `extraModUses`, independently of the order
+    /// in which proof jobs delivered their contributions to the journal.
+    pub(super) mod_uses: ModUses,
     /// Matcher and auxiliary lemma limits at the point a declaration enables realizations.
     pub(super) realization_offsets: PersistentMap<Name, (usize, usize)>,
     /// The module's global and scoped (with their namespace) native macros, by declaration order.
@@ -158,12 +196,15 @@ impl Realizations {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct PublishedCommand {
     roots: CommandRoots,
     entries: PersistentMap<Name, Realization>,
 }
 
 impl PublishedCommand {
+    pub(super) fn mod_uses(&self) -> &ModUses { &self.roots.mod_uses }
+
     pub(super) fn into_local(self) -> CommandState {
         CommandState {
             roots: self.roots,
@@ -236,6 +277,82 @@ mod tests {
     }
 
     #[test]
+    fn a_late_proof_does_not_hide_the_owners_module_use() {
+        let mut uses = super::ModUses::default();
+        let key = (Name(1), false, false);
+        uses.record(key, Some(Name(2)));
+        let snapshot = uses.clone();
+        assert!(uses.hidden(key, None));
+        assert!(uses.hidden(key, Some(Name(3))));
+        assert!(!uses.hidden(key, Some(Name(2))));
+        uses.record(key, None);
+        uses.merge_proof(key, Name(3), &snapshot);
+        assert!(!uses.hidden(key, None));
+        assert!(snapshot.hidden(key, Some(Name(3))));
+    }
+
+    #[test]
+    fn a_discarded_module_use_does_not_make_a_proof_use_visible() {
+        let mut uses = super::ModUses::default();
+        let key = (Name(1), false, false);
+        uses.record(key, None);
+        // A temporary Lean environment registered the key and was
+        // discarded. The next proof sees it absent and adds it again.
+        let start = uses.clone();
+        let mut inline = start.clone();
+        inline.record(key, Some(Name(2)));
+        uses.merge_proof(key, Name(2), &start);
+        for state in [&inline, &uses] {
+            assert!(state.hidden(key, None));
+            assert!(state.hidden(key, Some(Name(3))));
+            assert!(!state.hidden(key, Some(Name(2))));
+        }
+        uses.record(key, None);
+        uses.merge_proof(key, Name(3), &start);
+        assert!(!uses.hidden(key, None));
+    }
+
+    #[test]
+    fn a_restored_request_keeps_an_earlier_public_view_of_a_pending_proof() {
+        let mut elab = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        use crate::branch_terms::{BranchDeclarations, BranchRealizations, BranchTerms, TermRoots};
+        use crate::env::{Block, Const, Kind, LazyExpr, Proof, ProofValue};
+        let m = &mut elab.m;
+        let name = m.st.names.of("t");
+        let n = m.st.names.of("f.eq_1");
+        let ty = m.st.prop();
+        let ty = m.st.persist(ty).unwrap();
+        let realized = Const { name: n, lparams: Vec::new(), ty, unsafe_: false, kind: Kind::Axiom };
+        let constants = crate::build::const_section::write(&m.st, &[&realized], &m.env);
+        let (proof, writer) = Proof::channel();
+        let index = m.env.len();
+        m.env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(index), all: Block::Alone },
+        }, Some(proof));
+        writer.finish(Some(ProofValue {
+            value: BranchTerms::relative(&m.st, &TermRoots { exprs: vec![ty], ..Default::default() }),
+            nested: Some(BranchDeclarations {
+                terms: BranchTerms::relative(&m.st, &TermRoots::default()),
+                entries: Vec::new(), records: Vec::new(),
+                realizations: BranchRealizations { constants, exports: vec![crate::modules::Exported::AsIs] }.into(),
+            }.into()),
+        }));
+        assert!(m.env.value(&m.st, m.env.at_eager(index)).is_some());
+        assert!(elab.projected_realization(n));
+        elab.note_realized(n);
+        assert!(elab.command.main_projections.contains(&n));
+        elab.branch_realized.clear();
+        let mark = elab.realized_undo.len();
+        elab.note_realized(n);
+        elab.restore_async_views(mark);
+        assert!(elab.command.main_projections.contains(&n));
+        assert!(!elab.branch_realized.contains(&n));
+        elab.restore_async_views(0);
+        assert!(!elab.command.main_projections.contains(&n));
+    }
+
+    #[test]
     fn readers_keep_their_lexical_scope_and_declaration_sites() {
         let mut elab = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
         let outer = elab.m.st.names.of("Outer");
@@ -278,11 +395,11 @@ mod tests {
         assert!(lint.proof_branches.is_empty());
 
         live.realization_offsets.insert(inner, (7, 9));
-        live.proof_mod_uses.entry((outer, false, false)).or_default().push(inner);
+        live.mod_uses.record((outer, false, false), Some(inner));
         elab.unlinted_realizations.insert(inner);
         elab.realizations_off.insert(inner, vec![inner].into());
         elab.realized_undo.push(crate::elab::RealizationUndo {
-            name: inner, branch: false, asynchronous: true, proof_only: false, export: None,
+            name: inner, branch: false, asynchronous: true, added_projection: false, proof_only: false, export: None,
         });
         elab.restore_command_snapshot(&restart);
         let resumed = &elab.command;
@@ -295,7 +412,7 @@ mod tests {
         assert!(resumed.realizations_enabled.ptr_eq(&lint.realizations_enabled));
         assert_eq!(resumed.realization_offsets[&decl], (1, 2));
         assert!(!resumed.realization_offsets.contains_key(&inner));
-        assert!(resumed.proof_mod_uses.is_empty());
+        assert!(!resumed.mod_uses.hidden((outer, false, false), None));
         assert!(elab.unlinted_realizations.is_empty());
         assert!(elab.realizations_off.is_empty());
         assert!(resumed.proof_branches.is_empty());

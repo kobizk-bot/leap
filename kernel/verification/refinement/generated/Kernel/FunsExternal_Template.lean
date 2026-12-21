@@ -5844,12 +5844,12 @@ axiom flat.mapped.Mapped.Insts.CoreCloneClone.clone
   : flat.mapped.Mapped → Result flat.mapped.Mapped
 
 /-- [leap_kernel::parse::artifact::io::section_hash]:
-    Source: 'src/artifact/io.rs', lines 17:0-19:1 -/
+    Source: 'src/artifact/io.rs', lines 21:0-23:1 -/
 axiom parse.artifact.io.section_hash
   : Slice Std.U8 → Result (Array Std.U8 32#usize)
 
 /-- [leap_kernel::parse::catch_worker]:
-    Source: 'src/parse.rs', lines 3481:0-3483:1 -/
+    Source: 'src/parse.rs', lines 3483:0-3485:1 -/
 axiom parse.catch_worker
   {S : Type _} {O : Type _} {R : Type _} {F : Type _}
   (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
@@ -6038,7 +6038,7 @@ axiom parse.Input.fast_line_other
     Std.U8) × Bool)) × parse.Input × String)
 
 /-- [leap_kernel::snapshot::path]:
-    Source: 'src/snapshot.rs', lines 41:0-46:1
+    Source: 'src/snapshot.rs', lines 44:0-49:1
     Visibility: public -/
 axiom snapshot.path : std.path.Path → Result std.path.PathBuf
 

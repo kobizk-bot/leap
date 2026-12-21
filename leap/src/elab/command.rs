@@ -36,6 +36,27 @@ impl ParserEffect {
     }
 }
 
+/// The elaborator can keep a preliminary declaration even when the
+/// kernel must use a replacement. Prepare its diagnostic in the context
+/// of the author and apply it at the declaration's position in the file.
+pub(super) enum Refusal<A, V> {
+    Checked { axiom: A, preliminary: Option<V> },
+    Malformed { message: String, preliminary: V, fallback: crate::kernel::worker::Fallback, replacement: Option<A> },
+}
+
+impl<A, V> Refusal<A, V> {
+    pub(super) fn map<B, W>(self, axiom: impl FnOnce(A) -> B, value: impl FnOnce(V) -> W) -> Refusal<B, W> {
+        match self {
+            Self::Checked { axiom: a, preliminary } => Refusal::Checked { axiom: axiom(a), preliminary: preliminary.map(value) },
+            Self::Malformed { message, preliminary, fallback, replacement } => Refusal::Malformed {
+                message, preliminary: value(preliminary), fallback, replacement: replacement.map(axiom),
+            },
+        }
+    }
+}
+
+type LocalRefusal = Refusal<crate::env::Const, super::lean_meta::PreliminaryConstant>;
+
 /// What a command added: constants (auxiliary ones included, in Lean's order), elaboration data records (as
 /// `TermElab.lean meta` writes them) and parser state changes.
 #[derive(Default)]
@@ -356,21 +377,22 @@ impl<C: Core> Elab<C> {
 
     /// `elabCommandTopLevel` records parser dependencies after elaboration of the original
     /// syntax, including its generated commands. Builtin kinds have no import dependency.
-    pub(crate) fn record_used_syntax_kinds(&mut self, stx: &Stx, builtin: &crate::name::NameSet) -> R<()> {
-        fn visit<C: Core>(el: &Elab<C>, stx: &Stx, builtin: &crate::name::NameSet,
-            seen: &mut rustc_hash::FxHashSet<Name>, kinds: &mut Vec<Syntax>) {
-            if let Stx::Node(_, kind, args) = stx {
-                if !builtin.contains(kind) && seen.insert(*kind) && el.m.module_of(*kind).is_some_and(|m| m != el.module) {
-                    kinds.push(Syntax::ident(*kind));
-                }
-                for arg in args.iter() { visit(el, arg, builtin, seen, kinds); }
+    pub(crate) fn record_used_syntax_kinds(&mut self, stx: &Syntax, builtin: &crate::name::NameSet) -> R<()> {
+        fn visit<C: Core>(el: &mut Elab<C>, stx: &Syntax, builtin: &crate::name::NameSet,
+            seen: &mut rustc_hash::FxHashSet<Name>) -> R<()> {
+            let crate::syntax::Node::Node(kind, args) = &*stx.0 else { return Ok(()) };
+            if !builtin.contains(kind) && seen.insert(*kind) && el.m.module_of(*kind).is_some_and(|m| m != el.module) {
+                // Lean checks the local extension state. A dependency
+                // recorded only by the proof is new on the main branch.
+                el.record_extra_mod_use_from_decl(*kind, true)?;
             }
+            for arg in args { visit(el, arg, builtin, seen)?; }
+            Ok(())
         }
-        let mut kinds = Vec::new();
-        visit(self, stx, builtin, &mut Default::default(), &mut kinds);
-        if kinds.is_empty() { return Ok(()); }
-        let input = Syntax::node(self.k.null, kinds).to_stx();
-        self.with_exporting(false, |me| me.lean_builtin_command("Leap.recordUsedSyntaxKinds", "parser dependencies", false, &input))
+        self.with_exporting(false, |me| me.with_ref(stx, |me| {
+            visit(me, stx, builtin, &mut Default::default())?;
+            me.add_traces_as_messages(stx)
+        }))
     }
 
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax
@@ -748,6 +770,13 @@ impl<C: Core> Elab<C> {
     /// `elabCommand` past `expandMacroImpl?` for `stx`; `builtin_macros` when the native elaborator stands for the
     /// builtin macros of a `declaration` or `mutual` command (their expansions' scopes are its).
     fn elab_command_kind(&mut self, stx: &Stx, syntax: &Syntax, builtin_macros: bool) -> R<()> {
+        // Only the final expansion can authorize an asynchronous body.
+        // A macro may introduce a group or change the declaration kind.
+        if self.commands_running == 1 && self.proof_readers.is_some()
+            && (stx.node_kind() != Some(self.k.declaration) || !self.proof_candidate(stx))
+        {
+            self.proof_readers = None;
+        }
         // `Lean.Parser.Command.InternalSyntax.without_check_deprecated` (Lean 4.37):
         // disables deprecation warnings while elaborating the inner command.
         if stx.node_kind() == Some(self.m.n("Lean.Parser.Command.InternalSyntax.without_check_deprecated")) {
@@ -934,6 +963,42 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// A declaration macro can present the same modifiers, name, signature
+    /// and value as a theorem. Its expansion still runs on the owner.
+    pub(crate) fn proof_candidate(&self, stx: &Stx) -> bool {
+        let [mods, d] = stx.args() else { return false };
+        if stx.node_kind() == Some(self.k.declaration) {
+            if d.node_kind() != Some(self.k.theorem) { return false; }
+        } else {
+            let [_, _, sig, val] = d.args() else { return false };
+            if !val.node_kind().is_some_and(|k| k == self.k.decl_val_simple || k == self.k.decl_val_eqns) {
+                return false;
+            }
+            if mods.node_kind() != Some(self.k.decl_modifiers) || sig.node_kind() != Some(self.k.decl_sig) {
+                return false;
+            }
+        }
+        self.single_proof(stx)
+    }
+
+    fn single_proof(&self, stx: &Stx) -> bool {
+        // Verso may execute commands against the checked declaration.
+        // Lifted definitions form a group with their own attributes and
+        // docs, whose publication also belongs to the owner.
+        fn needs_group(stx: &Stx, k: &super::kinds::Kinds) -> bool {
+            let Stx::Node(_, kind, children) = stx else { return false };
+            if *kind == k.verso_comment_body || *kind == k.let_rec_decls { return true; }
+            if *kind == k.decl_val_simple && children.get(3).is_some_and(|s| !s.args().is_empty()) {
+                return true;
+            }
+            if *kind == k.decl_val_eqns && children.first().and_then(|s| s.args().get(2)).is_some_and(|s| !s.args().is_empty()) {
+                return true;
+            }
+            children.iter().any(|s| needs_group(s, k))
+        }
+        !needs_group(stx, &self.k)
+    }
+
     /// Whether `stx` can elaborate while the previous command's deferred linters and kernel check are still pending.
     /// Commands that may inspect linter state (`#guard_msgs`, `#postprocess_traces`, `run_cmd`, `#eval`, `#print`,
     /// macros, `initialize`, etc.) return `false` so the caller flushes the pending command first.
@@ -1037,7 +1102,7 @@ impl<C: Core> Elab<C> {
             me.with_core_messages(|me| {
                 let r = me.elab_declaration(c, &vars);
                 me.command.scope = scope;
-                me.file_declaration_add(std::slice::from_ref(c), &[name], &[false], r)
+                me.file_single_declaration_add(c, name, false, r)
             })
         });
         if result.is_err() {
@@ -1186,6 +1251,32 @@ impl<C: Core> Elab<C> {
         })
     }
 
+    pub(super) fn file_single_declaration_add(&mut self, cmd: &Syntax, name: Name, example: bool,
+        result: R<super::decl::Declaration>) -> R<()> {
+        use super::decl::Declaration;
+        let result = match result {
+            Ok(Declaration::Scheduled { signature, exported, group, proof, pending }) => {
+                let reference = self.get_ref().clone();
+                self.target_height = None;
+                let options = (*self.m.opts(), self.command.scope.options.clone());
+                self.command.declaration_options.insert(name, options);
+                self.command.decl_refs.insert(name, cmd.arg(1).arg(1));
+                if self.suppress_elab_errors { self.command.suppressed_decls.insert(name); }
+                self.supersede_hidden_names(&[name])?;
+                let index = self.m.engine().add_theorem_signature(signature, exported, proof);
+                assert_eq!(index, pending.index);
+                self.scheduled_proof = Some(pending);
+                self.effects.consts.push(self.m.env().at_eager(index).clone());
+                self.m.set_hidden(&[]);
+                return self.finish_file_groups(std::slice::from_ref(cmd), &[name], &[example], reference,
+                    true, vec![group]);
+            }
+            Ok(Declaration::Complete(el)) => Ok(el),
+            Err(ex) => Err(ex),
+        };
+        self.file_declaration_add(std::slice::from_ref(cmd), &[name], &[example], result)
+    }
+
     /// The declaration `name` that `elab_declaration` gave `el` added, with its auxiliary constants, then its
     /// attributes applied.
     pub(super) fn file_declaration_add(&mut self, commands: &[Syntax], names: &[Name], examples: &[bool], el: R<super::decl::Elaborated>) -> R<()> {
@@ -1288,16 +1379,24 @@ impl<C: Core> Elab<C> {
             };
             self.with_ref(&reference, |me| me.publish_decl(c, e, replacement, limit))?;
         }
+        // All records made by the proof, including those queued by
+        // matchers, precede the enclosing command's declaration attributes.
+        if async_theorem { self.publish_pending_entries(); }
         // Attributes run on the main branch, without the realizations known only on the proof branch.
         self.branch_realized.retain(|n| !self.command.async_realized.contains(n));
         // The declaration is the module's now: the commands after it see it.
         self.m.set_hidden(&[]);
+        self.finish_file_groups(commands, names, examples, command_ref, async_theorem, el.groups)
+    }
+
+    fn finish_file_groups(&mut self, commands: &[Syntax], names: &[Name], examples: &[bool], command_ref: Syntax,
+        async_theorem: bool, groups: Vec<super::decl::PreDefGroup>) -> R<()> {
         let source = |name: Name| names.iter().position(|&n| n == name).map(|i| (&commands[i], examples[i]));
         let previous = std::mem::replace(&mut self.decl_attrs, true);
         let result = (|| {
-            let cliques = el.groups.len();
+            let cliques = groups.len();
             let mut compiled = 0;
-            for (i, group) in el.groups.into_iter().enumerate() {
+            for (i, group) in groups.into_iter().enumerate() {
                 self.apply_predef_group_attrs(&group, |me, name, attrs| {
                     if let Some((cmd, example)) = source(name) {
                         me.decl_modifiers(cmd, name, example, &command_ref)?;
@@ -1314,7 +1413,7 @@ impl<C: Core> Elab<C> {
                 // `addAndCompileNonRec` compiles a clique before the next one's attributes apply, and before its
                 // docstrings (`addPreDefDocs`), whose Verso code may run it; the command's last is otherwise compiled when
                 // it ends.
-                let verso = self.m.n("Lean.Parser.Command.versoCommentBody");
+                let verso = self.k.verso_comment_body;
                 let verso_doc = group.docs.iter().any(|(_, doc, _)| doc.arg(1).kind() == verso);
                 if i + 1 < cliques || verso_doc {
                     let saved_aux = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone(), self.command_aux_name_idx);
@@ -1442,7 +1541,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let body = doc.arg(1);
-        if body.kind() == self.m.n("Lean.Parser.Command.versoCommentBody") {
+        if body.kind() == self.k.verso_comment_body {
             let args = Syntax::node(self.k.null, vec![Syntax::ident(name), doc, binders]);
             let lctx = self
                 .decl_doc_lctx
@@ -1744,6 +1843,7 @@ impl<C: Core> Elab<C> {
         if let Err(e) = self.declare_inductive(&block, crate::env::NestedRecursors::Elaborator) {
             // `addDecl` throws the kernel's exception (`KernelException.toMessageData`), from its report in a file
             // build.
+            if self.m.kernel_internal_failure().is_some() { return Err(Ex::error(e)); }
             let report = self.m.take_kernel_report();
             if !report.as_ref().is_some_and(crate::kernel::report::Report::exhausted) {
                 self.add_block_as_axiom(&block)?;
@@ -2008,7 +2108,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Publish `recExt` before a declaration's attributes or realization environment can observe it.
-    fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
+    pub(super) fn begin_predef_group(&mut self, group: &super::decl::PreDefGroup) -> R<()> {
         if !group.recursive { return Ok(()); }
         for name in group.packed.into_iter().chain(group.members.iter().map(|(n, _)| *n)) {
             let record = crate::record::Record::Tag(crate::record::Tag::Recursive, name);
@@ -2591,25 +2691,12 @@ impl<C: Core> Elab<C> {
     /// Commit a declaration or a pending auxiliary in dependency order. A realization queued with
     /// local auxiliaries has the same import and namespace behavior as one published immediately.
     pub(super) fn publish_decl(
-        &mut self, mut c: crate::env::Const, exported: crate::modules::Exported,
+        &mut self, c: crate::env::Const, exported: crate::modules::Exported,
         replacement: Option<crate::env::Const>, limit: Option<crate::kernel::worker::CheckLimit>,
     ) -> R<()> {
         let name = c.name;
         let branch = self.branch_decls.remove(&name);
-        let mut preliminary = None;
-        let refusal = if let Some(axiom) = &replacement {
-            let val = self.m.const_value(&c);
-            let st = self.m.st_ref();
-            if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
-                preliminary = Some(self.preliminary_decl_info(&c)?);
-                c = axiom.clone();
-            }
-            None
-        } else if let Some((message, info)) = self.native_decl_term_refusal(&c)? {
-            let (preliminary, fallback, replacement) = self.provisional_malformed_const(&c);
-            c = preliminary;
-            Some((message, info, fallback, replacement))
-        } else { None };
+        let (c, refusal) = self.prepare_publication(c, replacement)?;
         if self.branch_realized.contains(&name) {
             self.publish_realized_const(c, exported)?;
             self.apply_aux_limit(name, limit);
@@ -2622,16 +2709,54 @@ impl<C: Core> Elab<C> {
         if !branch {
             self.register_name_prefixes(name)?;
         }
-        if let Some(axiom) = replacement {
-            self.keep_refused_kernel_form(axiom);
-            if let Some(info) = preliminary {
-                self.retain_preliminary_decl(name, info, exported)?;
-            }
+        if let Some(refusal) = refusal
+            && let Some(axiom) = self.apply_refusal(name, exported, refusal)?
+        {
+            *self.effects.consts.iter_mut().rfind(|c| c.name == name).expect("published declaration") = axiom;
         }
-        if let Some((message, info, fallback, replacement)) = refusal {
-            self.retain_preliminary_decl(name, info, exported)?;
-            if self.in_example {
-                if !self.command.suppressed_decls.contains(&name) {
+        Ok(())
+    }
+
+    pub(super) fn prepare_publication(&mut self, mut c: crate::env::Const, replacement: Option<crate::env::Const>)
+        -> R<(crate::env::Const, Option<LocalRefusal>)>
+    {
+        if let Some(axiom) = replacement {
+            let val = self.m.const_value(&c);
+            let st = self.m.st_ref();
+            let preliminary = if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+                let info = self.preliminary_decl_info(&c)?;
+                c = axiom.clone();
+                Some(info)
+            } else { None };
+            return Ok((c, Some(Refusal::Checked { axiom, preliminary })));
+        }
+        if let Some((message, preliminary)) = self.native_decl_term_refusal(&c)? {
+            let (c, fallback, replacement) = self.provisional_malformed_const(&c);
+            return Ok((c, Some(Refusal::Malformed { message, preliminary, fallback, replacement })));
+        }
+        Ok((c, None))
+    }
+
+    /// The module uses the checked axiom while the elaborator keeps its
+    /// constant. A new refusal is reported at its declaration's check.
+    pub(super) fn apply_refusal(&mut self, name: Name, exported: crate::modules::Exported, refusal: LocalRefusal)
+        -> R<Option<crate::env::Const>>
+    {
+        match refusal {
+            Refusal::Checked { mut axiom, preliminary } => {
+                axiom.ty = self.m.st().persist(axiom.ty).expect("the persistent segment is full");
+                self.m.kernel_holds(axiom.clone());
+                self.refused_consts.push(name);
+                if let Some(info) = preliminary {
+                    self.retain_preliminary_decl(name, info, exported)?;
+                }
+                Ok(Some(axiom))
+            }
+            Refusal::Malformed { message, preliminary, fallback, replacement } => {
+                self.retain_preliminary_decl(name, preliminary, exported)?;
+                if !self.in_example {
+                    self.m.kernel_refuse(name, message, fallback, replacement);
+                } else if !self.command.suppressed_decls.contains(&name) {
                     let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
                     let log = |me: &mut Self| {
                         me.log_at(&reference, super::log::Severity::Error, format!("(kernel) {message}").into())
@@ -2642,11 +2767,9 @@ impl<C: Core> Elab<C> {
                         log(self)?;
                     }
                 }
-            } else {
-                self.m.kernel_refuse(name, message, fallback, replacement);
+                Ok(None)
             }
         }
-        Ok(())
     }
 
     /// Commit auxiliary declarations created by a realization when they do not depend on earlier
@@ -3291,14 +3414,18 @@ impl<C: Core> Elab<C> {
     /// The `noIndex` records of the command's theorems whose statements have `no_index` annotations, with its
     /// effects.
     pub fn add_no_index_records(&mut self) -> R<()> {
-        let annotated: Vec<Name> = self.effects.consts.iter()
-            .filter(|c| matches!(c.kind, crate::env::Kind::Thm { .. }) && crate::meta::discr::contains_noindex(self.m.st_ref(), c.ty))
-            .map(|c| c.name).collect();
+        let annotated = self.no_index_theorems(&self.effects.consts);
         for n in annotated {
             let recs = self.no_index_records(n)?;
             self.effects.entries.extend(recs);
         }
         Ok(())
+    }
+
+    pub(super) fn no_index_theorems(&self, declarations: &[crate::env::Const]) -> Vec<Name> {
+        declarations.iter()
+            .filter(|c| matches!(c.kind, crate::env::Kind::Thm { .. }) && crate::meta::discr::contains_noindex(self.m.st_ref(), c.ty))
+            .map(|c| c.name).collect()
     }
 
     /// The scope as the parser sees it.

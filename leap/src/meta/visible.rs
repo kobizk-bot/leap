@@ -179,7 +179,9 @@ impl Meta {
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) {
             return self.find(n).is_some_and(|c| c.has_value());
         }
-        let Some((i, c)) = self.env.get_indexed(&self.st, n) else { return false };
+        let Some((i, c)) = self.env.get_indexed(&self.st, n) else {
+            return self.pending_nested(n, true).is_some_and(|c| c.has_value());
+        };
         c.has_value() && self.modules.as_ref().expect("the snapshot's modules").exposed(i, self.visible_constants.as_ref())
     }
     /// Lean's `env.isExporting`, which only a `module` file's environment takes on (`setExporting`): its public scope
@@ -212,7 +214,9 @@ impl Meta {
             return entry.get(self.is_export_module()).is_some();
         }
         if self.modules.as_ref().is_some_and(|ms| ms.current.is_some_and(|c| !ms.is_module(c))) { return true; }
-        let Some(i) = self.env.index_of(n) else { return !self.st.names.is_private(n) };
+        let Some(i) = self.env.index_of(n) else {
+            return self.pending_nested(n, true).is_some();
+        };
         self.modules.as_ref().expect("the snapshot's modules").contains_public(i, self.visible_constants.as_ref())
     }
     /// Add a constant the elaboration of a command made (Lean's `addDecl`), for the rest of the run: its terms are
@@ -255,13 +259,29 @@ impl Meta {
         Ok(())
     }
     pub fn add_const(&mut self, c: Const, export: Exported) {
-        self.add_const_inner(c, export, None);
+        self.add_const_inner(c, export, None, None);
     }
     /// Add a refused preliminary constant for elaboration while recording `held` as the kernel's replacement axiom.
     pub fn add_const_with_held(&mut self, c: Const, export: Exported, held: Const) {
-        self.add_const_inner(c, export, Some(held));
+        self.add_const_inner(c, export, Some(held), None);
     }
-    fn add_const_inner(&mut self, c: Const, export: Exported, held: Option<Const>) {
+    pub(crate) fn add_theorem_signature(&mut self, c: Const, export: Exported, proof: crate::env::Proof) -> usize {
+        let i = self.env.len();
+        assert!(matches!(c.kind, Kind::Thm { value: LazyExpr::Pending(index), .. } if index == i));
+        self.add_const_inner(c, export, None, Some(proof));
+        i
+    }
+
+    pub(crate) fn finish_theorem(&mut self, i: usize) -> bool {
+        let committed = self.env.complete_proof(&self.st, i);
+        if committed && let Some(kernel) = &mut self.kernel {
+            self.kernel_pending.push(self.env.name_at(i));
+            kernel.published(&self.st, &self.env, i);
+        }
+        committed
+    }
+
+    fn add_const_inner(&mut self, c: Const, export: Exported, held: Option<Const>, proof: Option<crate::env::Proof>) {
         self.environment_generation += 1;
         let kind = match c.kind {
             Kind::Def { value, hints, all, partial } => {
@@ -293,18 +313,19 @@ impl Meta {
         if self.aux.entry(c.name).is_some() {
             self.aux.push(c.clone(), export);
         }
-        if self.kernel.is_some() {
+        let pending = proof.is_some();
+        if !pending && self.kernel.is_some() {
             self.kernel_pending.push(c.name);
         }
         // A name a module outside this one's import closure also defines (Lean allows that): both constants kept. So
         // too a constant of an environment the Lean code the engine works for went back from, which other environments
         // still have (`branch_view`).
         let i = match self.env.index_of(c.name) {
-            Some(_) if self.branch_hides(c.name) => self.env.push_repeated(c.clone()),
+            Some(_) if self.branch_hides(c.name) => self.env.push_repeated_with_proof(c.clone(), proof),
             Some(j) if !self.sees_const(j) => {
-                self.env.push_repeated(c.clone())
+                self.env.push_repeated_with_proof(c.clone(), proof)
             }
-            _ => self.env.push(c.clone()),
+            _ => self.env.push_with_proof(c.clone(), proof),
         };
         if self.environment_limit != usize::MAX { self.environment_limit = self.env.len(); }
         if let Some(modules) = &mut self.modules {
@@ -312,7 +333,7 @@ impl Meta {
             modules.push_const(m, i, &c, export);
         }
         self.branch_take_up(c.name);
-        if let Some(kernel) = &mut self.kernel {
+        if !pending && let Some(kernel) = &mut self.kernel {
             match held {
                 Some(mut axiom) => {
                     axiom.ty = self.st.persist(axiom.ty).expect("the persistent segment is full");
@@ -963,10 +984,9 @@ impl Meta {
         self.synth.change_view(m);
     }
 
-    /// Lightweight `enter_module` used when the build zygote restores a finished artifact: updates
-    /// `modules.current`, `loaded`, `visible`, and warms `info.views.project_views` for forked lanes,
-    /// while skipping elaboration-only work (`import_rank`, repeated-constant resolution, `import_all_modules`,
-    /// `set_instance_view`, `initialize_instance_view`, and `synth`).
+    /// Set the zygote's current module. Artifact restore computes visibility on demand.
+    /// Before a parallel source fork, warm the import view so lanes can share its prefixes.
+    /// The lane still computes import ranks, resolves repeated constants and activates instances.
     pub fn enter_module_for_restore(&mut self, module: Name, warm_views: bool) {
         self.simp_entries.clear();
         self.settle_record_layers();

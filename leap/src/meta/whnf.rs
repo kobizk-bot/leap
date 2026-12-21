@@ -808,11 +808,13 @@ impl Meta {
         };
         Ok(match res {
             Ok((j, rargs, local)) => {
-                if plain && !local { self.caches.matcher.insert(key, Ok((j, &rargs))); }
+                if plain && !local && !self.whnf_aborted() {
+                    self.caches.matcher.insert(key, Ok((j, &rargs)));
+                }
                 self.matcher_alt(&args, prefix, nalts, j, &rargs)
             }
             Err(stuck) => {
-                if plain && let Some(r) = stuck && !self.st.ex.has_any_mvar(r) {
+                if plain && !self.whnf_aborted() && let Some(r) = stuck && !self.st.ex.has_any_mvar(r) {
                     self.caches.matcher.insert(key, Err(r));
                 }
                 Matcher::Stuck(stuck)
@@ -1353,7 +1355,9 @@ impl Meta {
             return Ok(r);
         }
         let r = self.unfold_definition_core(e, false)?;
-        self.caches.unfold.insert(key, r);
+        if !self.whnf_aborted() {
+            self.caches.unfold.insert(key, r);
+        }
         Ok(r)
     }
 
@@ -1816,14 +1820,16 @@ impl Meta {
         self.whnf_let_mvar |= outer;
         self.infer_dep_mvar |= let_mvar;
         let r = r?;
-        if use_cache && !let_mvar {
-            if let Some(key) = diagnostic {
-                self.caches.diagnostic_whnf.insert(key, r);
-            } else {
-                self.caches.whnf.insert((e, self.transparency, bits), r);
+        if !self.whnf_aborted() {
+            if use_cache && !let_mvar {
+                if let Some(key) = diagnostic {
+                    self.caches.diagnostic_whnf.insert(key, r);
+                } else {
+                    self.caches.whnf.insert((e, self.transparency, bits), r);
+                }
+            } else if !variant {
+                self.whnf_memo.put(memo_key, (r.0, self.state_id()));
             }
-        } else if !variant {
-            self.whnf_memo.put(memo_key, (r.0, self.state_id()));
         }
         Ok(r)
     }
@@ -2009,6 +2015,18 @@ impl Meta {
         }
         self.lctx = saved;
         Ok(v)
+    }
+
+    /// Whether an in-flight `whnf` (or non-failing step) stopped early on a limit (`RecDepth`,
+    /// heartbeat timeout, deferred runtime exception, native stack limit, or LSP cancellation)
+    /// without raising `Err`, leaving results unreduced. Caches must not store entries computed
+    /// while aborted.
+    #[inline(always)]
+    pub(super) fn whnf_aborted(&self) -> bool {
+        self.hb.timeout.is_some()
+            || super::has_pending()
+            || crate::stack::exceeded()
+            || crate::lsp::is_cancelled()
     }
 
     /// Lean's `checkSystem` where Lean calls it on every step (`evalTactic`'s "tactic execution"): whether the core
@@ -2550,5 +2568,226 @@ mod tests {
             panic!("whnf should reject an application of an unknown constant");
         };
         assert!(matches!(error.deferred(), Some(Msg::Throw { lean: LeanThrow::UnknownConstant(n), .. }) if *n == name));
+    }
+
+    #[test]
+    fn rec_depth_abort_does_not_poison_whnf_cache() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let mut rhs = m.st.nat_lit(42);
+        let mut names = Vec::new();
+        for i in (0..6).rev() {
+            let name = m.n(&format!("chain_{i}"));
+            m.env.push(crate::env::Const {
+                name, ty: nat, lparams: vec![], unsafe_: false,
+                kind: Kind::Def { value: rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+            });
+            rhs = m.st.cnst(name, &[]);
+            names.push(name);
+        }
+        let head = rhs;
+        let bits = m.whnf_cache_bits();
+        m.opts.max_rec_depth = 3;
+        let partial = m.whnf(head).unwrap();
+        assert_ne!(partial, m.st.nat_lit(42));
+        assert_eq!(m.hb.timeout, Some(super::super::Timeout::RecDepth));
+        assert_eq!(m.caches.whnf.get(&(head, m.transparency, bits)), None, "aborted whnf must not populate caches.whnf");
+
+        m.hb.timeout = None;
+        m.opts.max_rec_depth = 512;
+        assert_eq!(m.whnf(head).unwrap(), m.st.nat_lit(42));
+        assert!(m.hb.timeout.is_none());
+    }
+
+    #[test]
+    fn eval_project_val_caches_reduced_target_in_whnf_cache() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one = m.st.lv.one();
+        let induct = m.n("Box");
+        let ctor = m.n("Box.mk");
+        let box_ty = m.st.cnst(induct, &[]);
+        let ctor_ty = m.st.pi(Name::ANON, BI::Default, nat, box_ty);
+        m.env.push(crate::env::Const {
+            name: induct, ty: m.st.sort(one), lparams: vec![], unsafe_: false,
+            kind: Kind::Induct { all: vec![induct], nparams: 0, nindices: 0, ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 },
+        });
+        m.env.push(crate::env::Const {
+            name: ctor, ty: ctor_ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
+        // Deep closed chain: `deep_0 -> ... -> deep_9 -> Box.mk 99`.
+        let mk = m.st.cnst(ctor, &[]);
+        let v99 = m.st.nat_lit(99);
+        let box99 = m.st.app(mk, v99);
+        let mut rhs = box99;
+        for i in (0..10).rev() {
+            let name = m.n(&format!("deep_{i}"));
+            m.env.push(crate::env::Const {
+                name, ty: box_ty, lparams: vec![], unsafe_: false,
+                kind: Kind::Def { value: rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+            });
+            rhs = m.st.cnst(name, &[]);
+        }
+        let deep0 = rhs;
+        let proj_closed = m.st.proj(induct, 0, deep0);
+        m.opts.max_rec_depth = 64;
+        assert_eq!(m.whnf(proj_closed).unwrap(), v99);
+        assert!(m.hb.timeout.is_none());
+
+        // The inner target `deep0` must now be cached in `caches.whnf`, so a fresh uncached
+        // expression projecting `deep0` succeeds within a tight recursion budget (3 < 10).
+        let bits = m.whnf_cache_bits();
+        assert_eq!(m.caches.whnf.get(&(deep0, m.transparency, bits)), Some(&box99));
+        let b0 = m.st.bvar(0);
+        let id_nat = m.st.lam(Name::ANON, BI::Default, nat, b0);
+        let fresh_proj = m.st.app(id_nat, proj_closed);
+        m.opts.max_rec_depth = 3;
+        assert_eq!(m.whnf(fresh_proj).unwrap(), v99);
+        assert!(m.hb.timeout.is_none());
+
+        // Non-closed closure case: `(fun x => (deep_fn_0 x).0) 77` where `deep_fn_0 -> ... -> deep_fn_9 -> Box.mk`.
+        m.opts.max_rec_depth = 64;
+        let fn_ty = m.st.pi(Name::ANON, BI::Default, nat, box_ty);
+        let mk_b0 = m.st.app(mk, b0);
+        let mut fn_rhs = m.st.lam(Name::ANON, BI::Default, nat, mk_b0);
+        for i in (0..10).rev() {
+            let name = m.n(&format!("deep_fn_{i}"));
+            m.env.push(crate::env::Const {
+                name, ty: fn_ty, lparams: vec![], unsafe_: false,
+                kind: Kind::Def { value: fn_rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+            });
+            let c = m.st.cnst(name, &[]);
+            let c_b0 = m.st.app(c, b0);
+            fn_rhs = m.st.lam(Name::ANON, BI::Default, nat, c_b0);
+        }
+        let deep_fn0_name = m.n("deep_fn_0");
+        let deep_fn0 = m.st.cnst(deep_fn0_name, &[]);
+        let inner_call = m.st.app(deep_fn0, b0);
+        let inner_proj = m.st.proj(induct, 0, inner_call);
+        let lam = m.st.lam(Name::ANON, BI::Default, nat, inner_proj);
+        let v77 = m.st.nat_lit(77);
+        let beta_proj = m.st.app(lam, v77);
+        assert_eq!(m.whnf(beta_proj).unwrap(), v77);
+        assert!(m.hb.timeout.is_none());
+
+        // Now projecting `deep_fn_0 77` directly must hit `caches.whnf` within depth 3.
+        let closed_call = m.st.app(deep_fn0, v77);
+        let direct_proj = m.st.proj(induct, 0, closed_call);
+        m.opts.max_rec_depth = 3;
+        assert_eq!(m.whnf(direct_proj).unwrap(), v77);
+        assert!(m.hb.timeout.is_none());
+    }
+
+    #[test]
+    fn eval_project_val_tracks_let_mvar_across_assignments() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one = m.st.lv.one();
+        let induct = m.n("Box");
+        let ctor = m.n("Box.mk");
+        let box_ty = m.st.cnst(induct, &[]);
+        let ctor_ty = m.st.pi(Name::ANON, BI::Default, nat, box_ty);
+        m.env.push(crate::env::Const {
+            name: induct, ty: m.st.sort(one), lparams: vec![], unsafe_: false,
+            kind: Kind::Induct { all: vec![induct], nparams: 0, nindices: 0, ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 },
+        });
+        m.env.push(crate::env::Const {
+            name: ctor, ty: ctor_ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
+        let mk = m.st.cnst(ctor, &[]);
+        let mv = m.new_mvar(nat, super::super::MKind::Natural);
+        let E::MVar(mvid) = m.st.get(mv) else { unreachable!() };
+        let val = m.st.app(mk, mv);
+        let b_name = m.n("b");
+        let b = m.push_local(b_name, box_ty, Some(val), BI::Default, false);
+        let proj = m.st.proj(induct, 0, b);
+        assert_eq!(m.whnf(proj).unwrap(), mv);
+        let v7 = m.st.nat_lit(7);
+        m.assign(mvid, v7);
+        assert_eq!(m.whnf(proj).unwrap(), v7);
+    }
+
+    #[test]
+    fn sunfold_trail_caches_intermediates_and_projects_result() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one = m.st.lv.one();
+        let induct = m.n("Box");
+        let ctor = m.n("Box.mk");
+        let box_ty = m.st.cnst(induct, &[]);
+        let ctor_ty = m.st.pi(Name::ANON, BI::Default, nat, box_ty);
+        m.env.push(crate::env::Const {
+            name: induct, ty: m.st.sort(one), lparams: vec![], unsafe_: false,
+            kind: Kind::Induct { all: vec![induct], nparams: 0, nindices: 0, ctors: vec![ctor], is_rec: false, reflexive: false, nnested: 0 },
+        });
+        m.env.push(crate::env::Const {
+            name: ctor, ty: ctor_ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Ctor { induct, cidx: 0, nparams: 0, nfields: 1 },
+        });
+        let mk = m.st.cnst(ctor, &[]);
+        let b0 = m.st.bvar(0);
+        let mk_b0 = m.st.app(mk, b0);
+        let mut rhs = m.st.lam(Name::ANON, BI::Default, nat, mk_b0);
+        let mut step_consts = Vec::new();
+        for i in (0..4).rev() {
+            let name = m.n(&format!("sunf_{i}"));
+            let sunf_name = m.st.names.str(name, "_sunfold");
+            for def_name in [name, sunf_name] {
+                m.env.push(crate::env::Const {
+                    name: def_name, ty: ctor_ty, lparams: vec![], unsafe_: false,
+                    kind: Kind::Def { value: rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+                });
+            }
+            let c = m.st.cnst(name, &[]);
+            step_consts.push(c);
+            let c_b0 = m.st.app(c, b0);
+            rhs = m.st.lam(Name::ANON, BI::Default, nat, c_b0);
+        }
+        step_consts.reverse();
+        let (s0, s1, s2, s3) = (step_consts[0], step_consts[1], step_consts[2], step_consts[3]);
+
+        // Wrapper `wrap` unfolds in 1 non-sunfold step to `s1 x`.
+        let wrap_name = m.n("wrap_sunf");
+        let s1_b0 = m.st.app(s1, b0);
+        let wrap_rhs = m.st.lam(Name::ANON, BI::Default, nat, s1_b0);
+        m.env.push(crate::env::Const {
+            name: wrap_name, ty: ctor_ty, lparams: vec![], unsafe_: false,
+            kind: Kind::Def { value: wrap_rhs, hints: Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+        });
+        let wrap = m.st.cnst(wrap_name, &[]);
+
+        let v5 = m.st.nat_lit(5);
+        let box5 = m.st.app(mk, v5);
+        let call_s0_5 = m.st.app(s0, v5);
+        let call_s1_5 = m.st.app(s1, v5);
+        let call_s2_5 = m.st.app(s2, v5);
+        let call_s3_5 = m.st.app(s3, v5);
+        assert_eq!(m.whnf(call_s0_5).unwrap(), box5);
+        assert!(m.hb.timeout.is_none());
+
+        // Intermediate `_sunfold` steps must now be populated in `caches.whnf`.
+        let bits = m.whnf_cache_bits();
+        assert_eq!(m.caches.whnf.get(&(call_s1_5, m.transparency, bits)), Some(&box5));
+        assert_eq!(m.caches.whnf.get(&(call_s2_5, m.transparency, bits)), Some(&box5));
+        assert_eq!(m.caches.whnf.get(&(call_s3_5, m.transparency, bits)), Some(&box5));
+
+        // A second evaluation reaching `s1 5` after 1 unfold must hit the trail cache within depth 2 (< 4).
+        let call_wrap_5 = m.st.app(wrap, v5);
+        m.opts.max_rec_depth = 2;
+        assert_eq!(m.whnf(call_wrap_5).unwrap(), box5);
+        assert!(m.hb.timeout.is_none());
+
+        // Projecting a fresh `_sunfold` chain must still extract field 0 from the trail-rewritten closed result.
+        m.opts.max_rec_depth = 64;
+        let v9 = m.st.nat_lit(9);
+        let box9 = m.st.app(mk, v9);
+        let call_s0_9 = m.st.app(s0, v9);
+        let call_s2_9 = m.st.app(s2, v9);
+        let proj_s0_9 = m.st.proj(induct, 0, call_s0_9);
+        assert_eq!(m.whnf(proj_s0_9).unwrap(), v9);
+        assert!(m.hb.timeout.is_none());
+        assert_eq!(m.caches.whnf.get(&(call_s2_9, m.transparency, bits)), Some(&box9));
     }
 }

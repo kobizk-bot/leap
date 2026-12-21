@@ -258,6 +258,8 @@ pub trait Core: 'static {
     fn kernel_omit(&mut self, name: Name);
     /// See `Meta::abandon_commit`.
     fn abandon_commit(&mut self, name: Name);
+    /// A host failure precludes declaration recovery, even when Lean catches the error.
+    fn kernel_internal_failure(&self) -> Option<&str>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -1124,7 +1126,7 @@ impl Core for Meta {
                 self.environment_generation += 1;
                 continue;
             }
-            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
+            if !self.kernel_pending.contains(&n) && let Some(kernel) = self.kernel.as_mut() && kernel.try_declared(&self.st, n)? {
                 return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
             }
             self.kernel_pending.retain(|&x| x != n);
@@ -1260,6 +1262,9 @@ impl Core for Meta {
             self.env.get(&self.st, n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
         kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual, limits).map(|_| ()).map_err(crate::meta::Ex::error)
+    }
+    fn kernel_internal_failure(&self) -> Option<&str> {
+        self.kernel.as_ref().and_then(|k| k.internal_failure())
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
@@ -1401,7 +1406,7 @@ impl Core for Meta {
             }
             if red_changes {
                 for &(name, status) in reducibility {
-                    self.info.red.insert(name, status);
+                    self.info.red.insert_if_changed(name, status);
                     self.info.red.add_extra(None, name, status);
                 }
                 self.reducibility_view_changed();
@@ -1426,11 +1431,12 @@ impl Core for Meta {
         if let Some(hints) = hints {
             self.enter_hint_overlay(hints);
         }
+        let red_before = self.info.red.version();
         for &(name, status) in reducibility {
-            self.info.red.insert(name, status);
+            self.info.red.insert_if_changed(name, status);
             self.info.red.add_extra(None, name, status);
         }
-        if !reducibility.is_empty() {
+        if self.info.red.version() != red_before {
             self.reducibility_view_changed();
         }
         saved

@@ -319,6 +319,21 @@ impl<'a, 'b> Reader<'a, 'b> {
 }
 
 impl Record {
+    /// A declaration map or tag extension can see the same installation
+    /// on multiple proof branches. Its module entry belongs at the first
+    /// registration in source order.
+    pub(crate) fn declaration_key(&self) -> Option<(&'static str, Name)> {
+        match self {
+            Self::CongrKinds { name, .. } => Some(("congrKinds", *name)),
+            Self::FunIndInfo { name, .. } => Some(("funIndInfo", *name)),
+            Self::MethodSpecs { name, .. } => Some(("methodSpecs", *name)),
+            Self::SparseCasesOn { name, .. } => Some(("sparseCasesOn", *name)),
+            Self::Matcher { name, .. } => Some(("matcher", *name)),
+            Self::Tag(tag @ (Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern), name) => Some((tag.key(), *name)),
+            _ => None,
+        }
+    }
+
     /// The record whose JSON form is the `serde_json` value `v`.
     pub fn from_value(names: &mut Names, v: &Value) -> R<Record> {
         Record::from_json(names, &J::parse(&v.to_string()))

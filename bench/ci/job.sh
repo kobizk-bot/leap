@@ -12,11 +12,12 @@
 #   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD) and the lowered unsafe budgets the merge
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
 #                 included, of leap/ and of the kernel crate kernel/ (with leap's Rust toolchain), and lean-meta's lake
-#                 build
+#                 build; on the head alone: in the merge queue the unit job does it first
 #   core-tests    Lean core and the Lean tests (bench/gate/shard-core-tests.sh), then CompPoly's,
 #                 CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh) with the same release build,
 #                 judged together by verdict.py
-#   unit          the elaborator's, lean-rt's and the kernel's unit tests (bench/gate/unit-tests.sh), judged by verdict.py
+#   unit          the checks job's work, then the elaborator's, lean-rt's and the kernel's unit tests
+#                 (bench/gate/unit-tests.sh), judged by verdict.py
 #   fixtures      the elaborator's checkpoint and fixture tests (bench/gate/shard-fixtures.sh) with a release build;
 #                 a test that stops only for want of stock's export of a new fixture is unchecked until validation
 #                 makes that export
@@ -38,7 +39,7 @@ needs() {
     # environments and sets, and stock's CompPoly module the stand-ins use.
     fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)") ;;
     # The unit tests read the Lean core sets and sources core-tests reads.
-    unit) mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
+    unit) native=false; mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
     core-tests)
       mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)"; bash bench/gate/inputs.sh projects lmkey="$(lmkey)")
       # The projects' checkouts without their builds and histories (30 GB -> 22 MB): the dependency sets hold the builds.
@@ -91,21 +92,27 @@ verdict() {
   result failure "Failed $(python3 -c 'import json, sys; print(", ".join(f"{f["part"]} {f["item"]}".strip() for f in json.load(open(sys.argv[1]))["failures"]))' "$out/verdict.json")"
 }
 
+# checks: the checks job's work, which in the merge queue the unit job does first (pr.json keeps the checks job to the
+# head); it ends the job with a failure, or returns.
+checks() {
+  bash bench/gate/landing-guards.sh "$BASE" HEAD ||
+    result failure "Landing guards failed (reversions, generated calls, heartbeat accounting, shell syntax or unsafe budget)"
+  # A merge whose code lowers a file's unsafe count carries the lowered budget in its own table (the lines in the log).
+  python3 -B bench/gate/unsafe-budget.py lowered "$BASE" HEAD ||
+    result failure "Lower bench/gate/unsafe-budget.tsv as this job's log lists (unsafe-budget.py lowered origin/main HEAD), commit and push"
+  (cd leap && cargo check -q --all-targets && cd lean-meta && lake build -q) ||
+    result failure "Compilation failed (cargo check --all-targets or LeapMeta build)"
+  (cd kernel && RUSTUP_TOOLCHAIN=$(cd ../leap && rustup show active-toolchain | cut -d' ' -f1) cargo check -q --all-targets) ||
+    result failure "Kernel compilation failed (cargo check --all-targets in kernel/)"
+}
+
 run() {
   out=$1
   mkdir -p "$out"
   local status=0
   case $job in
     checks)
-      bash bench/gate/landing-guards.sh "$BASE" HEAD ||
-        result failure "Landing guards failed (reversions, generated calls, heartbeat accounting, shell syntax or unsafe budget)"
-      # A merge whose code lowers a file's unsafe count carries the lowered budget in its own table (the lines in the log).
-      python3 -B bench/gate/unsafe-budget.py lowered "$BASE" HEAD ||
-        result failure "Lower bench/gate/unsafe-budget.tsv as this job's log lists (unsafe-budget.py lowered origin/main HEAD), commit and push"
-      (cd leap && cargo check -q --all-targets && cd lean-meta && lake build -q) ||
-        result failure "Compilation failed (cargo check --all-targets or LeapMeta build)"
-      (cd kernel && RUSTUP_TOOLCHAIN=$(cd ../leap && rustup show active-toolchain | cut -d' ' -f1) cargo check -q --all-targets) ||
-        result failure "Kernel compilation failed (cargo check --all-targets in kernel/)"
+      checks
       result success "Landing guards and compilation passed"
       ;;
     core-tests)
@@ -120,11 +127,9 @@ run() {
       verdict core-tests "$status" projects "$projects"
       ;;
     unit)
+      checks
       build
       inputs
-      (cd leap && ./native.sh target/release/leap-elab) || result failure "Native library link failed (native.sh)"
-      (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
-        result failure "Native library link failed (native.sh over the artifact toolchain set)"
       bash bench/gate/unit-tests.sh "$out/unit" || status=$?
       verdict unit "$status"
       ;;

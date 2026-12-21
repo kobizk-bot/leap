@@ -2820,7 +2820,7 @@ theorem work_run_soundP {o : Option InputId} {s₀ : parse.Input} {k : Model.K} 
         obtain ⟨hout, _⟩ := Leap.Host.PureRun.body_lift_ok tail
         cases Result.ok_injective hout
         exact worker_panic_outcome (Leap.Host.Transfer.nbe.Store.Insts.CoreDefaultDefault.default_src (Leap.Host.PureRun.SimpleReplies.allLegal hrest) defaultRun)
-          (error_str_fact s₀.t errSrc)
+          (diagnostic_str_fact s₀.t errSrc)
 
 /-- Physical growth and field transport shared by the session and module wrappers. -/
 structure FlushFrame (s out : parse.Input) (g : RepGhost) : Prop where
@@ -3639,7 +3639,7 @@ resume_proof recheck_phys_frame_proof := by
       refine ⟨act.withPool remaining, ?_⟩
       intro e he
       cases Option.some.inj he
-      have storage : errorStorage err = none := error_str_fact s₀.t plain
+      have storage : errorStorage (.Internal err) = none := diagnostic_str_fact s₀.t plain
       exact SettlementErrorOK.without_storage storage
     case' catchOk _ _ _ _ result caughtRun caught =>
       obtain ⟨childPhys, childNames, sameNodes, sameLevels, _, _, _, _, _, _⟩ :=
@@ -3819,7 +3819,7 @@ private theorem settle_worker_outcomeP {o : Option InputId} {s₀ : parse.Input}
   | none =>
     obtain ⟨err, herr, hcall⟩ := bind_eq_ok hcall
     cases Result.ok_injective hcall
-    have plain : errorStorage err = none := error_str_fact s₀.t herr
+    have plain : errorStorage (.Internal err) = none := diagnostic_str_fact s₀.t herr
     refine ⟨by simp, by simp [CoveredJobsCheckedP, alloc.vec.Vec.new], ?_, ?_⟩
     · intro idx e hf
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hf)
@@ -4348,11 +4348,11 @@ private theorem settle_batch_exitP
               rw [List.getElem?_eq_getElem inside]
               exact congrArg some (seenTrue _ (List.getElem_mem inside))) hit
           · obtain ⟨_, text, htail⟩ := htail.lift_bind
-            exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
+            exact finishErr active (noStorage (.Internal _) (diagnostic_str_fact s₀.t text)) legal htail
         · obtain ⟨_, text, htail⟩ := htail.lift_bind
-          exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
+          exact finishErr active (noStorage (.Internal _) (diagnostic_str_fact s₀.t text)) legal htail
       · obtain ⟨_, text, htail⟩ := htail.lift_bind
-        exact finishErr active (noStorage _ (error_str_fact s₀.t text)) legal htail
+        exact finishErr active (noStorage (.Internal _) (diagnostic_str_fact s₀.t text)) legal htail
 
 private theorem released_spelling_agree {a b : parse.Input} (hE : EnvAgrees b.env a.env)
     (hloc : b.views.local = a.views.local) (hcur : b.views.current = a.views.current)
@@ -7128,7 +7128,11 @@ theorem dispatch_batch_phys_frameP
     exact hDispatch.1 dispatched1 rfl
   | Err e1 =>
     obtain ⟨self2, hRel, finalLift⟩ := bind_eq_ok finalLift
-    obtain ⟨e2, _, finalLift⟩ := bind_eq_ok finalLift
+    obtain ⟨_, _, finalLift⟩ := bind_eq_ok finalLift
+    obtain ⟨_, _, finalLift⟩ := bind_eq_ok finalLift
+    obtain ⟨_, _, finalLift⟩ := bind_eq_ok finalLift
+    obtain ⟨_, _, finalLift⟩ := bind_eq_ok finalLift
+    obtain ⟨_, _, finalLift⟩ := bind_eq_ok finalLift
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective finalLift)
     refine ⟨(fun _ _ he => by cases he), fun _ _ => ?_⟩
     exact (releasedBatch_post (hDispatch.2 e1 rfl) hRel).1

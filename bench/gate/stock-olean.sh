@@ -15,7 +15,7 @@
 #               that use their declarations, their boxed and reduced-arity (_redArg) forms, in calls and closures (from a
 #               module importing a module too), an auxiliary theorem, and auxiliary definitions that are stock's
 #               (mentioned, its own or a module's leap built over a conversion, or called: one of a hygienic name)
-#               convert, and run; ones that call a specialisation its compiler made, or mention an auxiliary definition
+#               and a matching compiler specialisation convert and run. Modules that mention an auxiliary definition
 #               stock's build has another of (LEAP_TEST_STOCK_AUX_OTHER), are refused
 #   overwritten one .olean's bytes changed in place: refused for its hash, the module built from source
 #   truncated   one .olean cut short: the same
@@ -152,8 +152,11 @@ row mix-module $(( $? == 0 )) "Mix.ModB $(state Mix.ModB), calling ${uses//$'\n'
 uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Lens lenFns 2>&1)
 taken Mix.Lens && [[ $uses == *"lenFns: #[lenA._redArg._boxed]"* ]]
 row mix-closure $(( $? == 0 )) "Mix.Lens $(state Mix.Lens), calling ${uses//$'\n'/; }"
-refused_for Mix.Spec "leap's compiler made in Mix.A"
-row mix-specialised $(( $? == 0 )) "Mix.Spec $(state Mix.Spec)"
+uses=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Spec mapSome 2>&1)
+inner=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.A outerMap._at_.nestedWrap.spec_0 2>&1)
+inlined=$(cd "$w/mix-base" && "$TC/lake" env "$TC/lean" --run IrUses.lean Mix.Run importedMap 2>&1)
+taken Mix.Spec && ! taken Mix.Run && [[ $uses == *"outerMap._at_.nestedWrap.spec_0"* && $inner == *"List.mapM.loop._at_.wrapAll.spec_0"* && $inlined == *"outerMap._at_.nestedWrap.spec_0"* ]] && grep -Fq 'some [3, 5]' "$out/mix.log"
+spec=$?; spec_detail="Mix.Spec $(state Mix.Spec), calling $uses; $inner; $inlined"
 taken Mix.Q && taken Mix.R
 row mix-chain $(( $? == 0 )) "Mix.Q $(state Mix.Q); Mix.R $(state Mix.R)"
 # Mix.Hyg calls the reduced-arity form of Mix.A's definition of a hygienic name, which is stock's, and holds a closure
@@ -169,11 +172,15 @@ row mix-hygienic-extern $(( $? == 0 )) "Mix.HygExt $(state Mix.HygExt)"
 # Stock's ackA.match_1 read as another definition (LEAP_TEST_STOCK_AUX_OTHER): Mix.Q, which mentions it, is refused;
 # Mix.R, which mentions Mix.Q's qf.match_1, is taken over the Mix.Q leap built.
 cp -r "$w/mix-base" "$w/mix-other"
-HOME_NAME=mix-other build mix-other-a "$w/mix-other" --no-olean Mix.A
+MIX_OTHER_BODY=1 HOME_NAME=mix-other build mix-other-a "$w/mix-other" --no-olean Mix.A
 LEAP_TEST_STOCK_AUX_OTHER=ackA.match_1 HOME_NAME=mix-other build mix-other "$w/mix-other"
 q=$(refused mix-other Mix.Q); r=$(grep -h '"module":"Mix.R"' "$w/mix-other"/.lake/leap/build/status.jsonl)
 [[ $q == *"it mentions ackA.match_1, an auxiliary definition of Mix.A, which leap built: stock's is another"* && $r == *'"olean":true'* ]]
 row mix-aux-other $(( $? == 0 )) "Mix.Q: ${q#*not used: }; Mix.R: ${r:0:80}"
+# The stock caller still names the same specialisation, but Mix.A compiled it with another body.
+why=$(refused mix-other Mix.Spec)
+[ "$spec" = 0 ] && [[ $why == *"List.mapM.loop._at_.wrapAll.spec_0, which leap's compiler made in Mix.A: different exported Lean.Compiler.LCNF.baseExt entries"* ]]
+row mix-specialised $(( $? == 0 )) "$spec_detail; mismatch: ${why#*not used: }"
 rm -rf "$w/mix-other" "$w/home-mix-other"
 
 # Calls the fixture cannot write (LEAP_TEST_IR_USE adds one to each converted module's compiled code): of a function no
@@ -5932,9 +5939,23 @@ def appUsesPre : UInt32 := PreDep.preVal ()
 LEAN
 
   marker="$cdsr_dir/predep.marker"
+  cdsr_build() {
+    local log=$1; shift
+    if ! (cd "$cdsr_dir/app" && "$@" "$BIN" build --no-olean) > "$log" 2>&1; then
+      tail -n 40 "$log"
+      return 1
+    fi
+  }
+  cdsr_build_target() {
+    local log=$1 target=$2; shift 2
+    if ! (cd "$cdsr_dir/app" && "$@" "$BIN" build --no-olean "$target") > "$log" 2>&1; then
+      tail -n 40 "$log"
+      return 1
+    fi
+  }
   # Full build: packs and warms the shared external dependency set (all Dep.* + PreDep).
-  (cd "$cdsr_dir/app" && LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean) > "$cdsr_dir/leap-full.log" 2>&1
+  cdsr_build "$cdsr_dir/leap-full.log" env LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   startup_before=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   [ -n "$startup_before" ] || { echo "expected warmed startup/ entry after full build"; exit 1; }
 
@@ -5942,8 +5963,8 @@ LEAN
   # and must NOT load PreDep's native library constructor.
   rm -f "$marker"
   printf '\n-- edit plain\n' >> "$cdsr_dir/app/App/Plain.lean"
-  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.Plain) > "$cdsr_dir/leap-plain.log" 2>&1
+  cdsr_build_target "$cdsr_dir/leap-plain.log" App.Plain env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   startup_after_plain=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   if [ "$startup_before" != "$startup_after_plain" ]; then
     echo "App.Plain created a new startup/ cache entry instead of reusing the canonical dependency set cache"
@@ -5958,8 +5979,8 @@ LEAN
   # 2. Edit App.Competing (imports CompA then CompB while CompZ imports CompA): CompB's macro must win
   # AND reuse the canonical startup/ cache without fallback.
   printf '\n-- edit competing\n' >> "$cdsr_dir/app/App/Competing.lean"
-  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.Competing) > "$cdsr_dir/leap-competing.log" 2>&1
+  cdsr_build_target "$cdsr_dir/leap-competing.log" App.Competing env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   startup_after_comp=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   if [ "$startup_before" != "$startup_after_comp" ]; then
     echo "App.Competing created a new startup/ cache entry instead of reusing the canonical dependency set cache"
@@ -5973,8 +5994,8 @@ LEAN
   # 3. Edit App.OnlyB (imports CollideB, not CollideA): must fall back from canonical roots on the
   # cross-module IR collision and execute CollideB's body (answer = 2).
   printf '\n-- edit onlyb\n' >> "$cdsr_dir/app/App/OnlyB.lean"
-  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.OnlyB) > "$cdsr_dir/leap-onlyb.log" 2>&1
+  cdsr_build_target "$cdsr_dir/leap-onlyb.log" App.OnlyB env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   if [ -e "$marker" ]; then
     echo "App.OnlyB unexpectedly loaded unrelated precompiled dependency PreDep"
     exit 1
@@ -5983,8 +6004,8 @@ LEAN
   # 3b. Edit App.OnlyInitA (imports CollideInitA where CollideInitB later attaches [init] to the same name):
   # must fall back and evaluate CollideInitA's normal nullary declaration (41) instead of treating it uninitialized.
   printf '\n-- edit onlyinita\n' >> "$cdsr_dir/app/App/OnlyInitA.lean"
-  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.OnlyInitA) > "$cdsr_dir/leap-onlyinita.log" 2>&1
+  cdsr_build_target "$cdsr_dir/leap-onlyinita.log" App.OnlyInitA env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   if [ -e "$marker" ]; then
     echo "App.OnlyInitA unexpectedly loaded unrelated precompiled dependency PreDep"
     exit 1
@@ -5994,8 +6015,8 @@ LEAN
   # must NOT inherit unimported Dep.CollideA's head (1) AND must still reuse the canonical startup/ cache.
   startup_before_ws=$(ls -1 "$HOME/.cache/leap/startup" | sort)
   printf '\n-- edit wsshadow\n' >> "$cdsr_dir/app/App/WsShadowUse.lean"
-  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.WsShadowUse) > "$cdsr_dir/leap-wsshadow.log" 2>&1
+  cdsr_build_target "$cdsr_dir/leap-wsshadow.log" App.WsShadowUse env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   if [ -e "$marker" ]; then
     echo "App.WsShadowUse unexpectedly loaded unrelated precompiled dependency PreDep"
     exit 1
@@ -6054,8 +6075,8 @@ LEAN
 
   # 4b. Positive check: editing App.UsesPre (which DOES import PreDep) loads PreDep's native library.
   printf '\n-- edit usespre\n' >> "$cdsr_dir/app/App/UsesPre.lean"
-  (cd "$cdsr_dir/app" && CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
-    bash -c 'exec -a leap "$0" "$@"' "$BIN" build --no-olean App.UsesPre) > "$cdsr_dir/leap-usespre.log" 2>&1
+  cdsr_build_target "$cdsr_dir/leap-usespre.log" App.UsesPre env CDSR_PREDEP_MARKER="$marker" LEAP_CACHE_URL=http://127.0.0.1:9 PATH="$TC:$PATH" \
+    bash -c 'exec -a leap "$0" "$@"'
   [ -s "$marker" ] || { echo "App.UsesPre failed to load PreDep native library"; exit 1; }
   echo "ok"
 ) 2>&1

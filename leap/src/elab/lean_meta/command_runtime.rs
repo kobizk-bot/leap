@@ -7,10 +7,12 @@ use lean_rt::obj::{Obj, Ref};
 use super::options;
 use crate::core::Core;
 use crate::meta::Meta as NativeMeta;
+use lean_rt::containers::SendObjs;
 use lean_rt::images::Images;
+use std::sync::mpsc::{Sender, Receiver, channel};
 use lean_rt::interp::Trap;
 use rustc_hash::FxHashMap;
-use std::sync::Arc;
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 pub(in crate::elab) struct CommandRuntime {
     path: String,
@@ -69,6 +71,20 @@ impl CommandRuntime {
         })
     }
 
+    /// All readers use the same initializer roots and one write gate. Run
+    /// the transitive cell scan once while the owner still has exclusive access.
+    fn sibling(&self, rt: &lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Self {
+        Self {
+            path: self.path.clone(), images: self.images.clone(), artifacts: self.artifacts.clone(),
+            build_modules: self.build_modules.clone(), dependencies: self.dependencies.clone(),
+            expected_extensions: self.expected_extensions.clone(),
+            initialized_images: self.initialized_images.clone(), startup_roots: self.startup_roots.clone(),
+            imports_directory: rt.shared_imports(), replay_imports: self.replay_imports.clone(),
+            shared_refs: self.shared_refs.clone(), active_image_scope: self.active_image_scope.clone(),
+            imports: self.imports.clone(),
+        }
+    }
+
     /// Install one runtime on the reader thread before constructing its elaborator.
     pub(in crate::elab) fn install(self) -> Result<lend::WorkerRuntimeLifetime, String> {
         super::BUILD_MODULES.set(self.build_modules);
@@ -121,7 +137,7 @@ impl Source {
 pub(super) struct Observations {
     io: Option<Box<lean_rt::prims::io::Observed>>,
     file_name: bool,
-    file_log: super::FileNameLog,
+    file_log: super::FileNameObservations,
     externs: Vec<u32>,
 }
 
@@ -130,7 +146,7 @@ impl Observations {
         let io = rt.io.take_observed().filter(|o| !o.is_empty()).map(Box::new);
         let file_name = rt.file_name_observed();
         if file_name { rt.set_file_name_observed(false); }
-        let file_log = std::mem::take(&mut rt.host.file_name_log);
+        let file_log = std::mem::take(&mut rt.host.file_name_log).reader_observations();
         Self { io, file_name, file_log, externs: rt.externs_reached.drain().collect() }
     }
 
@@ -138,7 +154,7 @@ impl Observations {
         if let Some(io) = self.io && let Some(module) = rt.io.observed.as_mut() {
             module.extend_from(*io);
         }
-        rt.host.file_name_log.extend(self.file_log);
+        rt.host.file_name_log.observations.extend(self.file_log);
         if self.file_name { rt.set_file_name_observed(true); }
         // Shared imports give externs the same function numbers.
         rt.externs_reached.extend(self.externs);
@@ -157,13 +173,28 @@ struct File {
 }
 
 struct Reader {
+    released: Receiver<SendObjs>,
     file: File,
     engine: EnvironmentReader,
 }
 
+struct Worker {
+    release: Sender<SendObjs>,
+    thread: CommandWorker<Reader>,
+    outstanding: Arc<AtomicUsize>,
+}
+
+struct JobCount(Arc<AtomicUsize>);
+
+impl Drop for JobCount {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::Relaxed); }
+}
+
+/// The owner thread alone can release its runtime's gate.
 pub(crate) struct Lane {
-    worker: Option<CommandWorker<Reader>>,
+    workers: Vec<Worker>,
     shared_refs: Arc<lean_rt::interp::SharedRefState>,
+    owner: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 
 
@@ -180,9 +211,9 @@ impl Version {
     pub(super) fn capture<C: Core>(
         rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
         frozen: Ref<'_>,
-        roots: &env::reader::Roots,
+        roots: &mut env::reader::Roots,
     ) -> Result<Self, String> {
-        if rt.shared_refs_retired() { return Err("initialized references changed".into()); }
+        rt.prepare_shared_refs()?;
         if rt.shared_ref_state().is_some_and(|(state, _)| state.image_count() != rt.host.initialized_images.len()) {
             return Err("import initialization changed after the reader started".into());
         }
@@ -191,10 +222,20 @@ impl Version {
         Ok(Self { environment, image, observe: rt.io.is_observing_active(),
             initialized_images: Arc::clone(&rt.host.initialized_images) })
     }
-    fn register_local_initialized<C: Core>(&self, rt: &mut lean_rt::interp::Rt<MetaHost<C>>) -> Result<(), String> {
-        self.image.register_local_initialized(rt)
+    /// Complete admission while the owner still holds the original
+    /// command inputs. Nothing can be queued before its roots are guarded.
+    pub(super) fn prepare<C: Core>(self, rt: &mut lean_rt::interp::Rt<MetaHost<C>>) -> Result<Prepared, String> {
+        rt.prepare_shared_refs()?;
+        self.image.register_local_initialized(rt)?;
+        let (state, _) = rt.shared_ref_state().expect("owner reader gate");
+        let job = state.begin_job().ok_or("command reader retired")?;
+        Ok(Prepared(self, job))
     }
 }
+
+/// Includes queued work in the owner's wait before an initialized cell
+/// can change. A job that has not started still owns its command version.
+pub(super) struct Prepared(Version, lean_rt::interp::SharedRefJob);
 
 #[derive(Debug)]
 pub(crate) enum Decline {
@@ -223,10 +264,11 @@ impl std::fmt::Display for Decline {
 
 /// Every job reports the effects observed while evaluating its version,
 /// including jobs whose Lean computation failed.
-pub(super) struct Reply<T>(Ticket<(Observations, Result<T, Decline>)>);
+pub(super) struct Reply<T>(Ticket<(Observations, Result<T, Decline>)>, Sender<SendObjs>);
 
 impl<T> Reply<T> {
     pub(super) fn ready(&mut self) -> bool { self.0.ready() }
+    pub(super) fn release(&self) -> Sender<SendObjs> { self.1.clone() }
 
     pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, Decline> {
         let mut ticket = self.0;
@@ -252,45 +294,78 @@ impl Lane {
     pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
 
     pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, Decline> {
-        let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
-        let shared_refs = runtime.shared_refs();
-        let (source, setup) = {
-            let layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
-            (Source::capture(&layer.rt).map_err(Decline::Capture)?, layer.rt.host.file_setup.as_ref().map(|(s, _)| s.clone()))
-        };
-        let file = File {
-            module: e.module, module_file: e.module_file,
-            source: Some(source), text: e.file_text.clone(), lines: e.file_lines.clone(),
-            project_options: e.project_options.clone(), setup, kinds: e.k.clone(),
-        };
-        {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
-            layer.rt.tasks.set_active(false);
-        }
-        let started = CommandWorker::start_native(runtime, move || Reader {
-            file, engine: Default::default(),
-        });
-        {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
-            layer.rt.tasks.set_active(true);
-        }
-        let worker = started.map_err(Decline::Unexpected)?;
-        {
-            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
-            layer.rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
-        }
-        Ok(Self { worker: Some(worker), shared_refs })
+        Self::pool(e, 1)
     }
 
-    pub(super) fn submit<C: Core, T: Send + 'static>(
+    pub(crate) fn pool(e: &mut Elab<NativeMeta>, width: usize) -> Result<Self, Decline> {
+        assert!(width > 0);
+        let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
+        let shared_refs = runtime.shared_refs();
+        let file = File {
+            module: e.module, module_file: e.module_file,
+            source: None, text: e.file_text.clone(), lines: e.file_lines.clone(),
+            project_options: e.project_options.clone(), setup: None, kinds: e.k.clone(),
+        };
+        let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+        let rt = &mut layer.rt;
+        let mut starts = Vec::with_capacity(width);
+        for _ in 1..width {
+            starts.push(runtime.sibling(rt));
+        }
+        starts.push(runtime);
+        let active = rt.tasks.is_active();
+        rt.tasks.set_active(false);
+        let started = starts.into_iter().map(|runtime| -> Result<_, Decline> {
+            let file = File {
+                module: file.module, module_file: file.module_file,
+                source: Some(Source::capture(rt).map_err(Decline::Capture)?),
+                text: file.text.clone(), lines: file.lines.clone(),
+                project_options: file.project_options.clone(),
+                setup: rt.host.file_setup.as_ref().map(|(s, _)| s.clone()),
+                kinds: file.kinds.clone(),
+            };
+            let (release, released) = channel();
+            let start = CommandWorker::launch_native(runtime, move || Reader {
+                file, engine: Default::default(), released,
+            })?;
+            Ok((start, release))
+        }).collect::<Result<Vec<_>, _>>().and_then(|starts| {
+            starts.into_iter().map(|(start, release)| {
+                Ok(Worker { thread: start.wait()?, outstanding: Arc::default(), release })
+            }).collect::<Result<Vec<_>, Decline>>()
+        });
+        rt.tasks.set_active(active);
+        let workers = started?;
+        rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
+        Ok(Self { workers, shared_refs, owner: std::marker::PhantomData })
+    }
+
+    pub(super) fn submit<T: Send + 'static>(
         &self,
-        rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
-        input: Version,
+        input: Prepared,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline> + Send + 'static,
     ) -> Result<Reply<T>, Decline> {
-        input.register_local_initialized(rt).map_err(Decline::Capture)?;
-        self.worker.as_ref().expect("live command reader").submit(move |reader| reader.run(input, work))
-            .map(Reply).map_err(Decline::Unexpected)
+        self.submit_then(input, work, |_| {})
+    }
+
+    /// Publish the proof value only after the runtime has checked the
+    /// job's effects. A caught trap can invalidate even a successful task.
+    pub(super) fn submit_then<T: Send + 'static>(
+        &self,
+        input: Prepared,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline> + Send + 'static,
+        finish: impl FnOnce(&mut Result<T, Decline>) + Send + 'static,
+    ) -> Result<Reply<T>, Decline> {
+        let worker = self.workers.iter().min_by_key(|w| w.outstanding.load(Ordering::Relaxed))
+            .expect("live command reader");
+        worker.outstanding.fetch_add(1, Ordering::Relaxed);
+        let count = JobCount(Arc::clone(&worker.outstanding));
+        worker.thread.submit(move |reader| {
+            let _count = count;
+            let (observed, mut result) = reader.run(input, work);
+            finish(&mut result);
+            (observed, result)
+        }).map(|ticket| Reply(ticket, worker.release.clone())).map_err(Decline::Unexpected)
     }
 }
 
@@ -300,7 +375,8 @@ impl Drop for Lane {
         let active = layer.rt.tasks.is_active();
         layer.rt.tasks.set_active(false);
         self.shared_refs.retire_and_wait();
-        drop(self.worker.take());
+        self.workers.clear();
+        layer.rt.host.proofs = Default::default();
         layer.rt.clear_shared_refs();
         layer.rt.tasks.set_active(active);
     }
@@ -309,19 +385,20 @@ impl Drop for Lane {
 impl Reader {
     fn run<T>(
         &mut self,
-        input: Version,
+        Prepared(input, job): Prepared,
         work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline>,
     ) -> (Observations, Result<T, Decline>) {
-        let job = {
+        {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
-            layer.rt.tasks.set_active(true);
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            let Some(job) = state.begin_job() else {
-                layer.rt.tasks.set_active(false);
-                return (Observations::default(), Err(Decline::Retired("command reader retired".into())));
-            };
-            job
-        };
+            if state.interrupted() {
+                return (Observations::default(), Err(Decline::Retired("command reader interrupted".into())));
+            }
+            layer.rt.tasks.set_active(true);
+        }
+        // The small-object free lists are thread-local. Reclaim a finished
+        // proof's shared roots in the runtime that allocated them.
+        self.released.try_iter().for_each(drop);
         let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
         let f = &mut self.file;
         e.module = f.module;
@@ -331,10 +408,6 @@ impl Reader {
         std::mem::swap(&mut e.file_lines, &mut f.lines);
         std::mem::swap(&mut e.project_options, &mut f.project_options);
         let run = || -> Result<Vec<Obj>, String> {
-            {
-                let layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
-                if layer.rt.shared_refs_retired() { return Err("initialized references changed".into()); }
-            }
             let values = {
                 let mut layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
                 if let Some(source) = f.source.take() {
@@ -351,7 +424,17 @@ impl Reader {
             };
             Ok(values)
         };
-        let mut output = run().map_err(Decline::Unexpected).and_then(|values| work(&mut e, values));
+        let mut output = run().map_err(Decline::Unexpected).and_then(|values| {
+            work(&mut e, values)
+        });
+        // A tactic can branch on an immediate kernel verdict (for
+        // example, `fail_if_success decide +kernel`). Only the owning
+        // runtime has the ordered kernel. Discard the whole attempt,
+        // even if Lean caught the error or otherwise returned success.
+        if e.m.kernel_missed {
+            job.interrupt();
+            output = Err(Decline::Retired("command needs a kernel query".into()));
+        }
         let observations = {
             let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             // The producer can still own the same trees. A sweep on each
@@ -369,7 +452,8 @@ impl Reader {
             handles.retire_reader_private(rt.host.elab_ref().m.st_ref());
             rt.host.hs = handles;
         }
-        if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker") {
+        if std::env::var("LEAP_TEST_LINT_MODE").as_deref() == Ok("worker")
+            || std::env::var("LEAP_TEST_PROOF_WORKERS").is_ok_and(|mode| mode != "auto") {
             let layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
             env::reader::verify(&layer.rt);
         }
@@ -377,8 +461,9 @@ impl Reader {
         {
             let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
             let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
-            let retired = state.retired();
-            if retired { output = Err(Decline::Retired("initialized references changed during the reader job".into())); }
+            if state.interrupted() && !matches!(output, Err(Decline::Retired(_))) {
+                output = Err(Decline::Retired("reader side effect".into()));
+            }
             job.finish(output.is_ok());
             layer.rt.tasks.set_active(false);
             return (observations, output);

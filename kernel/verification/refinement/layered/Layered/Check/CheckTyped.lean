@@ -172,7 +172,7 @@ theorem check_typed_sound (W : World)
         | Err f =>
           obtain ⟨e, rfl⟩ := verdict_err (f := f) hcdv
           cases e with
-          | Unsupported _ =>
+          | Unsupported _ | Internal _ =>
             cases Result.ok_injective hs1
             cases Result.ok_injective h
           | Invalid _ =>

@@ -40,10 +40,24 @@ pub(super) struct CommandWorker<S> {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Starting readers can initialize in parallel. A job can only be
+/// submitted after the bootstrap has installed its runtime successfully.
+pub(super) struct Starting<S> {
+    worker: CommandWorker<S>,
+    started: Receiver<Result<(), String>>,
+}
+
+impl<S> Starting<S> {
+    pub(super) fn wait(self) -> Result<CommandWorker<S>, String> {
+        self.started.recv().map_err(|_| "reader stopped during setup")??;
+        Ok(self.worker)
+    }
+}
+
 impl<S: 'static> CommandWorker<S> {
-    pub(super) fn start<D: 'static>(
+    pub(super) fn launch<D: 'static>(
         bootstrap: impl FnOnce() -> Result<(S, D), String> + Send + 'static,
-    ) -> Result<Self, String> {
+    ) -> Result<Starting<S>, String> {
         let (jobs, requests) = channel::<Job<S>>();
         let (ready, started) = channel();
         let thread = Builder::new()
@@ -60,24 +74,35 @@ impl<S: 'static> CommandWorker<S> {
                 for job in requests { job(&mut worker.0); }
             })
             .map_err(|error| format!("starting a command reader: {error}"))?;
-        if let Err(reason) = started.recv().unwrap_or_else(|_| Err("reader stopped during setup".into())) {
-            let _ = thread.join();
-            return Err(reason);
-        }
-        Ok(Self {
-            jobs: Some(jobs),
-            thread: Some(thread),
+        Ok(Starting {
+            worker: Self { jobs: Some(jobs), thread: Some(thread) },
+            started,
         })
     }
 
+    #[cfg(test)]
+    pub(super) fn start<D: 'static>(
+        bootstrap: impl FnOnce() -> Result<(S, D), String> + Send + 'static,
+    ) -> Result<Self, String> {
+        Self::launch(bootstrap)?.wait()
+    }
+
+    pub(super) fn launch_native(
+        runtime: CommandRuntime,
+        bootstrap: impl FnOnce() -> S + Send + 'static,
+    ) -> Result<Starting<S>, String> {
+        Self::launch(move || {
+            let lifetime = runtime.install()?;
+            Ok((bootstrap(), lifetime))
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn start_native(
         runtime: CommandRuntime,
         bootstrap: impl FnOnce() -> S + Send + 'static,
     ) -> Result<Self, String> {
-        Self::start(move || {
-            let lifetime = runtime.install()?;
-            Ok((bootstrap(), lifetime))
-        })
+        Self::launch_native(runtime, bootstrap)?.wait()
     }
 
     pub(super) fn submit<T: Send + 'static>(
@@ -118,6 +143,30 @@ mod tests {
     fn startup_errors_refuse_the_reader_before_submission() {
         let start = CommandWorker::<()>::start::<()>(|| Err("invalid import".into()));
         assert_eq!(start.err().as_deref(), Some("invalid import"));
+    }
+
+    #[test]
+    fn two_readers_start_before_either_accepts_work() {
+        let (ready, wait) = channel();
+        let launch = || {
+            let tx = ready.clone();
+            let (release, rx) = channel();
+            let startup = CommandWorker::<u32>::launch(move || {
+                tx.send(()).unwrap();
+                Ok((rx.recv().map_err(|_| "cancelled")?, ()))
+            }).unwrap();
+            (release, startup)
+        };
+        let (first, a) = launch();
+        let (second, b) = launch();
+        wait.recv().unwrap();
+        wait.recv().unwrap();
+        first.send(1).unwrap();
+        second.send(2).unwrap();
+        let a = a.wait().unwrap();
+        let b = b.wait().unwrap();
+        assert_eq!(a.submit(|i| *i).unwrap().wait().unwrap(), 1);
+        assert_eq!(b.submit(|i| *i).unwrap().wait().unwrap(), 2);
     }
 
     #[test]

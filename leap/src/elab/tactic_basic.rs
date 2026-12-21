@@ -1064,6 +1064,7 @@ impl<C: Core> Elab<C> {
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
                     self.restore_env(&saved);
+                    if self.m.kernel_internal_failure().is_some() { return Err(e); }
                     return self.decide_kernel_failure(g, d, e, report.as_ref());
                 }
             }

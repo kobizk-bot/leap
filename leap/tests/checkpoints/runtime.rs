@@ -773,3 +773,60 @@ def stage5After := stage5Second + 3
     assert!(expected.0.contains("2") && expected.0.contains("5"), "{}", expected.0);
     assert_eq!(run("worker"), expected);
 }
+
+/// An imported compiler pass writes an initialized reference. The reader
+/// yields before the first write. The owner resumes with the declaration's
+/// non-exporting environment and quotation scope, then restores the caller.
+#[test]
+fn command_reader_resumes_an_effectful_compiler_pass() {
+    let source = r#"module
+public meta import Lean
+public meta section
+
+open Lean Compiler LCNF
+
+initialize passStates : IO.Ref (Array (Name × Bool × Nat)) ← IO.mkRef #[]
+
+@[cpass] def recordPass : PassInstaller :=
+  .installAtEnd .base {
+    name := `recordPass
+    phase := .base
+    run := fun decls => do
+      for decl in decls do
+        let exporting := (← getEnv).isExporting
+        let scope ← getCurrMacroScope
+        passStates.modify fun entries => entries.push (decl.name, exporting, scope)
+      return decls
+  }
+"#;
+    let target = r#"module
+meta import Aeneas
+import Lean
+
+open Lean
+public def testDefault (x : Nat) := x + ([4, 5, 6] : List Nat).length
+public def testUse (x : Nat) := testDefault x + 5
+
+run_cmd do
+  let entries ← passStates.get
+  logInfo m!"passes: {entries.extract 0 2}"
+  logInfo m!"next scope: {(← get).nextMacroScope}"
+#eval testUse 2
+"#;
+    let project = fixture(&[("Aeneas", source), ("AeneasMeta", target)]);
+    let run = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "AeneasMeta", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        let row = rows(&out).into_iter().find(|r| r["module"] == "AeneasMeta").unwrap();
+        assert_eq!(row["status"], "built", "{row}\n{log}");
+        if mode == "worker" {
+            assert!(log.contains("compiler worker: AeneasMeta:"), "{log}");
+            assert!(log.contains("compiler owner: reader retired:"), "{log}");
+        }
+        let messages = std::fs::read_to_string(out.join("AeneasMeta.messages")).unwrap();
+        assert!(messages.contains("passes: [(testDefault, (false, 1)), (testUse, (false, 1))]"), "{messages}");
+        assert!(messages.contains("next scope:"), "{messages}");
+        (messages, row["artifact"].clone())
+    };
+    assert_eq!(run("worker"), run("sync"));
+}
