@@ -4055,7 +4055,10 @@ impl<H: Host> Rt<H> {
                     let v = self.invoke(g, fp, sl!(a, n))?;
                     return_value!(v);
                 }
-                Op::Fap { x, f: g, a, n } => {
+                Op::Fap { x, f: g, a, n } | Op::IncFap { x, f: g, a, n, .. } => {
+                    if let Op::IncFap { value, count, .. } = *op {
+                        ref_at!(value).retain_n(count);
+                    }
                     let ent = entry_of!(g);
                     #[cfg(not(feature = "rc-check"))]
                     if let Entry::Ir(q) = ent
@@ -4300,7 +4303,16 @@ impl<H: Host> Rt<H> {
                     if next == NONE { return trap(format!("no alternative for tag {value} of x_{x} in {}", self.name_of(self.current()))); }
                     jump!(next);
                 }
-                Op::TailSelf { a, n } => {
+                Op::TailSelf { a, n } | Op::TailAdd { a, n, .. } => {
+                    if let Op::TailAdd { x, y, z, step, f, .. } = *op {
+                        wr!(z, u64::from(step));
+                        let sum = if inline && !cfg!(feature = "rc-check") {
+                            fval!(y).wrapping_add(u64::from(step))
+                        } else {
+                            self.invoke(f, fp, &[y, z])?
+                        };
+                        wr!(x, sum);
+                    }
                     for pair in sl!(a, 2 * n).chunks_exact(2) {
                         wr!(pair[0], fval!(pair[1]));
                     }
@@ -5912,6 +5924,79 @@ mod tests {
                     drop((result, held));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn tail_add_preserves_wrapping_and_parallel_argument_moves() {
+        fn add(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            assert_eq!(args[1], 1);
+            Ok(args[0].wrapping_add(args[1]))
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("word_add", add, Own::Decl);
+        let plus = named(&mut rt, "word_add");
+        let f = ir(&mut rt, "advance", 4, vec![], vec![]);
+        for result in [1, 3] {
+            let code = Code { params: vec![0, 1, 2, 3], nvars: 7, jps: vec![], body: Block {
+                instrs: vec![],
+                term: Box::new(Term::Case(Obj::<crate::views::Name>::anonymous_impl(), 0, Ty::U64, vec![
+                    (Some(0), false, Block { instrs: vec![], term: Box::new(Term::Ret(Arg::Var(result))) }),
+                    (None, false, Block {
+                        instrs: vec![
+                            Instr::VDecl(4, Ty::U64, Expr::Lit(Lit::number(1))),
+                            Instr::VDecl(5, Ty::U64, Expr::Fap(plus, vec![Arg::Var(0), Arg::Var(4)])),
+                            Instr::VDecl(6, Ty::U64, Expr::Fap(f, vec![Arg::Var(5), Arg::Var(2), Arg::Var(1), Arg::Var(4)])),
+                        ],
+                        term: Box::new(Term::Ret(Arg::Var(6))),
+                    }),
+                ])),
+            }};
+            let narrow = flatten(f, code.clone(), &|_| Some(Bi::Add(32)));
+            assert!(matches!(narrow.ops.last(), Some(Op::TailSelf { .. })));
+            let p = Box::leak(Box::new(flatten(f, code, &|_| Some(Bi::Add(64)))));
+            assert!(matches!(p.ops.last(), Some(Op::TailAdd { step: 1, .. })));
+            rt.fns[f as usize].code = Some(p);
+            rt.entry[f as usize] = Entry::Ir(p);
+            for trace in [false, true] {
+                rt.trace = trace;
+                for (start, swapped) in [(u64::MAX, 29), (u64::MAX - 1, 17)] {
+                    assert_eq!(rt.call(f, &[start, 17, 29, 0]).unwrap(), if result == 1 { swapped } else { 1 });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn retain_before_call_preserves_counts_and_argument_order() {
+        fn check(_: &mut Rt<TestHost>, args: &[u64]) -> R<u64> {
+            assert_eq!(args[0], 17);
+            assert_eq!(ref_word(args[1]).ref_count(), 3);
+            Ok(23)
+        }
+        let mut rt = Rt::new(TestHost);
+        rt.prim("check_count", check, Own::Decl);
+        let check = named(&mut rt, "check_count");
+        let f = ir(&mut rt, "retain_call", 2, vec![], vec![]);
+        rt.fns[f as usize].head.as_mut().unwrap().params[0].ty = Ty::Object;
+        let code = Code { params: vec![0, 1], nvars: 3, jps: vec![], body: Block {
+            instrs: vec![
+                Instr::Inc(0, 2, false),
+                Instr::VDecl(2, Ty::U64, Expr::Fap(check, vec![Arg::Var(1), Arg::Var(0)])),
+                Instr::Dec(0, 1, false),
+                Instr::Dec(0, 1, false),
+            ],
+            term: Box::new(Term::Ret(Arg::Var(2))),
+        }};
+        let p = Box::leak(Box::new(flatten(f, code, &|_| None)));
+        assert!(matches!(p.ops[0], Op::IncFap { count: 2, .. }));
+        rt.fns[f as usize].code = Some(p);
+        rt.entry[f as usize] = Entry::Ir(p);
+        let held = Obj::string("borrowed");
+        for trace in [false, true] {
+            rt.trace = trace;
+            assert_eq!(rt.call(f, &[held.borrow().addr() as u64, 17]).unwrap(), 23);
+            assert_eq!(held.borrow().ref_count(), 1);
         }
     }
 
