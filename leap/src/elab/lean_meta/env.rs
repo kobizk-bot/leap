@@ -453,13 +453,8 @@ pub(crate) fn is_cold_entry_ext(name: &str) -> bool {
             ))
 }
 
-/// Extensions that may reside in `Section::ColdEntries` of a newly written or prebuilt/legacy
-/// artifact (including prebuilt artifacts that still placed `SPEC_CACHE_EXT` in `ColdEntries`).
-pub(crate) fn may_be_in_cold_entries(name: &str) -> bool {
-    name == SPEC_CACHE_EXT || is_cold_entry_ext(name)
-}
 
-const SPEC_CACHE_EXT: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
+pub(crate) const SPEC_CACHE_EXT: &str = "_private.Lean.Compiler.LCNF.Specialize.0.Lean.Compiler.LCNF.Specialize.specCacheExt";
 
 /// Verified Lean core extensions whose `addImportedFn` ignores `importedEntries` (returning an empty local state)
 /// and whose imported entries are only ever read through `getModuleEntries` / `getModuleIREntries` /
@@ -7038,12 +7033,6 @@ fn module_entries_fast<C: Core>(
     {
         return es;
     }
-    if !is_cold
-        && name == SPEC_CACHE_EXT
-        && let Some(es) = module_cold_entries_opt_fast(rt, module, level, name, ext_id)
-    {
-        return es.unwrap_or_else(empty_array);
-    }
     if name == "Lean.IR.declMapExt"
         && let Some(es) = module_ir_entries_by_id(rt, module, name)
     {
@@ -7104,7 +7093,7 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
 /// Whether any imported build module in the current view exports non-empty entries for extension `name`.
 fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
     let is_cold = is_cold_entry_ext(name);
-    if !may_be_in_cold_entries(name) && name != "Lean.IR.declMapExt" {
+    if !is_cold && name != "Lean.IR.declMapExt" {
         ensure_project_ext_index(rt);
         let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
             return false;
@@ -7127,7 +7116,7 @@ fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
 /// imported build modules, in import order.
 fn collect_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> Vec<(ModuleId, Ref<'static>)> {
     let is_cold = is_cold_entry_ext(name);
-    if !may_be_in_cold_entries(name) && name != "Lean.IR.declMapExt" {
+    if !is_cold && name != "Lean.IR.declMapExt" {
         ensure_project_ext_index(rt);
         let Some(ext_id) = rt.host.exts.ext_names.get(name) else {
             return Vec::new();
@@ -8993,7 +8982,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         let name = name_text(p.field(1));
                         let is_cold = is_cold_entry_ext(&name);
                         let ext_id = rt.host.exts.ext_names.get(&name);
-                        let sparse = if !may_be_in_cold_entries(&name) && name != "Lean.IR.declMapExt" {
+                        let sparse = if !is_cold && name != "Lean.IR.declMapExt" {
                             ensure_project_ext_index(rt);
                             let eid = ext_id.or_else(|| rt.host.exts.ext_names.get(&name));
                             match eid.and_then(|id| rt.host.exts.project_ext_index.as_ref()?.by_ext.get(id as usize)) {
@@ -12566,11 +12555,6 @@ fn module_private_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) 
     {
         return Some(es);
     }
-    if name == SPEC_CACHE_EXT
-        && let Some(es) = module_cold_entries_opt(rt, id, OLeanLevel::Private, name)
-    {
-        return es;
-    }
     if name == "Lean.IR.declMapExt" {
         return module_ir_entries(rt, module, name);
     }
@@ -12601,7 +12585,7 @@ fn module_ir_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Op
 
 /// Partition an `Array (Name × Array Entry)` into `(hot, optional_cold, cold_exts, optional_decl_map)`,
 /// skipping empty entry arrays and sorting by extension name to match [`module_export`].
-fn split_entries(entries: Ref<'_>, extract_decl_map: bool) -> (Obj, Option<Obj>, Vec<String>, Option<Obj>) {
+pub(crate) fn split_entries(entries: Ref<'_>, extract_decl_map: bool) -> (Obj, Option<Obj>, Vec<String>, Option<Obj>) {
     let mut hot: Vec<(String, Obj)> = Vec::new();
     let mut cold: Vec<(String, Obj)> = Vec::new();
     let mut cold_exts = Vec::new();
@@ -12889,19 +12873,7 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                     let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
                         Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
                     });
-                    index.get(name).copied().or_else(|| {
-                        if name == SPEC_CACHE_EXT
-                            && let Some(cold) = rt.host.im.cold_olean_for(i, name)
-                        {
-                            let root = cold[part as usize].root();
-                            let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
-                                Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
-                            });
-                            index.get(name).copied()
-                        } else {
-                            None
-                        }
-                    })
+                    index.get(name).copied()
                 } else {
                     ir_entries(rt, i, name).map(Persistent::get)
                 }
@@ -12918,7 +12890,6 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
                             rt.host.exts.ext_names.get(name)
                                 .and_then(|ext_id| rt.host.exts.module_entries.get(&id)
                                     .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
-                                .or_else(|| (name == SPEC_CACHE_EXT).then(|| module_cold_entries_opt(rt, id, part, name).flatten()).flatten())
                                 .or_else(|| (name == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, name)).flatten())
                         }
                     }
@@ -13108,19 +13079,7 @@ fn single_module_server_entries<C: Core>(
                 let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
                     Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
                 });
-                index.get(name.as_ref()).copied().or_else(|| {
-                    if name.as_ref() == SPEC_CACHE_EXT
-                        && let Some(cold) = rt.host.im.cold_olean_for(img, &name)
-                    {
-                        let root = cold[part as usize].root();
-                        let index = rt.host.exts.server_images.entry(root.addr()).or_insert_with(|| {
-                            Images::index_entries(root.field(lean_rt::region::module_data::ENTRIES))
-                        });
-                        index.get(name.as_ref()).copied()
-                    } else {
-                        None
-                    }
-                })
+                index.get(name.as_ref()).copied()
             } else {
                 ir_entries(rt, img, &name).map(Persistent::get)
             }
@@ -13136,7 +13095,6 @@ fn single_module_server_entries<C: Core>(
                     rt.host.exts.ext_names.get(&name)
                         .and_then(|ext_id| rt.host.exts.module_entries.get(&id)
                             .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
-                        .or_else(|| (name.as_ref() == SPEC_CACHE_EXT).then(|| module_cold_entries_opt(rt, id, part, &name).flatten()).flatten())
                         .or_else(|| (name.as_ref() == "Lean.IR.declMapExt").then(|| module_ir_entries_by_id(rt, id, &name)).flatten())
                 }
             }
@@ -13799,7 +13757,9 @@ lean_rt::prim! {
             return rt.fallback_fn((inst, ext, env, m));
         }
         let _meter = super::meters::enter(super::meters::Kind::Environment);
+        let active_scope = checked.scope() == 0 || rt.host.exts.realizations.active() == checked.scope();
         if checked.engine()
+            && active_scope
             && m.is_scalar()
             && super::file_build()
             && ir_exts.external_word() == Some((K_IR_EXTS, checked.scope()))
@@ -17688,9 +17648,6 @@ mod import_tests {
         ] {
             assert!(!is_cold_entry_ext(ext), "expected hot: {ext}");
         }
-        assert!(may_be_in_cold_entries(SPEC_CACHE_EXT), "legacy cold fallback must allow specCacheExt");
-        assert!(may_be_in_cold_entries("Lean.Compiler.LCNF.monoExt"));
-        assert!(!may_be_in_cold_entries("Lean.Meta.simpExtension"));
 
         // `split_entries` places `SPEC_CACHE_EXT` in `hot` (never `cold` / `cold_exts`), keeps
         // other LCNF extensions in `cold`, and splits `Lean.IR.declMapExt` only when requested.

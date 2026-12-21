@@ -188,19 +188,6 @@ impl Entries {
         if len == 0 { return None; }
         let target = name.downcast::<lean::Name>().expect("a Lean.Name");
         let th = lean_rt::name::hash(target);
-        if len <= 8 {
-            for i in 0..len {
-                let entry = array.array_get(i);
-                let k = if signature { entry } else { entry.field(0) }.field(0);
-                if k.same(name)
-                    || (super::name_raw_hash(k) == th
-                        && lean_rt::name::eq(k.downcast::<lean::Name>().expect("a Lean.Name"), target))
-                {
-                    return Some(entry.to_owned());
-                }
-            }
-            return None;
-        }
         let (mut lo, mut hi) = (0usize, len - 1);
         loop {
             let mid = lo + (hi - lo) / 2;
