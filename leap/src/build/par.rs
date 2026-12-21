@@ -4,10 +4,19 @@
 /// How many threads take a share of the items.
 const THREADS: usize = 16;
 
+/// Cached `available_parallelism()` capped at [`THREADS`], avoiding repeated Linux cgroup file scans per `par::map` call.
+pub(crate) fn threads() -> usize {
+    static CACHED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(THREADS, std::num::NonZeroUsize::get)
+            .min(THREADS)
+    })
+}
+
 /// `f` of each of `items`, in order, on up to [`THREADS`] threads, each taking a contiguous share.
 pub(crate) fn map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    let cpus = std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS);
-    map_with_threads(items, cpus, f)
+    map_with_threads(items, threads(), f)
 }
 
 /// Like [`map`], capped at `max_threads` worker threads.
@@ -39,7 +48,7 @@ pub(crate) fn all_indexed_abort(
     if len == 0 {
         return !abort.load(Ordering::Relaxed);
     }
-    let cpus = std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS);
+    let cpus = threads();
     if len <= 1 || cpus <= 1 {
         for i in 0..len {
             if abort.load(Ordering::Relaxed) {
