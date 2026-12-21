@@ -575,3 +575,4 @@ Leap.extendLibraryTree as extend_library_tree
 Lean.Meta.LibrarySearch.libSearchFindDecls as library_search_find_decls
 Leap.logLibraryFailures as log_library_failures
 Leap.methodSpecsEntries as method_specs_entries
+Leap.declValueInfo as decl_value_info

@@ -548,11 +548,18 @@ impl Meta {
         self.realization_envs.push(inner.env);
         if self.realization_memos.len() < 2 {
             let imv_epoch = inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch);
+            let (assign_epoch, undo_epoch) = if imv_epoch < u64::MAX - 1 && inner.undo_epoch < u64::MAX - 1 {
+                (imv_epoch.max(inner.assign_epoch) + 1, inner.undo_epoch + 1)
+            } else {
+                (1, 1)
+            };
+            inner.whnf_memo.clear();
+            inner.infer_memo.clear();
+            inner.imv_memo.clear(assign_epoch, undo_epoch);
             self.realization_memos.push(super::RealizationMemos {
                 imv_memo: inner.imv_memo,
-                imv_epoch,
-                assign_epoch: inner.assign_epoch,
-                undo_epoch: inner.undo_epoch,
+                assign_epoch,
+                undo_epoch,
                 whnf_memo: inner.whnf_memo,
                 infer_memo: inner.infer_memo,
             });
@@ -879,5 +886,29 @@ mod tests {
         assert_eq!(inner2.infer_memo.slots_ptr(), infer_ptr);
         assert_eq!(inner2.instantiate_mvars(mv), prop);
         m.restore_realization(inner2);
+    }
+
+    #[test]
+    fn restore_realization_releases_oversized_memos_immediately() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let env = m.realization_environment(false);
+        let mut inner = m.fork_realization(&env);
+        for k in 0..5000u64 {
+            inner.whnf_memo.put(k, (k as u32, k));
+            inner.infer_memo.put(k, (k as u32, k));
+        }
+        let imv_ep = inner.assign_epoch;
+        let uep = inner.undo_epoch;
+        for k in 0..9000u32 {
+            inner.imv_memo.put(k, k, imv_ep, uep, false);
+        }
+        assert!(inner.whnf_memo.slots_len() > (1 << 12));
+        assert!(inner.infer_memo.slots_len() > (1 << 12));
+        assert!(inner.imv_memo.slots_len() > (1 << 13));
+        m.restore_realization(inner);
+        let pooled = &m.realization_memos[0];
+        assert_eq!(pooled.whnf_memo.slots_len(), 0);
+        assert_eq!(pooled.infer_memo.slots_len(), 0);
+        assert_eq!(pooled.imv_memo.slots_len(), 0);
     }
 }

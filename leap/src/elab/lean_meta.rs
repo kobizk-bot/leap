@@ -59,7 +59,7 @@ pub(crate) use messages::StructuredMessage;
 mod registry;
 pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
-pub(super) use messages::{LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
+pub(super) use messages::{InfoReport, LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
 mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
@@ -4532,7 +4532,9 @@ fn diagnostic_command_digest<C: Core>(
         (Some(t0), None) => t0.borrow().len() == 0,
     };
     let info = (e.info.trees.len(), e.info.frames.len(), e.info.frames.last().map_or(0, Vec::len));
-    if !e.messages.extends(&c.before.messages) || !tasks_kept || info != c.before.info {
+    // The digest only covers messages available now. An info report can observe
+    // the file name again when its linter promises resolve.
+    if e.messages.info_report.is_some() || !e.messages.extends(&c.before.messages) || !tasks_kept || info != c.before.info {
         return None;
     }
     let msg_count_before = c.before.messages.len();
@@ -6644,7 +6646,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.unfold_reducible_caches.clear();
         m.rt.host.alpha_share_scratch = None;
         m.rt.host.live_inst_cache = None;
-        m.rt.host.find_neg_cache.clear();
+        crate::shared::clear_map(&mut m.rt.host.find_neg_cache);
         m.rt.host.info_projection = None;
         m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
@@ -6653,7 +6655,7 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.option_diff_cache = None;
         m.rt.host.simp_reducible_cfg_cache = None;
         m.rt.host.simp_bases_cache = None;
-        m.rt.host.simp_closest_cache.clear();
+        crate::shared::clear_map(&mut m.rt.host.simp_closest_cache);
         m.rt.host.simproc_bases_cache = None;
         crate::shared::clear_map(&mut m.rt.host.grind_parents);
         // Retire declaration handles after all host tables above have released their references.
@@ -7340,7 +7342,7 @@ impl<C: Core> Elab<C> {
         if let Some(mut m) = Meta::<C>::enter_alone() {
             m.rt.host.frozen_mctxs.forget_tactics();
             m.rt.host.live_inst_cache = None;
-            m.rt.host.find_neg_cache.clear();
+            crate::shared::clear_map(&mut m.rt.host.find_neg_cache);
         }
     }
 
@@ -7403,6 +7405,10 @@ impl<C: Core> Elab<C> {
                 lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees, lazy, lean_rt::typed::Erased)
             });
             meta.rt.host.in_diagnostic_run -= 1;
+            if !matches!(r, Ok(Some(_))) {
+                // A trap can leave the linters' snapshot tasks uncommitted.
+                meta.rt.elab().messages.info_report = None;
+            }
             if let Some(outer) = outer {
                 meta.rt.elab().end_lint_realized(outer);
             }

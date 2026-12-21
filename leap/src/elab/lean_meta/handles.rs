@@ -234,7 +234,7 @@ pub struct Handles {
     lits: FxHashMap<u32, Obj>,
     /// Cached Lean `Expr.data` / `Level.data` words by store id, and `Name.hash` by native name,
     /// so `expr_data` / `level_data` never need to materialize child handles via `proj`.
-    expr_data_cache: crate::meta::memo::IdMemo<u64>,
+    expr_data_cache: crate::meta::memo::IdMemo32<u64>,
     level_data_cache: FxHashMap<u32, u64>,
     name_hash_cache: FxHashMap<crate::name::Name, u64>,
     /// The store terms of the Lean objects converted in this declaration, by address, each with a bitmask of
@@ -1977,7 +1977,7 @@ fn binding_data_words(seed: u32, ty: u64, value: Option<u64>, body: u64) -> u64 
 /// Lean's `Expr.data` computed directly from `Exprs` without projecting child handles (`None` on rare big-index/bignat
 /// nodes that fall back to Lean's constructor).
 fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> {
-    if let Some(v) = h.hs.expr_data_cache.get(root.0 as u64) {
+    if let Some(v) = h.hs.expr_data_cache.get(root.0) {
         return Ok(Some(v));
     }
     if h.hs.expr_data_cache.len() >= 65536 {
@@ -1988,7 +1988,7 @@ fn expr_data_native<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u64>> 
 
 fn expr_data_native_rec<C: Core>(h: &mut MetaHost<C>, e: Expr, depth: u32) -> R<Option<u64>> {
     use lean_rt::name::mix_hash;
-    if let Some(v) = h.hs.expr_data_cache.get(e.0 as u64) {
+    if let Some(v) = h.hs.expr_data_cache.get(e.0) {
         return Ok(Some(v));
     }
     if depth >= 256 {
@@ -2073,7 +2073,7 @@ fn expr_data_native_rec<C: Core>(h: &mut MetaHost<C>, e: Expr, depth: u32) -> R<
             hash | (d.min(255) << 32) | (ed & !((255u64 << 32) | 0xffff_ffff))
         }
     };
-    h.hs.expr_data_cache.put(e.0 as u64, v);
+    h.hs.expr_data_cache.put(e.0, v);
     Ok(Some(v))
 }
 
@@ -2088,7 +2088,7 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
     while let Some((e, ready)) = todo.pop() {
         let node = h.elab_held().m.st_ref().get(e);
         if !ready {
-            if let Some(v) = h.hs.expr_data_cache.get(e.0 as u64) {
+            if let Some(v) = h.hs.expr_data_cache.get(e.0) {
                 data.push(v);
                 continue;
             }
@@ -2152,7 +2152,7 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
                     continue;
                 }
             };
-            h.hs.expr_data_cache.put(e.0 as u64, v);
+            h.hs.expr_data_cache.put(e.0, v);
             data.push(v);
             continue;
         }
@@ -2190,7 +2190,7 @@ fn expr_data_native_iter<C: Core>(h: &mut MetaHost<C>, root: Expr) -> R<Option<u
             }
             _ => unreachable!("a leaf's data is pushed when it is visited"),
         };
-        h.hs.expr_data_cache.put(e.0 as u64, v);
+        h.hs.expr_data_cache.put(e.0, v);
         data.push(v);
     }
     Ok(data.pop())
@@ -3687,15 +3687,15 @@ mod tests {
             layer.rt.with_test_elab(&mut elab, |rt| {
                 let h = &mut rt.host;
                 let expected = expr_data_native(h, root).unwrap().unwrap();
-                let ad = h.hs.expr_data_cache.get(a.0 as u64).unwrap();
+                let ad = h.hs.expr_data_cache.get(a.0).unwrap();
                 for cached_arg in [true, false] {
                     // Keys outside the term ids, one below the memo's limit.
                     let cache = &mut h.hs.expr_data_cache;
                     cache.clear();
-                    for i in 0..((1u64 << 19) - 1) {
-                        cache.put((1u64 << 32) + i, 0);
+                    for i in 0..((1u32 << 19) - 1) {
+                        cache.put((1u32 << 31) + i, 0);
                     }
-                    if cached_arg { cache.put(a.0 as u64, ad); }
+                    if cached_arg { cache.put(a.0, ad); }
                     assert_eq!(expr_data_native_iter(h, root).unwrap(), Some(expected));
                     assert!(h.hs.expr_data_cache.len() <= 3, "the memo forgot its entries");
                 }

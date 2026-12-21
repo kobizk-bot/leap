@@ -1242,7 +1242,6 @@ fn empty_infer_memo() -> InferMemo {
 
 pub(super) struct RealizationMemos {
     pub(super) imv_memo: memo::ImvMemo,
-    pub(super) imv_epoch: u64,
     pub(super) assign_epoch: u64,
     pub(super) undo_epoch: u64,
     pub(super) whnf_memo: WhnfMemo,
@@ -2128,16 +2127,9 @@ impl Meta {
                 empty_whnf_memo(),
                 empty_infer_memo(),
             )
-        } else if let Some(mut memos) = memos {
-            memos.whnf_memo.clear();
-            memos.infer_memo.clear();
-            let (assign_epoch, undo_epoch) = if memos.imv_epoch < u64::MAX - 1 && memos.undo_epoch < u64::MAX - 1 {
-                (memos.imv_epoch.max(memos.assign_epoch) + 1, memos.undo_epoch + 1)
-            } else {
-                (1, 1)
-            };
-            memos.imv_memo.clear(assign_epoch, undo_epoch);
-            (memos.imv_memo, assign_epoch, undo_epoch, memos.whnf_memo, memos.infer_memo)
+        } else if let Some(memos) = memos {
+            // Memos were cleared and their epochs advanced when `restore_realization` pooled them.
+            (memos.imv_memo, memos.assign_epoch, memos.undo_epoch, memos.whnf_memo, memos.infer_memo)
         } else {
             (
                 memo::ImvMemo::new(),
@@ -2392,6 +2384,8 @@ impl Meta {
         crate::shared::clear_map(&mut self.dq.fun_info);
         self.caches.clear();
         self.free_custom_caches.clear();
+        self.free_whnf_memos.clear();
+        self.free_infer_memos.clear();
         self.syntactic.clear();
         crate::shared::clear_map(&mut self.closed_let_to_have);
         // The memos are by term, and the declaration's terms go.
@@ -2517,6 +2511,8 @@ impl Meta {
         self.view_epoch += 1;
         self.caches.clear();
         self.free_custom_caches.clear();
+        self.free_whnf_memos.clear();
+        self.free_infer_memos.clear();
         self.syntactic.clear();
         crate::shared::clear_map(&mut self.closed_let_to_have);
         self.whnf_memo.clear();
@@ -5039,9 +5035,12 @@ impl Meta {
         }
     }
 
-    fn return_whnf_memo(&mut self, memo: WhnfMemo) {
+    fn return_whnf_memo(&mut self, mut memo: WhnfMemo) {
         if self.free_whnf_memos.len() < 4 {
-            self.free_whnf_memos.push(memo);
+            memo.clear();
+            if memo.has_storage() {
+                self.free_whnf_memos.push(memo);
+            }
         }
     }
 
@@ -5054,9 +5053,12 @@ impl Meta {
         }
     }
 
-    fn return_infer_memo(&mut self, memo: InferMemo) {
+    fn return_infer_memo(&mut self, mut memo: InferMemo) {
         if self.free_infer_memos.len() < 4 {
-            self.free_infer_memos.push(memo);
+            memo.clear();
+            if memo.has_storage() {
+                self.free_infer_memos.push(memo);
+            }
         }
     }
 
@@ -6318,6 +6320,40 @@ mod fvars_in_context_incremental_tests {
         assert_eq!(m.fvars_in_context(original, updated), term);
         assert_eq!(m.fvars_in_context(changed, term), updated);
         assert_eq!(m.st.fvar_lower_bound(id), root.0);
+    }
+
+    #[test]
+    fn whnf_and_infer_memo_pools_release_oversized_buffers_on_return_and_reset() {
+        let mut m = Meta::new(Store::empty(), Env::new(vec![]), Default::default());
+        let mut small_w = m.take_whnf_memo();
+        small_w.put(1, (2, 3));
+        let w_ptr = small_w.slots_ptr();
+        m.return_whnf_memo(small_w);
+        assert_eq!(m.free_whnf_memos.len(), 1);
+        let reused_w = m.take_whnf_memo();
+        assert_eq!(reused_w.slots_ptr(), w_ptr);
+        assert_eq!(reused_w.get(1), None);
+
+        let mut big_w = m.take_whnf_memo();
+        for k in 0..5000u64 { big_w.put(k, (k as u32, k)); }
+        assert!(big_w.slots_len() > (1 << 12));
+        m.return_whnf_memo(big_w);
+        assert!(m.free_whnf_memos.is_empty());
+
+        let mut big_i = m.take_infer_memo();
+        for k in 0..5000u64 { big_i.put(k, (k as u32, k)); }
+        assert!(big_i.slots_len() > (1 << 12));
+        m.return_infer_memo(big_i);
+        assert!(m.free_infer_memos.is_empty());
+
+        let mut small_i = m.take_infer_memo();
+        small_i.put(7, (8, 9));
+        m.return_infer_memo(small_i);
+        m.return_whnf_memo(reused_w);
+        assert_eq!(m.free_infer_memos.len(), 1);
+        m.reset();
+        assert!(m.free_whnf_memos.is_empty());
+        assert!(m.free_infer_memos.is_empty());
     }
 
     #[test]
