@@ -132,7 +132,7 @@ run() {
       (
         until [ -s "$HOME/.ci/inputs" ]; do sleep 5; done
         [ "$(cat "$HOME/.ci/inputs")" = ready ] || exit 0
-        [ ! -s "$HOME/.ci/baseline" ] || bash bench/ci/baseline.sh take $(cat "$HOME/.ci/baseline")
+        [ ! -s "$HOME/.ci/baseline" ] || { bash bench/ci/baseline.sh take $(cat "$HOME/.ci/baseline") && touch "$HOME/.ci/baseline-taken"; }
       ) > "$out/baseline.log" 2>&1 &
       taking=$!
       build
@@ -142,6 +142,8 @@ run() {
         result failure "Native library link failed (native.sh over the artifact toolchain set)"
       bash bench/gate/shard-core-tests.sh "$out" || status=$?
       wait "$taking" || result error "Taking the projects' published baseline failed (baseline.log)"
+      # The guards over the sets the take selected, when it took them.
+      [ ! -e "$HOME/.ci/baseline-taken" ] || export PROJECT_BASELINES=1
       bash bench/gate/shard-projects.sh "$out" || projects=$?
       verdict core-tests "$status" projects "$projects"
       ;;
