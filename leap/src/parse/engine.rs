@@ -787,8 +787,8 @@ impl Graph {
         }
     }
 
-    fn info_children(&self, id: Pid) -> [Option<Pid>; 2] {
-        match self.node_view(id) {
+    fn info_children(node: PView<'_>) -> [Option<Pid>; 2] {
+        match node {
             PView::PpWrap(_, q)
             | PView::SepByIndent { inner: q, .. }
             | PView::LeadingNode { inner: q, .. }
@@ -823,9 +823,48 @@ impl Graph {
             | PView::OrElse(a, b)
             | PView::WithAntiquot(a, b, _)
             | PView::IfVerso(a, b, _)
-            | PView::SepByNoAntiquot { p: a, sep: b, .. } => [Some(a), Some(b)],
+            | PView::SepByNoAntiquot { p: a, sep: b, .. } => [Some(a), (a != b).then_some(b)],
             _ => [None, None],
         }
+    }
+
+    fn info_dependents(&self, holes: &[Pid], total: usize) -> Vec<Pid> {
+        // Prepend edges in descending order so each child visits its parents in ascending
+        // parser order. Only decode the graph once, and discard the edges before rebuilding info.
+        let mapped = self.flat_nodes();
+        let mut heads = vec![u32::MAX; total];
+        let mut edges = Vec::with_capacity(total);
+        for id in (0..total as Pid).rev() {
+            for child in Self::info_children(self.lookup(id, mapped)).into_iter().flatten() {
+                if let Some(head) = heads.get_mut(child as usize) {
+                    edges.push((id, *head));
+                    *head = u32::try_from(edges.len()).expect("too many parser edges") - 1;
+                }
+            }
+        }
+
+        let mut visited = vec![false; total];
+        let mut affected = Vec::new();
+        for &hole in holes {
+            if (hole as usize) < total && !visited[hole as usize] {
+                visited[hole as usize] = true;
+                affected.push(hole);
+            }
+        }
+        let mut cursor = 0;
+        while cursor < affected.len() {
+            let mut edge = heads[affected[cursor] as usize];
+            cursor += 1;
+            while edge != u32::MAX {
+                let (parent, next) = edges[edge as usize];
+                if !visited[parent as usize] {
+                    visited[parent as usize] = true;
+                    affected.push(parent);
+                }
+                edge = next;
+            }
+        }
+        affected
     }
 
     /// Replace every `P::Unsupported` placeholder in `holes` with `P::Alias(target)`, invalidate and recompute
@@ -841,50 +880,7 @@ impl Graph {
         for &hole in holes {
             self.set(hole, P::Alias(target));
         }
-        // Build flat CSR reverse adjacency of info-propagating edges to find all transitive dependents.
-        let mut deg = vec![0u32; total];
-        for id in 0..total {
-            for child in self.info_children(id as Pid).into_iter().flatten() {
-                if (child as usize) < total {
-                    deg[child as usize] += 1;
-                }
-            }
-        }
-        let mut off = vec![0u32; total + 1];
-        for id in 0..total {
-            off[id + 1] = off[id] + deg[id];
-        }
-        let mut rev = vec![0u32; off[total] as usize];
-        let mut cursor = off[..total].to_vec();
-        for id in 0..total {
-            for child in self.info_children(id as Pid).into_iter().flatten() {
-                let c = child as usize;
-                if c < total {
-                    rev[cursor[c] as usize] = id as Pid;
-                    cursor[c] += 1;
-                }
-            }
-        }
-        let mut visited = vec![false; total];
-        let mut queue = std::collections::VecDeque::new();
-        for &hole in holes {
-            if (hole as usize) < total && !visited[hole as usize] {
-                visited[hole as usize] = true;
-                queue.push_back(hole);
-            }
-        }
-        let mut affected = Vec::new();
-        while let Some(cur) = queue.pop_front() {
-            affected.push(cur);
-            let start = off[cur as usize] as usize;
-            let end = off[cur as usize + 1] as usize;
-            for &parent in &rev[start..end] {
-                if !visited[parent as usize] {
-                    visited[parent as usize] = true;
-                    queue.push_back(parent);
-                }
-            }
-        }
+        let affected = self.info_dependents(holes, total);
         for &pid in &affected {
             self.invalidate_info(pid);
         }
@@ -1245,6 +1241,34 @@ mod info_cache {
             assert_eq!(r_inner.first, inner.first);
             assert_eq!(r_inner.tokens, inner.tokens);
             assert_eq!(r_inner.kinds, inner.kinds);
+        }
+
+        #[test]
+        fn upgrades_follow_replaced_and_new_parents_in_breadth_first_order() {
+            let mut g = Graph::default();
+            let a = g.add(P::Unsupported(Name(1)));
+            let b = g.add(P::Unsupported(Name(2)));
+            let moved = g.add(P::AndThen(b, b));
+            let left = g.add(P::Alias(a));
+            let right = g.add(P::Alias(b));
+            let join = g.add(P::AndThen(left, right));
+            g.info(join);
+            let inherited = g.add(P::WithPosition(a));
+            g.layer_for_lane();
+            g.set(moved, P::Alias(a));
+            let late = g.add(P::Alias(a));
+            let twice = g.add(P::AndThen(late, late));
+            let first = g.add(P::SymbolNoAntiquot("first".into()));
+            let second = g.add(P::SymbolNoAntiquot("second".into()));
+            let upgraded = g.upgrade_holes(&[a, a], first);
+            assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(),
+                [a, moved, left, inherited, late, join, twice]);
+            assert_eq!(g.info_cached(join).tokens.as_slice(), &[TokenStr::new("first")]);
+            g.set(late, P::Alias(b));
+            let upgraded = g.upgrade_holes(&[b], second);
+            assert_eq!(upgraded.iter().map(|u| u.0).collect::<Vec<_>>(), [b, right, late, join, twice]);
+            assert_eq!(g.info_cached(join).tokens.as_slice(), &[TokenStr::new("first"), TokenStr::new("second")]);
+            assert_eq!(g.info_cached(twice).tokens.as_slice(), &[TokenStr::new("second"), TokenStr::new("second")]);
         }
 
         #[test]
