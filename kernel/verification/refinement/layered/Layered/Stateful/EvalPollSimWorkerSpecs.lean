@@ -1,4 +1,3 @@
-import Model.ProofParts
 import Layered.Stateful.EvalPollSimArbitrary
 import Layered.Stateful.EngineKeyFrame
 import Layered.Stateful.EngineNamesCore
@@ -6562,8 +6561,33 @@ private theorem worker_probe_stop (x : In Engine.probe_spines_loop.index)
         trivial⟩,
     fun _ h _ _ _ _ => kept.2.2.trans h⟩
 
-open scoped Model.ProofParts in
-start_proof Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
+private theorem worker_probe_dispatch {α β γ : Type} {P : Prop}
+    {b : Bool} {r : core.result.Result Bool nbe.Fail}
+    {p1 : Bool → α} {p2 : Bool → β} {p3 : Bool → γ} {path : Sum α (Sum β γ)}
+    (finish : (do
+      let (b2, b3) ← core.mem.take Bool.Insts.CoreDefaultDefault b
+      if b2 = true then Result.ok (Sum.inl (p1 b3))
+      else match r with
+        | .Ok val => if val = true then Result.ok (Sum.inr (Sum.inl (p2 b3)))
+                     else Result.ok (Sum.inr (Sum.inr (p3 b3)))
+        | .Err _ => Result.ok (Sum.inr (Sum.inr (p3 b3)))) = Result.ok path)
+    (habort : path = Sum.inl (p1 false) → P)
+    (hok : path = Sum.inr (Sum.inl (p2 false)) → P)
+    (hstop : path = Sum.inr (Sum.inr (p3 false)) → P) : P := by
+  obtain ⟨⟨b2, b3⟩, take_eq, finish⟩ := bind_eq_ok finish
+  simp only [core.mem.take, core.default.DefaultBool.default, bind_ok] at take_eq
+  cases Result.ok_injective take_eq
+  cases b
+  case true => exact habort (Result.ok_injective finish).symm
+  case false =>
+    cases r with
+    | Ok val =>
+      cases val with
+      | true => exact hok (Result.ok_injective finish).symm
+      | false => exact hstop (Result.ok_injective finish).symm
+    | Err _ => exact hstop (Result.ok_injective finish).symm
+
+private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.probe_spines_loop.index) :
     MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.probe_spines_loop.index x)
       (members Engine.probe_spines_loop.index x) := by
@@ -6596,10 +6620,6 @@ start_proof Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Ter
     exact ((ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready).2
   obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok ((evalWith_dite_neg equal).symm.trans step)
   obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok step
-  simp only [core.mem.take, core.default.DefaultBool.default, bind_ok, Aeneas.Std.uncurry_apply_pair] at finish
-
-open scoped Model.ProofParts in
-finish_proof Worker.Engine.probe_spines_loop := by
   have child := ih _ _ _ _ _ call
   have post := child.2 legal ⟨ready.2.1, trivial, trivial⟩
   obtain ⟨_, cut⟩ := child.1
@@ -6607,22 +6627,16 @@ finish_proof Worker.Engine.probe_spines_loop := by
   have kept : WorkerKept x.2.1 first :=
     ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
       (post.2.2.2 _ rfl).2⟩
-  by_cases exhausted : first.aborted = true
-  · erw [ite_eq_left exhausted] at finish
-    cases Result.ok_injective finish
+  clear step call child cut equal skip
+  refine worker_probe_dispatch finish (fun h => ?_) (fun h => ?_) (fun h => ?_)
+  · cases h
     have kept := kept.clearFailure
     exact worker_probe_next (next := { first with probe := none, aborted := false, failure := none })
       x kept post.1.2 ready legal (ih _ _ _ _ _ (MBody.evalWith_call_ok run))
-  erw [ite_eq_right exhausted] at finish
-  cases r
-  case' Ok =>
-    dsimp only at finish
-    split at finish
-    · cases Result.ok_injective finish
-      exact worker_probe_next (next := { first with probe := none, aborted := false })
-        x kept post.1.2 ready legal (ih _ _ _ _ _ (MBody.evalWith_call_ok run))
-  all_goals
-    cases Result.ok_injective finish
+  · cases h
+    exact worker_probe_next (next := { first with probe := none, aborted := false })
+      x kept post.1.2 ready legal (ih _ _ _ _ _ (MBody.evalWith_call_ok run))
+  · cases h
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact worker_probe_stop x first _ _ kept
 
