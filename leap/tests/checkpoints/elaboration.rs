@@ -867,6 +867,13 @@ fn lazy_imported_parsers_match_stock_when_forced() {
     check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
 }
 
+/// A bare delayed metavariable survives `instantiateMVars` unchanged while Pass 1 still compresses its
+/// pending assignment back into `MetavarContext.eAssignment`.
+#[test]
+fn bare_delayed_pending_compression_normalizes_in_pass1() {
+    check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
+}
+
 /// Parser and macro output can be leaves. Missing elaborators and elaborators that
 /// decline also have distinct diagnostics. In all cases the next command still runs.
 #[test]
