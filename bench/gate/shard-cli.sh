@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# stateless-run builds the merge in /home/agent/land. Build its first parent on the same VM. Exits 2 when the two need
-# different toolchain data: nothing to compare (bench/ci/job.sh reports it so).
+# stateless-run builds the merge in /home/agent/land. Build BASE (bench/ci/job.sh's: what the merge is compared with)
+# on the same VM. Exits 2 when the two need different toolchain data: nothing to compare (bench/ci/job.sh reports it so).
 set -euo pipefail
 out=$1
 tmp=$(mktemp -d)
-base=$(git rev-parse HEAD^1)
+base=$(git rev-parse --verify "$BASE^{commit}")
 git worktree add --quiet --detach "$tmp/base" "$base"
 # Compared by their names (leapmeta-key.py dir): the job's data holds the merge's set, not the base's.
 merge_key=$(python3 -B bench/leapmeta-key.py dir HEAD) || exit 1
