@@ -1030,7 +1030,7 @@ mod tests {
             main.m.st.set_checkpoint();
             let c = Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
             main.m.add_const(c.clone(), Exported::AsIs);
-            let (image, native) = {
+            let (image, native, saved) = {
                 let mut layer = Layer::<Meta>::enter(&mut main).unwrap();
                 let rt = &mut layer.rt;
                 let frozen = freeze_current(rt, module).unwrap();
@@ -1040,8 +1040,21 @@ mod tests {
                 let term = lean_meta::info::frozen_term(rt, handle.clone()).unwrap();
                 assert!(term.borrow().same(handle.borrow()));
                 roots.add(term.borrow().erase());
+                // A lazy entry can be projected during a later job. Keep
+                // the epoch distinct from the command's own constants.
+                let constants = constants_object(&rt.host.exts, 7, &Bindings::default());
+                let entry = Obj::ctor(0, [constants, Obj::scalar(0), Obj::scalar(0)], 0);
+                let mut fragment = Roots::default();
+                fragment.add(entry.borrow());
+                Writer {
+                    rt, header: None, refused: Default::default(), interactive: &roots.interactive,
+                    seen_extensions: Default::default(), visiting: Default::default(),
+                    captured: Default::default(), resources: Vec::new(),
+                }.fragment(&fragment, true).unwrap();
+                let saved = entry.borrow().addr();
+                roots.add(Obj::ctor(0, [entry], 0).borrow());
                 let image = Image::capture(rt, &mut roots).unwrap();
-                (image, publish_environment(rt, frozen.borrow()).unwrap())
+                (image, publish_environment(rt, frozen.borrow()).unwrap(), saved)
             };
             let worker = CommandWorker::start_native(runtime, fresh).unwrap();
             let next = main.m.st.names.of("ReaderTest.next");
@@ -1066,10 +1079,38 @@ mod tests {
                     assert!(super::super::super::Env::of(env.ref_handle()).unwrap().full());
                     Ok(())
                 }, |_, _| {}).unwrap();
+                let entry = values[2].borrow().field(0);
+                assert!(!rt.host.exts.live_epochs.borrow().contains_key(&7));
+                let constants = realization_field(rt, entry, 0).unwrap();
+                assert_eq!(constants_ref(constants).epoch_scope, 7);
+                assert!(!rt.host.exts.reader_live_epochs.as_ref().unwrap().borrow().contains_key(&7));
+                let mut output = Roots::default();
+                output.add(entry);
+                let returned = Returned::capture(rt, &output, &values, 0).unwrap();
+                drop(output);
+                drop(values);
+                finish(rt);
+                assert!(rt.host.exts.live_epochs.borrow().contains_key(&7));
                 drop(layer);
                 reader.release(e.m);
+                returned
             }).unwrap();
-            result.wait().unwrap();
+            let returned = result.wait().unwrap();
+            drop(worker);
+            let mut layer = Layer::<Meta>::enter(&mut main).unwrap();
+            let cache = &mut layer.rt.host.exts.published_declarations;
+            // Only the result graph holds the slot open on behalf of the reader.
+            assert!(cache.published[&saved].0.ref_handle().is_sole_reference());
+            cache.live = 0;
+            cache.trim();
+            let (values, _) = returned.install(&mut layer.rt, &[]).unwrap();
+            assert_eq!(values[0].borrow().addr(), saved);
+            drop(values);
+            let cache = &mut layer.rt.host.exts.published_declarations;
+            cache.live = 0;
+            cache.trim();
+            assert!(!cache.published.contains_key(&saved));
+            drop(layer);
             assert!(main.m.find(next).is_some());
         }).unwrap().join().unwrap();
     }

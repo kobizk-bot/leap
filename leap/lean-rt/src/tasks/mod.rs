@@ -1121,6 +1121,21 @@ mod tests {
     }
 
     #[test]
+    fn only_the_outer_command_wait_reactivates_the_runtime() {
+        let mut tasks = Tasks::new();
+        let id = tasks.owner_id();
+        while_parked(id, || {
+            assert!(!tasks.is_active());
+            while_parked(id, || assert!(!tasks.is_active()));
+            assert!(!tasks.is_active());
+        });
+        assert!(tasks.is_active());
+        tasks.set_active(false);
+        while_parked(id, || assert!(!tasks.is_active()));
+        assert!(!tasks.is_active());
+    }
+
+    #[test]
     fn an_interpreter_failure_is_never_published_as_a_successful_task() {
         use crate::containers::transfer::{Access, Heap};
         let mut rt = Rt::new(NoHost);
