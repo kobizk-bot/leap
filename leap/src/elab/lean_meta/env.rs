@@ -1377,6 +1377,7 @@ pub struct Exts {
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<Ref<'static>>,
     congr_kinds_ext: Option<Ref<'static>>,
+    extra_mod_uses_ext: Option<Ref<'static>>,
     env_exts_ref_fn: Option<u32>,
     persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, std::rc::Rc<ImageEntryTable>>,
@@ -16029,6 +16030,95 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize:
     r
 }
 
+/// Restore `extraModUses` on `env1` (both `base.private` and `checked`) back to `env0`'s state.
+/// In Lean 4.37 (`Lean/ExtraModUses.lean`), `extraModUses.replay?` is
+/// `SimplePersistentEnvExtension.replayOfFilter (·.contains ·) (·.insert ·)`, which drops every
+/// entry added inside `realizeConst` when replaying onto the caller's `checked` environment, and
+/// `Environment.realizeConst` never copies realization extension writes into `env.base`.
+fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: Obj) -> R<Obj> {
+    if env0.num_objs() != 13 || env1.borrow().num_objs() != 13 {
+        return Ok(env1);
+    }
+    let p = match rt.host.exts.extra_mod_uses_ext {
+        Some(p) => p,
+        None => {
+            let Some(f) = rt.find_str("_private.Lean.ExtraModUses.0.Lean.extraModUses") else {
+                return Ok(env1);
+            };
+            let p = rt.call_values(f, Vec::new())?.persist();
+            rt.host.exts.extra_mod_uses_ext = Some(p);
+            p
+        }
+    };
+    let ext = p.field(0);
+    let idx = ext_idx(ext);
+    let mut local_only_extra_changed = false;
+    let new_local_exts = {
+        let checked0 = Env::of(env0)?;
+        let checked1 = Env::of(env1.borrow())?;
+        if !lean_states(checked0.exts()) && !lean_states(checked1.exts()) {
+            let (v0, v1) = (exts_version(checked0.exts())?, exts_version(checked1.exts())?);
+            if v1 != v0 && v1 != 0 && v1 & (1 << 63) == 0 {
+                sync_version(rt, v0)?;
+                sync_version(rt, v1)?;
+                if realize::version_state(rt, v1, idx) != realize::version_state(rt, v0, idx) {
+                    local_only_extra_changed = rt.host.exts.versions[v1 - 1].keys().all(|&k| {
+                        k == idx
+                            || !rt.host.exts.checked_extensions.contains(&k)
+                            || realize::version_state(rt, v1, k) == realize::version_state(rt, v0, k)
+                    });
+                    let old_state = env_state(rt, ext, v0, checked0)?.into_obj();
+                    Some(set_owned_version(rt, checked1.exts().to_owned(), ext, old_state)?)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some(new_exts) = new_local_exts {
+        let base = env1.borrow().field(0);
+        let kernel = replace_field(base.field(0), 3, new_exts);
+        env1 = replace_field(env1.borrow(), 0, replace_field(base, 0, kernel));
+    }
+    if !env0.field(2).same(env1.borrow().field(2)) {
+        let new_checked_task = if let (Some(k0), Some(k1)) = (env0.field(2).task_result(), env1.borrow().field(2).task_result()) {
+            let (ce0, ce1) = (k0.field(3), k1.field(3));
+            if !lean_states(ce0) && !lean_states(ce1) {
+                let (cv0, cv1) = (exts_version(ce0)?, exts_version(ce1)?);
+                if cv1 != cv0 && cv1 != 0 && cv1 & (1 << 63) == 0 {
+                    sync_version(rt, cv0)?;
+                    sync_version(rt, cv1)?;
+                    if realize::version_state(rt, cv1, idx) != realize::version_state(rt, cv0, idx) {
+                        let old_state = env_state(rt, ext, cv0, Env::of(k0)?)?.into_obj();
+                        let new_ce = set_owned_version(rt, ce1.to_owned(), ext, old_state)?;
+                        let new_k1 = replace_field(k1, 3, new_ce);
+                        let owner = rt.tasks.owner_id();
+                        Some(Obj::completed_task(new_k1, owner))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else if local_only_extra_changed {
+            Some(env0.field(2).to_owned())
+        } else {
+            None
+        };
+        if let Some(new_task) = new_checked_task {
+            env1 = replace_field(env1.borrow(), 2, new_task);
+        }
+    }
+    Ok(env1)
+}
+
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<Obj> {
     let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
     let core_state = call.core_state;
@@ -16121,7 +16211,12 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         match ended {
             Ok(s) => {
                 core_state.update_in_place(rt, |_, _| Ok((s.clone(), ())))?;
-                update_state_environment(rt, core_state, |_, env| replace_field(env, 4, outer_async_ctx))?;
+                let env1 = {
+                    let cur = core_state.get_owned().borrow().env().to_owned();
+                    let cur = replace_field(cur.borrow(), 4, outer_async_ctx);
+                    restore_extra_mod_uses(rt, env0.ref_handle(), cur)?
+                };
+                update_state_environment(rt, core_state, |_, _| env1)?;
                 lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {
                     if let Some(t) = task.borrow().get() {
                         snapshot = Some(t.to_owned());
