@@ -111,7 +111,7 @@ class Steadiness(unittest.TestCase):
         faster = rows([900, 910, 905, 895], [700, 710, 690, 705])
         self.assertEqual(self.judged(faster)["description"], "Smoke passed · edit wall -22.2%")
         slower = rows([700, 710, 690, 705], [900, 910, 905, 895])
-        self.assertEqual(self.judged(slower)["description"], "Smoke passed · edit wall +28.9%")
+        self.assertEqual(self.judged(slower)["description"], "Smoke passed · edit wall +28.5%")
 
     def test_a_failed_smoke_fails(self):
         self.assertEqual(self.judged(rows([700] * 4), smoke=False)["state"], "failure")
