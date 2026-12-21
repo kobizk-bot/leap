@@ -5,6 +5,7 @@ use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::{Info, UnificationHintScopes}, modules::ModuleSet, name::Name};
 
 pub(super) struct Parent {
+    independent_locals: bool,
     /// The import roots (`RootKernels::key`) of the caller's environment and of this one, when their kernels differ:
     /// the caller's kernel waits while this one's is `Meta::kernel`.
     kernels: Option<(Option<u32>, Option<u32>)>,
@@ -136,13 +137,15 @@ pub(crate) struct PublishedEnvironment {
 #[derive(Default)]
 pub(crate) struct EnvironmentReader {
     index: Option<crate::env::ConstantReader>,
+    buffers: Option<crate::env::ReaderBuffers>,
     memos: Option<super::RealizationMemos>,
 }
 
 impl EnvironmentReader {
     pub(crate) fn enter(&mut self, view: PublishedEnvironment) -> Meta {
         let constants = view.constants.branch(&mut self.index);
-        let mut inner = Meta::with_known_memos(view.store.branch(), constants, view.state.info.clone(),
+        let store = view.store.branch(self.buffers.take().unwrap_or_default());
+        let mut inner = Meta::with_known_memos(store, constants, view.state.info.clone(),
             view.known, self.memos.take(), false);
         inner.import_revision = view.import_revision;
         inner.data_names = view.data_names;
@@ -151,6 +154,7 @@ impl EnvironmentReader {
     }
 
     pub(crate) fn release(&mut self, inner: Meta) {
+        self.buffers = Some(inner.st.into_buffers());
         self.index = Some(inner.env.into_reader());
         self.memos = Some(super::RealizationMemos {
             imv_memo: inner.imv_memo,
@@ -171,6 +175,8 @@ pub struct Checkpoint {
     generation: u64,
     entries_version: u64,
     tables: std::sync::Arc<Tables>,
+    /// Searches can populate the answer index between checkpoints that share their tables.
+    xcache_stored: u64,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
     hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
@@ -212,8 +218,13 @@ impl Meta {
     fn kernel_imported_sections(&self) -> Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)> {
         let modules = self.modules.as_ref().expect("the build's modules");
         let sources = &self.root_kernels.sources;
+        let batch_axioms = (!sources.partial_axioms.is_empty() && sources.imported.len() >= crate::build::artifacts::PARTIAL_AXIOM_BATCH_THRESHOLD)
+            .then(|| crate::build::artifacts::PartialAxiomIndex::new(&sources.partial_axioms, modules));
         sources.imported.iter().map(|(module, at, from_user_cache)| {
-            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
+            let partial_axioms = match &batch_axioms {
+                Some(index) => index.seen_axioms(&sources.partial_axioms, modules, module.index),
+                None => crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index),
+            };
             (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone(), *from_user_cache)
         }).collect()
     }
@@ -273,6 +284,7 @@ impl Meta {
         Checkpoint {
             exporting: self.exporting, revision: self.env.revision(), generation: self.environment_generation,
             entries_version: self.entries_version, tables,
+            xcache_stored: self.xcache_stored(),
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
@@ -349,7 +361,7 @@ impl Meta {
         self.local = saved.tables.local.environment();
         if keep_xcache {
             self.xcache.keep_older_than(self.env.len());
-            self.xcache.keep_stored_by(saved.tables.registrations.stored);
+            self.xcache.keep_stored_by(saved.xcache_stored);
         } else {
             self.xcache = saved.tables.registrations.cache();
         }
@@ -537,7 +549,7 @@ impl Meta {
         let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.tables.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.tables.structural, env.structural.clone());
-        inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
+        inner.realization_parent = Some(Parent { independent_locals: false, kernels, walk, wf, structural });
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
@@ -547,7 +559,9 @@ impl Meta {
     pub fn restore_realization(&mut self, mut inner: Meta) {
         let origin = inner.origin();
         inner.go_to_trail(origin);
-        let Parent { kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        self.kernel_missed |= inner.kernel_missed;
+        let Parent { independent_locals, kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        if independent_locals { Self::swap_variables(self, &mut inner); }
         if let Some((from, to)) = kernels {
             let own = inner.kernel.take().expect("the realization's kernel");
             inner.root_kernels.waiting.insert(to, own);
@@ -580,19 +594,35 @@ impl Meta {
         }
     }
 
+    /// A realization can read its caller's variables. A proof task has
+    /// its own binders and assignments, indexed relative to its header.
+    /// Restore the caller's variables after unwinding the proof's trail.
+    pub(crate) fn independent_proof_locals(&mut self, outer: &mut Meta) {
+        let parent = self.realization_parent.as_mut().expect("a frozen proof scope");
+        assert!(!parent.independent_locals);
+        parent.independent_locals = true;
+        Self::swap_variables(self, outer);
+    }
+
+    fn swap_variables(a: &mut Meta, b: &mut Meta) {
+        macro_rules! swap { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
+        swap!(
+            fvars, ctx_nodes, mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
+            delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, compressed_from,
+        );
+    }
+
     fn swap_realization_data(a: &mut Meta, b: &mut Meta) {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
-        // Native variable IDs are unique within the shared term store. Each fresh context allocates after
-        // the existing IDs, while the Lean name maps determine which of them its context can reach.
+        Self::swap_variables(a, b);
         shared!(
-            st, env, kernel, root_kernels, fvars, ctx_nodes,
-            mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
-            delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, compressed_from,
+            st, env, kernel, root_kernels,
             realization_stores, realization_envs, realization_memos, membership_pool
         );
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
         std::mem::swap(&mut a.st.aliased_roots, &mut b.st.aliased_roots);
         std::mem::swap(&mut a.st.fvar_alias_ver, &mut b.st.fvar_alias_ver);
+        std::mem::swap(&mut a.st.aliased_root_events, &mut b.st.aliased_root_events);
     }
 }
 
@@ -629,6 +659,54 @@ mod tests {
         crate::core::Core::info_mut(&mut m);
         let d = m.environment_checkpoint();
         assert!(!std::sync::Arc::ptr_eq(&c.tables, &d.tables));
+    }
+
+    #[test]
+    fn checkpoints_sharing_tables_keep_their_own_instance_answers() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let write = |m: &mut Meta, class: Name| {
+            let goal = m.st.cnst(class, &[]);
+            let key = m.xkey(goal, &[], true).unwrap();
+            m.xcache_put(key, &None);
+            goal
+        };
+        let check = |m: &mut Meta, goal, present| {
+            let key = m.xkey(goal, &[], true).unwrap();
+            assert_eq!(m.xcache_get(&key).is_some(), present);
+        };
+        let (a, b) = (m.n("A"), m.n("B"));
+        let before = m.environment_checkpoint();
+        let first = write(&mut m, a);
+        let after = m.environment_checkpoint();
+        assert!(std::sync::Arc::ptr_eq(&before.tables, &after.tables));
+        m.entries_changed();
+        let second = write(&mut m, b);
+
+        assert!(m.restore_environment(&after));
+        check(&mut m, first, true);
+        check(&mut m, second, false);
+        assert!(m.restore_environment(&before));
+        check(&mut m, first, false);
+    }
+
+    #[test]
+    fn restoring_a_cache_cannot_reuse_a_checkpoints_write_numbers() {
+        use crate::core::Core;
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let class = m.n("Class");
+        let goal = m.st.cnst(class, &[]);
+        let outer = m.stash_xcache();
+        let inner_key = m.xkey(goal, &[], true).unwrap();
+        m.xcache_put(inner_key, &None);
+        let inner = m.environment_checkpoint();
+
+        m.restore_xcache(outer);
+        m.entries_changed();
+        let key = m.xkey(goal, &[], true).unwrap();
+        m.xcache_put(key, &None);
+        assert!(m.restore_environment(&inner));
+        let key = m.xkey(goal, &[], true).unwrap();
+        assert!(m.xcache_get(&key).is_none());
     }
 
     #[test]
@@ -839,18 +917,53 @@ mod tests {
             m.restore_realization(inner);
             assert_eq!(m.realization_stores.len(), 2);
         }
-        // A fork sees the parent's variable aliases; its own leave with it, not into a later fork or the parent.
-        m.st.fvar_alias.insert(7, 1);
+        // A fork can read the caller's aliases. Each context cache sees only its own invalidations.
+        let root = m.fvar_id(local);
+        m.lctx = super::super::Ctx(0);
+        let alias = m.push_local_alias(lctx, root, prop, None, false);
+        let events = m.st.aliased_root_events.clone();
         let mut inner = m.fork_realization(&saved);
-        assert_eq!(inner.st.fvar_alias.get(&7), Some(&1));
-        inner.st.fvar_alias.insert(9, 8);
+        assert!(inner.st.aliased_root_events.is_empty());
+        assert_eq!(inner.fvars_in_context(lctx, alias), local);
+        let x = inner.push_local(n, prop, None, BI::Default, false);
+        let x_id = inner.fvar_id(x);
+        let original = inner.lctx;
+        inner.lctx = super::super::Ctx(0);
+        let y = inner.push_local_alias(original, x_id, prop, None, false);
+        let y_id = inner.fvar_id(y);
+        assert_eq!(inner.st.fvar_root(y_id), x_id);
+        assert_eq!(inner.st.aliased_root_events.len(), 1);
         m.restore_realization(inner);
-        assert_eq!(m.st.fvar_alias.get(&9), None);
-        assert_eq!(m.st.fvar_alias.get(&7), Some(&1));
-        m.st.fvar_alias.clear();
+        assert_eq!(m.st.aliased_root_events, events);
+        assert_eq!(m.st.fvar_root(y_id), y_id);
+        assert_eq!(m.fvars_in_context(lctx, alias), local);
+        m.st.clear_fvar_aliases();
         let inner = m.fork_realization(&saved);
         assert!(inner.st.fvar_alias.is_empty());
+        assert!(inner.st.aliased_roots.is_empty());
+        assert!(inner.st.aliased_root_events.is_empty());
         m.restore_realization(inner);
+    }
+
+    #[test]
+    fn a_resumed_proof_has_its_own_assignments() {
+        let mut outer = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let prop = outer.st.prop();
+        let n = outer.st.names.of("value");
+        let other = outer.st.cnst(n, &[]);
+        let original = outer.new_mvar(prop, super::super::MKind::Natural);
+        let crate::expr::E::MVar(id) = outer.st.get(original) else { panic!("expected mvar") };
+        outer.assign(id, prop);
+        let saved = outer.realization_environment(false);
+        let mut proof = outer.fork_realization(&saved);
+        proof.independent_proof_locals(&mut outer);
+        assert!(proof.mvars.is_empty());
+        let local = proof.new_mvar(prop, super::super::MKind::Natural);
+        assert_eq!(local, original);
+        proof.assign(id, other);
+        assert_eq!(proof.instantiate_mvars(local), other);
+        outer.restore_realization(proof);
+        assert_eq!(outer.instantiate_mvars(original), prop);
     }
 
     #[test]

@@ -1,11 +1,18 @@
 //! A command worker's Lean runtime over the command thread's import images.
 #![forbid(unsafe_code)]
 use super::{IMPORTS, Meta, MetaHost, env, lend};
-use crate::elab::Elab;
+use crate::elab::{Elab, command_worker::{CommandWorker, Ticket}};
+use crate::meta::realize::{EnvironmentReader, PublishedEnvironment};
+use lean_rt::obj::{Obj, Ref};
+use super::options;
+use crate::core::Core;
 use crate::meta::Meta as NativeMeta;
+use lean_rt::containers::SendObjs;
 use lean_rt::images::Images;
+use std::sync::mpsc::{Sender, Receiver, channel};
 use lean_rt::interp::Trap;
 use rustc_hash::FxHashMap;
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 
 pub(in crate::elab) struct CommandRuntime {
     path: String,
@@ -62,6 +69,20 @@ impl CommandRuntime {
             active_image_scope: rt.host.active_image_scope.clone(),
             imports: IMPORTS.with(|imports| imports.borrow().clone()),
         })
+    }
+
+    /// All readers use the same initializer roots and one write gate. Run
+    /// the transitive cell scan once while the owner still has exclusive access.
+    fn sibling(&self, rt: &lean_rt::interp::Rt<MetaHost<NativeMeta>>) -> Self {
+        Self {
+            path: self.path.clone(), images: self.images.clone(), artifacts: self.artifacts.clone(),
+            build_modules: self.build_modules.clone(), dependencies: self.dependencies.clone(),
+            expected_extensions: self.expected_extensions.clone(),
+            initialized_images: self.initialized_images.clone(), startup_roots: self.startup_roots.clone(),
+            imports_directory: rt.shared_imports(), replay_imports: self.replay_imports.clone(),
+            shared_refs: self.shared_refs.clone(), active_image_scope: self.active_image_scope.clone(),
+            imports: self.imports.clone(),
+        }
     }
 
     /// Install one runtime on the reader thread before constructing its elaborator.
@@ -140,6 +161,334 @@ impl Observations {
     }
 }
 
+/// File state belongs to the command's input. A saved environment can
+/// demand the same job from an elaborator with no active source file.
+pub(super) struct File {
+    module: crate::name::Name,
+    module_file: bool,
+    in_file: bool,
+    text: Arc<str>,
+    lines: crate::shared::Shared<Vec<u32>>,
+    project_options: crate::shared::Shared<Vec<(String, String)>>,
+    kinds: crate::elab::Kinds,
+}
+
+impl File {
+    fn capture(e: &Elab<NativeMeta>) -> Self {
+        Self {
+            module: e.module, module_file: e.module_file, in_file: e.in_file,
+            text: e.file_text.clone(), lines: e.file_lines.clone(),
+            project_options: e.project_options.clone(), kinds: e.k.clone(),
+        }
+    }
+
+    pub(super) fn install(&self, e: &mut Elab<NativeMeta>) {
+        e.module = self.module;
+        e.module_file = self.module_file;
+        e.in_file = self.in_file;
+        e.file_text = self.text.clone();
+        e.file_lines = self.lines.clone();
+        e.project_options = self.project_options.clone();
+    }
+}
+
+struct Reader {
+    verify: bool,
+    released: Receiver<SendObjs>,
+    file: Arc<File>,
+    source: Option<Source>,
+    setup: Option<String>,
+    engine: EnvironmentReader,
+}
+
+struct Worker {
+    release: Sender<SendObjs>,
+    thread: CommandWorker<Reader>,
+    outstanding: Arc<AtomicUsize>,
+}
+
+struct JobCount(Arc<AtomicUsize>);
+
+impl Drop for JobCount {
+    fn drop(&mut self) { self.0.fetch_sub(1, Ordering::Relaxed); }
+}
+
+/// The owner thread alone can release its runtime's gate.
+pub(crate) struct Lane {
+    pub(in crate::elab) verify: bool,
+    workers: Vec<Worker>,
+    pub(super) file: Arc<File>,
+    shared_refs: Arc<lean_rt::interp::SharedRefState>,
+    owner: std::marker::PhantomData<std::rc::Rc<()>>,
+}
+
+
+/// All roots of one job are walked together so a shared node gets one
+/// binding, including when it occurs in both a message and a declaration.
+pub(super) struct Version {
+    environment: PublishedEnvironment,
+    image: env::reader::Image,
+    observe: bool,
+    initialized_images: Arc<Vec<(usize, Vec<u32>)>>,
+}
+
+impl Version {
+    pub(super) fn capture<C: Core>(
+        rt: &mut lean_rt::interp::Rt<MetaHost<C>>,
+        frozen: Ref<'_>,
+        roots: &mut env::reader::Roots,
+    ) -> Result<Self, String> {
+        rt.prepare_shared_refs()?;
+        if rt.shared_ref_state().is_some_and(|(state, _)| state.image_count() != rt.host.initialized_images.len()) {
+            return Err("import initialization changed after the reader started".into());
+        }
+        let environment = env::reader::publish_environment(rt, frozen)?;
+        let image = env::reader::Image::capture(rt, roots)?;
+        Ok(Self { environment, image, observe: rt.io.is_observing_active(),
+            initialized_images: Arc::clone(&rt.host.initialized_images) })
+    }
+    /// Complete admission while the owner still holds the original
+    /// command inputs. Nothing can be queued before its roots are guarded.
+    pub(super) fn prepare<C: Core>(self, rt: &mut lean_rt::interp::Rt<MetaHost<C>>) -> Result<Prepared, String> {
+        rt.prepare_shared_refs()?;
+        self.image.register_local_initialized(rt)?;
+        let (state, _) = rt.shared_ref_state().expect("owner reader gate");
+        let job = state.begin_job().ok_or("command reader retired")?;
+        Ok(Prepared(self, job))
+    }
+}
+
+/// Includes queued work in the owner's wait before an initialized cell
+/// can change. A job that has not started still owns its command version.
+pub(super) struct Prepared(Version, lean_rt::interp::SharedRefJob);
+
+#[derive(Debug)]
+pub(crate) enum Decline {
+    Capture(String),
+    Retired(String),
+    Unexpected(String),
+}
+
+impl From<String> for Decline {
+    fn from(reason: String) -> Self { Self::Unexpected(reason) }
+}
+
+impl From<&'static str> for Decline {
+    fn from(reason: &'static str) -> Self { Self::Unexpected(reason.into()) }
+}
+
+impl std::fmt::Display for Decline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Capture(reason) => write!(f, "capture refused: {reason}"),
+            Self::Retired(reason) => write!(f, "reader retired: {reason}"),
+            Self::Unexpected(reason) => write!(f, "reader failed: {reason}"),
+        }
+    }
+}
+
+/// Every job reports the effects observed while evaluating its version,
+/// including jobs whose Lean computation failed.
+pub(super) struct Reply<T>(Ticket<(Observations, Result<T, Decline>)>, Sender<SendObjs>);
+
+impl<T> Reply<T> {
+    pub(super) fn ready(&mut self) -> bool { self.0.ready() }
+    pub(super) fn release(&self) -> Sender<SendObjs> { self.1.clone() }
+
+    /// Read a result without committing the task's observations. A kernel
+    /// request inside a later command can precede source-order publication.
+    pub(super) fn peek(&mut self) -> Result<&T, String> {
+        let (_, result) = lean_rt::interp::wait_for_command(|| self.0.peek()).map_err(Clone::clone)?;
+        result.as_ref().map_err(ToString::to_string)
+    }
+
+    pub(super) fn finish(self, e: &mut Elab<NativeMeta>) -> Result<T, Decline> {
+        let mut ticket = self.0;
+        let parked = !ticket.ready();
+        if parked {
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
+            layer.rt.tasks.set_active(false);
+        }
+        let finished = ticket.wait();
+        if parked {
+            let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
+            layer.rt.tasks.set_active(true);
+        }
+        let (observations, result) = finished.map_err(Decline::Unexpected)?;
+        let result = result?;
+        let mut layer = Meta::<NativeMeta>::enter(e).ok_or_else(|| Decline::Unexpected("no command runtime".into()))?;
+        observations.merge(&mut layer.rt);
+        Ok(result)
+    }
+}
+
+impl Lane {
+    pub(crate) fn retired(&self) -> bool { self.shared_refs.retired() }
+
+    pub(crate) fn start(e: &mut Elab<NativeMeta>) -> Result<Self, Decline> {
+        Self::pool(e, 1, true)
+    }
+
+    pub(crate) fn pool(e: &mut Elab<NativeMeta>, width: usize, verify: bool) -> Result<Self, Decline> {
+        assert!(width > 0);
+        let runtime = CommandRuntime::capture(e).map_err(Decline::Capture)?;
+        let shared_refs = runtime.shared_refs();
+        let file = Arc::new(File::capture(e));
+        let mut layer = Meta::<NativeMeta>::enter(e).ok_or("no command runtime")?;
+        let rt = &mut layer.rt;
+        let mut starts = Vec::with_capacity(width);
+        for _ in 1..width {
+            starts.push(runtime.sibling(rt));
+        }
+        starts.push(runtime);
+        let active = rt.tasks.is_active();
+        rt.tasks.set_active(false);
+        let started = starts.into_iter().map(|runtime| -> Result<_, Decline> {
+            let file = Arc::clone(&file);
+            let source = Some(Source::capture(rt).map_err(Decline::Capture)?);
+            let setup = rt.host.file_setup.as_ref().map(|(s, _)| s.clone());
+            let (release, released) = channel();
+            let start = CommandWorker::launch_native(runtime, move || Reader {
+                file, source, setup, engine: Default::default(), released, verify,
+            })?;
+            Ok((start, release))
+        }).collect::<Result<Vec<_>, _>>().and_then(|starts| {
+            starts.into_iter().map(|(start, release)| {
+                Ok(Worker { thread: start.wait()?, outstanding: Arc::default(), release })
+            }).collect::<Result<Vec<_>, Decline>>()
+        });
+        rt.tasks.set_active(active);
+        let workers = started?;
+        rt.set_shared_refs(Arc::clone(&shared_refs), lean_rt::interp::SharedRefRole::Owner);
+        Ok(Self { verify, workers, file, shared_refs, owner: std::marker::PhantomData })
+    }
+
+    pub(super) fn submit<T: Send + 'static>(
+        &self,
+        input: Prepared,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline> + Send + 'static,
+    ) -> Result<Reply<T>, Decline> {
+        self.submit_then(input, work, |_| {})
+    }
+
+    /// Publish the proof value only after the runtime has checked the
+    /// job's effects. A caught trap can invalidate even a successful task.
+    pub(super) fn submit_then<T: Send + 'static>(
+        &self,
+        input: Prepared,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline> + Send + 'static,
+        finish: impl FnOnce(&mut Result<T, Decline>) + Send + 'static,
+    ) -> Result<Reply<T>, Decline> {
+        let worker = self.workers.iter().min_by_key(|w| w.outstanding.load(Ordering::Relaxed))
+            .expect("live command reader");
+        worker.outstanding.fetch_add(1, Ordering::Relaxed);
+        let count = JobCount(Arc::clone(&worker.outstanding));
+        worker.thread.submit(move |reader| {
+            let _count = count;
+            let (observed, mut result) = reader.run(input, work);
+            finish(&mut result);
+            (observed, result)
+        }).map(|ticket| Reply(ticket, worker.release.clone())).map_err(Decline::Unexpected)
+    }
+}
+
+impl Drop for Lane {
+    fn drop(&mut self) {
+        let mut layer = Meta::<NativeMeta>::enter_alone().expect("owner command runtime");
+        let active = layer.rt.tasks.is_active();
+        layer.rt.tasks.set_active(false);
+        self.shared_refs.retire_and_wait();
+        self.workers.clear();
+        layer.rt.host.proofs = Default::default();
+        layer.rt.clear_shared_refs();
+        layer.rt.tasks.set_active(active);
+    }
+}
+
+impl Reader {
+    fn run<T>(
+        &mut self,
+        Prepared(input, job): Prepared,
+        work: impl FnOnce(&mut Elab<NativeMeta>, Vec<Obj>) -> Result<T, Decline>,
+    ) -> (Observations, Result<T, Decline>) {
+        {
+            let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
+            let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
+            if let Some(reason) = state.interruption() {
+                return (Observations::default(), Err(Decline::Retired(reason.into())));
+            }
+            layer.rt.tasks.set_active(true);
+        }
+        // The small-object free lists are thread-local. Reclaim a finished
+        // proof's shared roots in the runtime that allocated them.
+        self.released.try_iter().for_each(drop);
+        let mut e = Elab::with_kinds(self.engine.enter(input.environment), self.file.kinds.clone());
+        self.file.install(&mut e);
+        let run = || -> Result<Vec<Obj>, String> {
+            let values = {
+                let mut layer = Meta::<NativeMeta>::enter(&mut e).ok_or("no command runtime")?;
+                if let Some(source) = self.source.take() {
+                    source.install(&mut layer.rt)?;
+                    if let Some(s) = &self.setup {
+                        options::prepare_import(&mut layer.rt, s).map_err(|Trap(t)| t)?;
+                    }
+                }
+                if input.observe { layer.rt.io.start_observing(None); }
+                if !Arc::ptr_eq(&input.initialized_images, &layer.rt.host.initialized_images) {
+                    return Err("command reader import initialization changed".into());
+                }
+                input.image.install(&mut layer.rt)?
+            };
+            Ok(values)
+        };
+        let mut output = run().map_err(Decline::Unexpected).and_then(|values| {
+            work(&mut e, values)
+        });
+        // A tactic can branch on an immediate kernel verdict (for
+        // example, `fail_if_success decide +kernel`). Only the owning
+        // runtime has the ordered kernel. Discard the whole attempt,
+        // even if Lean caught the error or otherwise returned success.
+        if e.m.kernel_missed { job.interrupt("command needs a kernel query"); }
+        // A dependent proof may have been awaiting a result that cannot
+        // cross runtimes. Invalidate it before waking it. Only the job
+        // that interrupted the pool can report the original refusal.
+        let refused = matches!(output, Err(Decline::Capture(_))) && job.interrupt("result capture refused");
+        let observations = {
+            let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
+            // The producer can still own the same trees. A sweep on each
+            // side would see the other runtime holding the final reference.
+            env::reader::finish(&mut layer.rt);
+            Observations::take(&mut layer.rt)
+        };
+        super::forget_terms::<NativeMeta>();
+        {
+            let mut layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
+            let rt = &mut layer.rt;
+            let mut handles = std::mem::take(&mut rt.host.hs);
+            handles.retire_reader_private(rt.host.elab_ref().m.st_ref());
+            rt.host.hs = handles;
+        }
+        if self.verify {
+            let layer = Meta::<NativeMeta>::enter(&mut e).expect("reader runtime");
+            env::reader::verify(&layer.rt);
+        }
+        self.engine.release(e.m);
+        {
+            let mut layer = Meta::<NativeMeta>::enter_alone().expect("reader runtime");
+            let (state, _) = layer.rt.shared_ref_state().expect("command reader gate");
+            if let Some(reason) = state.interruption() {
+                if self.verify { eprintln!("command reader retired: {reason}"); }
+                if !refused {
+                    output = Err(Decline::Retired(reason.into()));
+                }
+            }
+            job.finish(output.is_ok());
+            layer.rt.tasks.set_active(false);
+            return (observations, output);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::CommandRuntime;
@@ -201,6 +550,102 @@ mod tests {
             .unwrap()
             .join()
             .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn a_proof_resumed_from_an_empty_scope_restores_the_lean_command_on_error() {
+        use super::{File, Meta, NativeMeta, env};
+        use super::super::{COMMAND_POS_REF, lend::Lend, proof_worker};
+        use crate::elab::Elab;
+        use crate::env::{Env, Store};
+        use lean_rt::{interp::Trap, obj::Obj, typed::Erased, view::Nat};
+
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut main = Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let module = main.m.st.names.of("ProofContext");
+            main.module = module;
+            main.in_file = true;
+            main.file_text = "import Lean\n".into();
+            main.file_lines.push(12);
+            main.project_options.push(("pp.universes".into(), "true".into()));
+            let file = File::capture(&main);
+            main.m.st.set_checkpoint();
+            let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+            let rt = &mut layer.rt;
+            super::super::set_source_file(rt, "ProofContext.lean",
+                super::super::persistent_source("import Lean\n")).unwrap();
+            let frozen = env::freeze_current(rt, module).unwrap();
+            env::with_command_context(rt, frozen.borrow(), |_, _| {}, |rt| {
+                assert!(!rt.elab().in_file);
+                assert_eq!(rt.elab().command_pos, 0);
+                drop(lean_rt::calls::set_command_pos(rt, Obj::<Nat>::small(71), Erased)?);
+                let result = proof_worker::with_owner_context(rt, &file, frozen.borrow(), &Default::default(), |rt| {
+                    let e = rt.elab();
+                    assert!(e.in_file);
+                    assert_eq!(&*e.file_text, "import Lean\n");
+                    assert_eq!(&**e.file_lines, &[0, 12]);
+                    assert_eq!(e.project_options.last().unwrap().0, "pp.universes");
+                    drop(lean_rt::calls::set_command_pos(rt, Obj::<Nat>::small(12), Erased)?);
+                    Err::<(), _>(Trap("proof stopped".into()))
+                });
+                assert_eq!(result.unwrap_err(), "proof stopped");
+                let f = rt.find_str(COMMAND_POS_REF).unwrap();
+                let cell = rt.call_objs(f, Vec::new())?;
+                assert_eq!(cell.borrow().as_any_ref().unwrap().get_owned().borrow().unbox(), 71);
+                assert!(!rt.elab().in_file);
+                Ok(())
+            }, |_, _| {}).unwrap();
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn refused_result_interrupts_the_reader_before_naming_a_proof_ready() {
+        use super::{Decline, Lane, Meta, NativeMeta, Version, env};
+        use crate::elab::Elab;
+        use crate::env::{Env, Store};
+        use lean_rt::obj::Obj;
+        use std::sync::Arc;
+
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut main = Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            let module = main.m.st.names.of("RefusedResult");
+            main.module = module;
+            main.m.st.set_checkpoint();
+            {
+                let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+                super::super::set_source_file(&mut layer.rt, "RefusedResult.lean",
+                    super::super::persistent_source("import Lean")).unwrap();
+            }
+            let lane = Lane::pool(&mut main, 1, true).unwrap();
+            // Both inputs are admitted before the first reader can refuse.
+            let [first, next] = std::array::from_fn(|_| {
+                let mut layer = Meta::<NativeMeta>::enter(&mut main).unwrap();
+                let rt = &mut layer.rt;
+                let frozen = env::freeze_current(rt, module).unwrap();
+                let mut roots = env::reader::Roots::default();
+                roots.add(frozen.borrow());
+                Version::capture(rt, frozen.borrow(), &mut roots).unwrap().prepare(rt).unwrap()
+            });
+            let gate = Arc::clone(&lane.shared_refs);
+            let result = lane.submit_then(first, |e, values| {
+                let mut layer = Meta::<NativeMeta>::enter(e).unwrap();
+                let cell = Obj::new_cell(Obj::scalar(0));
+                let mut output = env::reader::Roots::default();
+                output.add(cell.borrow());
+                env::reader::Returned::capture(&mut layer.rt, &output, &values, 0)
+                    .map(drop).map_err(Decline::Capture)
+            }, move |response| {
+                assert!(matches!(response, Err(Decline::Capture(_))));
+                assert_eq!(gate.interruption(), Some("result capture refused"));
+            }).unwrap();
+            let skipped = lane.submit(next, |_, _| Ok(())).unwrap();
+            assert!(matches!(result.finish(&mut main), Err(Decline::Capture(_))));
+            assert!(matches!(skipped.finish(&mut main), Err(Decline::Retired(_))));
+        }).unwrap().join().unwrap();
     }
 
     /// Lazy value roots ([`super::super::lazy_value`]) are read the same in the runtime that made them and in another:

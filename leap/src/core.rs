@@ -106,6 +106,14 @@ pub trait Core: 'static {
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
     fn branch_hides(&self, n: Name) -> bool;
+    /// The installation selected by the current environment.
+    fn branch_installation(&self, n: Name) -> Option<u32>;
+    fn proof_parent(&self, n: Name) -> Option<(Name, usize)> {
+        self.env().proof_parent(self.st_ref(), n, |p| self.branch_installation(p))
+    }
+    fn proof_realization(&self, n: Name, public: bool) -> Option<(Name, usize, &Const)> {
+        self.env().proof_realization(n, public, |p| self.branch_installation(p))
+    }
     /// See `Meta::sees_name_in_view`.
     fn sees_name_in_view(&self, n: Name) -> bool;
     /// See `Meta::suspend_branch_view`.
@@ -212,7 +220,7 @@ pub trait Core: 'static {
     #[inline]
     fn const_value(&self, c: &Const) -> Option<Expr> { self.env().value(self.st_ref(), c) }
     #[inline]
-    fn thm_value(&self, v: &crate::env::LazyExpr) -> Expr { self.env().thm_value(self.st_ref(), v) }
+    fn thm_value(&self, v: &crate::env::LazyExpr) -> Option<Expr> { self.env().thm_value(self.st_ref(), v) }
     #[inline]
     fn wf_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> { self.env().wf_get(self.st_ref(), n) }
     #[inline]
@@ -506,6 +514,14 @@ pub trait Core: 'static {
     fn trail_len(&self) -> usize;
     /// Expression and universe metavariables compressed since trail index `from`.
     fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>);
+    /// Whether any expression metavariable has an active `Undo::Reassign` entry on the trail.
+    fn has_reassigned_mvars(&self) -> bool;
+    /// Whether any universe metavariable has an active `Undo::LReassign` entry on the trail.
+    fn has_reassigned_lmvars(&self) -> bool;
+    /// Whether expression metavariable `m` has an active `Undo::Reassign` entry on the trail.
+    fn is_reassigned_mvar(&self, m: u32) -> bool;
+    /// Whether universe metavariable `m` has an active `Undo::LReassign` entry on the trail.
+    fn is_reassigned_lmvar(&self, m: u32) -> bool;
     fn assign(&mut self, m: u32, v: Expr);
     /// Assign after checking the candidate against the metavariable's local context and occurs check.
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
@@ -867,8 +883,14 @@ impl Core for Meta {
         let sources = &self.root_kernels.sources;
         let partial_axioms = crate::build::artifacts::seen_as_axioms(&sources.partial_axioms, modules, &visible);
         let imports: Vec<u32> = imports.iter().map(|&(i, ..)| i).collect();
-        let sections = sources.closure(&imports).into_iter().map(|(module, at, from_user_cache)| {
-            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
+        let closure = sources.closure(&imports);
+        let batch_axioms = (!sources.partial_axioms.is_empty() && closure.len() >= crate::build::artifacts::PARTIAL_AXIOM_BATCH_THRESHOLD)
+            .then(|| crate::build::artifacts::PartialAxiomIndex::new(&sources.partial_axioms, modules));
+        let sections = closure.into_iter().map(|(module, at, from_user_cache)| {
+            let partial_axioms = match &batch_axioms {
+                Some(index) => index.seen_axioms(&sources.partial_axioms, modules, module.index),
+                None => crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index),
+            };
             (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone(), *from_user_cache)
         }).collect();
         let (expose_all, expose_private_of) = modules.body_visibility(r);
@@ -995,6 +1017,9 @@ impl Core for Meta {
     }
     fn branch_hides(&self, n: Name) -> bool {
         Meta::branch_hides(self, n)
+    }
+    fn branch_installation(&self, n: Name) -> Option<u32> {
+        Meta::branch_installation(self, n)
     }
     fn sees_name_in_view(&self, n: Name) -> bool {
         Meta::sees_name_in_view(self, n)
@@ -1819,6 +1844,18 @@ impl Core for Meta {
     }
     fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>) {
         Meta::reassigned_since(self, from)
+    }
+    fn has_reassigned_mvars(&self) -> bool {
+        Meta::has_reassigned_mvars(self)
+    }
+    fn has_reassigned_lmvars(&self) -> bool {
+        Meta::has_reassigned_lmvars(self)
+    }
+    fn is_reassigned_mvar(&self, m: u32) -> bool {
+        Meta::is_reassigned_mvar(self, m)
+    }
+    fn is_reassigned_lmvar(&self, m: u32) -> bool {
+        Meta::is_reassigned_lmvar(self, m)
     }
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
         let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };

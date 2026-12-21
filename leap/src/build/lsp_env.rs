@@ -621,6 +621,7 @@ impl LspBase {
         // The server's own module initializes at startup with stock `lean`'s, outside the file's import closure.
         let startup = lean_meta::STOCK_STARTUP_ROOTS.iter().map(|r| r.to_string()).chain(["LeapServer".to_string()]).collect();
         lean_meta::set_build_imports(&roots, startup, &build_modules, images);
+        lean_meta::set_parser_ft_cache_dir(Some(snap.clone()));
 
         let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
         lsp_phase("open: load snapshot");
@@ -1275,7 +1276,7 @@ impl LspSession {
         let header_end = fe.file.pos as usize;
         cx.e.new_file(mod_name, header.to_syntax().has_atom("module"));
         cx.e.file_text = fe.file.src.clone();
-        cx.e.file_lines.clone_from(&fe.file.lines);
+        (*cx.e.file_lines).clone_from(&fe.file.lines);
         let server_settings = with_in_server_setting(config.settings.as_deref());
         lean_meta::begin_module(&mut cx.e, &file_path_str, text, Some(&server_settings))
             .map_err(|e| (0, e))?;
@@ -1376,7 +1377,7 @@ impl LspSession {
         self.fe.file.unsupported.clear();
 
         self.cx.e.file_text = self.fe.file.src.clone();
-        self.cx.e.file_lines.clone_from(&self.fe.file.lines);
+        (*self.cx.e.file_lines).clone_from(&self.fe.file.lines);
         lean_meta::diagnostic_file(&mut self.cx.e, &self.file_path_str, new_text)?;
 
         let mut resubmitted = 0;
@@ -1970,7 +1971,7 @@ impl LspSession {
                 )));
                 self.cx.e.info_readers += 1;
                 self.cx.e.defer_task_logs = true;
-                let r = self.cx.e.run_handler_command(cmd, hscope);
+                let r = self.cx.e.run_handler_command(cmd, hscope, crate::elab::command::Schedule::Ordered);
                 self.cx.e.defer_task_logs = false;
                 self.cx.e.info_readers -= 1;
                 let (fe_back, ps_back, entries_back) = self.cx.e.parser_frontend.take()
@@ -1983,7 +1984,7 @@ impl LspSession {
                     break;
                 }
                 let r = if todo.is_empty() && self.cx.e.effects.commands.is_empty() {
-                    let uses = self.cx.e.record_used_syntax_kinds(&stx, &self.cx.ps.builtin.kinds);
+                    let uses = self.cx.e.record_used_syntax_kinds(&top_ref, &self.cx.ps.builtin.kinds);
                     r.and(uses)
                 } else {
                     r

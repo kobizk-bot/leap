@@ -57,11 +57,10 @@ impl LayeredSet {
     }
 }
 
-/// The instance registrations and rollback position at a command boundary.
+/// The instance registrations at a command boundary.
 /// Answers, in-progress search keys and dependency tracking stay in the evaluator.
 #[derive(Clone)]
 pub(super) struct Registrations {
-    pub(super) stored: u64,
     red_version: u64,
     inst_prefixes: LayeredSet,
     scoped: LayeredSet,
@@ -70,20 +69,16 @@ pub(super) struct Registrations {
 impl Registrations {
     pub(super) fn cache(&self) -> XCache {
         XCache { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(),
-            scoped: self.scoped.clone(), stored: self.stored, ..XCache::default() }
+            scoped: self.scoped.clone(), ..XCache::default() }
     }
 }
 
 #[derive(Clone, Default)]
 pub struct XCache {
     /// Answers by key, with the class-head mask of subgoals touched in its subtree (`u64::MAX` if not reusable as a
-    /// subgoal inside a larger search), the constants looked up by the declaration that found each, and the number of
-    /// constants the environment had when it was stored.
-    /// Cached answers, keyed by normalized goal tokens, with their subtree classes, found deps,
-    /// constant count at store time, and store sequence number ([`XCache::stored`]).
+    /// subgoal inside a larger search), the constants looked up by the declaration that found each, and the environment
+    /// size and write sequence number at the time of storage.
     map: FxHashMap<Vec<u32>, (Option<XAnswer>, u64, super::Found, u32, u64)>,
-    /// Monotonic count of answers stored: environment checkpoints and rollbacks drop answers stored after them.
-    pub(crate) stored: u64,
     /// The version of the reducibility statuses (`info::Reducibility::version`) the answers were found under.
     pub(crate) red_version: u64,
     /// The hidden target last checked, and whether it is an instance or a prefix of one.
@@ -131,12 +126,12 @@ impl XCache {
     }
     /// Drop the answers kept for later declarations.
     pub fn clear_answers(&mut self) {
-        self.map.clear();
-        self.shapes.clear();
-        self.shape_info.clear();
+        crate::shared::clear_map(&mut self.map);
+        crate::shared::clear_map(&mut self.shapes);
+        crate::shared::clear_vec(&mut self.shape_info);
         self.shape_generation += 1;
-        for b in &mut self.inst_blocks { b.clear(); }
-        for s in &mut self.shaped { s.clear(); }
+        for b in &mut self.inst_blocks { crate::shared::clear_map(b); }
+        for s in &mut self.shaped { crate::shared::clear_map(s); }
     }
 }
 
@@ -488,8 +483,8 @@ impl Meta {
         self.xcache.stores += 1;
         let found = self.found.clone();
         let consts = self.env.len() as u32;
-        self.xcache.stored += 1;
-        self.xcache.map.insert(k.toks, (a, subtree_classes, found, consts, self.xcache.stored));
+        self.xcache_store_seq += 1;
+        self.xcache.map.insert(k.toks, (a, subtree_classes, found, consts, self.xcache_store_seq));
     }
 
     #[inline]
@@ -895,12 +890,12 @@ impl XCache {
         self.inst_prefixes.freeze_for_lane();
         self.scoped.freeze_for_lane();
     }
-    /// Drop the answers stored after the first `stored` ones.
+    /// Drop answers written after the checkpoint, including replacements of older entries.
     pub(crate) fn keep_stored_by(&mut self, stored: u64) {
         self.map.retain(|_, (_, _, _, _, at)| *at <= stored);
     }
     pub(super) fn registrations(&self) -> Registrations {
-        Registrations { stored: self.stored, red_version: self.red_version,
+        Registrations { red_version: self.red_version,
             inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone() }
     }
     pub(crate) fn environment(&self) -> Self {
@@ -1114,4 +1109,17 @@ mod invalidation_tests {
         kept.sort();
         assert_eq!(kept, [1, 2]);
     }
+    #[test]
+    fn xcache_clear_answers_releases_oversized_tables() {
+        let mut c = XCache::default();
+        c.map.reserve(10_000);
+        c.shapes.reserve(20_000);
+        c.shape_info.reserve(20_000);
+        assert!(c.map.capacity() >= 10_000);
+        c.clear_answers();
+        assert_eq!(c.map.capacity(), 0);
+        assert_eq!(c.shapes.capacity(), 0);
+        assert_eq!(c.shape_info.capacity(), 0);
+    }
+
 }

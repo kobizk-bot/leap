@@ -806,7 +806,7 @@ impl Objects {
     /// conversion skips them: a value a module converts many times (a realization's action, reaching much of the
     /// environment) is certified once.
     pub(crate) fn copy_immutable_indexed<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
-        self.copy_graph::<_, true>(rt, root, Ref::scalar(0))
+        self.copy_graph::<_, true, false>(rt, root, Ref::scalar(0))
     }
 
     /// [`Objects::copy_immutable`]'s value, of `root`'s type.
@@ -825,17 +825,15 @@ impl Objects {
 
     /// The converted value, and whether no mutable cell or extension version can introduce local handles.
     pub(crate) fn copy_immutable<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<(Obj, bool)> {
-        self.copy_graph::<_, false>(rt, root, Ref::scalar(0))
+        self.copy_graph::<_, false, false>(rt, root, Ref::scalar(0))
     }
 
     /// Convert a value that outlives the declaration (an extension state, a logged message), indexing its immutable
     /// compound values as published.
     pub(crate) fn copy_published<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
-        self.copy_graph::<_, true>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
+        self.copy_graph::<_, true, false>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
     }
 
-    /// Convert a changed extension state. The previous state has already escaped the declaration,
-    /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
     /// Certify an already-immutable compound value (such as the `PersistentEnvExtensionState` wrapper around
     /// immutable `OrderedEntries` and an already-published payload) so subsequent `copy_delta` calls see
     /// `known_prior == true` and diff only the changed subtree instead of walking the full graph.
@@ -845,8 +843,10 @@ impl Objects {
         }
     }
 
+    /// Convert a changed extension state. The previous state has already escaped the declaration,
+    /// so physically shared parts can be retained, including cells with the runtime's escape barrier.
     pub(crate) fn copy_delta<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
-        self.copy_graph::<_, true>(rt, root, previous)
+        self.copy_graph::<_, true, false>(rt, root, previous)
     }
 
     #[inline(always)]
@@ -938,7 +938,14 @@ impl Objects {
         self.copy_delta(rt, root, previous.as_ref().map_or_else(|| Ref::scalar(0), Obj::borrow)).map(|(value, _)| value)
     }
 
-    fn copy_graph<C: Core, const PUBLISH: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
+    /// The certificates for values that outlive a declaration allow
+    /// persistent handles. Sharing a cell with another runtime requires
+    /// ordinary Lean terms even for those handles, and a fresh memo.
+    pub(crate) fn share_cell<C: Core>(rt: &mut Rt<MetaHost<C>>, root: Ref) -> R<Obj> {
+        Self::default().copy_graph::<_, false, true>(rt, root, Ref::scalar(0)).map(|(value, _)| value)
+    }
+
+    fn copy_graph<C: Core, const PUBLISH: bool, const PORTABLE: bool>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref, previous: Ref) -> R<(Obj, bool)> {
         let _meter = super::super::meters::enter(super::super::meters::Kind::Terms);
         if root.is_scalar() { return Ok((root.to_owned(), true)); }
         // This memo owns both graphs. Its entries are only a conversion shortcut; live realization values
@@ -963,8 +970,13 @@ impl Objects {
                     || self.published.contains(previous));
             let stable = if known_prior {
                 self.published.immutable::<true>(root, previous, images, &mut self.persistent)
-            } else {
+            } else if previous.is_scalar() {
                 self.published.immutable::<false>(root, Ref::scalar(0), images, &mut self.persistent)
+            } else {
+                // An escaped predecessor can reach mutable cells, e.g. lazy parser thunks.
+                // Diff it directly below, keeping shared subtrees unstable. A fresh proof
+                // of immutability would have to walk the shared parts as well.
+                false
             };
             if stable {
                 return Ok((root.to_owned(), true));
@@ -997,7 +1009,10 @@ impl Objects {
                             continue;
                         }
                     }
-                    if o.same(prior) {
+                    // A pop moves the tail of the old stack into the stack slot. Like
+                    // an unchanged field, that value already outlives the declaration.
+                    let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
+                    if o.same(prior) || (prior_fields.len() <= 4 && prior_fields.iter().any(|&field| o.same(field))) {
                         let node_kind = o.graph_node();
                         if !matches!(node_kind, lean_rt::obj::GraphNode::Task | lean_rt::obj::GraphNode::Promise) {
                             // A shared published subtree may still contain mutable cells.
@@ -1021,13 +1036,14 @@ impl Objects {
                         lean_rt::obj::GraphNode::Compound(fields) if !fields.is_empty() => {
                             (Shape::Compound, Children::Slice(fields))
                         }
-                        lean_rt::obj::GraphNode::External if local_handle(o) => {
+                        lean_rt::obj::GraphNode::External if local_handle(o)
+                            || PORTABLE && matches!(kind_of(o), Some((K_EXPR | K_LEVEL, _))) => {
                             let (kind, id) = handle_id(o)?;
                             let st = rt.elab().m.st();
                             let closed = if kind == K_EXPR {
                                 !st.ex.has_fvar(Expr(id)) && !st.ex.has_any_mvar(Expr(id))
                             } else { !st.lv.has_mvar(Level(id)) };
-                            if closed {
+                            if closed && !PORTABLE {
                                 // A reader's own persistent segment also expires at job end.
                                 // Preserve handles only for the published prefix. Represent a
                                 // private term by Lean constructors, just like an open term.
@@ -1061,6 +1077,7 @@ impl Objects {
                             };
                             (Shape::Native { kind, tag: t, data, scalar }, Children::Owned(owned))
                         }
+                        _ if PORTABLE => return trap("an initialized value needs a runtime binding"),
                         lean_rt::obj::GraphNode::Promise => {
                             let mut owned = smallvec::SmallVec::new();
                             owned.extend(o.promise_task().map(|task| holder.keep(task)));
@@ -1110,7 +1127,6 @@ impl Objects {
                         values.entry(key).or_insert(Out::Pending);
                     }
                     stack.push((Ref::scalar(0), o));
-                    let prior_fields = if prior.is_scalar() { &[] } else { prior.children_slice() };
                     let images = &mut rt.host.hs.images;
                     for (i, &child) in children.as_slice().iter().enumerate().rev() {
                         if child.is_scalar() { continue; }
@@ -1118,7 +1134,7 @@ impl Objects {
                             lean_rt::obj::GraphNode::Leaf => continue,
                             lean_rt::obj::GraphNode::Compound(fs) if fs.is_empty() => continue,
                             lean_rt::obj::GraphNode::Ref | lean_rt::obj::GraphNode::Thunk if child.ref_count() <= 0 => continue,
-                            lean_rt::obj::GraphNode::External if !extensions(child) && !local_handle(child) => continue,
+                            lean_rt::obj::GraphNode::External if !PORTABLE && !extensions(child) && !local_handle(child) => continue,
                             _ => {}
                         }
                         let crc = child.ref_count();
@@ -1509,6 +1525,38 @@ mod tests {
                 assert_eq!(task.borrow().task_result_owned().unwrap().borrow().tag(), tags::MVAR as u8);
                 cell.borrow().set_cell(Obj::scalar(0));
                 objects.end_declaration();
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn mutable_stack_delta_visits_new_cells_without_rewalking_the_tail() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let mut objects = Objects::default();
+                let child = Obj::ctor(0, [Obj::string("payload")], 0);
+                let layer = Obj::ctor(0, [Obj::new_cell(Obj::scalar(0)), child], 0);
+                let tail = Obj::ctor(1, [layer, Obj::scalar(0)], 0);
+                let (old, stable) = objects.copy_delta(rt, tail.borrow(), Ref::scalar(0)).unwrap();
+                assert!(!stable);
+                // Only now give the payload a second owner. A fresh walk would index it.
+                let payload = old.borrow().field(0).field(1).to_owned();
+                assert!(!objects.published.contains(payload.borrow()));
+                let fresh = Obj::new_cell(Obj::scalar(1));
+                let pushed = Obj::ctor(1, [fresh.clone(), old.clone()], 0);
+                let (next, stable) = objects.copy_delta(rt, pushed.borrow(), old.borrow()).unwrap();
+                assert!(!stable && next.borrow().same(pushed.borrow()));
+                assert_eq!(fresh.borrow().cell_context(), ESCAPED_CONTEXT);
+                assert!(!objects.published.contains(payload.borrow()));
+                let (popped, stable) = objects.copy_delta(rt, old.borrow(), next.borrow()).unwrap();
+                assert!(!stable && popped.borrow().same(old.borrow()));
+                assert!(!objects.published.contains(payload.borrow()));
+                assert!(!objects.published.contains(old.borrow()));
             });
         }).unwrap().join().unwrap();
     }

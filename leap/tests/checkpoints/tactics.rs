@@ -419,7 +419,14 @@ fn decreasing_by_uses_private_lemma() {
 /// `decide +kernel` gets the kernel's verdict on its lemma within the tactic.
 #[test]
 fn decide_kernel_checks_its_lemma_in_the_tactic() {
-    check_project(&[("CompPoly", include_str!("../fixtures/decide_kernel_verdict.lean"))]);
+    let project = check_project(&[("CompPoly", include_str!("../fixtures/decide_kernel_verdict.lean"))]);
+    let out = project.0.join("readers");
+    let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_PROOF_WORKERS", "2".into())]);
+    assert_eq!(statuses(&out, &log), ["CompPoly"], "{log}");
+    assert!(log.contains("resumed=1 ") || log.contains("resumed=2 "), "{log}");
+    for file in ["CompPoly.bin", "CompPoly.jsonl"] {
+        assert_eq!(std::fs::read(project.0.join("out").join(file)).unwrap(), std::fs::read(out.join(file)).unwrap());
+    }
 }
 
 /// `evalTactic`'s `Elab.step` trace node for each tactic step.
@@ -728,4 +735,13 @@ fn simp_local_proof_arguments_are_wildcards() {
 #[test]
 fn simp_congr_fun_unfolds_let_abbreviated_function_type() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_fun_let_type.lean"))]);
+}
+
+/// Erasing a custom simp rule updates its own set in native tactics and in Lean for the current scope.
+#[test]
+fn simp_erase_uses_the_registered_set() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/simp_erase_sets.lean")),
+        ("CompPoly", include_str!("../fixtures/simp_erase_set_use.lean")),
+    ]);
 }

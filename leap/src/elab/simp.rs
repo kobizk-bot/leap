@@ -2866,12 +2866,6 @@ impl<C: Core> Elab<C> {
             ctx.sets.iter().copied().map(Some).collect()
         };
         let active = self.command.scope.active.shared().clone();
-        let scope_hash = {
-            use std::hash::{Hash, Hasher};
-            let mut h = rustc_hash::FxHasher::default();
-            active.as_slice().hash(&mut h);
-            h.finish()
-        };
         for gi in 0..sets.len() {
             let set = sets[gi];
             let simp_sets = self.m.info().simp_sets.clone();
@@ -2884,11 +2878,10 @@ impl<C: Core> Elab<C> {
             }
             let tree = SimpMatchTree {
                 mapped: flat,
-                added: added_nonempty,
+                added: set.zip(added_nonempty),
                 local,
                 post,
                 active: &active,
-                scope_hash,
             };
             let found = self.simp_matches(ctx, &tree, e)?;
             if self.trace_simp {
@@ -3046,12 +3039,6 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let active = self.command.scope.active.shared().clone();
-        let scope_hash = {
-            use std::hash::{Hash, Hasher};
-            let mut h = rustc_hash::FxHasher::default();
-            active.as_slice().hash(&mut h);
-            h.finish()
-        };
         let found = self.with_simp_reductions(ctx.cfg, true, |me| {
             if let Some(set) = set {
                 let simp_sets = me.m.info().simp_sets.clone();
@@ -3059,11 +3046,10 @@ impl<C: Core> Elab<C> {
                 let added = me.m.info().simp_data.get(&set).cloned();
                 let tree = SimpMatchTree {
                     mapped: flat,
-                    added: added.as_deref(),
+                    added: added.as_deref().map(|s| (set, s)),
                     local: None,
                     post,
                     active: &active,
-                    scope_hash,
                 };
                 Ok(me.m.dt_get_match_with_extra(&tree, e)?.iter().any(|&((m, _), _)| matches!(m, SimpMatch::Set(i) if i == id)))
             } else {

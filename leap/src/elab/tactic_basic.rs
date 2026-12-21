@@ -1018,6 +1018,7 @@ impl<C: Core> Elab<C> {
             let mut ps = Vec::new();
             self.collect_lparams_pub(p, &mut ps);
             let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
+            self.checked_prefix()?;
             let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;

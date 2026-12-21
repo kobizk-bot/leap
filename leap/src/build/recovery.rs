@@ -598,7 +598,8 @@ pub(crate) fn exited(pidfd: &std::os::fd::OwnedFd) -> bool {
     leap_sys::process::pidfd_exited(pidfd)
 }
 
-// Zero in the parent. A child inherits the width admitted for its batch.
+// Zero in the parent. A source lane can borrow unused source slots
+// at its first substantial run of independent proofs.
 static LANE_WIDTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// In a lane's process: the write end of the pipe on which it tells its parent it is done ([`end_lane`]).
@@ -743,7 +744,7 @@ const POOL_BUILD_POLL: Duration = Duration::from_millis(500);
 /// Owned `flock`-backed machine source-lane slot. Dropping in the parent unlocks immediately (so brief helper forks
 /// holding an inherited fd never stall peers); forked children must call [`Self::disarm`] before dropping so they
 /// only close their duplicate fd without releasing the parent's lock.
-struct PoolSlot(Option<fs::File>);
+pub(super) struct PoolSlot(Option<fs::File>);
 
 impl PoolSlot {
     fn disarm(&mut self) {
@@ -840,8 +841,8 @@ impl MachineLanePool {
     /// Machine-wide concurrent source-lane budget across `active_builds` live builds, scaled dynamically by both
     /// relative headroom (`avail / total_mem`) and absolute used RAM (`total_mem - avail`): up to 75% of cores
     /// (`6 + 6 = 12` on 16c, leaving cores for zygotes and kernel workers) while `avail >= 60%` RAM and
-    /// `used <= 9 GiB`, stepping down to `solo_capacity` (`4 + 4 = 8`) at `avail >= 50%` and `used <= 12 GiB`,
-    /// and `solo_capacity / 2` (`2 + 2 = 4`) above that so concurrent heavy waves stay below stock's peak on both
+    /// `used <= 9 GiB`, stepping down to at most 8 slots at `avail >= 50%` and `used <= 12 GiB`,
+    /// and 4 under more pressure, with at least one per build so concurrent builds make progress on both
     /// 32 GiB and 64+ GiB machines.
     fn effective_slots(solo_capacity: usize, cores: usize, total_mem: u64, active_builds: usize, avail: u64) -> usize {
         let solo_capacity = solo_capacity.max(1);
@@ -849,16 +850,17 @@ impl MachineLanePool {
         if active_builds <= 1 {
             return solo_capacity;
         }
+        let shared_capacity = solo_capacity.min(8);
         let used = total_mem.saturating_sub(avail);
         let high = total_mem.saturating_mul(60) / 100;
         let mid = total_mem.saturating_mul(50) / 100;
         if avail >= high && used <= CONCURRENT_HIGH_USED {
-            let high_cap = ((cores * 3) / 4).max(solo_capacity.min(cores));
-            high_cap.min(solo_capacity.saturating_mul(active_builds)).max(active_builds)
+            let high_cap = ((cores * 3) / 4).max(shared_capacity.min(cores));
+            high_cap.min(shared_capacity.saturating_mul(active_builds)).max(active_builds)
         } else if avail >= mid && used <= CONCURRENT_MID_USED {
-            solo_capacity.max(active_builds)
+            shared_capacity.max(active_builds)
         } else {
-            (solo_capacity / 2).max(active_builds)
+            (shared_capacity / 2).max(active_builds)
         }
     }
 
@@ -892,21 +894,35 @@ impl MachineLanePool {
 
     /// Try to acquire one non-blocking machine-wide source-lane slot within `0..limit`.
     fn try_acquire_slot(&mut self, limit: usize) -> Option<PoolSlot> {
-        let limit = limit.clamp(1, self.max_slots);
-        let start = self.next_slot % limit;
+        PoolSlot::acquire(&self.dir, limit.clamp(1, self.max_slots), &mut self.next_slot)
+    }
+}
+
+impl PoolSlot {
+    fn acquire(dir: &Path, limit: usize, next: &mut usize) -> Option<Self> {
+        let start = *next % limit;
         for offset in 0..limit {
             let idx = (start + offset) % limit;
-            let path = self.dir.join(format!("slot-{idx}"));
+            let path = dir.join(format!("slot-{idx}"));
             let Ok(file) = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) else {
                 continue;
             };
             if file.try_lock().is_ok() {
-                self.next_slot = (idx + 1) % limit;
+                *next = (idx + 1) % limit;
                 return Some(PoolSlot(Some(file)));
             }
         }
         None
     }
+}
+
+/// Reserve actual free slots at the point of admission. Shorter modules
+/// that ran alongside this one may have finished since the fork. The
+/// supervisor and the readers use the same locks and release on exit.
+pub(super) fn proof_slots(limit: usize, count: usize) -> Vec<PoolSlot> {
+    let dir = crate::elab::lean_meta::cache_dir().join("lane-slots");
+    let mut next = std::process::id() as usize;
+    (0..count).map_while(|_| PoolSlot::acquire(&dir, limit, &mut next)).collect()
 }
 
 /// A lane's process, as its parent holds it: the lane's index, a pidfd readable once it exits, the read end of the
@@ -925,6 +941,15 @@ struct LaneProcess {
     oom_at_fork: Option<u64>,
     status_len: Option<u64>,
     trace_len: Option<u64>,
+}
+
+/// Share the scheduler's allocation between the module and its internal
+/// jobs. A single-module build runs outside the forked lane scheduler.
+pub(super) fn module_width() -> usize {
+    match LANE_WIDTH.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        width => width,
+    }
 }
 
 /// Whether this process is a lane forked by [`fork_lanes`].
@@ -1218,8 +1243,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 const SMALL_OLEAN_BYTES: u64 = 4 << 20;
                 const BATCH_ITEM_CAP: u64 = 1 << 20;
                 const BATCH_TOTAL_CAP: u64 = 3 << 20;
-                // While a retired kernel worker still drains lingering sessions after a restage, keep new forks within
-                // `max_source_lanes` (8 on 16c) so two workers never carry 12+12 concurrent sessions simultaneously.
+                // While the previous kernel worker drains its sessions, count both workers' lanes
+                // against the source limit, including lightweight conversions.
                 if zygote.has_retired_kernel() && running.len() + leaving.len() >= admission.max_source_lanes {
                     break;
                 }
@@ -1277,7 +1302,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let batch_modules = zygote.modules_of(i).to_vec();
                 let batch_bytes: u64 = batch_modules.iter().map(|&mk| zygote.olean_size(mk)).sum();
                 let ready_after_batch = ready_after.saturating_sub(batch_modules.len().saturating_sub(1));
-                // Keep wide phases at 1 checking thread per session so `kernel-worker` stays lean (~16-24 threads),
+                // Keep wide phases at 1 checking thread per session,
                 // and scale up to 4-8 threads only in narrow/tail phases (`demand <= 4`) or on very large `.olean`s.
                 let demand = running.len().saturating_add(1).saturating_add(ready_after_batch);
                 let threads = if demand <= 4 {
@@ -1298,7 +1323,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, threads, &mut oom_tracker, &mut running, &mut watch[i]) {
+                let width = if is_olean || acquired_slot.is_none() || active_builds > 1 { 1 } else { effective_slots.min(cores) };
+                if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, width, &mut oom_tracker, &mut running, &mut watch[i]) {
                     for p in running.values_mut().chain(leaving.values_mut()) {
                         if let Some(s) = p.slot.as_mut() { s.disarm(); }
                     }
@@ -1521,7 +1547,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                         }
                     };
                     let replay_slot = if is_olean { None } else { process.slot };
-                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, threads, &mut oom_tracker, &mut running, &mut watch[i]) {
+                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, 1, &mut oom_tracker, &mut running, &mut watch[i]) {
                         for p in running.values_mut().chain(leaving.values_mut()) {
                             if let Some(s) = p.slot.as_mut() { s.disarm(); }
                         }
@@ -1657,7 +1683,9 @@ mod lanes {
     use super::super::output::{self, Required};
     use std::{fs, path::Path};
 
-    const MAX_LANES: usize = 8;
+    const MAX_LANES: usize = 16;
+    /// Source lane budget when part of the build converts stock modules.
+    const MIXED_SOURCE_LANES: usize = 8;
     /// Maximum concurrent lanes when converting lightweight stock `.olean` files on 16+ core machines.
     const MAX_OLEAN_LANES: usize = 10;
     /// Memory reserved for the zygote, kernel worker, and headroom before dividing the remainder among lanes.
@@ -1673,34 +1701,35 @@ mod lanes {
         MAX_LANES.min(cores).min(by_memory).min(modules).max(1)
     }
 
-    /// Returns `(total_lanes, source_lane_cap)`. When stock `.olean` conversions are present, allows extra
-    /// lightweight conversion slots up to `MAX_OLEAN_LANES` while keeping concurrent source-elaborating lanes
-    /// capped at `plan_count`.
+    /// Returns `(total_lanes, source_lane_cap)`. Mixed builds reserve the extra conversion slots
+    /// for lightweight stock `.olean` files.
     pub(super) fn plan_counts(cores: usize, available: u64, modules: usize, olean_modules: usize) -> (usize, usize) {
         let source_cap = plan_count(cores, available, modules);
         if olean_modules == 0 {
             return (source_cap, source_cap);
         }
+        let source_cap = source_cap.min(MIXED_SOURCE_LANES);
         let by_olean_memory = (available.saturating_sub(BASE_MEMORY) / OLEAN_LANE_MEMORY) as usize;
         let olean_cap = MAX_OLEAN_LANES.min(cores).min(by_olean_memory).min(modules).max(1);
         (source_cap.max(olean_cap), source_cap)
     }
 
-    /// How many lanes build and how many modules: `LEAP_BUILD_LANES` lanes when set, otherwise as many as the cores, the
+    /// Lane counts and module count. Use `LEAP_BUILD_LANES` when set, otherwise as many lanes as the cores, the
     /// cgroup-aware available memory and the modules to build allow, up to [`MAX_LANES`] for source builds and
     /// [`MAX_OLEAN_LANES`] when converting stock `.olean` files.
-    pub(super) fn plan(layout: &super::super::layout::Layout, targets: &super::super::Targets<'_>) -> (usize, usize) {
+    pub(super) fn plan(layout: &super::super::layout::Layout, targets: &super::super::Targets<'_>) -> ((usize, usize), usize) {
         let closure = layout.closure(&targets.only);
         let modules = closure.iter().filter(|&&taken| taken).count();
         if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
-            return (lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes"), modules);
+            let lanes = lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
+            return ((lanes, lanes), modules);
         }
         let olean_modules = closure.iter().enumerate()
             .filter(|&(k, &taken)| taken && layout.oleans.get(k).is_some_and(Option::is_some))
             .count();
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let available = super::super::checkpoint::available_memory();
-        (plan_counts(cores, available, modules, olean_modules).0, modules)
+        (plan_counts(cores, available, modules, olean_modules), modules)
     }
 
     /// Returns the build's exit code.
@@ -1712,7 +1741,7 @@ mod lanes {
         layout: super::super::layout::Layout,
         loaded_plan: Option<(super::super::plan::Plan, super::super::plan::RunPlanMeta)>,
         out: &Path,
-        lanes: usize,
+        (lanes, source_cap): (usize, usize),
     ) -> i32 {
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
@@ -1752,14 +1781,6 @@ mod lanes {
         // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
         lean_rt::obj::prepare_file_build_allocator();
         let mut selected = layout.closure(&targets.only);
-        let source_cap = if std::env::var_os("LEAP_BUILD_LANES").is_some() {
-            lanes
-        } else {
-            let modules = selected.iter().filter(|&&taken| taken).count();
-            let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-            let available = super::super::checkpoint::available_memory();
-            plan_count(cores, available, modules).min(lanes)
-        };
         let mut lane_set = super::Lanes { count: lanes, source_cap, root: root.clone(), checkpoints, names: layout.names.clone() };
         let code = super::super::driver::build_lanes(&inputs, out, &targets, &mut lane_set, &mut selected, (set, layout, loaded_plan));
         // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
@@ -1938,7 +1959,11 @@ mod tests {
     #[test]
     fn lanes_plan_respects_cgroup_budget_and_preserves_high_headroom() {
         let gib = 1u64 << 30;
-        // High-headroom 32 GiB and 16 GiB (13.3 GiB available) machines keep all 8 lanes.
+        // Each additional lane needs another 1.5 GiB beyond the 1 GiB base.
+        assert_eq!(lanes::plan_count(32, 64 * gib, 100), 16);
+        assert_eq!(lanes::plan_count(16, 25 * gib, 100), 16);
+        assert_eq!(lanes::plan_count(16, 25 * gib - 1, 100), 15);
+        assert_eq!(lanes::plan_count(12, 32 * gib, 100), 12);
         assert_eq!(lanes::plan_count(8, 32 * gib, 100), 8);
         assert_eq!(lanes::plan_count(16, 13 * gib + (300 << 20), 100), 8);
         // Constrained 12.61 GiB slice steps below 8 lanes.
@@ -1959,11 +1984,11 @@ mod tests {
         let gib = 1u64 << 30;
         let t0 = std::time::Instant::now();
 
-        // High headroom (32 GiB and 16 GiB VMs after zygote): all 8 lanes burst immediately at t0.
-        for avail in [26 * gib, 11 * gib + (512 << 20)] {
-            let ctrl = AdmissionController::new(8);
+        // All planned lanes can start together when there is sufficient headroom.
+        for (lanes, avail) in [(16, 26 * gib), (8, 11 * gib + (512 << 20))] {
+            let ctrl = AdmissionController::new(lanes);
             let mut forks = Vec::new();
-            for _ in 0..8 {
+            for _ in 0..lanes {
                 assert_eq!(ctrl.admit(t0, &forks, 0, avail), AdmitDecision::Allow);
                 forks.push((t0, false));
             }
@@ -1999,8 +2024,9 @@ mod tests {
         assert_eq!(ctrl.on_oom(2), 1);
         assert_eq!(ctrl.on_oom(1), 1);
 
-        // Stock `.olean` conversions reserve 256 MiB instead of 1280 MiB and scale to 16 lanes on 16c.
-        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 0), (8, 8));
+        // Mixed builds can use extra conversion slots without admitting more source lanes.
+        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 0), (16, 16));
+        assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 1), (10, 8));
         assert_eq!(lanes::plan_counts(16, 32 * gib, 100, 100), (10, 8));
         assert_eq!(lanes::plan_counts(8, 32 * gib, 100, 100), (8, 8));
         assert_eq!(lanes::plan_counts(16, 4 * gib, 100, 100), (10, 2));
@@ -2486,6 +2512,24 @@ mod tests {
     }
 
     #[test]
+    fn proof_jobs_borrow_only_unoccupied_source_slots() {
+        let dir = std::env::temp_dir().join(format!("leap-proof-slots-{}", std::process::id()));
+        let mut pool = MachineLanePool::open(dir.clone(), 3, 8, 32 << 30);
+        let owner = pool.try_acquire_slot(3).unwrap();
+        let other = pool.try_acquire_slot(3).unwrap();
+        let mut next = 0;
+        let one = PoolSlot::acquire(&dir, 3, &mut next).unwrap();
+        assert!(PoolSlot::acquire(&dir, 3, &mut next).is_none());
+        drop(other);
+        let two = PoolSlot::acquire(&dir, 3, &mut next).unwrap();
+        assert!(pool.try_acquire_slot(3).is_none());
+        drop((one, two));
+        assert!(pool.try_acquire_slot(3).is_some());
+        drop((owner, pool));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn machine_lane_pool_shares_slots_and_tightens_margin_for_concurrent_builds() {
         let dir = std::env::temp_dir().join(format!("leap-lane-pool-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -2497,6 +2541,10 @@ mod tests {
         let mut p1 = MachineLanePool::open(dir.clone(), 8, 16, total);
         assert_eq!(p1.active_builds(t0), 1);
         assert_eq!(MachineLanePool::effective_slots(8, 16, total, 1, 10 * gib), 8);
+        assert_eq!(MachineLanePool::effective_slots(16, 16, total, 1, 24 * gib), 16);
+        assert_eq!(MachineLanePool::effective_slots(16, 16, total, 2, 24 * gib), 12);
+        assert_eq!(MachineLanePool::effective_slots(16, 16, total, 2, 21 * gib), 8);
+        assert_eq!(MachineLanePool::effective_slots(16, 16, total, 2, 18 * gib), 4);
         assert_eq!(MachineLanePool::fair_share(8, 1), 8);
         assert_eq!(MachineLanePool::admission_margin(total, 1), ADMISSION_MARGIN);
 

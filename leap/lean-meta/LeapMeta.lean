@@ -3170,13 +3170,11 @@ def extraModUsesName : Name := extraModUses.name
 def hasExtraModUse (env : Environment) (module : Name) (isExported isMeta : Bool) : Bool :=
   (extraModUses.getState (asyncMode := .local) env).contains { module, isExported, isMeta }
 
-def extraModUsesIn (env : Environment) : Array (Name × Bool × Bool) :=
-  (extraModUses.getEntries (asyncMode := .local) env).toArray.map fun e =>
-    (e.module, e.isExported, e.isMeta)
+def extraModUsesIn (env : Environment) : List ExtraModUse :=
+  extraModUses.getEntries (asyncMode := .local) env
 
-def extraModUsesInSync (env : Environment) : Array (Name × Bool × Bool) :=
-  (extraModUses.getEntries (asyncMode := .sync) env).toArray.map fun e =>
-    (e.module, e.isExported, e.isMeta)
+def extraModUsesInSync (env : Environment) : List ExtraModUse :=
+  extraModUses.getEntries (asyncMode := .sync) env
 
 /-- Attribute `kind` the module gave `declName`, a declaration of another module (`indirectModUseExt`). -/
 unsafe def indirectModUseEntries (declName : Name) (kind : String) : IO (Array RecordEntry) :=
@@ -3981,11 +3979,13 @@ def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
     for item in block[1].getArgs do
       withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
 
-/-- Record the imported non-builtin syntax kinds of a top-level command in encounter order.
-Lean's declaration lookup also records indirect dependencies and the declaration's meta visibility. -/
-def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
-  for id in kinds.getArgs do
-    recordExtraModUseFromDecl id.getId (isMeta := true)
+/-- Commit parser dependencies selected from the top-level command's local view.
+The checked extension may also contain uses recorded by an asynchronous proof. -/
+def recordUsedSyntaxKinds (uses : Array (ExtraModUse × Name)) : Command.CommandElab := fun _ => do
+  for (entry, hint) in uses do
+    trace[extraModUses] "recording {if entry.isExported then "public" else "private"} \
+      {if entry.isMeta then "meta" else "regular"} extra mod use {entry.module} of {hint}"
+    modifyEnv (extraModUses.addEntry · entry)
   addTraceAsMessages
 
 /-- The name of the extension of simp set `n` (`getSimpExtension?`'s `ext.ext.name`), the declaration its use records. -/
@@ -4431,6 +4431,34 @@ initialize do
       name := `interpreter.prefer_native, declName := .anonymous, defValue := .ofBool true,
       descr := "(interpreter) whether to use precompiled code where available" }
 
+/-- Lean's `registerPersistentEnvExtensionUnsafe`. Scan the registry with a direct loop so
+the duplicate check does not allocate a monadic continuation for every installed extension. -/
+unsafe def registerPersistentExtension {α β σ : Type} (descr : PersistentEnvExtensionDescr α β σ) : IO (PersistentEnvExtension α β σ) := do
+  for ext in (← persistentEnvExtensionsRef.get) do
+    if ext.name == descr.name then
+      throw (IO.userError s!"invalid environment extension, '{descr.name}' has already been used")
+  let replay? := descr.replay?.map fun replay =>
+    fun oldState newState newConsts s => { s with state := replay oldState.state newState.state newConsts s.state }
+  let ext ← registerEnvExtension (asyncMode := descr.asyncMode) (replay? := replay?)
+      (name := descr.name) (trackGen := descr.trackGen)
+      (logWrites := descr.logWrites) do
+    let initial ← descr.mkInitial
+    let s : PersistentEnvExtensionState α σ := {
+      importedEntries := #[],
+      state           := initial
+    }
+    pure s
+  let pExt : PersistentEnvExtension α β σ := {
+    toEnvExtension  := ext,
+    name            := descr.name,
+    addImportedFn   := descr.addImportedFn,
+    addEntryFn      := descr.addEntryFn,
+    exportEntriesFn := descr.exportEntriesFnEx,
+    statsFn         := descr.statsFn
+  }
+  persistentEnvExtensionsRef.modify fun pExts => pExts.push (unsafeCast pExt)
+  return pExt
+
 /-- The `[init]` declarations the build's process has run. -/
 initialize ranInits : IO.Ref NameSet ← IO.mkRef {}
 
@@ -4535,6 +4563,14 @@ def mainReturnsUInt32 (env : Environment) : Bool :=
     type.appArg!.isConstOf ``UInt32
 
 def emptyRealizationContexts (_ : Unit) : NameMap NonScalar := {}
+
+/-- The declaration name and signature of a theorem are visible before its body.
+    Lookup of the full information is local to the environment that exposed it. -/
+def pendingTheoremInfo (env : Environment) (sig : ConstantVal) : AsyncConstantInfo where
+  name := sig.name
+  kind := .thm
+  sig := .pure sig
+  constInfo := Task.spawn fun _ => (env.find? sig.name (skipRealize := true)).get!
 
 /-- The `Meta.Context` a realization runs in (`realizeConst`'s `act.run'`): the default configuration and an empty
 local context. -/

@@ -5,6 +5,7 @@ use crate::images::Images;
 use crate::interp::{Host, Rt, SharedImports};
 use crate::name::to_string as name_to_string;
 mod directory;
+mod scan;
 pub(crate) use directory::{FunctionIndex, MappedRows, Regions};
 use crate::obj::*;
 use crate::region;
@@ -57,8 +58,25 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         rt.fns.finish_imports();
         return Ok((rt, im));
     }
-    let start_mod = prefix.as_ref().map_or(0, |p| p.modules);
-    let start_fn = prefix.as_ref().map_or(0, |p| p.fns);
+    let linked = link(&mut rt, &im, first, cache.as_ref(), prefix.as_ref())?;
+    publish(&mut rt, &im, cache.as_ref(), prefix.as_ref(), linked)?;
+    Ok((rt, im))
+}
+
+/// What [`link`] leaves to publish: the `@[export]` symbols, and the directory it linked privately, if it did.
+struct Linked {
+    exports: Vec<(String, u32)>,
+    private: Option<directory::Private>,
+}
+
+/// Link the IR declarations of `im`'s modules after those of `prefix` (restored over `rt`, or none), their externs
+/// to `@[export]` implementations and their initializers. With a cache to publish to, the functions they add are
+/// linked privately, without a function of their own each, unless `rt` must see each declaration added.
+fn link<H: Host>(
+    rt: &mut Rt<H>, im: &Images, first: &[bool], cache: Option<&directory::Cache>, prefix: Option<&directory::PrefixRestore>,
+) -> Result<Linked, region::Error> {
+    let start_mod = prefix.map_or(0, |p| p.modules);
+    let start_fn = prefix.map_or(0, |p| p.fns);
     // Individual `.oleap` regions are mapped with `MADV_RANDOM`, which disables kernel readahead
     // and turns a cold uncached IR scan into serial single-page faults. Prefetch concurrently first.
     if im.modules().len().saturating_sub(start_mod) >= 32 {
@@ -90,48 +108,57 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     // unconditionally (without consulting header import edges, which are outside the startup cache key)
     // so cached directories remain valid across import-edge changes and callers filter by their own scope.
     let mut dup_collisions: FxHashSet<(u32, u32)> = prefix
-        .as_ref()
         .map(|p| p.ir_dup_collisions.iter().copied().collect())
         .unwrap_or_default();
     let mut extern_links: FxHashSet<(u32, u32)> = prefix
-        .as_ref()
         .map(|p| p.extern_links.iter().copied().collect())
         .unwrap_or_default();
     let mut regions: Option<directory::Regions> = None;
-    let marked = |i: usize| first.get(i).copied().unwrap_or(false);
-    for pass in [true, false] {
-        for (i, m) in im.modules().iter().enumerate().skip(start_mod) {
-            if marked(i) != pass { continue; }
-            if let Some(ds) = Images::ir_decls(m) {
-                for d in ds.iter() {
-                    if let Some(existing_id) = rt.add_ir_decl_checked(d)
-                        && let Some(addr) = rt.fns.quick_decl_addr(existing_id as usize)
-                        && let Some(first_mod) = module_of(&mut regions, &im, addr)
-                        && first_mod != i as u32
-                    {
-                        let pair = (first_mod.min(i as u32), first_mod.max(i as u32));
-                        dup_collisions.insert(pair);
+    let mut private = None;
+    if let Some(cache) = cache && rt.links_directory_privately() {
+        let sig_base = prefix.map_or(0, directory::PrefixRestore::signatures_len);
+        let regions = regions.get_or_insert_with(|| directory::Regions::new(im));
+        let scanned = scan::link(rt, im, first, start_mod, sig_base, regions, &mut dup_collisions)?;
+        // A primitive that disagrees with its declaration fails the load before its directory is published.
+        rt.refuse_signature_errors();
+        private = cache.install_private(rt, im, prefix, scanned)?;
+    }
+    if private.is_none() {
+        let marked = |i: usize| first.get(i).copied().unwrap_or(false);
+        for pass in [true, false] {
+            for (i, m) in im.modules().iter().enumerate().skip(start_mod) {
+                if marked(i) != pass { continue; }
+                if let Some(ds) = Images::ir_decls(m) {
+                    for d in ds.iter() {
+                        if let Some(existing_id) = rt.add_ir_decl_checked(d)
+                            && let Some(addr) = rt.fns.quick_decl_addr(existing_id as usize)
+                            && let Some(first_mod) = module_of(&mut regions, im, addr)
+                            && first_mod != i as u32
+                        {
+                            let pair = (first_mod.min(i as u32), first_mod.max(i as u32));
+                            dup_collisions.insert(pair);
+                        }
                     }
                 }
             }
         }
+        rt.refuse_signature_errors();
     }
-    rt.refuse_signature_errors();
     rt.link_reduced();
     let mut exports: FxHashMap<String, u32> = FxHashMap::default();
-    if let Some(p) = &prefix {
+    if let Some(p) = prefix {
         for (sym, id) in &p.exports {
             exports.insert(sym.clone(), *id);
         }
     }
     let mut new_exports: FxHashMap<String, u32> = FxHashMap::default();
-    for (mod_i, decl, sym) in parametric_range(&im, "Lean.exportAttr", start_mod..im.modules().len())? {
+    for (mod_i, decl, sym) in parametric_range(im, "Lean.exportAttr", start_mod..im.modules().len())? {
         if let Some(id) = rt.find_name(decl) {
             let sym = name_to_string(sym.downcast::<lean::Name>().map_err(region::Error::Format)?);
             if let Some(prev_id) = exports.insert(sym.clone(), id)
                 && prev_id != id
                 && let Some(prev_addr) = rt.fns.quick_decl_addr(prev_id as usize)
-                && let Some(first_mod) = module_of(&mut regions, &im, prev_addr)
+                && let Some(first_mod) = module_of(&mut regions, im, prev_addr)
                 && first_mod != mod_i as u32
             {
                 let pair = (first_mod.min(mod_i as u32), first_mod.max(mod_i as u32));
@@ -140,8 +167,11 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
             new_exports.insert(sym, id);
         }
     }
-    // Link externs in newly scanned functions against all exports.
+    // Link externs in newly scanned functions against all exports (only externs' signatures are read).
     for f in start_fn..rt.fns.len() {
+        if !rt.fns.quick_slot_meta(f).1 {
+            continue;
+        }
         let syms = match &rt.fns[f].head {
             Some(h) => h.extern_symbols().unwrap_or_default().to_vec(),
             None => continue,
@@ -152,8 +182,8 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
                     rt.fns.quick_decl_addr(f),
                     rt.fns.quick_decl_addr(imp as usize),
                 ) && let (Some(consumer_mod), Some(provider_mod)) = (
-                    module_of(&mut regions, &im, f_addr),
-                    module_of(&mut regions, &im, imp_addr),
+                    module_of(&mut regions, im, f_addr),
+                    module_of(&mut regions, im, imp_addr),
                 ) && provider_mod != consumer_mod
                 {
                     extern_links.insert((provider_mod, consumer_mod));
@@ -178,8 +208,8 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
                         rt.fns.quick_decl_addr(f),
                         rt.fns.quick_decl_addr(imp as usize),
                     ) && let (Some(consumer_mod), Some(provider_mod)) = (
-                        module_of(&mut regions, &im, f_addr),
-                        module_of(&mut regions, &im, imp_addr),
+                        module_of(&mut regions, im, f_addr),
+                        module_of(&mut regions, im, imp_addr),
                     ) && provider_mod != consumer_mod
                     {
                         extern_links.insert((provider_mod, consumer_mod));
@@ -194,10 +224,10 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     let missing = |what: &str, ext: &str, d: Ref<'_, lean::Name>| region::Error::Format(format!("{ext}: {what} {} has no IR declaration", name_to_string(d)));
     let mut new_builtin_order = Vec::new();
     let mut new_builtin_origins = Vec::new();
-    for (image, decl, init) in parametric_range(&im, "Lean.builtinInitAttr", start_mod..im.modules().len())? {
+    for (image, decl, init) in parametric_range(im, "Lean.builtinInitAttr", start_mod..im.modules().len())? {
         let d = rt.find_name(decl).ok_or_else(|| missing("the declaration", "Lean.builtinInitAttr", decl))?;
         if let Some(d_addr) = rt.fns.quick_decl_addr(d as usize)
-            && let Some(decl_mod) = module_of(&mut regions, &im, d_addr)
+            && let Some(decl_mod) = module_of(&mut regions, im, d_addr)
             && decl_mod != image as u32
         {
             extern_links.insert((image as u32, decl_mod));
@@ -215,10 +245,10 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
         rt.init_order.splice(split..split, new_builtin_order);
         rt.init_origins.splice(split..split, new_builtin_origins);
     }
-    for (image, decl, init) in parametric_range(&im, "Lean.regularInitAttr", start_mod..im.modules().len())? {
+    for (image, decl, init) in parametric_range(im, "Lean.regularInitAttr", start_mod..im.modules().len())? {
         let d = rt.find_name(decl).ok_or_else(|| missing("the declaration", "Lean.regularInitAttr", decl))?;
         if let Some(d_addr) = rt.fns.quick_decl_addr(d as usize)
-            && let Some(decl_mod) = module_of(&mut regions, &im, d_addr)
+            && let Some(decl_mod) = module_of(&mut regions, im, d_addr)
             && decl_mod != image as u32
         {
             extern_links.insert((image as u32, decl_mod));
@@ -238,16 +268,28 @@ pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mu
     sorted_links.sort_unstable();
     rt.extern_links = sorted_links;
     rt.export_symbols = std::sync::Arc::new(exports.clone());
-    let exports_vec: Vec<(String, u32)> = exports.into_iter().collect();
+    Ok(Linked { exports: exports.into_iter().collect(), private })
+}
+
+/// Publish the directory [`link`] linked to the cache, and seal it as `rt`'s imports.
+fn publish<H: Host>(
+    rt: &mut Rt<H>, im: &Images, cache: Option<&directory::Cache>, prefix: Option<&directory::PrefixRestore>, linked: Linked,
+) -> Result<(), region::Error> {
+    if let Some(private) = linked.private {
+        let cache = cache.expect("a private directory links for a cache");
+        cache.publish_private(rt, im, prefix, private, linked.exports)?;
+        rt.fns.finish_imports();
+        return Ok(());
+    }
     let mapped = match cache {
-        Some(cache) => cache.save_and_map(&mut rt, &im, prefix.as_ref(), exports_vec)?,
+        Some(cache) => cache.save_and_map(rt, im, prefix, linked.exports)?,
         None => false,
     };
     rt.fns.finish_imports();
     if !mapped {
         rt.compact_imported_index();
     }
-    Ok((rt, im))
+    Ok(())
 }
 
 /// Build a runtime over an already linked import directory from another runtime in this process.

@@ -501,15 +501,15 @@ pub fn has_extra_mod_use<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, module: Obj<Nam
     rt.call_stub(81, (env, module, is_exported, is_meta, ))
 }
 
-/// `Leap.extraModUsesIn : Lean.Environment → Array (Prod Lean.Name (Prod Bool Bool))`
+/// `Leap.extraModUsesIn : Lean.Environment → List Lean.ExtraModUse`
 #[inline(always)]
-pub fn extra_mod_uses_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Any, Any>>>>> {
+pub fn extra_mod_uses_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<List<ExtraModUse>>> {
     rt.call_stub(82, (env, ))
 }
 
-/// `Leap.extraModUsesInSync : Lean.Environment → Array (Prod Lean.Name (Prod Bool Bool))`
+/// `Leap.extraModUsesInSync : Lean.Environment → List Lean.ExtraModUse`
 #[inline(always)]
-pub fn extra_mod_uses_in_sync<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Any, Any>>>>> {
+pub fn extra_mod_uses_in_sync<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<List<ExtraModUse>>> {
     rt.call_stub(83, (env, ))
 }
 
@@ -3351,6 +3351,12 @@ pub fn method_specs_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name
     rt.call_stub(556, (n, cls, private_specs, field3, ))
 }
 
+/// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
+#[inline(always)]
+pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
+    rt.call_stub(557, (descr, field1, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3435,8 +3441,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.simpUseDecls", Sig { params: &[<Ref<'static, Array<SimpOrigin>> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.extraModUsesName", Sig { params: &[], result: <Obj<Name> as Param>::PASS }),
     ("Leap.hasExtraModUse", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <bool as Param>::PASS }),
-    ("Leap.extraModUsesIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
-    ("Leap.extraModUsesInSync", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
+    ("Leap.extraModUsesIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<List<ExtraModUse>> as Param>::PASS }),
+    ("Leap.extraModUsesInSync", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<List<ExtraModUse>> as Param>::PASS }),
     ("Leap.extraModUsesOfDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
     ("Lean.getReducibilityStatusCore", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <u8 as Param>::PASS }),
     ("Lean.Environment.getProjectionFnInfo?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
@@ -3910,4 +3916,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Leap.methodSpecsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.registerPersistentExtension._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Param>::PASS }),
 ];
