@@ -959,10 +959,13 @@ attribute [term_parser] pubCatParser
         ] {
             fs::write(workspace.join(path), source).unwrap();
         }
-        let run = |target: &str| {
+        let run = |target: &str, log_startup: bool| {
             let mut command = Command::new(&bin);
             if name == "leap" {
                 command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
+                if log_startup {
+                    command.env("LEAP_LOG_STARTUP", "1");
+                }
             }
             command
                 .current_dir(&workspace)
@@ -979,13 +982,13 @@ attribute [term_parser] pubCatParser
         };
 
         // 1. Sub-scenario A: invisible private helper (`all_dep_consts_visible`) over shared `{Dep}` snapshot.
-        let out = run("AppAll");
+        let out = run("AppAll", false);
         assert!(out.status.success(), "{name} AppAll (seed/first) must succeed:\n{}", log_of(&out));
         if name == "leap" {
             // Re-elaborate AppAll over the cached `{Dep}` dependency snapshot so `parser-ft-*.bin`
             // is populated for `pubParser` with `required_consts = [_private.Dep.0.depPrivHelper]`.
             fs::write(workspace.join("AppAll.lean"), app_all_src).unwrap();
-            let out2 = run("AppAll");
+            let out2 = run("AppAll", false);
             let log2 = log_of(&out2);
             assert!(out2.status.success(), "leap AppAll (cached dep set) must succeed:\n{log2}");
             assert!(
@@ -1001,7 +1004,7 @@ attribute [term_parser] pubCatParser
             Vec::new()
         };
 
-        let pub_out = run("AppPub");
+        let pub_out = run("AppPub", true);
         let pub_msg = log_of(&pub_out);
         assert!(!pub_out.status.success(), "{name} AppPub must fail when depPrivHelper is not visible:\n{pub_msg}");
         if name == "leap" {
@@ -1014,15 +1017,20 @@ attribute [term_parser] pubCatParser
                 ft_after_dep,
                 "AppPub must share the existing parser-ft-*.bin file rather than creating another",
             );
+            let worker_log = fs::read_to_string(workspace.join(".lake/leap/build.log")).unwrap_or_default();
+            assert!(
+                worker_log.contains("refused_cat=0, refused_const=1"),
+                "expected AppPub to attempt and refuse a disk-cache hit on depPrivHelper (not miss):\n{worker_log}",
+            );
         }
         assert!(pub_msg.contains("depPrivHelper"), "{name} AppPub error should mention depPrivHelper:\n{pub_msg}");
 
         // 2. Sub-scenario B: missing category (`all_cats_present`) over shared `{DepCat, DepCatParser}` snapshot.
-        let out = run("AppWithCat");
+        let out = run("AppWithCat", false);
         assert!(out.status.success(), "{name} AppWithCat (seed/first) must succeed:\n{}", log_of(&out));
         if name == "leap" {
             fs::write(workspace.join("AppWithCat.lean"), app_with_cat_src).unwrap();
-            let out2 = run("AppWithCat");
+            let out2 = run("AppWithCat", false);
             let log2 = log_of(&out2);
             assert!(out2.status.success(), "leap AppWithCat (cached dep set) must succeed:\n{log2}");
             assert!(
@@ -1041,7 +1049,7 @@ attribute [term_parser] pubCatParser
             Vec::new()
         };
 
-        let cat_out = run("AppNoCat");
+        let cat_out = run("AppNoCat", true);
         let cat_msg = log_of(&cat_out);
         assert!(!cat_out.status.success(), "{name} AppNoCat must fail when myRefusedCat is absent:\n{cat_msg}");
         if name == "leap" {
@@ -1053,6 +1061,11 @@ attribute [term_parser] pubCatParser
                 list_ft_files(&leap_home.join(".cache/leap/snapshots")),
                 ft_after_cat,
                 "AppNoCat must share the existing parser-ft-*.bin file rather than creating another",
+            );
+            let worker_log = fs::read_to_string(workspace.join(".lake/leap/build.log")).unwrap_or_default();
+            assert!(
+                worker_log.contains("refused_cat=1, refused_const=0"),
+                "expected AppNoCat to attempt and refuse a disk-cache hit on myRefusedCat (not miss):\n{worker_log}",
             );
         }
         assert!(cat_msg.contains("myRefusedCat"), "{name} AppNoCat error should mention myRefusedCat:\n{cat_msg}");
