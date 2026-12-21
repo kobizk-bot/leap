@@ -6885,6 +6885,43 @@ mod tests {
                 rt.host.hs.lean_assigned_values = prev_lav3;
                 rt.elab().m.restore(snap_5h3);
 
+                // 5h.4: `instantiate_live_mvars` and `instantiate_live_mvars_compress` must
+                // preserve pointer identity of unchanged non-external Lean subterms both when
+                // `lean_assigned_values == false` and after the enclosing non-external Lean `App`
+                // has crossed to native (`hs.conv`).
+                let snap_5h4 = rt.elab().m.save();
+                let prev_lav4 = rt.host.hs.lean_assigned_values;
+                let m4_e = rt.elab().m.new_mvar(prop_nat_g, crate::meta::MKind::Natural);
+                let m4_id = match rt.elab().m.st_ref().get(m4_e) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+                rt.elab().m.assign(m4_id, b_fv);
+                let m4_lean = super::super::boundary::lean_expr(&mut rt.host, m4_e);
+                let f4_lean = constructors::mk_const(rt, Obj::<lean::Name>::of_str("Nat.succ"), Obj::list_of(std::iter::empty())).unwrap();
+                let sub4_lean = mk_app(rt, f4_lean.clone(), a_obj_g.clone()).unwrap();
+                let app4_lean = mk_app(rt, sub4_lean.clone(), m4_lean.clone()).unwrap();
+                // Convert `app4_lean` to native so `hs.has_conv_expr(app4_lean.addr())` is true.
+                let _ = super::super::handles::to_expr(&mut rt.host, app4_lean.borrow().erase()).unwrap();
+                assert!(rt.host.hs.has_conv_expr(app4_lean.borrow().addr()));
+                let outer4_lean = mk_app(rt, f4_lean, app4_lean.clone()).unwrap();
+                for &lean_vals in &[false, true] {
+                    rt.host.hs.lean_assigned_values = lean_vals;
+                    let r4 = instantiate_live_mvars(rt, mctx.borrow(), app4_lean.borrow()).unwrap();
+                    let ExprView::App(r4a) = r4.borrow().view(rt).unwrap() else { unreachable!() };
+                    assert!(
+                        r4a.fn_(rt).unwrap().same(sub4_lean.borrow()),
+                        "5h.4 (lean_assigned_values={lean_vals}): non-external Lean subterm must keep pointer identity"
+                    );
+                    let mut comp4 = Compressed::default();
+                    let r4c = instantiate_live_mvars_compress(rt, mctx.borrow(), outer4_lean.borrow(), &mut comp4).unwrap();
+                    let ExprView::App(r4oa) = r4c.borrow().view(rt).unwrap() else { unreachable!() };
+                    let ExprView::App(r4ia) = r4oa.arg(rt).unwrap().view(rt).unwrap() else { unreachable!() };
+                    assert!(
+                        r4ia.fn_(rt).unwrap().same(sub4_lean.borrow()),
+                        "5h.4 compress interior (lean_assigned_values={lean_vals}): converted interior Lean subterm must keep pointer identity"
+                    );
+                }
+                rt.host.hs.lean_assigned_values = prev_lav4;
+                rt.elab().m.restore(snap_5h4);
+
                 rt.elab().m.restore(snap_5g);
             });
         }).unwrap().join().unwrap();
