@@ -242,8 +242,9 @@ mod tests {
             .status().unwrap();
         assert!(status.success());
         let Some((end, multiplexed)) = leap_sys::perf::read_event_fd(fd) else { return };
-        // A counter the kernel time-shared with others (the test binary's other tests count at once) is a scaled
-        // estimate of the tree's instructions, which can fall short of the bound: only a full count is checked.
+        // A counter the kernel time-shared with others (the test binary's other tests count at once) counted only while
+        // it was scheduled, and read_event_fd returns that count unscaled, short of the tree's instructions: only a full
+        // count is checked.
         if multiplexed { return; }
         assert!(end - start > raw() - parent + 100_000);
     }
