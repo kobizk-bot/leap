@@ -26,6 +26,34 @@ pub struct ModuleSet {
     id: u64,
 }
 
+/// The two tables read by `sees_entry`. A module closure and a module header
+/// can change independently. Weak identities track both without retaining either.
+#[derive(Default)]
+pub(crate) struct EntryView {
+    access: Option<crate::shared::Identity<Vec<u64>>>,
+    kinds: Option<crate::shared::Identity<Vec<bool>>>,
+}
+
+impl EntryView {
+    /// Update the identities and report whether an entry can have changed visibility.
+    pub(crate) fn update(&mut self, visible: Option<&ModuleSet>, modules: Option<&Modules>) -> bool {
+        use crate::shared::{Identity, Shared};
+        fn changed<T>(key: &mut Option<Identity<T>>, value: Option<&Shared<T>>) -> bool {
+            match (&*key, value) {
+                (Some(old), Some(current)) if old.is(current) => false,
+                (None, None) => false,
+                _ => {
+                    *key = value.map(Shared::identity);
+                    true
+                }
+            }
+        }
+        let access = changed(&mut self.access, visible.map(|v| &v.access));
+        let kinds = changed(&mut self.kinds, modules.map(|m| &m.is_module));
+        access || kinds
+    }
+}
+
 impl PartialEq for ModuleSet {
     fn eq(&self, other: &Self) -> bool {
         self.access == other.access && self.exported == other.exported

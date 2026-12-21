@@ -3351,6 +3351,12 @@ pub fn method_specs_entries<H: Host>(rt: &mut Rt<H>, n: Obj<Name>, cls: Obj<Name
     rt.call_stub(556, (n, cls, private_specs, field3, ))
 }
 
+/// `Leap.registerPersistentExtension._redArg`, of `Leap.registerPersistentExtension : {α β σ : Type} → Lean.PersistentEnvExtensionDescr α β σ → IO (Lean.PersistentEnvExtension α β σ)`
+#[inline(always)]
+pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, field1: Erased) -> R<Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>>> {
+    rt.call_stub(557, (descr, field1, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3910,4 +3916,5 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.replaceSnapshotTasks", Sig { params: &[<Obj<Array<Any>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Ref<'static, Array<MessageLog>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Prod<Array<Any>, Any>> as Param>::PASS }),
     ("Leap.unmatchedMarkerIds", Sig { params: &[<Ref<'static, StRef<HashMapRaw<Nat, Any>>> as Param>::PASS, <Ref<'static, Array<Nat>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<Array<Nat>> as Param>::PASS }),
     ("Leap.methodSpecsEntries", Sig { params: &[<Obj<Name> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Array<Any>>> as Param>::PASS }),
+    ("Leap.registerPersistentExtension._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Param>::PASS }),
 ];
