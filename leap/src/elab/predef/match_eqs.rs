@@ -560,12 +560,23 @@ impl<C: Core> Elab<C> {
         // after the others, so the statement's binders follow it, not the order the equations are processed in.
         let mut next = 0u64;
         let mut stamp = || { next += 1; next };
-        let mut xs: Vec<(Expr, u64)> = xs0.iter().map(|&x| (x, stamp())).collect();
-        let mut eqs: std::collections::VecDeque<(Expr, u64)> =
-            eqs0.iter().map(|&e| (self.m.fdecl(self.m.fvar_id(e)).ty, stamp())).collect();
-        let mut eqs_new: Vec<(Expr, u64)> = Vec::new();
+        // `simpH` introduces `xs` then `eqs` via `mvarId.introN` (hygienic, adding one fresh macro scope to each
+        // binder's existing name) and reverts the surviving hypotheses by those fvars, preserving their names
+        // rather than minting fresh `mkArrow` binders at the end.
+        let mut xs: Vec<(Expr, Name, u64)> = xs0.iter().map(|&x| {
+            let name = self.m.fdecl(self.m.fvar_id(x)).name;
+            let k = self.fresh_macro_scope();
+            (x, self.add_scope(name, k), stamp())
+        }).collect();
+        let mut eqs: std::collections::VecDeque<(Name, Expr, u64)> = eqs0.iter().map(|&e| {
+            let d = self.m.fdecl(self.m.fvar_id(e));
+            let (name, ty) = (d.name, d.ty);
+            let k = self.fresh_macro_scope();
+            (self.add_scope(name, k), ty, stamp())
+        }).collect();
+        let mut eqs_new: Vec<(Name, Expr, u64)> = Vec::new();
         let heq = self.m.n("HEq");
-        while let Some((t, at)) = eqs.pop_front() {
+        while let Some((name, t, at)) = eqs.pop_front() {
             if let Some((_, lhs, rhs)) = self.match_eq(t)? {
                 if self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(lhs, rhs))? {
                     continue;
@@ -573,41 +584,41 @@ impl<C: Core> Elab<C> {
                 if self.m.float_lit_values_eq(lhs, rhs)? == Some(false) {
                     return Ok(None);
                 }
-                if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _)| x == rhs) {
+                if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _, _)| x == rhs) {
                     // `substCore`: the hypotheses that depend on `rhs` are reverted and reintroduced with `lhs` for
-                    // it, in their order, after the others.
+                    // it, in their order, after the others, keeping their names.
                     let ri = self.m.fvar_id(rhs);
-                    xs.retain(|&(x, _)| x != rhs);
+                    xs.retain(|&(x, _, _)| x != rhs);
                     let mut moved: Vec<(u64, usize, usize)> = Vec::new();
-                    for (i, (e, s)) in eqs.iter_mut().enumerate() {
+                    for (i, (_, e, s)) in eqs.iter_mut().enumerate() {
                         if self.has_local(*e, rhs) {
                             *e = self.replace_fvar(*e, ri, lhs);
                             moved.push((*s, 0, i));
                         }
                     }
-                    for (i, (e, s)) in eqs_new.iter_mut().enumerate() {
+                    for (i, (_, e, s)) in eqs_new.iter_mut().enumerate() {
                         if self.has_local(*e, rhs) {
                             *e = self.replace_fvar(*e, ri, lhs);
                             moved.push((*s, 1, i));
                         }
                     }
                     for i in 0..xs.len() {
-                        let (x, s) = xs[i];
+                        let (x, xname, s) = xs[i];
                         let d = self.m.fdecl(self.m.fvar_id(x)).clone();
                         if self.has_local(d.ty, rhs) {
                             let t = self.replace_fvar(d.ty, ri, lhs);
                             let y = self.m.push_local(d.name, t, None, d.bi, false);
                             let xi = self.m.fvar_id(x);
-                            for (e, _) in eqs.iter_mut().chain(eqs_new.iter_mut()) {
+                            for (_, e, _) in eqs.iter_mut().chain(eqs_new.iter_mut()) {
                                 *e = self.replace_fvar(*e, xi, y);
                             }
-                            xs[i] = (y, s);
+                            xs[i] = (y, xname, s);
                             moved.push((s, 2, i));
                         }
                     }
                     moved.sort();
                     for (_, list, i) in moved {
-                        let s = match list { 0 => &mut eqs[i].1, 1 => &mut eqs_new[i].1, _ => &mut xs[i].1 };
+                        let s = match list { 0 => &mut eqs[i].2, 1 => &mut eqs_new[i].2, _ => &mut xs[i].2 };
                         *s = stamp();
                     }
                     continue;
@@ -617,10 +628,11 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().const_name(f) == Some(heq) && args.len() == 4 {
                 if self.m.is_def_eq(args[0], args[2])? {
                     let e = self.mk_eq(args[1], args[3])?;
-                    eqs.push_front((e, stamp()));
+                    // `heqToEq` asserts with `decl.userName` and reintroduces with `intro1P`, keeping `name`.
+                    eqs.push_front((name, e, stamp()));
                     continue;
                 }
-                eqs_new.push((t, at));
+                eqs_new.push((name, t, at));
                 continue;
             }
             // `injection`: an equation between constructor applications.
@@ -638,39 +650,40 @@ impl<C: Core> Elab<C> {
                     if self.m.is_prop(xt)? {
                         continue;
                     }
-                    new.push((self.mk_eq_heq(x, y)?, stamp()));
+                    // `injectionIntro` introduces each field equality with `intro1` (one fresh macro scope).
+                    let k = self.fresh_macro_scope();
+                    let base = self.m.n("x");
+                    let n = self.add_scope(base, k);
+                    new.push((n, self.mk_eq_heq(x, y)?, stamp()));
                 }
                 for e in new.into_iter().rev() {
                     eqs.push_front(e);
                 }
                 continue;
             }
-            eqs_new.push((t, at));
+            eqs_new.push((name, t, at));
         }
-        eqs_new.sort_by_key(|&(_, s)| s);
-        xs.sort_by_key(|&(_, s)| s);
+        eqs_new.sort_by_key(|&(_, _, s)| s);
+        xs.sort_by_key(|&(_, _, s)| s);
         let fls = self.m.n("False");
         let mut r = self.cnst(fls, &[]);
-        for &(e, _) in eqs_new.iter().rev() {
-            r = self.mk_arrow(e, r)?;
+        for &(name, e, _) in eqs_new.iter().rev() {
+            let b = self.m.st().lift_loose(r, 0, 1);
+            r = self.m.st().pi(name, BI::Default, e, b);
         }
-        let used: Vec<Expr> = xs.iter().map(|&(x, _)| x).filter(|&x| self.has_local(r, x)).collect();
-        let r = self.m.mk_forall(&used, r)?;
-        // `simpH` introduces the variables and equations with `introN` (hygienic) and reverts them: each binder takes
-        // a fresh macro scope.
-        Ok(Some(self.scope_binders(r, used.len() + eqs_new.len())))
+        let used: Vec<(Expr, Name)> = xs.iter().filter(|&&(x, _, _)| self.has_local(r, x)).map(|&(x, n, _)| (x, n)).collect();
+        let used_exprs: Vec<Expr> = used.iter().map(|&(x, _)| x).collect();
+        let used_names: Vec<Name> = used.iter().map(|&(_, n)| n).collect();
+        let r = self.m.mk_forall(&used_exprs, r)?;
+        Ok(Some(Self::rename_pi_binders(self.m.st(), r, &used_names)))
     }
 
-    /// The first `n` binders of the `∀` `e`, each named with a fresh macro scope added.
-    fn scope_binders(&mut self, e: Expr, n: usize) -> Expr {
-        if n == 0 {
-            return e;
-        }
-        let E::Pi(x, bi, d, b) = self.m.st_ref().get(e) else { return e };
-        let k = self.fresh_macro_scope();
-        let x = self.add_scope(x, k);
-        let b = self.scope_binders(b, n - 1);
-        self.m.st().pi(x, bi, d, b)
+    /// Rename the first `names.len()` `Pi` binders of `e` to `names`.
+    fn rename_pi_binders(st: &mut crate::env::Store, e: Expr, names: &[Name]) -> Expr {
+        let Some((&first, rest)) = names.split_first() else { return e };
+        let E::Pi(_, bi, d, b) = st.get(e) else { return e };
+        let b = Self::rename_pi_binders(st, b, rest);
+        st.pi(first, bi, d, b)
     }
 
     /// Lean's `constructorApp'?`: the constructor and arguments of `e`, a `Nat` offset `x + k` as
@@ -760,5 +773,86 @@ impl<C: Core> Elab<C> {
             }
             _ => None,
         })
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::meta::Meta;
+
+    /// `simp_h` keeps each input equation binder's existing hygienic name (adding one `introN` scope) instead of
+    /// minting fresh `mkArrow` binders interleaved with `simp_h`'s own scopes.
+    #[test]
+    fn simp_h_preserves_not_alt_binder_scopes() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let type0 = e.m.st.sort(crate::level::LevelStore::ZERO);
+        let one = e.m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let type1 = e.m.st.sort(one);
+        for (decl, ty) in [("Nat", type1), ("False", prop)] {
+            let name = e.m.n(decl);
+            e.m.env.push(Const { name, ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
+        }
+        // `Eq : ∀ {α : Sort u}, α → α → Prop`
+        let u = e.m.n("u");
+        let u_lv = e.m.st.lv.param(u);
+        let sort_u = e.m.st.sort(u_lv);
+        let a_n = e.m.n("α");
+        let x_n = e.m.n("x");
+        let b0 = e.m.st.bvar(0);
+        let b1 = e.m.st.bvar(1);
+        let b2 = e.m.st.bvar(2);
+        let eq_ty = e.m.st.pi(x_n, BI::Default, b1, prop);
+        let eq_ty = e.m.st.pi(x_n, BI::Default, b0, eq_ty);
+        let eq_ty = e.m.st.pi(a_n, BI::Implicit, sort_u, eq_ty);
+        let _ = (type0, b2);
+        let eq_name = e.m.n("Eq");
+        e.m.env.push(Const { name: eq_name, ty: eq_ty, lparams: vec![u], unsafe_: false, kind: Kind::Axiom });
+
+        let nat = e.m.st.cnst(e.m.k.nat, &[]);
+        let fls_n = e.m.n("False");
+        let fls = e.cnst(fls_n, &[]);
+        let dn = e.m.n("d");
+        let discr = e.m.push_local(dn, nat, None, BI::Default, false);
+        let fn1 = e.m.n("f");
+        let f_ty = e.m.st.pi(x_n, BI::Default, nat, nat);
+        let f_const = e.m.env.push(Const { name: fn1, ty: f_ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
+        let _ = f_const;
+        let f_expr = e.m.st.cnst(fn1, &[]);
+
+        // Build two `notAlt` hypotheses first (as `with_alts` / `getEquationsFor` do), each getting one fresh
+        // `mkArrow` binder scope (`k0`, `k0 + 1`), then simplify both with `simp_h`.
+        let mut not_alts = Vec::new();
+        let mut orig_eq_binders = Vec::new();
+        for tag in ["a", "b"] {
+            let saved = e.m.lctx();
+            let vn = e.m.n(tag);
+            let v = e.m.push_local(vn, nat, None, BI::Default, false);
+            let fv = e.m.st.app(f_expr, v);
+            let eq = e.mk_eq(discr, fv).unwrap();
+            let na = e.mk_arrow(eq, fls).unwrap();
+            let E::Pi(eq_bn, _, _, _) = e.m.st.get(na) else { panic!("arrow binder") };
+            orig_eq_binders.push(eq_bn);
+            let na = e.m.mk_forall(&[v], na).unwrap();
+            e.m.set_lctx(saved);
+            not_alts.push(na);
+        }
+
+        let mut out_eq_binders = Vec::new();
+        for &na in &not_alts {
+            let h = e.simp_h(na, 1).unwrap().expect("non-trivial hypothesis");
+            let E::Pi(_, _, _, body) = e.m.st.get(h) else { panic!("var binder") };
+            let E::Pi(eq_bn, _, _, _) = e.m.st.get(body) else { panic!("eq binder") };
+            out_eq_binders.push(eq_bn);
+        }
+
+        for (orig, out) in orig_eq_binders.iter().zip(&out_eq_binders) {
+            let orig_s = e.m.st.names.display(*orig);
+            let out_s = e.m.st.names.display(*out);
+            assert!(out_s.starts_with(&format!("{orig_s}.")), "expected {out_s} to extend {orig_s}");
+        }
     }
 }
