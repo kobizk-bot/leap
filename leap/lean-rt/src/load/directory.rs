@@ -347,7 +347,8 @@ impl MappedRows {
         }
     }
 
-    /// Both sidecars are whole, permanent, read-only file mappings.
+    /// Release the clean pages of the signatures sidecar, a whole, permanent, read-only file mapping, and of the rows
+    /// when they are one too ([`Bytes::release_pages`]): rows of this process's own stay.
     pub(crate) fn release_pages(&self) {
         self.rows.release_pages();
         crate::region::release_arena_slice(self.signatures);
@@ -1912,6 +1913,7 @@ mod tests {
         let im = fixture_images(&regions, &cache, &[]);
         let expected = startup_state(&load_as(&fixture_images(&regions, &dir.join("kept"), &[]), &[false; 3], false));
         let (mut rt, c, prefix, linked) = link_as(&im, &[false; 3], true);
+        assert!(!cache.join("ir-functions.bin").exists(), "linking publishes no function table");
         std::fs::remove_dir_all(&cache).unwrap();
         super::super::publish(&mut rt, &im, Some(&c), prefix.as_ref(), linked).unwrap();
         assert!(!cache.join("ir-functions.bin").exists());
