@@ -224,7 +224,7 @@ pub fn prune_libraries(dir: &Path, age: std::time::Duration) {
     }
 }
 
-/// Identify the emitter and the runtime interface its generated code uses.
+/// Identify the emitter, LLVM toolchain version, and runtime interface its generated code uses.
 pub fn compiler_id() -> [u8; 32] {
     let mut h = blake3::Hasher::new();
     h.update(include_bytes!("emit.rs"));
@@ -234,6 +234,10 @@ pub fn compiler_id() -> [u8; 32] {
     h.update(&lean_rt::native::VERSION.to_le_bytes());
     h.update(&[lean_rt::native::CHECKED as u8, lean_rt::native::HEAP_CHECK as u8]);
     h.update(OPT.join(" ").as_bytes());
+    h.update(LLC.join(" ").as_bytes());
+    h.update(LLC_FAST.join(" ").as_bytes());
+    h.update(LLC_INDEX.join(" ").as_bytes());
+    h.update(env!("LEAP_LLVM_VERSION").as_bytes());
     *h.finalize().as_bytes()
 }
 
@@ -248,56 +252,25 @@ fn has_llvm_tools(dir: &Path) -> bool {
     dir.join("opt").is_file() && dir.join("llc").is_file() && dir.join("rust-lld").is_file()
 }
 
-fn rustc_tools_in(dir: Option<&Path>) -> Option<PathBuf> {
-    let mut cmd = Command::new("rustc");
-    cmd.args(["--print", "sysroot"]);
-    if let Some(d) = dir {
-        if !d.is_dir() {
-            return None;
-        }
-        cmd.current_dir(d);
-    }
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let sysroot = std::str::from_utf8(&out.stdout).ok()?.trim();
-    if sysroot.is_empty() {
-        return None;
-    }
-    Some(PathBuf::from(sysroot).join(RUSTLIB_BIN))
-}
-
-fn resolve_tools(exe: Option<&Path>, manifest_dir: Option<&Path>) -> PathBuf {
+fn resolve_tools(exe: Option<&Path>, build_tools: &Path) -> PathBuf {
     if let Some(root) = exe.and_then(|e| e.parent()).and_then(|p| p.parent()) {
         let bundled = root.join("sysroot").join(RUSTLIB_BIN);
         if has_llvm_tools(&bundled) {
             return bundled;
         }
     }
-    // Development binaries invoked from an outside project directory can see a default rustup
-    // toolchain without `llvm-tools`, whereas the binary's checkout pins one in `rust-toolchain.toml`.
-    for dir in [exe.and_then(|e| e.parent()), manifest_dir].into_iter().flatten() {
-        if let Some(bin) = rustc_tools_in(Some(dir))
-            && has_llvm_tools(&bin)
-        {
-            return bin;
-        }
-    }
-    let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
-    let sysroot = String::from_utf8(out.stdout).unwrap();
-    PathBuf::from(sysroot.trim()).join(RUSTLIB_BIN)
+    build_tools.to_path_buf()
 }
 
 /// Where the toolchain's LLVM tools are, found once per process.
 /// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin`
-/// beside `bin/leap-elab`; development builds outside a release resolve `rustc --print sysroot` from the executable's
-/// checkout (picking up `leap/rust-toolchain.toml`) before falling back to the current directory's `rustc`.
+/// beside `bin/leap-elab`; development builds use the sysroot of the `rustc` that compiled the binary,
+/// independent of `cwd`, `PATH`, `HOME`, or `rustup` state.
 pub fn tools() -> PathBuf {
     static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     TOOLS.get_or_init(|| {
         let exe = std::env::current_exe().ok();
-        resolve_tools(exe.as_deref(), Some(Path::new(env!("CARGO_MANIFEST_DIR"))))
+        resolve_tools(exe.as_deref(), Path::new(env!("LEAP_BUILD_LLVM_TOOLS")))
     }).clone()
 }
 
@@ -1211,22 +1184,27 @@ mod tests {
     }
 
     #[test]
-    fn resolve_tools_prefers_bundled_sysroot_and_checkout_toolchain() {
+    fn resolve_tools_uses_complete_bundle_else_build_sysroot() {
         let dir = std::env::temp_dir().join(format!("lean-native-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let bundled = dir.join("sysroot").join(RUSTLIB_BIN);
+        let build_tools = dir.join("build-sysroot").join(RUSTLIB_BIN);
         std::fs::create_dir_all(&bundled).unwrap();
         for tool in ["opt", "llc", "rust-lld"] {
             std::fs::write(bundled.join(tool), b"").unwrap();
         }
         let exe = dir.join("bin/leap-elab");
-        assert_eq!(resolve_tools(Some(&exe), None), bundled);
+        assert_eq!(resolve_tools(Some(&exe), &build_tools), bundled);
 
-        // Missing one required tool skips the incomplete bundled sysroot and resolves the checkout toolchain.
+        // Missing any required tool skips the incomplete bundle and falls back to the build-time sysroot.
         std::fs::remove_file(bundled.join("llc")).unwrap();
-        let resolved = resolve_tools(Some(&exe), Some(Path::new(env!("CARGO_MANIFEST_DIR"))));
-        assert_ne!(resolved, bundled);
-        assert!(has_llvm_tools(&resolved), "expected llvm-tools in {}", resolved.display());
+        assert_eq!(resolve_tools(Some(&exe), &build_tools), build_tools);
+        assert_eq!(resolve_tools(None, &build_tools), build_tools);
+
+        // The embedded build-time sysroot and LLVM version from build.rs are populated and valid.
+        let embedded = Path::new(env!("LEAP_BUILD_LLVM_TOOLS"));
+        assert!(has_llvm_tools(embedded), "expected llvm-tools in {}", embedded.display());
+        assert!(env!("LEAP_LLVM_VERSION").starts_with("LLVM "));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
