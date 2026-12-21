@@ -1,10 +1,11 @@
 import Model.ProofParts
-import LeapRefinement.Host.Twin.Bodies.L023_0
+import LeapRefinement.Host.Twin.Bodies.L024_0
 import LeapRefinement.Host.Twin.Bodies.L024_1
 import LeapRefinement.Host.Twin.Bodies.L025_0
 import LeapRefinement.Host.Twin.Bodies.L026_0
 import LeapRefinement.Host.Twin.Bodies.L027_0
-import LeapRefinement.Host.Twin.Bodies.L029_0
+import LeapRefinement.Host.Twin.Bodies.L028_0
+import LeapRefinement.Host.Twin.Bodies.L030_0
 import LeapRefinement.Transfer.Twin.Universe
 import LeapRefinement.Transfer.Twin.ProjectionReplay
 import LeapRefinement.Transfer.Twin.FixedInputReplay
@@ -144,16 +145,16 @@ theorem checker_telescope_ctor_fields_false_poll_sim_gen
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e cl = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i966891757.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i966891757.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
   let inst := inductive.ctor_fields.closure_1.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.ctor_fields.closure_1 × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -260,8 +261,8 @@ theorem checker_telescope_ctor_fields_false_poll_sim
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
     (hleg : AllReplies (LegalReply pureClosures own) used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i317632985.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []))
     (hfalse : AllFalsePolls used) :
     CheckerFalsePollPost ck ck' res
@@ -297,16 +298,16 @@ theorem checker_telescope_ctor_fields_params_false_poll_sim_gen
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i510824874.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i510824874.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i510824874.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i510824874.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e cl = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i510824874.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i1542448158.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i510824874.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i1542448158.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
   let inst := inductive.ctor_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.ctor_fields.closure × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -334,6 +335,30 @@ theorem checker_telescope_ctor_fields_params_false_poll_sim_gen
   have hleg1 := allReplies_suffix (pre0 ▸ hleg0)
   erw [show term.Terms.Insts.CoreOpsDerefDerefStorage.deref c0.en.t = Result.ok c0.en.t.scope from rfl, bind_ok,
     hv, bind_ok]
+  have hnonpi : ∀ (run' :
+      let b : MBody pureSignature Unit
+          (fun _ => check.Checker × inductive.ctor_fields.closure × alloc.vec.Vec U32 × U32)
+          (fun _ => core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker)
+          (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker) :=
+        (MBody.ofBody (Twin.Body.Kernel.term.Terms.subst_many c0.en.t body0 vals0.deref)).bind fun x =>
+          MBody.lift (Result.ok (core.result.Result.Ok (vals0, x.1), { c0 with en := { c0.en with t := x.2 } }))
+      b.evalWith calls b.entry mid0 = Result.ok ((resV, ckV), finish)),
+      (do
+        let (restE, t1) ← term.Terms.subst_many (withTokenChecker tok₀ c0).en.t body0 vals0.deref
+        Result.ok (core.result.Result.Ok (vals0, restE),
+          { withTokenChecker tok₀ c0 with en := { (withTokenChecker tok₀ c0).en with t := t1 } })) =
+        Result.ok (resV, withTokenChecker tok₀ ckV) ∧
+      EvalTransferWF ckV.en ∧ EngineStepFrame c0.en ckV.en ∧
+      (RecordedModeOK c0.en → RecordedModeOK ckV.en) := by
+    intro run'
+    dsimp only at run'
+    obtain ⟨⟨restE, t1⟩, mid1, sRun, run'⟩ := bind_body_ok run'
+    obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
+    have fin := (MBody.evalWith_lift_ok run').1
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+    erw [hsSrc, bind_ok]
+    simp only [Aeneas.Std.uncurry_apply_pair]
+    exact ⟨rfl, evalTransferWF_withTerms_ck hwf0 ht1 hu1, stepFrame_withTerms hpre1, id⟩
   cases nv with
   | Pi a b =>
     dsimp only at run ⊢
@@ -392,15 +417,7 @@ theorem checker_telescope_ctor_fields_params_false_poll_sim_gen
           ih () ({ c0 with en := { c0.en with t := t1 } }, nxt1, vals1, b) mid2 (resV, ckV) finish (MBody.evalWith_call_ok run)
             hwf2 hleg3
         exact ⟨ihSrc, hwf3, (hfr1.trans hfr2).trans hfr3, fun h => hrec3 (hrec2 h)⟩
-  | _ =>
-    dsimp only at run ⊢
-    obtain ⟨⟨restE, t1⟩, mid1, sRun, run⟩ := bind_body_ok run
-    obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    erw [hsSrc, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    exact ⟨rfl, evalTransferWF_withTerms_ck hwf0 ht1 hu1, stepFrame_withTerms hpre1, id⟩
+  | _ => exact hnonpi run
 
 /-! ### 2. Generic polling telescope 2: `check_ctor_param_domains` (`inductive.rs:1373`) -/
 
@@ -547,16 +564,16 @@ theorem checker_telescope_param_domains_false_poll_sim_gen
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e cl = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2936070241.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2936070241.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
   let inst := inductive.check_ctor_param_domains.closure.Insts.CoreOpsFunctionFnMutTupleMut4CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.check_ctor_param_domains.closure × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -662,8 +679,8 @@ theorem checker_telescope_param_domains_false_poll_sim
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
     (hleg : AllReplies (LegalReply pureClosures own) used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry used =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2108726125.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry used =
       .ok ((res, ck'), []))
     (hfalse : AllFalsePolls used) :
     CheckerFalsePollPost ck ck' res
@@ -742,16 +759,16 @@ theorem checker_telescope_minor_premise_false_poll_sim_gen
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
     (hfalse : ∀ used, q = used ++ rest → AllFalsePolls used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e opened = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2093396745.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2093396745.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
   let inst := inductive.minor_premise.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.minor_premise.closure × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -857,8 +874,8 @@ theorem checker_telescope_minor_premise_false_poll_sim
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (hwf : EvalTransferWF ck.en) (heq : CheckerEqModToken ck ck₀)
     (hleg : AllReplies (LegalReply pureClosures own) used)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L025_0 ck e opened).entry used =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i345717661.LeapRefinement.Host.Twin.Bodies.L026_0 ck e opened).entry used =
       .ok ((res, ck'), []))
     (hfalse : AllFalsePolls used) :
     CheckerFalsePollPost ck ck' res
@@ -2179,16 +2196,16 @@ theorem checker_telescope_recursor_rules_false_poll_sim_gen
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i1542469857.LeapRefinement.Host.Twin.Bodies.L029_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i1542469857.LeapRefinement.Host.Twin.Bodies.L029_0 ck e cl).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i1542469857.LeapRefinement.Host.Twin.Bodies.L030_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i1542469857.LeapRefinement.Host.Twin.Bodies.L030_0 ck e cl).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e cl = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i1542469857.LeapRefinement.Host.Twin.Bodies.L029_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i1964314269.LeapRefinement.Host.Twin.Bodies.L029_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i1542469857.LeapRefinement.Host.Twin.Bodies.L030_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i1964314269.LeapRefinement.Host.Twin.Bodies.L030_0.eq_body] at hrun
   let inst := inductive.recursor_rules_preserve_types.closure.Insts.CoreOpsFunctionFnMutTupleMut2CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.recursor_rules_preserve_types.closure × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -2322,16 +2339,16 @@ theorem checker_telescope_whnf_fields_false_poll_sim_gen
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2205706723.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2205706723.LeapRefinement.Host.Twin.Bodies.L025_0 ck e cl).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2205706723.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i2205706723.LeapRefinement.Host.Twin.Bodies.L026_0 ck e cl).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e cl = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i2205706723.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i444183.LeapRefinement.Host.Twin.Bodies.L025_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i2205706723.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i444183.LeapRefinement.Host.Twin.Bodies.L026_0.eq_body] at hrun
   let inst := inductive.whnf_fields.closure.Insts.CoreOpsFunctionFnMutTupleMut1CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.whnf_fields.closure × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -2442,6 +2459,32 @@ private theorem check_rule_cb_tok (tok₀ : limits.CancelToken) {cl : inductive.
   cases Result.ok_injective h
   exact ⟨bind_ok_of hs1 (bind_ok_of ho (bind_ok_of ho1 rfl)), rfl⟩
 
+private theorem checker_telescope_non_pi_finish
+    {own : Option InputId} {tok₀ : limits.CancelToken}
+    {I : Type} {A B : I → Type} {calls : ∀ i, A i → Core pureSignature (B i)}
+    {c0 ckV : check.Checker} {vals0 : alloc.vec.Vec U32} {body0 : U32}
+    {resV : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
+    {mid0 finish : Cursor pureSignature}
+    (hwf0 : EvalTransferWF c0.en) (hleg1 : AllReplies (LegalReply pureClosures own) mid0)
+    (run : let b : MBody pureSignature I A B (core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic) × check.Checker) :=
+        (MBody.ofBody (Twin.Body.Kernel.term.Terms.subst_many c0.en.t body0 (alloc.vec.Vec.deref vals0))).bind fun x =>
+        MBody.lift (Result.ok (core.result.Result.Ok (vals0, x.1), { c0 with en := { c0.en with t := x.2 } }))
+      b.evalWith calls b.entry mid0 = .ok ((resV, ckV), finish)) :
+    (do
+      let (restE, t1) ← (withTokenChecker tok₀ c0).en.t.subst_many body0 (alloc.vec.Vec.deref vals0)
+      Result.ok (core.result.Result.Ok (vals0, restE),
+        { withTokenChecker tok₀ c0 with en := { (withTokenChecker tok₀ c0).en with t := t1 } })) =
+      Result.ok (resV, withTokenChecker tok₀ ckV) ∧
+    EvalTransferWF ckV.en ∧ EngineStepFrame c0.en ckV.en ∧ (RecordedModeOK c0.en → RecordedModeOK ckV.en) := by
+  dsimp only at run ⊢
+  obtain ⟨⟨restE, t1⟩, mid1, sRun, run⟩ := bind_body_ok run
+  obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
+  have fin := (MBody.evalWith_lift_ok run).1
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
+  erw [hsSrc, bind_ok]
+  simp only [Aeneas.Std.uncurry_apply_pair]
+  exact ⟨rfl, evalTransferWF_withTerms_ck hwf0 ht1 hu1, stepFrame_withTerms hpre1, id⟩
+
 /-- The parameter telescope of `RecursorApp::check_rule` (`inductive.rs`) reads the inductive's arguments it is given. -/
 theorem checker_telescope_check_rule_false_poll_sim_gen
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -2449,16 +2492,16 @@ theorem checker_telescope_check_rule_false_poll_sim_gen
     {res : core.result.Result (alloc.vec.Vec U32 × U32) (error_ast.Error error.Diagnostic)}
     (tok₀ : limits.CancelToken) (hwf : EvalTransferWF ck.en)
     (hleg : AllReplies (LegalReply pureClosures own) q)
-    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L027_0 ck e cl).eval
-      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L027_0 ck e cl).entry q =
+    (hrun : (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L028_0 ck e cl).eval
+      (Leap.Host.Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L028_0 ck e cl).entry q =
       .ok ((res, ck'), rest)) :
     check.Checker.telescope
         inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
         (withTokenChecker tok₀ ck) e cl = .ok (res, withTokenChecker tok₀ ck') ∧
       EvalTransferWF ck'.en ∧ EngineStepFrame ck.en ck'.en ∧ (RecordedModeOK ck.en → RecordedModeOK ck'.en) := by
   unfold check.Checker.telescope
-  rw [Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L027_0.eq_body] at hrun
-  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2911446506.LeapRefinement.Host.Twin.Bodies.L027_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope.i3487728966.LeapRefinement.Host.Twin.Bodies.L028_0.eq_body] at hrun
+  rw [Twin.Body.Kernel.check.Checker.telescope_loop.i2911446506.LeapRefinement.Host.Twin.Bodies.L028_0.eq_body] at hrun
   let inst := inductive.RecursorApp.check_rule.closure.Insts.CoreOpsFunctionFnMutTupleMut5CheckerUsizeU32U32ResultOptionU32ErrorDiagnostic
   let spec (_ : Unit) (p : check.Checker × inductive.RecursorApp.check_rule.closure × alloc.vec.Vec U32 × U32)
       (start : Cursor pureSignature)
@@ -2544,14 +2587,6 @@ theorem checker_telescope_check_rule_false_poll_sim_gen
           ih () ({ c0 with en := { c0.en with t := t1 } }, nxt1, vals1, b) mid2 (resV, ckV) finish (MBody.evalWith_call_ok run)
             hwf2 hleg3
         exact ⟨ihSrc, hwf3, (hfr1.trans hfr2).trans hfr3, fun h => hrec3 (hrec2 h)⟩
-  | _ =>
-    dsimp only at run ⊢
-    obtain ⟨⟨restE, t1⟩, mid1, sRun, run⟩ := bind_body_ok run
-    obtain ⟨hsSrc, ht1, hu1, hpre1⟩ := terms_subst_many_flat_src (TermsFlatWF.of_evalTransferWF hwf0) hleg1 sRun
-    have fin := (MBody.evalWith_lift_ok run).1
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective fin)
-    erw [hsSrc, bind_ok]
-    simp only [Aeneas.Std.uncurry_apply_pair]
-    exact ⟨rfl, evalTransferWF_withTerms_ck hwf0 ht1 hu1, stepFrame_withTerms hpre1, id⟩
+  | _ => exact checker_telescope_non_pi_finish hwf0 hleg1 run
 
 end Layered.Stateful.EvalPollSim

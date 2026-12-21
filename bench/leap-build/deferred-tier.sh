@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # deferred-tier.sh: the leap cache's deferred tier end to end (leap/src/build/partial.rs). A producer builds a
 # workspace whose dependency is a git package, itself on another git package, and packs each (`leap cache pack`): a
-# manifest per package with a pack of its artifacts, and the dependency set's snapshot and kernel image in a pack the
-# manifest of the package that depends on the other alone names; a range-answering server serves the manifests, the
+# manifest per package with a pack of its artifacts, and the dependency set's snapshot and kernel image, each in a pack
+# that the manifest of the package that depends on the other alone names; a range-answering server serves the manifests, the
 # packs and their deferred packs (deferred-tier/serve.py). Each consumer, in a home of its own on the checkout's toolchain
 # set (deps/leap/NAME, NAME what `leapmeta-key.py dir HEAD` names), downloads it (`leap cache get`), which leaves the
 # dependency's artifacts partial, and builds the workspace. A deferred part the build cannot have (the server down or
@@ -19,6 +19,8 @@
 # - in the language server, the proof with the server down beside a file that needs no deferred part, and a partial
 #   set without its kernel image;
 # - a build that succeeds online, whose background completion (`leap cache complete`) completes the artifacts after it.
+# - a baseline (`leap cache get --baseline=ID`): the dependencies as a published producer built them, the workspace's
+#   dependency set as it is, offline too, refused when it or the workspace's inputs are not those it is of.
 # It passes when each does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -74,7 +76,8 @@ git -C "$work/extra" add -A
 git -C "$work/extra" -c user.name=t -c user.email=t@t commit -qm extra
 # The dependency, a git package on Base: a theorem whose proof only reading its value needs, and a definition.
 mkdir -p "$work/dep/Dep"
-printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\nrequire extra from git "%s" @ "main"\n\nlean_lib Dep\n' "$work/base" "$work/extra" > "$work/dep/lakefile.lean"
+# Dep's modules take a native library, an empty archive as a stub extern_lib makes: their keys take its fingerprint.
+printf 'import Lake\nopen Lake DSL\n\npackage dep\n\nrequire base from git "%s" @ "main"\nrequire extra from git "%s" @ "main"\n\nlean_lib Dep\n\nextern_lib depnative pkg :=\n  buildStaticLib (pkg.staticLibDir / nameToStaticLib "depnative") #[]\n' "$work/base" "$work/extra" > "$work/dep/lakefile.lean"
 printf 'import Base\n\ndef Dep.val : Nat := 40 + Base.one\n\ntheorem Dep.val_pos : 0 < Dep.val := by decide\n' > "$work/dep/Dep/Basic.lean"
 printf 'import Dep.Basic\n\ntheorem Dep.thm : Dep.val + 1 = 42 := by decide\n' > "$work/dep/Dep.lean"
 cp "$repo/bench/leap-build/root/lean-toolchain" "$work/dep/"
@@ -209,16 +212,91 @@ leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "i
 no_cache_failure "$work/image.log"
 
 # 1b. A top package a get took without what its build derived from the dependency set (as for another workspace, of
-# which it was not the top package): with every module in the cache, a get downloads the derived pack alone.
+# which it was not the top package): with every module in the cache, a get downloads the derived files alone.
 settle
 serve
 rm -rf "$HOME/.cache/leap/snapshots" "$HOME/.cache/leap/startup" "$HOME"/.cache/leap/downloads/*.derived
 leap cache get > "$work/image-again-get.log" 2>&1 || { cat "$work/image-again-get.log" >&2; fail "image: leap cache get again failed"; }
 grep -q "^downloaded what a build derived from dep's dependency set" "$work/image-again-get.log" \
-  || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached did not bring the missing derived pack"; }
+  || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached did not bring the missing derived files"; }
 ! grep -q "^downloaded dep \|^downloaded base " "$work/image-again-get.log" || { cat "$work/image-again-get.log" >&2; fail "image: a get with every module cached downloaded a package again"; }
 leap cache get > "$work/image-third-get.log" 2>&1 || fail "image: a third leap cache get failed"
 ! grep -q "^downloaded" "$work/image-third-get.log" || { cat "$work/image-third-get.log" >&2; fail "image: a get with everything cached downloaded"; }
+# 1c. Derived files the cache let go since a get took them: the next get takes them again.
+rm -rf "$HOME/.cache/leap/snapshots"
+leap cache get > "$work/image-evicted-get.log" 2>&1 || { cat "$work/image-evicted-get.log" >&2; fail "image: leap cache get after the snapshots went failed"; }
+grep -q "^downloaded what a build derived from dep's dependency set" "$work/image-evicted-get.log" \
+  || { cat "$work/image-evicted-get.log" >&2; fail "image: a get did not bring the derived files the cache let go"; }
+
+# 1d. A snapshot that is not the one a build writes, the rest of the derived files good: a snapshot without nodes.bin,
+# its seal listing it no more, and one with module-visibility.bin (which a process adds to its snapshot after its seal)
+# of junk, its seal not listing it and listing it. A get installs the image and not the snapshot, and records nothing as
+# had; the build makes the snapshot itself.
+# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file or sealed-extra-file); its
+# original kept beside it.
+tamper() {
+  python3 - "$work/served" "$1" <<'PY'
+import hashlib, io, json, os, shutil, subprocess, sys, tarfile
+served, how = sys.argv[1], sys.argv[2]
+manifests = [os.path.join(d, f) for d, _, fs in os.walk(served) for f in fs if f.endswith('.json.zst') and d.endswith('manifests')]
+for path in manifests:
+    m = json.loads(subprocess.run(['zstd', '-dcq', path], check=True, capture_output=True).stdout)
+    if m.get('derived') and m['derived'].get('snapshot'):
+        break
+else:
+    sys.exit('no manifest names a snapshot')
+if not os.path.exists(path + '.orig'):
+    shutil.copy(path, path + '.orig')
+packs = os.path.join(os.path.dirname(os.path.dirname(path)), 'packs')
+tar = subprocess.run(['zstd', '-dcq', os.path.join(packs, m['derived']['snapshot'] + '.tar.zst')], check=True, capture_output=True).stdout
+members = []
+with tarfile.open(fileobj=io.BytesIO(tar)) as t:
+    for info in t.getmembers():
+        members.append((info, t.extractfile(info).read() if info.isfile() else None))
+out = io.BytesIO()
+with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
+    snapshot = None
+    for info, data in members:
+        name = os.path.basename(info.name)
+        snapshot = os.path.dirname(info.name)
+        if how == 'drop-nodes' and name == 'nodes.bin':
+            continue
+        if how == 'drop-nodes' and name == 'snapshot.json':
+            seal = json.loads(data)
+            del seal['files']['nodes.bin']
+            data = json.dumps(seal).encode()
+            info.size = len(data)
+        if how == 'sealed-extra-file' and name == 'snapshot.json':
+            seal = json.loads(data)
+            seal['files']['module-visibility.bin'] = 4
+            data = json.dumps(seal).encode()
+            info.size = len(data)
+        t.addfile(info, io.BytesIO(data) if data is not None else None)
+    if how in ('extra-file', 'sealed-extra-file'):
+        info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
+        info.size = 4
+        t.addfile(info, io.BytesIO(b'junk'))
+packed = subprocess.run(['zstd', '-q', '-c'], input=out.getvalue(), check=True, capture_output=True).stdout
+pack_id = hashlib.sha256(packed).hexdigest()
+open(os.path.join(packs, pack_id + '.tar.zst'), 'wb').write(packed)
+m['derived']['snapshot'] = pack_id
+compressed = subprocess.run(['zstd', '-q', '-c'], input=json.dumps(m).encode(), check=True, capture_output=True).stdout
+open(path, 'wb').write(compressed)
+PY
+}
+# untamper: dep's manifest as packed.
+untamper() { for f in $(find "$work/served" -name '*.json.zst.orig'); do mv "$f" "${f%.orig}"; done; }
+for how in drop-nodes extra-file sealed-extra-file; do
+  settle
+  tamper $how
+  consumer "snapshot-$how"
+  grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-$how-get.log" \
+    || { cat "$work/snapshot-$how-get.log" >&2; fail "snapshot-$how: a get took the snapshot or told of no failure"; }
+  ls -d "$HOME"/.cache/leap/snapshots/*-image-* > /dev/null 2>&1 || fail "snapshot-$how: the image did not install beside the refused snapshot"
+  ! ls "$HOME"/.cache/leap/downloads/*.derived > /dev/null 2>&1 || fail "snapshot-$how: a get with a refused snapshot recorded the derived files as had"
+  leap build Root > "$work/snapshot-$how.log" 2>&1 || { cat "$work/snapshot-$how.log" >&2; fail "snapshot-$how: the build without the snapshot failed"; }
+  untamper
+done
 
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage
@@ -347,4 +425,137 @@ stop
 leap build --offline Proof > "$work/background-offline.log" 2>&1 || { cat "$work/background-offline.log" >&2; fail "background: the offline build reading a proof failed"; }
 no_cache_failure "$work/background-offline.log"
 ! grep -q "building it from source" "$work/background-offline.log" || { cat "$work/background-offline.log" >&2; fail "background: the offline build evicted an artifact"; }
+# 9. A baseline: the workspace's dependencies as a published producer built them (here this binary's baseline of the
+# producer's workspace, whose metadata the server serves as producer ID's and, with its baseline manifests copied under
+# the keys of another build identity, as ID-copy's), taken whole as the workspace's dependency set without any index entry of theirs, which builds then use as
+# it is, offline too. Refused: a producer of another Lean core, one of another toolchain set than its artifacts', and a
+# dirty dependency checkout; once taken, a build refuses the selection when a dependency's revision, the artifact
+# format or the toolchain set is not the one it was taken for (each as its selection records it), when its set is not
+# the one its modules' artifacts make or is damaged (which a get again refuses too), or when it does not read. A plain
+# get deselects it.
+settle
+# The producer: this binary's baseline of the producer's workspace (`leap cache build-baseline`, `leap cache
+# pack-baseline`), its keys as release/cache-key.py --baseline computes them, into the server's directory.
+(cd "$work/producer-ws" && HOME=$work/producer leap cache build-baseline && HOME=$work/producer leap cache pack-baseline "$work/baseline-out") \
+  > "$work/baseline-pack.log" 2>&1 || { cat "$work/baseline-pack.log" >&2; fail "baseline: the producer's baseline did not build or pack"; }
+"$leap" cache-identity > "$work/identity.json"
+id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["buildId"])' "$work/identity.json")
+format=$(dirname "$(find "$work/served" -type d -name manifests | head -1)")
+mkdir -p "$format/producers"
+for p in base dep; do
+  key=$(python3 -I "$repo/release/cache-key.py" --baseline "$work/identity.json" "$work/baseline-out/$p.baseline.json")
+  grep -qxP "$p\t[0-9a-f]{40}\t$key" "$work/baseline-out/packages.tsv" || { cat "$work/baseline-out/packages.tsv" >&2; fail "baseline: cache-key.py's key of $p is not the binary's"; }
+  # A pack the server has already, by its content, is the same: the release cache shares it.
+  cp -al --update=none "$work/baseline-out/$p"/*/"$(basename "$format")"/. "$format/"
+done
+! find "$work/baseline-out" -path '*/manifests/*' | grep -q . || fail "baseline: the producer's baseline wrote ordinary manifests"
+python3 -c 'import json, sys; sys.exit(not all(m["native"].startswith("v:") for m in json.load(open(sys.argv[1]))["modules"]))' "$work/baseline-out/dep.baseline.json" ||
+  fail "baseline: the key of dep's baseline takes no verified native fingerprint of each of its modules"
+# Publishing (release/cache-publish.sh, ROLE baseline): a baseline twice goes up as itself; another manifest under its key
+# is refused, the server's kept.
+lean_dir=$(ls "$work/baseline-out/base")
+fmt=$(basename "$format")
+base_key=$(awk -F'\t' '$1 == "base" {print $3}' "$work/baseline-out/packages.tsv")
+for _ in 1 2; do
+  bash "$repo/release/cache-publish.sh" "$work/baseline-out/base" "$work/published" "$lean_dir" "$fmt" "$base_key" baseline > "$work/publish.log" 2>&1 ||
+    { cat "$work/publish.log" >&2; fail "baseline: publishing base's baseline (again) failed"; }
+done
+mkdir -p "$work/other/$lean_dir/$fmt/baselines"
+cp -a "$work/baseline-out/dep/$lean_dir/$fmt/packs" "$work/other/$lean_dir/$fmt/"
+cp "$work/baseline-out/dep/$lean_dir/$fmt/baselines"/*.json.zst "$work/other/$lean_dir/$fmt/baselines/$base_key.json.zst"
+! bash "$repo/release/cache-publish.sh" "$work/other" "$work/published" "$lean_dir" "$fmt" "$base_key" baseline > "$work/publish.log" 2>&1 ||
+  fail "baseline: another manifest under base's baseline key was published"
+grep -q "another baseline manifest" "$work/publish.log" || { cat "$work/publish.log" >&2; fail "baseline: the refusal of another manifest does not say so"; }
+cmp -s "$work/published/$lean_dir/$fmt/baselines/$base_key.json.zst" "$work/baseline-out/base/$lean_dir/$fmt/baselines/$base_key.json.zst" ||
+  fail "baseline: the server's manifest under base's key is not the first one published"
+export HOME=$work/baseline
+home "$HOME"
+mkdir "$work/baseline-ws"
+tar -C "$work/producer-ws" --exclude=./.lake/leap --exclude=./.lake/build -cf - . | tar -C "$work/baseline-ws" -xf -
+cd "$work/baseline-ws"
+serve
+# producer NAME [KEY=VALUE...]: producer NAME's metadata, this binary's but for KEY=VALUE, with each package's baseline
+# manifest of this binary copied under the key NAME's metadata gives it (release/cache-key.py --baseline).
+producer() {
+  local name=$1; shift
+  python3 -c 'import json, sys
+m = json.load(open(sys.argv[1])); m["buildId"] = sys.argv[2]
+for kv in sys.argv[3:]: k, v = kv.split("=", 1); m[k] = v
+print(json.dumps(m))' "$work/identity.json" "$name" "$@" > "$format/producers/$name.json"
+  for p in base dep; do
+    cp "$format/baselines/$(python3 -I "$repo/release/cache-key.py" --baseline "$work/identity.json" "$work/baseline-out/$p.baseline.json").json.zst" \
+      "$format/baselines/$(python3 -I "$repo/release/cache-key.py" --baseline "$format/producers/$name.json" "$work/baseline-out/$p.baseline.json").json.zst"
+  done
+}
+producer "$id-copy"
+producer "$id-core" coreId="$(printf '0%.0s' $(seq 64))"
+producer "$id-base" baseKey="$(printf '1%.0s' $(seq 64))"
+refused() { # refused LOG WHAT: the command before failed, and LOG says WHAT.
+  grep -q -- "$2" "$1" || { cat "$1" >&2; fail "baseline: $1 does not refuse with \`$2\`"; }
+}
+! leap cache get --baseline="$id-core" > "$work/baseline-core.log" 2>&1 || fail "baseline: a baseline of another Lean core was taken"
+refused "$work/baseline-core.log" "Lean core"
+! leap cache get --baseline="$id-base" > "$work/baseline-base.log" 2>&1 || fail "baseline: a baseline of another toolchain set than its artifacts' was taken"
+refused "$work/baseline-base.log" "another toolchain set than the producer's"
+echo "-- edited" >> .lake/packages/dep/Dep.lean
+! leap cache get --baseline="$id-copy" > "$work/baseline-dirty.log" 2>&1 || fail "baseline: a baseline over a dirty checkout was taken"
+refused "$work/baseline-dirty.log" "not a clean checkout"
+git -C .lake/packages/dep checkout -q -- Dep.lean
+leap cache get --baseline="$id-copy" > "$work/baseline-get.log" 2>&1 || { cat "$work/baseline-get.log" >&2; fail "baseline: leap cache get --baseline failed"; }
+grep -q "^took the baseline $id-copy: 3 dependency modules of 2 packages" "$work/baseline-get.log" || { cat "$work/baseline-get.log" >&2; fail "baseline: the get took no baseline set of the workspace's 3 dependency modules"; }
+python3 - "$HOME/.cache/leap" .lake/leap <<'PY' || fail "baseline: the user's cache took index entries of the baseline"
+import json, os, sys
+cache, state = sys.argv[1], sys.argv[2]
+selection = json.load(open(os.path.join(state, 'baseline.json')))
+modules = {l.split()[1] for l in open(os.path.join(state, 'baselines', selection['set'], 'modules.txt'))} - {l.split()[1] for l in open(os.path.join(os.environ['HOME'], '.cache/leap/toolchains', os.listdir(os.path.join(os.environ['HOME'], '.cache/leap/toolchains'))[0], 'modules.txt'))}
+index = os.path.join(cache, 'index')
+entries = [json.load(open(os.path.join(index, f))) for f in os.listdir(index)] if os.path.isdir(index) else []
+sys.exit(1 if not modules or any(e.get('artifact') in modules for e in entries) else 0)
+PY
+stop
+leap build --offline Root Proof > "$work/baseline-build.log" 2>&1 || { cat "$work/baseline-build.log" >&2; fail "baseline: the offline build over the baseline set failed"; }
+! grep -q "Built \(Dep\|Base\)" "$work/baseline-build.log" || { cat "$work/baseline-build.log" >&2; fail "baseline: the build built a dependency module the baseline holds"; }
+no_cache_failure "$work/baseline-build.log"
+# with_selection PY WHAT: a build after PY changed the selection (`s`, its JSON) refuses with WHAT; the selection restored.
+with_selection() {
+  cp .lake/leap/baseline.json "$work/selection.json"
+  python3 -c "import json; s = json.load(open('.lake/leap/baseline.json')); $1; json.dump(s, open('.lake/leap/baseline.json', 'w'))"
+  ! leap build --offline Root > "$work/baseline-changed.log" 2>&1 || fail "baseline: a build took a selection changed by $1"
+  refused "$work/baseline-changed.log" "$2"
+  cp "$work/selection.json" .lake/leap/baseline.json
+}
+with_selection 's["format"] = "0" * 64' "another artifact format"
+with_selection 's["toolchain"] = "0" * 64' "over another toolchain set"
+# A selection of another revision of dep: the key of the producer's manifest of it, which the revision is of.
+with_selection 's["packages"] = [[p, "0" * 64 if p == "dep" else k] for p, k in s["packages"]]' "other revisions"
+with_selection 's["set"] = "0" * 64' "of a set not of its modules' artifacts"
+# damaged WHAT: a build after the command before damaged the selected set refuses it, and so does a get of the baseline
+# again; the set restored from $work/set.
+set=.lake/leap/baselines/$(python3 -c 'import json; print(json.load(open(".lake/leap/baseline.json"))["set"])')
+cp -a "$set" "$work/set"
+damaged() {
+  ! leap build --offline Root > "$work/baseline-damaged.log" 2>&1 || fail "baseline: a build took a set whose $1"
+  refused "$work/baseline-damaged.log" "is damaged"
+  serve
+  ! leap cache get --baseline="$id-copy" > "$work/baseline-damaged-get.log" 2>&1 || fail "baseline: a get took again a set whose $1"
+  refused "$work/baseline-damaged-get.log" "a damaged baseline set"
+  stop
+  rm -rf "$set"
+  cp -a "$work/set" "$set"
+}
+rm "$set/layers"
+damaged "layers are gone"
+python3 -c 'import sys; p = sys.argv[1] + "/modules.txt"; lines = open(p).read().splitlines(True); m, _ = lines[-1].split(); lines[-1] = m + " " + "0" * 64 + "\n"; open(p, "w").writelines(lines)' "$set"
+damaged "last module has another artifact"
+rm "$(find "$set/artifacts" -type f | head -1)"
+damaged "artifact is gone"
+cp .lake/leap/baseline.json "$work/selection.json"
+echo garbage > .lake/leap/baseline.json
+! leap build --offline Root > "$work/baseline-garbage.log" 2>&1 || fail "baseline: a build took a selection that does not read"
+refused "$work/baseline-garbage.log" "not a baseline selection"
+cp "$work/selection.json" .lake/leap/baseline.json
+serve
+leap cache get > "$work/baseline-plain.log" 2>&1 || { cat "$work/baseline-plain.log" >&2; fail "baseline: a plain get after the baseline failed"; }
+[ ! -e .lake/leap/baseline.json ] || fail "baseline: a plain get left the baseline selected"
+settle
 echo "deferred-tier: pass"

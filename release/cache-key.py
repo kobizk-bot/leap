@@ -83,6 +83,19 @@ def key(build_id, base, package, rev, pinned):
     return derive_key('leap dependency cache v1', material).hex()
 
 
+def baseline_key(build_id, base, pins, package, rev, modules):
+    """The key of a baseline manifest (dependency_cache.rs's `baseline_key`): MODULES (name, settings, native) and PINS
+    (name, revision) sorted, each field length-prefixed and each list counted."""
+    field = lambda b: struct.pack('<Q', len(b)) + b
+    material = field(build_id.encode()) + base + struct.pack('<Q', len(pins))
+    for name, r in sorted(pins):
+        material += field(name.encode()) + field(r.encode())
+    material += field(package.encode()) + field(rev.encode()) + struct.pack('<Q', len(modules))
+    for name, settings, native in sorted(modules):
+        material += field(name.encode()) + field(settings.encode()) + field(native.encode())
+    return derive_key('leap dependency baseline v1', material).hex()
+
+
 def pinned(manifest):
     """The git packages a Lake manifest pins: name and revision (dependency_cache.rs's `pinned`)."""
     return [(p['name'], p['rev']) for p in json.loads(manifest).get('packages', [])
@@ -93,8 +106,21 @@ def pinned(manifest):
 VECTOR = (('test-build', bytes([1]) * 32, 'mathlib', 'r1', [('batteries', 'b1'), ('aesop', 'a1')]),
           '75b4caedf709636bf27b93b018e90536272e9fc8cae1b3a327e5303a40b54a33')
 
+# The vector dependency_cache.rs's test `a_baseline_key_is_of_its_inputs` checks the binary's baseline key against.
+BASELINE_VECTOR = (('build', bytes([7]) * 32, [('dep', '2' * 40), ('base', '1' * 40)], 'dep', '2' * 40,
+                    [('B', '[]', ''), ('A', '{}', 'n')]), '675836fe22c37b19d45bad1e8d5700941a7b4c5c3eaeb93127a446fe98694ec3')
+
 if __name__ == '__main__':
     assert key(*VECTOR[0]) == VECTOR[1], 'cache-key.py: BLAKE3 does not compute the vector'
+    assert baseline_key(*BASELINE_VECTOR[0]) == BASELINE_VECTOR[1], 'cache-key.py: BLAKE3 does not compute the baseline vector'
+    if sys.argv[1] == '--baseline':
+        # --baseline METADATA SPEC: the key of the baseline manifest SPEC (`leap cache pack-baseline`'s PACKAGE.baseline.json)
+        # describes, of the release whose metadata.json is METADATA.
+        metadata, spec = sys.argv[2:]
+        meta, spec = json.load(open(metadata)), json.load(open(spec))
+        print(baseline_key(meta['buildId'], bytes.fromhex(meta['baseKey']), [tuple(p) for p in spec['pins']], spec['package'],
+                           spec['rev'], [(m['name'], m['settings'], m['native']) for m in spec['modules']]))
+        sys.exit(0)
     metadata, package, rev, manifest = sys.argv[1:]
     meta = json.load(open(metadata))
     text = open(manifest).read()

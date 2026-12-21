@@ -2002,7 +2002,7 @@ pub struct Meta {
     /// Delta kernel sections after the session's frozen snapshot that a forked lane replays on connect.
     pub(crate) kernel_lane_extra: Vec<(crate::kernel::worker::NativeModule, crate::kernel::worker::SectionAt, bool)>,
     /// Workspace kernel sections (`>= dep_end`) deferred from the zygote's kernel worker until `0..dep_end` is captured.
-    pub(crate) kernel_deferred: Vec<(u32, crate::kernel::worker::SectionAt, bool)>,
+    pub(crate) kernel_deferred: std::collections::VecDeque<(u32, crate::kernel::worker::SectionAt, bool)>,
     /// Dependency module indices whose kernel section was already preinstalled into the zygote's kernel worker.
     pub(crate) kernel_preinstalled: rustc_hash::FxHashSet<u32>,
     /// Workspace module indices preinstalled from a cached workspace-prefix kernel image.
@@ -2299,7 +2299,7 @@ impl Meta {
             kernel_pending: Default::default(),
             kernel_replayed: Vec::new(),
             kernel_lane_extra: Vec::new(),
-            kernel_deferred: Vec::new(),
+            kernel_deferred: std::collections::VecDeque::new(),
             kernel_preinstalled: Default::default(),
             ws_kernel_preinstalled: Default::default(),
             overlay_entries: Vec::new(),
@@ -4005,7 +4005,7 @@ impl Meta {
     fn redeclare_mvar_decl(&mut self, m: u32, d: MVarDecl) {
         let (lctx, user_name) = (d.lctx, d.user_name);
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
-        if old.user_name != user_name || !old.declared() {
+        if old.user_name != user_name || old.declared() != (lctx != UNDECLARED) {
             if old.declared() && !old.user_name.is_anon() {
                 self.user_names.remove(&old.user_name);
             }
@@ -4262,6 +4262,12 @@ impl Meta {
             self.freeze_points_undone_l(span.lo);
             self.undone.1.set_span(span);
         }
+    }
+    /// The trail still contains `p` and no assignment has been added or removed since.
+    /// Path compression rewrites existing assignments without changing the state ID.
+    pub(crate) fn assignments_unchanged(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none() && self.floor_since(s) == s.trail && self.state_ids[s.trail] == self.state_id()
     }
     /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
     pub fn at_point(&self, p: &Point) -> bool {

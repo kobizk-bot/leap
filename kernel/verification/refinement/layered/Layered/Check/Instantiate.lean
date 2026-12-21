@@ -595,7 +595,7 @@ theorem polymorphic_at_closed {L : verified_arena.Arena level_ast.Univ} {s : sco
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell s.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hok.store.packed.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   rw [polymorphic_eq] at h
   have hpb := Result.ok_injective h
@@ -605,7 +605,9 @@ theorem polymorphic_at_closed {L : verified_arena.Arena level_ast.Univ} {s : sco
 /-- `Storage::view_node` reads a cell holding `n`: the view names `n`'s constructor and fields, a
 `Const` view flags an empty argument list exactly when the packed cell stores none. -/
 theorem view_node_cell {s : scope_backend.Storage} {e : U32} {nv : scope_backend.NodeView}
-    {n : expr_ast.Node} (h : scope_backend.Storage.view_node s e = Result.ok nv)
+    {n : expr_ast.Node}
+    (hpwf : ArenaWF s.packed) (hewf : ArenaWF s.extra)
+    (h : scope_backend.Storage.view_node s e = Result.ok nv)
     (hn : termCell s e.val = some n) :
     match nv with
     | .Bound j => n = .Bound j
@@ -620,13 +622,13 @@ theorem view_node_cell {s : scope_backend.Storage} {e : U32} {nv : scope_backend
     | .Proj a i x => n = .Proj a i x
     | .Nat => ∃ k, n = .Nat k
     | .Str => ∃ k, n = .Str k := by
-  have hs := view_node_spec h
+  have hs := view_node_spec hpwf hewf h
   unfold scope_backend.Storage.view_node scope_backend.Storage.view_packed
     scope_backend.PackedNode.decode_view at h
   simp only [lift, bind_ok] at h
   obtain ⟨p, hp, h⟩ := bind_eq_ok h
   have hcell : arenaCell s.packed e.val = some p := by
-    have := arenaCell_of_index (α := scope_backend.PackedNode) hp
+    have := hpwf.arenaCell_of_packed_uncached hp
     rwa [cast_usize_val] at this
   have hn' := hn
   rw [termCell_eq, hcell, Option.bind_some] at hn'
@@ -695,13 +697,13 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
         unfold scope_backend.Storage.view_node at hnv
         simp only [lift, bind_ok] at hnv
         obtain ⟨p, hp, -⟩ := bind_eq_ok hnv
-        have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+        have hc' := hok.terms.store.packed.arenaCell_of_packed_uncached hp
         rw [cast_usize_val] at hc'
         exact hok.terms.store.packed.some_lt hc'
       obtain ⟨raw0, hraw0⟩ := hok.terms.decodes e hlt
       obtain ⟨n, hcell⟩ : ∃ n, termCell t.scope e.val = some n := by
         cases hraw0 <;> exact ⟨_, ‹termCell t.scope e.val = some _›⟩
-      have hv := view_node_cell hnv hcell
+      have hv := view_node_cell hok.terms.store.packed hok.terms.store.extra hnv hcell
       have hin := hok.terms.levelsIn e.val n hcell
       obtain ⟨s2, hstep, h⟩ := bind_eq_ok h
       cases s2 with
@@ -802,7 +804,7 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
                 unfold scope_backend.Storage.const_universe_args at hargs
                 simp only [lift, bind_ok] at hargs
                 obtain ⟨p', hp', hargs⟩ := bind_eq_ok hargs
-                have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp'
+                have hc' := hok.terms.store.packed.arenaCell_of_packed_uncached hp'
                 rw [cast_usize_val, hpc] at hc'
                 cases hc'
                 exact const_universe_args_spec hok.terms.store.level_args hok.terms.store.levelArgsBound
@@ -901,7 +903,7 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
             unfold scope_backend.Storage.same_node at hb
             simp only [lift, bind_ok] at hb
             obtain ⟨p, hp, hb⟩ := bind_eq_ok hb
-            have hc' := arenaCell_of_index (α := scope_backend.PackedNode) hp
+            have hc' := hok1.terms.store.packed.arenaCell_of_packed_uncached hp
             rw [cast_usize_val] at hc'
             obtain ⟨old, hpt, hsame⟩ := same_packed_true hok1.terms.store (hbt ▸ hb)
             exact ⟨old, by rw [termCell_eq, hc', Option.bind_some]; exact hpt, hsame⟩

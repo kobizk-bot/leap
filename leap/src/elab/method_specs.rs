@@ -1,24 +1,18 @@
 //! Lean's `@[method_specs]` (`Lean.Meta.MethodSpecs`): an instance whose methods are separate functions taking the
 //! instance's arguments gets, on demand, the theorems `inst.op_spec` (from `opImpl.eq_def`) and `inst.op_spec_N` (from
 //! `opImpl.eq_N`) phrased in terms of the class's operation, and the simprocs `reduceBEq` and `reduceOrd` rewrite
-//! `a == b` and `compare a b` of constructor applications by them. The attribute's data lives in the elaborator for
-//! the rest of the run: no record carries it, so an imported instance has none.
+//! `a == b` and `compare a b` of constructor applications by them. The attribute's data is recorded via
+//! `Record::MethodSpecs` and stored in `Info::method_specs` so imported and restored instances keep it across modules.
 
 use super::simp::{LocalProof, LocalThm, SRes, SimpCfg, SimpCtx, Step};
 use super::{Elab, err, R};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::expr::{E, Expr};
+use crate::info::MethodSpecsAttr;
 use crate::meta::{Ex, msg_data::MsgData};
 use crate::name::Name;
-
-/// The data `@[method_specs]` keeps for an instance (`MethodSpecsAttrData`).
-#[derive(Clone, Copy)]
-pub struct MethodSpecsAttr {
-    pub class: Name,
-    /// Whether the spec theorems are private.
-    pub private_specs: bool,
-}
+use crate::syntax::Syntax;
 
 /// `MethodSpecsInfo`: the class, whether the specs are private, each field's implementation function and the
 /// theorems `∀ xs, opImpl xs = Cls.op … (inst xs)` over the instance's universe parameters.
@@ -34,11 +28,24 @@ struct MethodSpecsInfo {
 pub(super) const BUILTIN_SIMPROC_DECLS: [&str; 3] = ["reduceBEq", "reduceOrd", "reduceCtorIdx"];
 
 impl<C: Core> Elab<C> {
-    /// The `method_specs` attribute on `inst` (`getParam`): the preflight check, and the data kept.
-    pub(super) fn method_specs_attr(&mut self, inst: Name) -> R<()> {
+    /// The `method_specs` attribute on `inst` (`registerParametricAttribute` + `getParam`): global/local-module
+    /// checks, preflight check, and persistent `Record::MethodSpecs` registration.
+    pub(super) fn method_specs_attr(&mut self, inst: Name, attr: &Syntax) -> R<()> {
+        super::instances::AttrKind::of(&attr.arg(0)).require_global("method_specs")?;
+        if self.m.module_of(inst).is_some() {
+            return self.throw_msg(crate::md![
+                "Cannot add attribute `[method_specs]` to declaration `",
+                MsgData::ConstName(inst), "` because it is in an imported module",
+            ]);
+        }
         // The attribute runs getMethodSpecsInfo in a fresh Meta context.
         let info = self.in_empty_lctx(|me| me.method_specs_info(inst))?;
-        self.command.definitions.method_specs.insert(inst, MethodSpecsAttr { class: info.class, private_specs: info.private_specs });
+        self.m.info_mut().method_specs.insert(inst, MethodSpecsAttr { class: info.class, private_specs: info.private_specs });
+        self.pend_entry(crate::record::Record::MethodSpecs {
+            name: inst,
+            class: info.class,
+            private_specs: info.private_specs,
+        });
         Ok(())
     }
 
@@ -156,7 +163,8 @@ impl<C: Core> Elab<C> {
         let p = self.m.st_ref().names.prefix(n);
         let user = self.private_to_user(p);
         for p in [p, user] {
-            let Some(&data) = self.command.definitions.method_specs.get(&p) else { continue };
+            if self.m.find(p).is_none() { continue; }
+            let Some(&data) = self.m.info().method_specs.get(&p) else { continue };
             let fields = self.m.info().structures.get(&data.class).map(|i| i.field_names.to_vec()).unwrap_or_default();
             for f in fields {
                 let f = self.m.st_ref().names.display(f).to_string();
@@ -177,6 +185,9 @@ impl<C: Core> Elab<C> {
         let first = self.m.st_ref().names.display(first).to_string();
         let key = self.spec_theorem_name(inst, info.private_specs, &format!("{first}_spec"));
         if self.m.find(key).is_some() {
+            if !self.contains_on_branch(key) {
+                self.replay_found_realization(key);
+            }
             return Ok(());
         }
         self.realize_const(inst, key, |me| {
@@ -261,7 +272,8 @@ impl<C: Core> Elab<C> {
     /// `getMethodSpecTheorems inst op`: `inst.op_spec_N` for each `N`, realized, `None` when `inst` has no
     /// `@[method_specs]`.
     fn method_spec_theorems(&mut self, inst: Name, op: &str) -> R<Option<Vec<Name>>> {
-        let Some(&data) = self.command.definitions.method_specs.get(&inst) else { return Ok(None) };
+        if self.m.find(inst).is_none() { return Ok(None); }
+        let Some(&data) = self.m.info().method_specs.get(&inst) else { return Ok(None) };
         let n = self.spec_theorem_name(inst, data.private_specs, &format!("{op}_spec"));
         self.realize_reserved(n)?;
         let mut thms = Vec::new();
@@ -310,21 +322,26 @@ mod tests {
 
     #[test]
     fn spec_theorem_instance_accepts_underscore_digits() {
-        let mut elab = Elab::new(crate::meta::Meta::new(
-            crate::env::Store::empty(),
-            crate::env::Env::new(Vec::new()),
-            crate::info::Info::default(),
-        ));
-        let cls = elab.m.st().names.of("MyCls");
-        let add_field = elab.m.st().names.of("add");
-        let inst = elab.m.st().names.of("instMyCls");
+        let mut st = crate::env::Store::empty();
+        let cls = st.names.of("MyCls");
+        let add_field = st.names.of("add");
+        let inst = st.names.of("instMyCls");
+        let ty = st.prop();
+        let env = crate::env::Env::new(vec![crate::env::Const {
+            name: inst,
+            lparams: Vec::new(),
+            ty,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        }]);
+        let mut elab = Elab::new(crate::meta::Meta::new(st, env, crate::info::Info::default()));
         elab.m.info_mut().structures.insert(cls, crate::info::StructInfo {
             field_names: vec![add_field],
             fields: Vec::new(),
             parents: Vec::new(),
             resolution_order: Vec::new(),
         });
-        elab.command.definitions.method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
+        elab.m.info_mut().method_specs.insert(inst, MethodSpecsAttr { class: cls, private_specs: false });
         let importer = elab.m.st().names.of("Importer");
         elab.new_file(importer, true);
         for suffix in ["add_spec", "add_spec_1", "add_spec_1_2"] {

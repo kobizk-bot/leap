@@ -4,28 +4,31 @@ module
 public import LeapRefinement.Host.Twin.Bodies.L006_1
 public import LeapRefinement.Host.Generated.Bodies
 public import LeapRefinement.Host.SameHistoriesCongr
-public import LeapRefinement.Host.Twin.Same.L002_1
-public import LeapRefinement.Host.Twin.Same.L002_6
+public import LeapRefinement.Host.Twin.Same.L001_0
+public import LeapRefinement.Host.Twin.Same.L001_2
 public import LeapRefinement.Host.Twin.Same.L003_1
 public import LeapRefinement.Host.Twin.Same.L004_1
+public import LeapRefinement.Host.Twin.Same.L004_2
+public import LeapRefinement.Host.Twin.Same.L004_3
+public import LeapRefinement.Host.Twin.Same.L004_6
 public import LeapRefinement.Host.Twin.Same.L005_0
 public import LeapRefinement.Host.Twin.Same.L005_1
-public import LeapRefinement.Host.Twin.Same.L005_5
+public import LeapRefinement.Host.Twin.Same.L005_2
 import all Aeneas.Std.Alloc.Vec.IntoIter
 meta import LeapRefinement.Host.SameCores
 
 @[expose] public section
 
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.Nested.source_error_loop0
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.Nested.source_error_loop1
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.computed_head
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.dependencies.check
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.find_nested_key_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.fresh_universe
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.ind_app.closure_3.Insts.CoreOpsFunctionFnMutTupleShared0U32Bool.call_mut
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.has_occ_any
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.has_recursive_ctor
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.independent
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.may_have_nested_loop0_loop0_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.params_within
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.reject_block_nested_names
-derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.reject_omitted_reductions_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.reject_block_nested_names_loop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.signature_binder_origins
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.inductive.unannotated
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.native.Closure.of
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.nbe.Engine.absent_arguments
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.nbe.Engine.exact_vars
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.nbe.Engine.is_level_zero
+derive_same_for LeapRefinement.Host.Twin.Bodies.L006_1 Kernel.nbe.Engine.levels_eq_loop
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L006_1

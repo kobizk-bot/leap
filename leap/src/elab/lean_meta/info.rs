@@ -35,6 +35,14 @@ pub(super) struct Projection {
     next_level: usize,
 }
 
+/// A context requested by a tree owns its Lean value. On the way there keep just
+/// the new declaration, so the hash map and array can extend in place. A second
+/// visit promotes the prefix to a full context, bounding each step to two pushes.
+enum LocalPrefix {
+    Step(Obj<Opt<lean::LocalDecl>>),
+    Full(Obj<lean::LocalContext>),
+}
+
 /// One conversion: its materialized objects, each map holding one reference.
 pub struct Conv {
     /// `_uniq`, the prefix of the names the conversion gives the engine's free variables, metavariables and
@@ -54,8 +62,8 @@ pub struct Conv {
     ngen_prefix: Obj<lean::Name>,
     exprs: FxHashMap<u32, Obj<lean::Expr>>,
     levels: FxHashMap<u32, Obj<lean::Level>>,
-    lctxs: FxHashMap<u32, Obj<lean::LocalContext>>,
-    raw_lctxs: FxHashMap<u32, Obj<lean::LocalContext>>,
+    lctxs: FxHashMap<u32, LocalPrefix>,
+    raw_lctxs: FxHashMap<u32, LocalPrefix>,
     tactic_history: History,
     tactic_contexts: FxHashMap<TacticVersion, usize>,
     pending_contexts: Vec<(TacticVersion, TacticRoots, Shell, Obj<MetavarContext>)>,
@@ -743,21 +751,25 @@ impl Conv {
             return super::state::lean_lctx(rt, c);
         }
         let lookup = if raw { &self.raw_lctxs } else { &self.lctxs };
-        if let Some(l) = lookup.get(&c.0) {
-            return Ok(l.clone());
-        }
-        let mut suffix: smallvec::SmallVec<[(Ctx, u32); 16]> = smallvec::SmallVec::new();
+        let mut suffix = smallvec::SmallVec::<[_; 16]>::new();
         let mut prefix = c;
-        while !lookup.contains_key(&prefix.0) {
-            let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break };
-            suffix.push((prefix, x));
+        let mut l = loop {
+            let step = match lookup.get(&prefix.0) {
+                Some(LocalPrefix::Full(l)) => break l.clone(),
+                Some(LocalPrefix::Step(slot)) => Some(slot.clone()),
+                None => None,
+            };
+            let Some((prev, x)) = rt.elab().m.ctx_tail(prefix) else { break state::lctx_empty_obj() };
+            suffix.push((prefix, x, step));
             prefix = prev;
-        }
-        let mut l = match lookup.get(&prefix.0) {
-            Some(l) => l.clone(),
-            None => state::lctx_empty_obj(),
         };
-        for (ctx, x) in suffix.into_iter().rev() {
+        for (ctx, x, step) in suffix.into_iter().rev() {
+            if let Some(slot) = step {
+                l = state::lctx_reuse_slot(l, slot);
+                let cache = if raw { &mut self.raw_lctxs } else { &mut self.lctxs };
+                cache.insert(ctx.0, LocalPrefix::Full(l.clone()));
+                continue;
+            }
             let d = rt.elab().m.fdecl(x).clone();
             let id = self.fvar(rt, x);
             let un = syntax::lean_name_owned(&mut rt.host, d.name);
@@ -773,8 +785,14 @@ impl Conv {
                     state::lctx_mk_let_decl(l, id, un, ty, v, d.nondep, kind.lean_index() as u8)
                 }
             };
+            // mkAuxDecl also extends auxDeclToFullName, which a slot alone cannot reproduce.
+            let entry = if ctx == c || matches!(d.kind, crate::meta::LocalKind::AuxDecl(Some(_))) {
+                LocalPrefix::Full(l.clone())
+            } else {
+                LocalPrefix::Step(state::pa_last(l.borrow().decls()).expect("just appended a declaration").to_owned())
+            };
             let cache = if raw { &mut self.raw_lctxs } else { &mut self.lctxs };
-            cache.insert(ctx.0, l.clone());
+            cache.insert(ctx.0, entry);
         }
         Ok(l)
     }
@@ -1183,9 +1201,12 @@ impl Conv {
         for (old, new) in projection_delta(old_exprs, &projection.exprs, |d| d.0) {
             let i = new.or(old).expect("a declaration to update").0;
             let mut id_cache: Option<Obj<lean::Name>> = None;
-            if let Some((_, d, _, _)) = new
-                && decls.get(&i) != Some(d)
-            {
+            if let Some((_, d, _, _)) = new && !d.declared() {
+                if decls.remove(&i).is_some() {
+                    let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
+                    m = state::erase_field(m, state::mctx::DECLS, id.borrow());
+                }
+            } else if let Some((_, d, _, _)) = new && decls.get(&i) != Some(d) {
                 let id = id_cache.get_or_insert_with(|| self.mvar(rt, i));
                 let user = syntax::lean_name_owned(&mut rt.host, d.user_name);
                 let lctx = self.local_context(rt, d.lctx, true)?;
@@ -1283,10 +1304,10 @@ impl Conv {
                 Self::var(&self.lmvar_prefix, self.var_bases[2], i)
             };
             if let Some(&(_, depth, _)) = new
-                && ldecls.get(&i) != Some(&depth)
+                && ldecls.get(&i).copied().unwrap_or(u32::MAX) != depth
             {
                 let id = id_cache.get_or_insert_with(|| make_id(rt));
-                m = state::add_level_decl(m, id.borrow(), depth, i as usize);
+                m = state::project_level_decl(m, id.borrow(), depth, || i as usize);
                 ldecls.insert(i, depth);
             }
             let value = new.and_then(|d| d.2);
@@ -1311,8 +1332,8 @@ impl Conv {
             }
         }
         // A name can be shared by several metavariables. Rebuild its table in declaration order when the names change.
-        let old_names = old_exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
-        let new_names = projection.exprs.iter().filter(|d| !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
+        let old_names = old_exprs.iter().filter(|d| d.1.declared() && !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
+        let new_names = projection.exprs.iter().filter(|d| d.1.declared() && !d.1.user_name.is_anon()).map(|d| (d.0, d.1.user_name));
         if !old_names.eq(new_names.clone()) {
             let empty = match &empty_mctx {
                 Some(e) => e,
@@ -1325,8 +1346,8 @@ impl Conv {
                 m = state::add_user_name(m, name, id.borrow());
             }
         }
-        max_expr = max_expr.max(projection.exprs.last().map_or(0, |d| d.0 as usize + 1));
-        max_level = max_level.max(projection.levels.last().map_or(0, |d| d.0 as usize + 1));
+        max_expr = max_expr.max(projection.exprs.iter().rev().find(|d| d.1.declared()).map_or(0, |d| d.0 as usize + 1));
+        max_level = max_level.max(projection.levels.iter().rev().find(|d| d.1 != u32::MAX).map_or(0, |d| d.0 as usize + 1));
         m = state::with_counters(m, max_expr, max_level);
         let out = m.clone();
         self.last_projection = Some(Projection {
@@ -2886,6 +2907,55 @@ mod tests {
 
     #[test]
     #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frozen_assignments_follow_undeclared_pending_variables() {
+        use crate::elab::lean_meta::lend::Lend as _;
+        use crate::meta::{MKind, projection::TacticVersion};
+        use super::super::phm;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            meta.rt.with_test_elab(&mut elab, |rt| {
+                let mut conv = Conv::new(std::array::from_fn(|_| Obj::<lean::Name>::of_str("_uniq")),
+                    [0; 3], Obj::scalar(0), None, None, false, false);
+                let m = &mut rt.elab().m;
+                let prop = m.st.prop();
+                let one = m.st.lv.succ(Level(0));
+                let ty = m.st.sort(one);
+                let tag = m.n("goal");
+                let x = m.new_mvar_named(ty, MKind::Natural, tag);
+                let y = m.new_mvar(ty, MKind::Natural);
+                let E::MVar(a) = m.st.get(x) else { unreachable!() };
+                let E::MVar(b) = m.st.get(y) else { unreachable!() };
+                m.assign(a, prop);
+                m.assign_delayed(b, vec![], a);
+                let before = TacticVersion::capture(m);
+                m.undeclare_mvar(a, tag);
+                m.undeclare_mvar(b, tag);
+                let erased = TacticVersion::capture(m);
+                let mut history = History::default();
+                let ax = conv.mvar(rt, a);
+                let by = conv.mvar(rt, b);
+                let name = syntax::lean_name_owned(&mut rt.host, tag);
+                for (version, declared, next) in [(&erased, false, 0), (&before, true, b + 1), (&erased, false, b + 1)] {
+                    let snapshot = version.project(&mut rt.elab().m, &mut history, vec![y], &[]);
+                    let mctx = conv.projected_context(rt, Rc::new(snapshot)).unwrap();
+                    let m = mctx.borrow();
+                    assert_eq!(m.mvar_counter().small(), Some(next as usize));
+                    assert_eq!(phm::id_value(m.decls(), ax.borrow()).is_some(), declared);
+                    assert_eq!(phm::id_value(m.decls(), by.borrow()).is_some(), declared);
+                    assert_eq!(phm::name_value(m.user_names(), name.borrow()).is_some(), declared);
+                    assert!(phm::id_value(m.e_assignment(), ax.borrow()).is_some());
+                    assert!(phm::id_value(m.d_assignment(), by.borrow()).unwrap().mvar_id_pending().eq(ax.borrow()));
+                }
+            });
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
     fn info_nodes_release_their_temporary_children() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
             super::super::set_imports(&["Lean".into()]);
@@ -2899,6 +2969,78 @@ mod tests {
             assert!(!child.is_exclusive());
             drop(node);
             assert!(child.is_exclusive());
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frozen_levels_follow_declaration_erasure_and_reinsertion() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let prefix = Obj::<lean::Name>::of_str("_uniq");
+            let id = Conv::var(&prefix, 0, 3);
+            let mut conv = Conv::new(std::array::from_fn(|_| prefix.clone()), [0; 3], Obj::scalar(0), None, None, false, false);
+            for (depth, next) in [(u32::MAX, 0), (0, 4), (u32::MAX, 4), (1, 4)] {
+                let projection = Rc::new(Metavariables {
+                    depth: 0, level_assign_depth: 0, exprs: vec![], levels: vec![(3, depth, None)], fvar_assignments: im::OrdMap::new(),
+                });
+                let m = conv.projected_context(&mut meta.rt, projection).unwrap();
+                let decl = super::super::phm::id_value(m.borrow().l_decls(), id.borrow());
+                assert_eq!(decl.is_some(), depth != u32::MAX);
+                assert_eq!(conv.last_projection.as_ref().unwrap().next_level, next);
+            }
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn frozen_local_contexts_share_slots_across_branches() {
+        use crate::elab::lean_meta::lend::Lend as _;
+        use crate::expr::BI;
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            super::super::set_imports(&["Lean".into()]);
+            let mut meta = super::super::Meta::<crate::meta::Meta>::load().expect("meta image");
+            let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
+                crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default(),
+            ));
+            meta.rt.with_test_elab(&mut elab, |rt| {
+                let mut conv = Conv::new(std::array::from_fn(|_| Obj::<lean::Name>::of_str("_uniq")),
+                    [0; 3], Obj::scalar(0), None, None, false, false);
+                let m = &mut rt.elab().m;
+                let ty = m.st.sort(Level(0));
+                let name = m.n("rec");
+                m.push_lean_local(name, ty, None, BI::Default, false, crate::meta::LocalKind::AuxDecl(Some(name)));
+                let aux = m.lctx();
+                let mut chain = Vec::new();
+                for i in 0..64 {
+                    let name = m.n(&format!("x{i}"));
+                    m.push_local_raw(name, ty, (i == 16).then_some(ty), BI::Default);
+                    chain.push(m.lctx());
+                }
+                let fork = chain[31];
+                m.set_lctx(fork);
+                let name = m.n("sibling");
+                m.push_local_raw(name, ty, None, BI::Implicit);
+                let sibling = m.lctx();
+
+                for raw in [false, true] {
+                    let a = conv.local_context(rt, chain[63], raw).unwrap();
+                    let cache = if raw { &conv.raw_lctxs } else { &conv.lctxs };
+                    assert!(matches!(cache[&aux.0], LocalPrefix::Full(_)));
+                    assert!(matches!(cache[&fork.0], LocalPrefix::Step(_)));
+                    let b = conv.local_context(rt, sibling, raw).unwrap();
+                    let prefix = conv.local_context(rt, fork, raw).unwrap();
+                    assert!(prefix.borrow().same(conv.local_context(rt, fork, raw).unwrap().borrow()));
+                    assert!(a.borrow().aux_decl_to_full_name().same(b.borrow().aux_decl_to_full_name()));
+                    let (mut left, mut right) = (Vec::new(), Vec::new());
+                    state::pa_elems(a.borrow().decls(), &mut left);
+                    state::pa_elems(b.borrow().decls(), &mut right);
+                    assert_eq!((left.len(), right.len()), (65, 34));
+                    for i in 0..33 { assert!(left[i].same(right[i])); }
+                    assert!(!left[33].same(right[33]));
+                }
+            });
         }).unwrap().join().unwrap();
     }
 

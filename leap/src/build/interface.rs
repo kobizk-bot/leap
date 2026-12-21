@@ -396,6 +396,7 @@ fn record_is_private_only(names: &Names, rec: &Record, exported_names: &FxHashSe
         | Record::Congr { name: n, .. }
         | Record::FunIndInfo { name: n, .. }
         | Record::StructuralRec { name: n, .. }
+        | Record::MethodSpecs { name: n, .. }
         | Record::Ext { name: n, .. }
         | Record::Refl { name: n, .. }
         | Record::PartialFixpointMonotone { name: n, .. }
@@ -943,7 +944,7 @@ enum RecordBucketKind {
 }
 
 const ORDERED_BUCKETS: usize = 22;
-const MAP_BUCKETS: usize = 12;
+const MAP_BUCKETS: usize = 13;
 const SET_BUCKETS: usize = 3;
 
 fn classify_record(r: &Record) -> RecordBucketKind {
@@ -983,6 +984,7 @@ fn classify_record(r: &Record) -> RecordBucketKind {
         Record::StructuralRec { .. } => RecordBucketKind::UnorderedMap(9),
         Record::NoIndex { .. } => RecordBucketKind::UnorderedMap(10),
         Record::DeprecatedArg { .. } => RecordBucketKind::UnorderedMap(11),
+        Record::MethodSpecs { .. } => RecordBucketKind::UnorderedMap(12),
         Record::Tag(..) => RecordBucketKind::UnorderedSet(0),
         Record::ExtraModUse { .. } => RecordBucketKind::UnorderedSet(1),
         Record::IndirectModUse { .. } => RecordBucketKind::UnorderedSet(2),

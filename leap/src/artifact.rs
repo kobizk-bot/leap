@@ -403,11 +403,14 @@ impl<'a> R<'a> {
     fn u32(&mut self) -> Result<u32, String> { Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap())) }
     fn u64(&mut self) -> Result<u64, String> { Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap())) }
     fn hash(&mut self) -> Result<Hash, String> { Ok(self.take(32)?.try_into().unwrap()) }
-    fn str(&mut self) -> Result<String, String> {
+    fn str_slice(&mut self) -> Result<&'a str, String> {
         let n = self.u32()? as usize;
-        let s = std::str::from_utf8(self.take(n)?).map_err(|e| format!("artifact name: {e}"))?.to_string();
+        let s = std::str::from_utf8(self.take(n)?).map_err(|e| format!("artifact name: {e}"))?;
         self.take(self.at.next_multiple_of(8) - self.at)?;
         Ok(s)
+    }
+    fn str(&mut self) -> Result<String, String> {
+        self.str_slice().map(str::to_owned)
     }
 }
 
@@ -678,6 +681,34 @@ impl Artifact {
         let directory_at = self.directory.header_len - 8 - 56 * self.directory.entries.len();
         if r.at != directory_at { return Err(format!("{}: its manifest ends at {}, not at the directory, {directory_at}", self.path.display(), r.at)); }
         Ok(manifest)
+    }
+
+    /// Whether the artifact's manifest equals `expected` (in order), without allocating strings or a `Vec<Import>`.
+    /// Validates the manifest's binary framing identically to [`Artifact::manifest`].
+    pub fn manifest_matches<'a>(
+        &self,
+        mut expected: impl Iterator<Item = (&'a str, Hash, bool)>,
+    ) -> Result<bool, String> {
+        let mut r = R { b: &self.map[..self.directory.header_len], at: self.directory.manifest_at };
+        let n = r.u32()? as usize;
+        let mut matched = true;
+        for _ in 0..n {
+            let hash = r.hash()?;
+            let flags = r.u32()?;
+            if flags > 1 { return Err(format!("import flags {flags}")); }
+            let module = r.str_slice()?;
+            if matched {
+                match expected.next() {
+                    Some((em, eh, es)) if em == module && eh == hash && es == (flags != 0) => {}
+                    _ => matched = false,
+                }
+            }
+        }
+        let directory_at = self.directory.header_len - 8 - 56 * self.directory.entries.len();
+        if r.at != directory_at {
+            return Err(format!("{}: its manifest ends at {}, not at the directory, {directory_at}", self.path.display(), r.at));
+        }
+        Ok(matched && expected.next().is_none())
     }
 
     /// [`Artifact::read_header`] of the file of `len` bytes of the artifact `hash`: complete, or else the partial
@@ -960,6 +991,11 @@ mod tests {
         a.verify().unwrap();
         assert_eq!(a.header, header());
         assert_eq!(a.manifest().unwrap(), manifest());
+        let expected = manifest();
+        assert!(a.manifest_matches(expected.iter().map(|i| (i.module.as_str(), i.hash, i.stand_in))).unwrap());
+        assert!(!a.manifest_matches(expected[..1].iter().map(|i| (i.module.as_str(), i.hash, i.stand_in))).unwrap());
+        assert!(!a.manifest_matches(expected.iter().rev().map(|i| (i.module.as_str(), i.hash, i.stand_in))).unwrap());
+        assert!(!a.manifest_matches(expected.iter().map(|i| (i.module.as_str(), i.hash, !i.stand_in))).unwrap());
         assert_eq!(a.section(Section::Constants).unwrap(), b"consts");
         assert_eq!(a.section(Section::Entries).unwrap(), &region[..]);
         assert_eq!(a.section(Section::Records).unwrap(), b"");

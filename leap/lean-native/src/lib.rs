@@ -725,10 +725,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("work")).unwrap();
 
-        let mk_nullary_str = |name: &str, text: &str| -> Obj<IrDecl> {
+        let mk_nullary = |name: &str, e: Obj<IrExpr>| -> Obj<IrDecl> {
             let xs: Obj<Array<IrParam>> = Obj::array(std::iter::empty()).downcast().unwrap();
-            let s = Obj::<Str>::string_of(text);
-            let e = Obj::<IrExpr>::lit(Obj::<IrLitVal>::str_(s));
             let body = Obj::<IrFnBody>::vdecl(
                 Obj::<Nat>::small(1),
                 Obj::<IrType>::object(),
@@ -738,6 +736,9 @@ mod tests {
             let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
             let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
             Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), body, info)
+        };
+        let mk_nullary_str = |name: &str, text: &str| {
+            mk_nullary(name, Obj::<IrExpr>::lit(Obj::<IrLitVal>::str_(Obj::<Str>::string_of(text))))
         };
         let mk_const_caller = |name: &str, callee: &str| -> Obj<IrDecl> {
             let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
@@ -818,8 +819,18 @@ mod tests {
         let lib = dir.join("test_replace_warm.so");
         link(&bin, &dir.join("work"), &symbols, &prims, &objects, &lib, false).unwrap();
 
+        lean_rt::prim! {
+            fn shared_string(_rt) -> Obj<Str> {
+                let s = Obj::<Str>::string_of("shared");
+                s.mark_mt();
+                Ok(s)
+            }
+        }
+        let make_shared = mk_nullary_str("InterpConst.makeShared", "shared");
         let setup_rt = || {
             let mut rt = Rt::new(TestHost);
+            rt.over_typed("InterpConst.makeShared", shared_string());
+            rt.add_ir_decl(make_shared.borrow());
             rt.add_ir_decl(decl_const_caller.borrow());
             rt.add_ir_decl(decl_const_v1.borrow());
             rt.add_ir_decl(decl_pap_caller.borrow());
@@ -862,6 +873,19 @@ mod tests {
         assert_eq!(res_const.borrow().str(), "after-replace", "warmed constant slot must be invalidated on replace_ir_decl");
         let cl2 = rt2.call_values(f_make2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
         assert_eq!(cl2.borrow().closure().unwrap().arity(), 3, "warmed PAP arity must be invalidated on replace_ir_decl");
+
+        // A shared constant owns one reference and each native call must own another.
+        let args = Obj::array(std::iter::empty()).downcast().unwrap();
+        let shared = mk_nullary("InterpConst.val", Obj::<IrExpr>::fap(Obj::<Name>::of_str("InterpConst.makeShared"), args));
+        rt2.replace_ir_decl(shared.borrow());
+        let mut read = || rt2.call_values(f_get2, vec![lean_rt::typed::Value::Obj(Obj::scalar(0))]).unwrap();
+        let first = read();
+        assert_eq!(first.borrow().ref_count(), -2);
+        let second = read();
+        assert!(first.borrow().same(second.borrow()));
+        assert_eq!(first.borrow().ref_count(), -3);
+        drop(second);
+        assert_eq!(first.borrow().ref_count(), -2);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
