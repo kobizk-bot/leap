@@ -23,7 +23,8 @@ def generate(root: Path):
     slices = tests / "slices"
     slices.mkdir()
     for module, name in (("Trace", "trace_chain"), ("Borrow", "borrow_eq_one_iff"),
-                         ("Enumeration", "resolve_max_zero")):
+                         ("Enumeration", "resolve_max_zero"), ("Probe", "probeAfterMiss"),
+                         ("Probe", "probeRepeatedHead"), ("Tail", "tailEq")):
         source = KERNEL / "tests" / "slices" / (module + ".lean")
         (slices / (name + ".ndjson")).write_bytes(export(source, [name]))
     gate = KERNEL / "tests" / "lean-deviations" / "Gate.lean"
