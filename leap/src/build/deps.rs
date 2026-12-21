@@ -1750,7 +1750,7 @@ mod tests {
         std::fs::write(dir.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).unwrap();
         std::fs::write(dir.join("modules.txt"), manifest).unwrap();
         std::fs::write(dir.join("head.jsonl"), "").unwrap();
-        std::fs::write(dir.join(super::BUILTIN_PARSER), "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(dir.join(super::BUILTIN_PARSER), "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         if let Some(core) = core { std::fs::write(dir.join("core-id"), format!("{core}\n")).unwrap(); }
     }
 
@@ -1791,7 +1791,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
 
         let base_dir = dir.join("base");
         empty(&head, &parse, &base_dir);
@@ -1803,7 +1803,7 @@ mod tests {
         std::fs::create_dir_all(target.join("artifacts")).unwrap();
         std::fs::write(target.join("modules.txt"), "").unwrap();
         std::fs::write(target.join("head.jsonl"), "").unwrap();
-        std::fs::write(target.join(BUILTIN_PARSER), "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(target.join(BUILTIN_PARSER), "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         assert!(!DependencySet::is_complete(&target), "set missing format must not be treated as complete");
 
         // Writing over an incomplete target replaces it cleanly and yields a loadable set.
@@ -1830,7 +1830,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -1888,7 +1888,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -2006,7 +2006,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let empty_dir = dir.join("empty");
         super::empty(&head, &parse, &empty_dir);
 
@@ -2077,7 +2077,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let empty_dir = dir.join("empty");
         empty(&head, &parse, &empty_dir);
         let empty_loaded = DependencySet::load(&empty_dir);
@@ -2193,7 +2193,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let store = dir.join("store");
         std::fs::create_dir_all(&store).unwrap();
 

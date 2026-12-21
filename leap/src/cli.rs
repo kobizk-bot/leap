@@ -12857,7 +12857,7 @@ package dep
         let head = tmp.path().join("head.jsonl");
         let parse = tmp.path().join("parse.json");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = tmp.path().join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base = crate::build::deps::DependencySet::load(&base_dir);
@@ -12933,7 +12933,7 @@ package dep
         let head = tmp.path().join("head.jsonl");
         let parse = tmp.path().join("parse.json");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = tmp.path().join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base_set = crate::build::deps::DependencySet::load(&base_dir);
@@ -13132,7 +13132,7 @@ package dep
         let parse = root.join("parse.jsonl");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
 
         // Simulate an incomplete cached resolver entry left behind without `set/format`.
         let dir = root.join("resolver/abc123");
@@ -14121,7 +14121,7 @@ package dep
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -14295,7 +14295,7 @@ package dep
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");
