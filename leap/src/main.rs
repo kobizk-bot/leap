@@ -39,13 +39,13 @@ fn main() {
     stack::run(command)
 }
 
-/// Flush standard streams, run registered temporary-directory cleanups, and exit without walking
-/// thread-local Lean runtime state or `dlclose`-ing the native library.
+/// Flush standard streams and open C `stdio` streams, run registered temporary-directory cleanups,
+/// and exit without walking thread-local Lean runtime state or `dlclose`-ing the native library.
 fn fast_exit(code: i32) -> ! {
     use std::io::Write;
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     leap_sys::process::run_registered_dir_cleanups();
-    leap_sys::process::exit_now(code)
+    leap_sys::process::exit_flushing_stdio(code)
 }
 
 fn command() {

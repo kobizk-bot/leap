@@ -256,11 +256,19 @@ pub fn isatty(fd: i32) -> bool {
     unsafe { libc::isatty(fd) == 1 }
 }
 
-/// End the process at once with exit code `code`, running no exit handlers.
+/// End the process at once with exit code `code`, running no exit handlers and not flushing C
+/// `stdio` streams (async-signal-safe).
 pub fn exit_now(code: i32) -> ! {
     crate::allocator::profile_flush();
     // SAFETY: `_exit` takes no memory and does not return.
     unsafe { libc::_exit(code) }
+}
+
+/// Flush all open C `stdio` output streams and end the process at once with exit code `code`,
+/// running no exit handlers. Must not be called from a signal handler.
+pub fn exit_flushing_stdio(code: i32) -> ! {
+    crate::stdio::flush_all();
+    exit_now(code)
 }
 
 /// Clock ticks per second (`_SC_CLK_TCK`).
@@ -742,6 +750,53 @@ mod tests {
         run_registered_dir_cleanups();
         assert!(dir.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exit_flushing_stdio_flushes_unclosed_c_streams() {
+        let base = std::env::temp_dir().join(format!("leap-sys-flush-{}", std::process::id()));
+        let flushed = base.with_extension("flushed");
+        let raw = base.with_extension("raw");
+        let _ = std::fs::remove_file(&flushed);
+        let _ = std::fs::remove_file(&raw);
+        let payload = b"buffered c stdio payload";
+
+        let run_child = |path: &std::path::Path, flush: bool| {
+            let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+            match fork_process().unwrap() {
+                None => {
+                    let stream = crate::stdio::Stream::open(
+                        &c_path,
+                        libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+                        c"wb",
+                        true,
+                    )
+                    .unwrap();
+                    let (ok, _) = stream.write(payload);
+                    assert!(ok);
+                    // Simulate a global Lean handle left open across process exit.
+                    std::mem::forget(stream);
+                    if flush {
+                        exit_flushing_stdio(0);
+                    } else {
+                        exit_now(0);
+                    }
+                }
+                Some(pid) => {
+                    let status = wait(pid).unwrap();
+                    assert!(libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0);
+                }
+            }
+        };
+
+        run_child(&flushed, true);
+        assert_eq!(std::fs::read(&flushed).unwrap(), payload);
+
+        run_child(&raw, false);
+        assert!(std::fs::read(&raw).unwrap().is_empty());
+
+        let _ = std::fs::remove_file(&flushed);
+        let _ = std::fs::remove_file(&raw);
     }
 
     #[test]

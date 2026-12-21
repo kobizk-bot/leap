@@ -48,7 +48,7 @@ impl Stream {
     }
     /// `fflush`: its result and `errno`.
     pub fn flush(&self) -> (i32, i32) {
-        (unsafe { libc::fflush(self.fp) }, errno())
+        flush_fp(self.fp)
     }
     /// Read at most `n` bytes into `buf`: whether the stream is at its end (which is cleared), and `errno`.
     pub fn read(&self, buf: &mut Vec<u8>, n: usize) -> (bool, i32) {
@@ -112,6 +112,16 @@ impl Stream {
     pub fn is_regular(&self) -> bool {
         self.regular
     }
+}
+
+/// Flush every open C `stdio` output stream (`fflush(NULL)`). Must not be called from a signal handler.
+pub fn flush_all() {
+    let _ = flush_fp(std::ptr::null_mut());
+}
+
+fn flush_fp(fp: *mut libc::FILE) -> (i32, i32) {
+    // SAFETY: `fp` is either a valid owned `FILE*` or `NULL` (flushing all open output streams).
+    (unsafe { libc::fflush(fp) }, errno())
 }
 
 /// The calling thread's `errno`.
