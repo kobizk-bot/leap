@@ -858,5 +858,5 @@ fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
 /// `runParserCategory`, `collectTokens`, and `collectKinds`.
 #[test]
 fn lazy_imported_parsers_match_stock_when_forced() {
-    check_project(&[("CompPoly", include_str!("../fixtures/lazy_imported_parser.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
 }
