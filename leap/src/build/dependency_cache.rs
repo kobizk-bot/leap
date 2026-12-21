@@ -659,24 +659,9 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
         let mut artifacts = Vec::new();
         let mut entries = Vec::new();
         let mut bytes = 0;
-        if !had {
-            (artifacts, bytes) = stage_packs(server, &url, &manifest, &staging, progress)?;
-            // The index entries, which the manifest holds, each of an entry's form, under its key.
-            let index = staging.join("files/index");
-            std::fs::create_dir_all(&index).map_err(|e| format!("{}: {e}", index.display()))?;
-            for (name, entry) in &manifest.index {
-                let key = crate::artifact::of_hex(name).ok().filter(|key| crate::artifact::hex(key) == *name)
-                    .ok_or_else(|| format!("{url}: an index entry not named by its key: {name}"))?;
-                let artifact = entry["artifact"].as_str().is_some_and(|h| crate::artifact::of_hex(h).is_ok());
-                if !artifact || !entry["reads"].is_array() || !entry["messages"].is_string() {
-                    return Err(format!("{url}: {name}: not an index entry"));
-                }
-                let rel = Path::new("index").join(crate::artifact::hex(&key));
-                let to = staging.join("files").join(&rel);
-                std::fs::write(&to, serde_json::to_vec(entry).expect("an index entry")).map_err(|e| format!("{}: {e}", to.display()))?;
-                entries.push(rel);
-            }
-        }
+        // The packs stream in first, one after the other, and the derived packs right after them: the link carries them
+        // while the packs' artifacts are checked.
+        let streamed = if had { None } else { Some(stream_packs(server, &url, &manifest, &staging, progress)?) };
         // Of the package whose closure the workspace's set is, the pack of what the build derived from the set: one that
         // cannot be had leaves the package as it is.
         let derived = match (derived_marker, &manifest.derived) {
@@ -697,6 +682,25 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
                 }
             },
         };
+        if let Some((packs, streamed_bytes)) = streamed {
+            artifacts = check_packs(packs, &url, server)?;
+            bytes = streamed_bytes;
+            // The index entries, which the manifest holds, each of an entry's form, under its key.
+            let index = staging.join("files/index");
+            std::fs::create_dir_all(&index).map_err(|e| format!("{}: {e}", index.display()))?;
+            for (name, entry) in &manifest.index {
+                let key = crate::artifact::of_hex(name).ok().filter(|key| crate::artifact::hex(key) == *name)
+                    .ok_or_else(|| format!("{url}: an index entry not named by its key: {name}"))?;
+                let artifact = entry["artifact"].as_str().is_some_and(|h| crate::artifact::of_hex(h).is_ok());
+                if !artifact || !entry["reads"].is_array() || !entry["messages"].is_string() {
+                    return Err(format!("{url}: {name}: not an index entry"));
+                }
+                let rel = Path::new("index").join(crate::artifact::hex(&key));
+                let to = staging.join("files").join(&rel);
+                std::fs::write(&to, serde_json::to_vec(entry).expect("an index entry")).map_err(|e| format!("{}: {e}", to.display()))?;
+                entries.push(rel);
+            }
+        }
         Ok(Some((entries, artifacts, bytes, derived)))
     })();
     match result {
@@ -714,24 +718,42 @@ fn download_from(server: &str, key: &Hash, cache: &Path, derived: Option<&Depend
     }
 }
 
-/// The packs of the manifest `manifest` (at `url` on the server directory `server`) staged in `staging`, each in a
-/// directory of its own and checked against its SHA-256, no artifact in two of them: their artifacts and size.
-fn stage_packs(server: &str, url: &str, manifest: &Manifest, staging: &Path, progress: bool) -> Result<(Vec<StagedArtifact>, u64), String> {
-    let mut seen = std::collections::HashSet::new();
-    let mut artifacts = Vec::new();
+/// A pack of artifacts streamed in and checked against its SHA-256 ([`stream_pack`]), its artifacts not yet
+/// ([`check_packs`]): its URL, its directory and its files there.
+struct StreamedPack {
+    url: String,
+    root: PathBuf,
+    files: Vec<PathBuf>,
+}
+
+/// The packs of the manifest `manifest` (at `url` on the server directory `server`) streamed into `staging` one after the
+/// other, each in a directory of its own and checked against its SHA-256: they and their size.
+fn stream_packs(server: &str, url: &str, manifest: &Manifest, staging: &Path, progress: bool) -> Result<(Vec<StreamedPack>, u64), String> {
+    let mut packs = Vec::new();
     let mut bytes = 0;
     for (i, id) in manifest.packs.iter().enumerate() {
         if !is_sha256(id) { return Err(format!("{url}: a pack not named by a SHA-256: {id}")); }
         let pack_url = format!("{server}/{}", pack_path(id));
         let root = staging.join(format!("pack-{i}"));
         let (files, pack_bytes) = stream_pack(&pack_url, id, staging, &root, Role::Artifacts, progress)?;
-        for a in stage_pack(files, &pack_url, &root, server)? {
+        packs.push(StreamedPack { url: pack_url, root, files });
+        bytes += pack_bytes;
+    }
+    Ok((packs, bytes))
+}
+
+/// The artifacts of the streamed packs `packs` of the manifest at `url`, on the server directory `server`, each checked
+/// ([`stage_pack`]), no artifact in two of them.
+fn check_packs(packs: Vec<StreamedPack>, url: &str, server: &str) -> Result<Vec<StagedArtifact>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut artifacts = Vec::new();
+    for pack in packs {
+        for a in stage_pack(pack.files, &pack.url, &pack.root, server)? {
             if !seen.insert(a.hash) { return Err(format!("{url}: artifact {} in two packs", crate::artifact::hex(&a.hash))); }
             artifacts.push(a);
         }
-        bytes += pack_bytes;
     }
-    Ok((artifacts, bytes))
+    Ok(artifacts)
 }
 
 /// A published build of a binary that `leap cache get --baseline=ID` takes the dependencies of
@@ -850,7 +872,8 @@ pub(crate) fn fetch_artifacts(key: &Hash, cache: &Path, select: impl Fn(&str) ->
         let decoder = zstd::stream::read::Decoder::new(file).map_err(|e| format!("{url}: {e}"))?;
         let manifest: Manifest = serde_json::from_reader(std::io::BufReader::new(decoder)).map_err(|e| format!("{url}: {e}"))?;
         if !manifest.index.is_empty() || manifest.derived.is_some() { return Err(format!("{url}: not a baseline manifest of packs alone")); }
-        let (artifacts, _) = stage_packs(&server, &url, &manifest, &staging, progress)?;
+        let (packs, _) = stream_packs(&server, &url, &manifest, &staging, progress)?;
+        let artifacts = check_packs(packs, &url, &server)?;
         let selected: Vec<StagedArtifact> = artifacts.into_iter().filter(|a| select(&a.module)).collect();
         let mut modules = std::collections::HashSet::new();
         if let Some(a) = selected.iter().find(|a| !modules.insert(a.module.as_str())) {
