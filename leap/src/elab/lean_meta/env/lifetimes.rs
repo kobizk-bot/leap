@@ -679,7 +679,7 @@ pub(in crate::elab::lean_meta) fn warm_restored_keyed_decodes<C: Core>(rt: &mut 
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return Ok(false);
     }
-    let Some(&id) = rt.host.exts.module_names.ids.get(module) else {
+    let Some(&id) = rt.host.exts.artifacts.module_names.ids.get(module) else {
         return Ok(false);
     };
     if !warm_module_keyed_decodes(rt, id)? {
@@ -701,7 +701,7 @@ fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool
     if rt.host.exts.lane_mode || crate::build::recovery::in_lane() {
         return Ok(false);
     }
-    if rt.host.exts.module_entries.get(&id).is_none() {
+    if rt.host.exts.artifacts.module_entries.get(&id).is_none() {
         return Ok(false);
     }
     ensure_scoped_descrs(rt)?;
@@ -710,7 +710,7 @@ fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool
     };
     let mut todo: Vec<(usize, State, Vec<State>)> = Vec::new();
     {
-        let Some(parts) = rt.host.exts.module_entries.get(&id) else { return Ok(false); };
+        let Some(parts) = rt.host.exts.artifacts.module_entries.get(&id) else { return Ok(false); };
         let descrs = rt.host.exts.scoped_descrs.as_ref().expect("scoped descriptors");
         for (&idx, (descr, scoped)) in descrs {
             let decode = descr.ref_handle().field(2);
@@ -720,7 +720,7 @@ fn warm_module_keyed_decodes<C: Core>(rt: &mut Rt<H<C>>, id: ModuleId) -> R<bool
             let Ok(ext_name) = scoped.ref_handle().field(1).field(1).downcast::<lean_rt::views::Name>() else {
                 continue;
             };
-            let Some(ext_id) = rt.host.exts.ext_names.get(&lean_rt::name::to_string(ext_name)) else {
+            let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(&lean_rt::name::to_string(ext_name)) else {
                 continue;
             };
             let mut arrays: Vec<State> = Vec::new();
@@ -1078,6 +1078,10 @@ mod tests {
                 };
                 let (a, b, private_b) = (entry(0), entry(1), entry(2));
                 let empty = Persistent::of(Obj::array(std::iter::empty()).persist()).expect("persistent empty array");
+                // Use Lean's registered extension, but give the synthetic modules their own
+                // directory and table so a cached Lean image cannot supply their entries.
+                rt.host.im = Images::new(Vec::new());
+                rt.host.exts.image_entry_tables.remove(&name);
                 rt.host.exts.module_indices = FxHashMap::from_iter([("A".into(), 0), ("Gap".into(), 1), ("B".into(), 2)]);
                 rt.host.im.set_entry_directory(FxHashMap::from_iter([(name.as_str().into(), vec![
                     (0, [Some(a), Some(a)]), (1, [Some(empty), Some(empty)]), (2, [Some(b), Some(private_b)]),

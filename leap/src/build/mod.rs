@@ -29,6 +29,7 @@ pub(crate) mod par;
 pub(crate) mod partial;
 pub(crate) mod plan_cache;
 pub(crate) mod recovery;
+pub(crate) mod slim_image;
 pub(crate) mod toml_parse;
 pub(crate) mod toml_workspace;
 pub(crate) mod user_cache;
@@ -90,7 +91,7 @@ impl Inputs {
     #[allow(clippy::type_complexity)]
     pub fn layout_with_plan(
         &self,
-    ) -> (deps::DependencySet, layout::Layout, Option<(plan::Plan, Option<std::collections::HashMap<String, String>>)>) {
+    ) -> (deps::DependencySet, layout::Layout, Option<(plan::Plan, plan::RunPlanMeta)>) {
         let set = deps::DependencySet::load(self.deps());
         match self {
             Inputs::Stock { project, export, .. } => {
@@ -100,9 +101,9 @@ impl Inputs {
             }
             // The set is the toolchain's, whose frontend's builtin initializers the parser runs whatever a module imports.
             Inputs::Plan { plan, .. } => {
-                let (loaded, native_keys) = plan::Plan::load_with_native_keys(plan);
+                let (loaded, run_meta) = plan::Plan::load_for_run(plan);
                 let layout = layout::Layout::plan(&set, &loaded);
-                (set, layout, Some((loaded, native_keys)))
+                (set, layout, Some((loaded, run_meta)))
             }
         }
     }

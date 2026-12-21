@@ -16,6 +16,7 @@
 #![forbid(unsafe_code)]
 
 use super::MetaHost;
+use super::lend::Lend;
 use crate::build::const_section::ConstSection;
 use crate::core::Core;
 use crate::env::{Env, Kind, Store};

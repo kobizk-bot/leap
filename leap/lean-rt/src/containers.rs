@@ -9,6 +9,8 @@ use crate::obj::*;
 use crate::view::{Array, Str};
 use std::marker::PhantomData;
 
+pub mod transfer;
+
 /// Under `rc-check`, that `r` is a heap object of runtime kind `kind`, which a typed handle claims.
 #[inline(always)]
 fn checked(r: Ref<'_>, kind: u8) {
@@ -103,11 +105,8 @@ impl<T> Obj<Array<T>> {
         (a, v.expect("non-empty array"))
     }
     /// `Array.set!` without its panic: element `i` replaced by `v` when the array has one, else the array as it is.
-    pub fn set(mut self, i: usize, v: Obj<T>) -> Self {
-        if i < self.borrow().len() {
-            self.make_mut()[i] = v;
-        }
-        self
+    pub fn set(self, i: usize, v: Obj<T>) -> Self {
+        self.array_set(i, v)
     }
     /// `Array.pop`: the last element removed, or the empty array as it is.
     pub fn pop(self) -> Self {
@@ -581,22 +580,21 @@ pub enum ConcreteDiscrTrie<'a, T> {
 /// Owned Lean object roots verified free of mutable cells, tasks, and non-`Send` externals, with atomic refcounts.
 pub struct SendObjs(Vec<Obj>);
 
-// SAFETY: `SendObjs::try_new` verifies every reachable object outside immutable mapped images is either a scalar,
+// SAFETY: `SendObjs::try_new` and `transfer::Heap::publish` verify that every reachable object
+// outside immutable mapped images is either a scalar,
 // an immutable value (`Ctor`/`Array`/`Closure`/`String`/`ScalarArray`/`StructArray`/`BigNum`), or a sendable external
-// (`Ref::is_sendable_external`), refusing `Ref`/`Thunk`/`Task`/`Promise` and non-sync externals, and marks every root
-// multi-threaded (`mark_mt`) so shared reference counts are atomic.
+// (`Ref::is_sendable_external`). They exclude `Ref`/`Thunk`/`Task`/`Promise` and non-sync externals
+// and mark the shared graph multi-threaded so shared reference counts are atomic.
+// `Heap` describes paths to reader-owned objects separately, with scalar data
+// and slot indices. It retains no pointer to an unverified child.
 unsafe impl Send for SendObjs {}
 
 impl SendObjs {
     /// Verify `roots` are safe to move to another thread, mark every reachable object multi-threaded, and wrap them.
-    pub fn try_new(roots: Vec<Obj>, images: &crate::images::Images) -> Result<Self, &'static str> {
-        let mut ranges = Vec::new();
-        images.mapped_ranges(&mut ranges);
-        ranges.sort_unstable();
-        let in_image = |addr: usize| {
-            let i = ranges.partition_point(|r| r.0 <= addr);
-            i > 0 && addr < ranges[i - 1].1
-        };
+    pub fn try_new(roots: Vec<Obj>) -> Result<Self, &'static str> {
+        // The same mapped regions that mark_mt treats as immutable. The
+        // directory is process-wide and a worker can map new regions.
+        let mut regions = crate::obj::SpanLookup::new();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut pending: Vec<Ref<'_>> = roots.iter().map(Obj::borrow).collect();
         while let Some(o) = pending.pop() {
@@ -604,7 +602,7 @@ impl SendObjs {
                 continue;
             }
             let addr = o.addr();
-            if o.is_persistent() && in_image(addr) {
+            if regions.is_immutable(addr) {
                 continue;
             }
             if !seen.insert(addr) {
@@ -625,6 +623,7 @@ impl SendObjs {
                 _ => {}
             }
         }
+        drop(regions);
         for root in &roots {
             root.mark_mt();
         }
@@ -679,6 +678,55 @@ mod tests {
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&output.stderr).contains("array marked by `Array.markLinear` was used non-linearly"));
+    }
+
+    #[test]
+    fn array_set_handles_exclusive_shared_oob_and_linear_mark() {
+        let a = Obj::ctor(0, [Obj::scalar(1)], 0);
+        let b = Obj::ctor(0, [Obj::scalar(2)], 0);
+        let c = Obj::ctor(0, [Obj::scalar(3)], 0);
+        let rep = Obj::ctor(0, [Obj::scalar(4)], 0);
+
+        // Shared set copies other elements, skips touching overwritten element `b`, and preserves `shared`.
+        let arr = Obj::<Array<Any>>::array_of([a.clone(), b.clone(), c.clone()].into_iter());
+        let shared = arr.clone();
+        assert_eq!(a.borrow().ref_count(), 2);
+        assert_eq!(b.borrow().ref_count(), 2);
+        let updated = arr.set(1, rep.clone());
+        assert_ne!(updated.borrow().addr(), shared.borrow().addr());
+        assert!(updated.borrow().get(0).unwrap().same(a.borrow()));
+        assert!(updated.borrow().get(1).unwrap().same(rep.borrow()));
+        assert!(updated.borrow().get(2).unwrap().same(c.borrow()));
+        assert!(shared.borrow().get(1).unwrap().same(b.borrow()));
+        assert_eq!(a.borrow().ref_count(), 3);
+        assert_eq!(b.borrow().ref_count(), 2);
+        assert_eq!(c.borrow().ref_count(), 3);
+        assert_eq!(rep.borrow().ref_count(), 2);
+
+        // Exclusive set updates in place without copying and drops the replaced element.
+        let addr_before = updated.borrow().addr();
+        let updated = updated.set(1, Obj::scalar(9));
+        assert_eq!(updated.borrow().addr(), addr_before);
+        assert_eq!(rep.borrow().ref_count(), 1);
+        assert_eq!(updated.borrow().get(1).unwrap().unbox(), 9);
+
+        // Out-of-bounds set on a shared array is a no-op and does not copy.
+        let shared2 = updated.clone();
+        let oob = updated.set(99, rep.clone());
+        assert_eq!(oob.borrow().addr(), shared2.borrow().addr());
+        assert_eq!(rep.borrow().ref_count(), 1);
+
+        // Small and large arrays/strings destroy cleanly and release all elements.
+        let big = Obj::<Array<Any>>::array_of((0..80).map(|_| a.clone()));
+        assert_eq!(a.borrow().ref_count(), 83);
+        drop(big);
+        assert_eq!(a.borrow().ref_count(), 3);
+        let s_small = Obj::<Str>::string_of("short");
+        let s_big = Obj::<Str>::string_of(&"x".repeat(1000));
+        drop((s_small, s_big, oob, shared2, shared));
+        assert_eq!(a.borrow().ref_count(), 1);
+        assert_eq!(b.borrow().ref_count(), 1);
+        assert_eq!(c.borrow().ref_count(), 1);
     }
 
     struct Pending(std::cell::RefCell<Vec<u32>>);

@@ -4,6 +4,7 @@
 //! stock's elaboration of the command made, and the file's constants of these kinds that no command produced.
 //! The file is parsed by leap's parser with the stock-state scaffold (`parse-diff`'s), and the module's own
 //! constants of these kinds are hidden until a command produces them.
+use std::sync::Arc;
 use super::{Host, Out, R};
 use crate::elab::Elab;
 use crate::elab::syntax_cmds::elab_host::ParserView;
@@ -18,7 +19,6 @@ use crate::parse::state::{Entry, Export};
 use crate::parse::stx::Stx;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
-use std::rc::Rc;
 
 /// The command kinds this module elaborates, as the census names them.
 const KINDS: [&str; 7] = ["syntax", "syntaxAbbrev", "syntaxCat", "notation", "mixfix", "macro", "macro_rules"];
@@ -28,12 +28,12 @@ const TYPES: [&str; 5] = ["Lean.ParserDescr", "Lean.TrailingParserDescr", "Lean.
 
 struct Checker<'a> {
     e: &'a mut Elab<crate::meta::Meta>,
-    scope: Rc<Scope>,
+    scope: Arc<Scope>,
     aliases: &'a FxHashMap<Name, AliasInfo>,
     /// The module's own constants of the commands' kinds, hidden until produced.
     hidden: FxHashSet<Name>,
     made: FxHashMap<Name, Const>,
-    src: Rc<str>,
+    src: std::sync::Arc<str>,
     fresh: u64,
     /// The node kinds the file's commands declared so far.
     kinds: FxHashSet<Name>,
@@ -564,7 +564,7 @@ fn check_file(e: &mut Elab<crate::meta::Meta>, ps: &mut Parsers, export: &Export
         crate::core::Core::set_hidden(&mut e.m, &still);
         if let Some(s) = v.get("state") {
             let mut tables = crate::parse::parsers::PlainStore { st: &mut e.m.st, env: &e.m.env, ns: &ns };
-            apply_stock_state(ps, &mut Src::new(&mut tables, None), Rc::make_mut(fe.scopes.last_mut().unwrap()), s);
+            apply_stock_state(ps, &mut Src::new(&mut tables, None), Arc::make_mut(fe.scopes.last_mut().unwrap()), s);
         }
     }
     for n in &hidden {

@@ -5,11 +5,11 @@
 //! with its quotations expanded: the expansion needs the identifiers' source text, which only the parser's tree
 //! keeps.
 use super::{Host, R, arg, kind_is};
+use std::sync::Arc;
 use crate::name::{Name, Names, Part};
 use crate::parse::stx::Stx;
 use crate::syntax::{Info, Node, Pre, Syntax};
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
 
 /// An expansion of `stx` at `stx`'s source range, synthetic, as a macro expansion's result takes its reference's
 /// (`withRef`): what reads positions of the result (declaration ranges, error positions) sees the original's.
@@ -79,7 +79,7 @@ fn unmark_alternatives(stx: Syntax, app: Name, marks: &FxHashMap<Name, usize>, u
         return rhs.clone();
     }
     let children: Vec<_> = args.iter().map(|child| unmark_alternatives(child.clone(), app, marks, used)).collect();
-    if args.iter().zip(&children).all(|(old, new)| Rc::ptr_eq(&old.0, &new.0)) {
+    if args.iter().zip(&children).all(|(old, new)| Arc::ptr_eq(&old.0, &new.0)) {
         stx
     } else {
         Syntax::with_info(Node::Node(*kind, children), stx.1)
@@ -624,7 +624,7 @@ impl<'a, H: Host> Q<'a, H> {
     /// (the macro scopes belonging to the variable, not the fields), the namespaces it names, then the names the
     /// identifier was preresolved to already (`own`).
     pub fn preresolve(&mut self, val: Name, own: &[Pre]) -> Vec<Pre> {
-        let mut pre: Vec<Pre> = self.h.resolve_global(val).into_iter().map(|(c, fields)| Pre::Decl(c, fields.into_iter().map(Rc::from).collect())).collect();
+        let mut pre: Vec<Pre> = self.h.resolve_global(val).into_iter().map(|(c, fields)| Pre::Decl(c, fields.into_iter().map(std::sync::Arc::from).collect())).collect();
         let (mut id, scopes) = {
             let names = &mut self.h.st().names;
             if names.has_macro_scopes(val) {
@@ -641,7 +641,7 @@ impl<'a, H: Host> Q<'a, H> {
                 None => id,
             };
             if let Some(uid) = self.h.section_var_uid(full) {
-                pre.push(Pre::Decl(uid, projs.into_iter().map(Rc::from).collect()));
+                pre.push(Pre::Decl(uid, projs.into_iter().map(std::sync::Arc::from).collect()));
                 break;
             }
             projs.insert(0, s);
@@ -1706,7 +1706,7 @@ impl<H: Host> Q<'_, H> {
 }
 
 /// The text of the first atom of `stx`.
-fn first_atom(stx: &Stx) -> Option<std::rc::Rc<str>> {
+fn first_atom(stx: &Stx) -> Option<Arc<str>> {
     match stx {
         Stx::Atom(_, v) => Some(v.clone()),
         Stx::Node(_, _, args) => args.iter().find_map(first_atom),

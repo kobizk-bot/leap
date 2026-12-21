@@ -317,12 +317,14 @@ pub struct Slab<T: Copy, const LOCAL_CAP: usize> {
     ptr: *mut T,
     len: usize,
     plen: Cell<usize>,
+    published: Cell<usize>,
     persistent_capacity: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
 }
 
 /// A read-only prefix of the entries persisted at the time it was taken.
+#[derive(Clone)]
 pub struct PersistedSlab<T: Copy, const LOCAL_CAP: usize> {
     mapping: Arc<MapAllocation<T>>,
     len: usize,
@@ -340,7 +342,29 @@ impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
         let cap = LOCAL_CAP.checked_add(persistent_capacity).expect("slab capacity overflow");
         let mapping = MapAllocation::reserve(cap);
         let ptr = mapping.ptr;
-        Self { mapping, ptr, len: 0, plen: Cell::new(0), persistent_capacity, truncated: 0 }
+        Self { mapping, ptr, len: 0, plen: Cell::new(0), published: Cell::new(0), persistent_capacity, truncated: 0 }
+    }
+
+    /// Start a new independent pair of segments. A published prefix can
+    /// outlive the writer, in which case its reservation stays with it.
+    pub fn recycle(mut self, persistent_capacity: usize) -> Self {
+        let cap = LOCAL_CAP.checked_add(persistent_capacity).expect("slab capacity overflow");
+        if self.published.get() != 0 || Arc::get_mut(&mut self.mapping).is_none()
+            || cap > self.mapping.bytes / size_of::<T>()
+        {
+            return Self::new(persistent_capacity);
+        }
+        self.truncate(0);
+        let persisted = self.plen.replace(0);
+        let size = size_of::<T>();
+        if self.truncated * size > 1 << 20 {
+            self.release_unused();
+        }
+        if persisted * size > 1 << 20 {
+            self.mapping.release_pages(LOCAL_CAP * size + (1 << 20), (LOCAL_CAP + persisted) * size);
+        }
+        self.persistent_capacity = persistent_capacity;
+        self
     }
 
     #[inline(always)]
@@ -386,7 +410,16 @@ impl<T: Copy, const LOCAL_CAP: usize> Slab<T, LOCAL_CAP> {
         self.len += 1;
     }
 
+    /// Publish the part of the local segment kept across declarations.
+    /// No later rewind can make these slots writable again.
+    pub fn publish_prefix(&self, len: usize) -> MapPrefix<T> {
+        assert!(len <= self.len);
+        self.published.set(self.published.get().max(len));
+        MapPrefix { mapping: self.mapping.clone(), len }
+    }
+
     pub fn truncate(&mut self, n: usize) {
+        assert!(n >= self.published.get(), "truncating a published slab prefix");
         self.truncated = self.truncated.max(self.len);
         self.len = self.len.min(n);
     }
@@ -451,12 +484,20 @@ fn try_validate_str_table(bytes: &[u8], ends: &[u32]) -> bool {
         if end < prev || end > bytes.len() {
             return false;
         }
-        if std::str::from_utf8(&bytes[prev..end]).is_err() {
-            return false;
-        }
         prev = end;
     }
-    prev == bytes.len()
+    if prev != bytes.len() {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    for &end in ends {
+        if !text.is_char_boundary(end as usize) {
+            return false;
+        }
+    }
+    true
 }
 
 fn validate_str_table(bytes: &[u8], ends: &[u32]) {
@@ -464,8 +505,12 @@ fn validate_str_table(bytes: &[u8], ends: &[u32]) {
     for &end in ends {
         let end = end as usize;
         assert!(end >= prev && end <= bytes.len(), "bad string table offsets: {prev}..{end} in {}", bytes.len());
-        assert!(std::str::from_utf8(&bytes[prev..end]).is_ok(), "non-UTF-8 string table entry");
         prev = end;
+    }
+    let used = &bytes[..prev];
+    let text = std::str::from_utf8(used).expect("non-UTF-8 string table entry");
+    for &end in ends {
+        assert!(text.is_char_boundary(end as usize), "non-UTF-8 string table entry");
     }
 }
 
@@ -606,6 +651,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recycling_a_slab_never_reuses_a_live_view() {
+        let mut slab = Slab::<u32, 16>::new(4);
+        slab.push(1);
+        slab.persist(2);
+        let view = slab.persisted_prefix();
+        let mut slab = slab.recycle(3);
+        assert!(slab.is_empty());
+        assert_eq!(slab.plen(), 0);
+        slab.persist(3);
+        assert_eq!(view.as_slice(), &[2]);
+        slab.push(4);
+        let local = slab.publish_prefix(1);
+        let mut slab = slab.recycle(2);
+        slab.push(5);
+        assert_eq!(local.as_slice(), &[4]);
+        let ptr = slab.ptr;
+        let mut slab = slab.recycle(1);
+        assert_eq!(ptr, slab.ptr);
+        assert_eq!(slab.persistent_capacity(), 1);
+        slab = slab.recycle(6);
+        for i in 0..6 { slab.persist(i); }
+        assert_eq!(slab.persisted(), &[0, 1, 2, 3, 4, 5]);
+    }
+
+    #[test]
     fn slab_reclamation_preserves_live_partial_pages_and_persisted_terms() {
         const LOCAL_CAP: usize = 1 << 24;
         let mut slab = Slab::<u64, LOCAL_CAP>::new(1);
@@ -634,5 +704,40 @@ mod tests {
         slab.truncate(0);
         slab.release_unused();
         assert_eq!(*slab.at(LOCAL_CAP), 0x123456789);
+    }
+
+    #[test]
+    fn str_table_validation_checks_utf8_and_char_boundaries() {
+        assert!(try_validate_str_table(b"", &[]));
+        assert!(!try_validate_str_table(b"a", &[]));
+        validate_str_table(b"", &[]);
+        validate_str_table(b"trailing", &[]);
+
+        let s = "fooαβ🙂bar";
+        let b = s.as_bytes();
+        let e1 = "foo".len() as u32;
+        let e2 = "fooαβ".len() as u32;
+        let e3 = "fooαβ🙂".len() as u32;
+        let e4 = b.len() as u32;
+        assert!(try_validate_str_table(b, &[e1, e1, e2, e3, e4]));
+        validate_str_table(b, &[e1, e1, e2, e3, e4]);
+
+        // Splitting inside a multi-byte UTF-8 sequence must be rejected.
+        assert!(!try_validate_str_table(b, &[e1 + 1, e4]));
+        assert!(std::panic::catch_unwind(|| validate_str_table(b, &[e1 + 1, e4])).is_err());
+
+        // Non-monotonic or out-of-bounds ends must be rejected.
+        assert!(!try_validate_str_table(b, &[e2, e1, e4]));
+        assert!(!try_validate_str_table(b, &[e4 + 1]));
+        assert!(std::panic::catch_unwind(|| validate_str_table(b, &[e2, e1, e4])).is_err());
+
+        // Invalid UTF-8 bytes must be rejected.
+        let bad = [b'a', 0xff, b'b'];
+        assert!(!try_validate_str_table(&bad, &[1, 3]));
+        assert!(std::panic::catch_unwind(|| validate_str_table(&bad, &[1, 3])).is_err());
+
+        // Trailing bytes past the last offset are rejected by try_validate_str_table, ignored by validate_str_table.
+        assert!(!try_validate_str_table(&bad, &[1]));
+        validate_str_table(&bad, &[1]);
     }
 }

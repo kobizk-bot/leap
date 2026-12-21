@@ -140,6 +140,7 @@ impl Meta {
                 let modules = self.modules.as_ref().expect("local simp outside a module");
                 let module = modules.current.expect("local simp outside a module");
                 self.environment_generation += 1;
+                self.simp_entries.clear();
                 self.info.apply_record(&mut self.st.names, r, module, Some(depth), true);
                 true
             }
@@ -147,6 +148,7 @@ impl Meta {
                 let (set, depth, origins) = (*set, *depth, origins.to_vec());
                 let module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(crate::info::ALWAYS);
                 self.environment_generation += 1;
+                self.simp_entries.clear();
                 self.info.erase_simp(set, depth, module, origins);
                 true
             }

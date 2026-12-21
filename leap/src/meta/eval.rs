@@ -458,6 +458,14 @@ impl Meta {
     ) -> R<EvalOut> {
         let mut unfolds: u64 = 0;
         let mut head_reduced = false;
+        let can_cache_sunfold = unfold && !self.opts.diagnostics && (self.can_unfold_custom.is_none() || self.at_matcher);
+        let cache_bits = if can_cache_sunfold { self.whnf_cache_bits() } else { 0 };
+        let outer_let_mvar = if can_cache_sunfold {
+            Some(std::mem::replace(&mut self.whnf_let_mvar, false))
+        } else {
+            None
+        };
+        let mut sunfold_trail: SmallVec<[Expr; 16]> = SmallVec::new();
         let res = (|| -> R<EvalOut> {
             loop {
                 match self.st.get(val.e) {
@@ -868,7 +876,24 @@ impl Meta {
             Ok(EvalOut { val, spine, orig, kind })
         })();
         self.recursion_depth.current -= unfolds;
-        res
+        let let_mvar = if let Some(outer) = outer_let_mvar {
+            let lm = self.whnf_let_mvar;
+            self.whnf_let_mvar |= outer;
+            self.infer_dep_mvar |= lm;
+            lm
+        } else {
+            true
+        };
+        let mut out = res?;
+        if !sunfold_trail.is_empty() && !let_mvar && !self.whnf_aborted() {
+            let r = self.quote_val_spine(out.val, &out.spine, out.orig);
+            self.sync_reducibility();
+            for ce in sunfold_trail {
+                self.caches.whnf.insert((ce, self.transparency, cache_bits), r);
+            }
+            out = EvalOut { val: Val::closed(r), spine: Spine::new(), orig: Some(r), kind: out.kind };
+        }
+        Ok(out)
     }
 
     /// Evaluate `e` to weak head normal form using the explicit-substitution closure machine.

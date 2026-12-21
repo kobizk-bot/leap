@@ -107,6 +107,14 @@ pub trait Core: 'static {
     fn is_hidden(&self, n: Name) -> bool;
     /// See `Meta::branch_hides`.
     fn branch_hides(&self, n: Name) -> bool;
+    /// The installation selected by the current environment.
+    fn branch_installation(&self, n: Name) -> Option<u32>;
+    fn proof_parent(&self, n: Name) -> Option<(Name, usize)> {
+        self.env().proof_parent(self.st_ref(), n, |p| self.branch_installation(p))
+    }
+    fn proof_realization(&self, n: Name, public: bool) -> Option<(Name, usize, &Const)> {
+        self.env().proof_realization(n, public, |p| self.branch_installation(p))
+    }
     /// See `Meta::sees_name_in_view`.
     fn sees_name_in_view(&self, n: Name) -> bool;
     /// See `Meta::suspend_branch_view`.
@@ -215,7 +223,7 @@ pub trait Core: 'static {
     #[inline]
     fn const_value(&self, c: &Const) -> Option<Expr> { self.env().value(self.st_ref(), c) }
     #[inline]
-    fn thm_value(&self, v: &crate::env::LazyExpr) -> Expr { self.env().thm_value(self.st_ref(), v) }
+    fn thm_value(&self, v: &crate::env::LazyExpr) -> Option<Expr> { self.env().thm_value(self.st_ref(), v) }
     #[inline]
     fn wf_info(&self, n: Name) -> Option<&crate::env::WfEqnInfo> { self.env().wf_get(self.st_ref(), n) }
     #[inline]
@@ -261,6 +269,8 @@ pub trait Core: 'static {
     fn kernel_omit(&mut self, name: Name);
     /// See `Meta::abandon_commit`.
     fn abandon_commit(&mut self, name: Name);
+    /// A host failure precludes declaration recovery, even when Lean catches the error.
+    fn kernel_internal_failure(&self) -> Option<&str>;
     /// The structured exception of the last declaration the kernel refused, once.
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report>;
     /// Take up a record of `TermElab.lean meta` the current module adds (Lean's `modifyEnv` on an extension), in
@@ -320,7 +330,7 @@ pub trait Core: 'static {
     /// views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
     /// Bring the engine's entries back, with the records the native run added since `enter_entries`.
@@ -504,10 +514,22 @@ pub trait Core: 'static {
     fn delayed(&self, m: u32) -> Option<&Delayed>;
     fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32);
     fn clear_delayed(&mut self, m: u32);
+    /// Replace a metavariable's direct assignment by an equivalent one (path compression).
     fn reassign_pub(&mut self, m: u32, v: Expr);
+    /// Replace a universe metavariable's assignment by an equivalent one (path compression).
     fn lreassign_pub(&mut self, m: u32, l: Level);
+    /// Current length of the metavariable undo trail.
     fn trail_len(&self) -> usize;
+    /// Expression and universe metavariables compressed since trail index `from`.
     fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>);
+    /// Whether any expression metavariable has an active `Undo::Reassign` entry on the trail.
+    fn has_reassigned_mvars(&self) -> bool;
+    /// Whether any universe metavariable has an active `Undo::LReassign` entry on the trail.
+    fn has_reassigned_lmvars(&self) -> bool;
+    /// Whether expression metavariable `m` has an active `Undo::Reassign` entry on the trail.
+    fn is_reassigned_mvar(&self, m: u32) -> bool;
+    /// Whether universe metavariable `m` has an active `Undo::LReassign` entry on the trail.
+    fn is_reassigned_lmvar(&self, m: u32) -> bool;
     fn assign(&mut self, m: u32, v: Expr);
     /// Assign after checking the candidate against the metavariable's local context and occurs check.
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool>;
@@ -833,9 +855,10 @@ pub struct ImportRoot {
 pub enum EntriesSaved {
     Full {
         entries: crate::meta::localinst::EntriesSnapshot,
-        hints: Option<std::rc::Rc<crate::meta::unification_hint::Overlay>>,
+        hints: Option<std::sync::Arc<crate::meta::unification_hint::Overlay>>,
         overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
         overlay_red_hash: u64,
+        xcache: Option<crate::meta::xcache::XCache>,
     },
     SimpOnly,
 }
@@ -1012,6 +1035,9 @@ impl Core for Meta {
     fn branch_hides(&self, n: Name) -> bool {
         Meta::branch_hides(self, n)
     }
+    fn branch_installation(&self, n: Name) -> Option<u32> {
+        Meta::branch_installation(self, n)
+    }
     fn sees_name_in_view(&self, n: Name) -> bool {
         Meta::sees_name_in_view(self, n)
     }
@@ -1102,7 +1128,7 @@ impl Core for Meta {
         info.ty = self.st.persist(info.ty).expect("persistent structural type");
         info.value = self.st.persist(info.value).expect("persistent structural value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
-        self.env.structural.insert(name, info);
+        self.env.tables.structural.insert(name, info);
         self.environment_generation += 1;
     }
     fn register_wf_eqn(&mut self, name: Name, mut info: crate::env::WfEqnInfo) {
@@ -1111,7 +1137,7 @@ impl Core for Meta {
         info.ty = self.st.persist(info.ty).expect("persistent well-founded recursion type");
         info.value = self.st.persist(info.value).expect("persistent well-founded recursion value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
-        self.env.wf.insert(name, info);
+        self.env.tables.wf.insert(name, info);
         self.environment_generation += 1;
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
@@ -1157,7 +1183,7 @@ impl Core for Meta {
                 self.environment_generation += 1;
                 continue;
             }
-            if !self.kernel_pending.contains(&n) && self.kernel.as_mut().is_some_and(|k| k.declared(&self.st, n)) {
+            if !self.kernel_pending.contains(&n) && let Some(kernel) = self.kernel.as_mut() && kernel.try_declared(&self.st, n)? {
                 return Err(format!("{} was dropped with its environment after the kernel declared it", self.st.names.display(n)));
             }
             self.kernel_pending.retain(|&x| x != n);
@@ -1294,6 +1320,9 @@ impl Core for Meta {
         }).collect::<R<Vec<_>>>()?;
         kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual, limits).map(|_| ()).map_err(crate::meta::Ex::error)
     }
+    fn kernel_internal_failure(&self) -> Option<&str> {
+        self.kernel.as_ref().and_then(|k| k.internal_failure())
+    }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
     }
@@ -1411,7 +1440,7 @@ impl Core for Meta {
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
         other: &[crate::record::Record],
-        instances: Option<&std::rc::Rc<crate::info::InstanceViewChange>>,
+        instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
@@ -1454,6 +1483,7 @@ impl Core for Meta {
             hints: self.hint_overlay.clone(),
             overlay_red_changes: self.overlay_red_changes.clone(),
             overlay_red_hash: self.overlay_red_hash,
+            xcache: None,
         };
         self.overlay_entries.push(Vec::new());
         // The caller's records are its environment's, in force for the native run only.
@@ -1488,7 +1518,7 @@ impl Core for Meta {
         )
     }
     fn exit_entries(&mut self, saved: EntriesSaved) {
-        let (entries, hints, overlay_red_changes, overlay_red_hash) = match saved {
+        let (entries, hints, overlay_red_changes, overlay_red_hash, xcache) = match saved {
             EntriesSaved::SimpOnly => match self.simp_only_overlay.take().expect("exit_entries SimpOnly without enter_entries") {
                 crate::meta::localinst::SimpOnlyOverlay::Saved(saved) => {
                     let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
@@ -1507,11 +1537,15 @@ impl Core for Meta {
                         self.reducibility_overlay_changed();
                         self.synth.view = saved_view;
                     }
+                    if let Some(mut xc) = saved.xcache {
+                        xc.red_version = self.info.red.version();
+                        self.xcache = xc;
+                    }
                     return;
                 }
-                crate::meta::localinst::SimpOnlyOverlay::Promoted(entries, hints, rc, rh) => (entries, hints, rc, rh),
+                crate::meta::localinst::SimpOnlyOverlay::Promoted(entries, hints, rc, rh, xcache) => (entries, hints, rc, rh, xcache),
             },
-            EntriesSaved::Full { entries, hints, overlay_red_changes, overlay_red_hash } => (entries, hints, overlay_red_changes, overlay_red_hash),
+            EntriesSaved::Full { entries, hints, overlay_red_changes, overlay_red_hash, xcache } => (entries, hints, overlay_red_changes, overlay_red_hash, xcache),
         };
         let added = self.overlay_entries.pop().expect("exit_entries without enter_entries");
         let (hidden, journal_xcache) = self.close_entry_journal(self.overlay_entries.len());
@@ -1520,7 +1554,7 @@ impl Core for Meta {
         self.overlay_red_changes = overlay_red_changes;
         self.overlay_red_hash = overlay_red_hash;
         self.restore_hint_overlay(hints);
-        if let Some(mut xc) = journal_xcache {
+        if let Some(mut xc) = xcache.or(journal_xcache) {
             xc.red_version = self.info.red.version();
             self.xcache = xc;
         }
@@ -1858,6 +1892,18 @@ impl Core for Meta {
     }
     fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>) {
         Meta::reassigned_since(self, from)
+    }
+    fn has_reassigned_mvars(&self) -> bool {
+        Meta::has_reassigned_mvars(self)
+    }
+    fn has_reassigned_lmvars(&self) -> bool {
+        Meta::has_reassigned_lmvars(self)
+    }
+    fn is_reassigned_mvar(&self, m: u32) -> bool {
+        Meta::is_reassigned_mvar(self, m)
+    }
+    fn is_reassigned_lmvar(&self, m: u32) -> bool {
+        Meta::is_reassigned_lmvar(self, m)
     }
     fn checked_assign(&mut self, m: u32, value: Expr) -> R<bool> {
         let Some(value) = self.check_assignment(m, &[], value)? else { return Ok(false) };

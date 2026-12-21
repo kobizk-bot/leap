@@ -71,7 +71,7 @@ struct Deferred {
     environment: env::DiagnosticEnvironmentInput,
     options: options::ScopeOptions,
     inherited: options::SavedOptions,
-    opens: Rc<Vec<crate::elab::OpenDecl>>,
+    opens: std::sync::Arc<Vec<crate::elab::OpenDecl>>,
     recursive_locals: Rc<Vec<(u32, crate::name::Name)>>,
     namespace: crate::name::Name,
     module: crate::name::Name,
@@ -1350,7 +1350,7 @@ pub(super) fn format_message<C: Core>(rt: &mut Rt<MetaHost<C>>, args: &[u64]) ->
     rt.host.formatting_message = true;
     let result = state::isolated_metavariables(rt, |rt| rt.fallback(args));
     rt.host.formatting_message = false;
-    rt.host.reserved_in_format = Default::default();
+    rt.host.format_names = Default::default();
     result
 }
 

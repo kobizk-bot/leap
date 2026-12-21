@@ -27,12 +27,12 @@ use crate::name::Name;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
-/// Append-only set backed by a shared base (`Rc`) and a small local overlay, so cloning for view switches
+/// Append-only set backed by a shared base (`Arc`) and a small local overlay, so cloning for view switches
 /// (`XCache::environment`) or mutating in a forked lane never clones or CoWs the inherited base table.
 #[derive(Clone, Default)]
 struct LayeredSet {
-    base: Rc<rustc_hash::FxHashSet<Name>>,
-    own: rustc_hash::FxHashSet<Name>,
+    base: std::sync::Arc<rustc_hash::FxHashSet<Name>>,
+    own: im::HashSet<Name, rustc_hash::FxBuildHasher>,
     frozen: bool,
 }
 
@@ -45,7 +45,7 @@ impl LayeredSet {
     #[inline]
     fn insert(&mut self, key: Name) {
         if self.contains(&key) { return; }
-        if !self.frozen && self.own.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.own.is_empty() && let Some(base) = std::sync::Arc::get_mut(&mut self.base) {
             base.insert(key);
         } else {
             self.own.insert(key);
@@ -85,6 +85,23 @@ struct RelevantEntry {
     classes: Box<[Name]>,
     rel_toks: Option<Rc<[u32]>>,
     entry: XEntry,
+}
+
+/// The instance registrations and rollback position at a command boundary.
+/// Answers, in-progress search keys and dependency tracking stay in the evaluator.
+#[derive(Clone)]
+pub(super) struct Registrations {
+    pub(super) stored: u64,
+    red_version: u64,
+    inst_prefixes: LayeredSet,
+    scoped: LayeredSet,
+}
+
+impl Registrations {
+    pub(super) fn cache(&self) -> XCache {
+        XCache { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(),
+            scoped: self.scoped.clone(), stored: self.stored, ..XCache::default() }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -1448,8 +1465,12 @@ impl XCache {
             !entries.is_empty()
         });
     }
+    pub(super) fn registrations(&self) -> Registrations {
+        Registrations { stored: self.stored, red_version: self.red_version,
+            inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone() }
+    }
     pub(crate) fn environment(&self) -> Self {
-        Self { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone(), ..Self::default() }
+        self.registrations().cache()
     }
 }
 
@@ -1786,7 +1807,6 @@ mod invalidation_tests {
         kept.sort();
         assert_eq!(kept, [1, 2]);
     }
-
     #[test]
     fn alpha_xkey_bails_on_let_and_unassigned_mvar_type_without_fallback() {
         use super::super::{MKind, Meta};

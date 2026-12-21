@@ -147,7 +147,7 @@ impl<C: Core> Elab<C> {
             me.set_exporting(public);
             let vars = me.command.scope.vars.clone();
             let r = me.elab_declaration(&c, source, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], std::slice::from_ref(source), r)
+            me.file_single_declaration_add(&c, name, source, r)
                 .map(|()| me.log_goals_accomplished_fork(std::slice::from_ref(&c), &[name], &[true]))
         })
     }
@@ -175,7 +175,7 @@ impl<C: Core> Elab<C> {
     /// branch.
     pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         // The example's separate kernel queue can refer to declarations the enclosing command has published.
-        self.m.submit_pending_kernel_declarations()?;
+        self.checked_prefix()?.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         self.with_discarded_environment(|me| {
             me.with_core_messages(|me| {

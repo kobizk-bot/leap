@@ -318,28 +318,84 @@ impl Store {
         if a == b {
             return true;
         }
+        thread_local! {
+            static SEEN: std::cell::RefCell<Option<FxHashSet<(Expr, Expr)>>> = const { std::cell::RefCell::new(None) };
+        }
+        struct SeenGuard(Option<FxHashSet<(Expr, Expr)>>);
+        impl SeenGuard {
+            #[inline]
+            fn insert(&mut self, pair: (Expr, Expr)) -> bool {
+                let set = self.0.get_or_insert_with(|| {
+                    SEEN.with(|cell| cell.borrow_mut().take()).unwrap_or_default()
+                });
+                set.insert(pair)
+            }
+        }
+        impl Drop for SeenGuard {
+            fn drop(&mut self) {
+                if let Some(mut s) = self.0.take()
+                    && s.capacity() <= 1024
+                {
+                    s.clear();
+                    SEEN.with(|cell| {
+                        let mut slot = cell.borrow_mut();
+                        if slot.is_none() {
+                            *slot = Some(s);
+                        }
+                    });
+                }
+            }
+        }
         let mut todo = SmallVec::<[(Expr, Expr); 8]>::new();
-        let mut seen = FxHashSet::default();
+        let mut seen = SeenGuard(None);
+        let mut steps: usize = 0;
         todo.push((a, b));
         while let Some((a, b)) = todo.pop() {
             if a == b {
                 continue;
             }
             crate::units::unit(crate::units::Path::Eqv);
-            if !seen.insert((a, b)) {
-                continue;
-            }
             match (self.get(a), self.get(b)) {
-                (E::App(f, x), E::App(g, y)) => todo.extend([(x, y), (f, g)]),
+                (E::App(f, x), E::App(g, y)) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                    if f != g { todo.push((f, g)); }
+                }
                 (E::Lam(n, bi, t, x), E::Lam(m, bj, u, y))
                 | (E::Pi(n, bi, t, x), E::Pi(m, bj, u, y)) if !binders || n == m && bi == bj => {
-                    todo.extend([(x, y), (t, u)]);
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                    if t != u { todo.push((t, u)); }
                 }
                 (E::Let(n, t, v, x, nd), E::Let(m, u, w, y, ne)) if nd == ne && (!binders || n == m) => {
-                    todo.extend([(x, y), (v, w), (t, u)]);
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                    if v != w { todo.push((v, w)); }
+                    if t != u { todo.push((t, u)); }
                 }
-                (E::MData(k, x), E::MData(l, y)) if self.mdata_eqv(k, l) => todo.push((x, y)),
-                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && self.ex.proj_index_eq(i, j) => todo.push((x, y)),
+                (E::MData(k, x), E::MData(l, y)) if self.mdata_eqv(k, l) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                }
+                (E::Proj(n, i, x), E::Proj(m, j, y)) if n == m && self.ex.proj_index_eq(i, j) => {
+                    steps += 1;
+                    if steps >= 16 && !seen.insert((a, b)) {
+                        continue;
+                    }
+                    if x != y { todo.push((x, y)); }
+                }
                 (x, y) if self.same_leaf(x, y) => {}
                 _ => return false,
             }
@@ -467,7 +523,7 @@ impl Store {
                 else { self.bvar(node.a - subst.len() as u32) };
         }
         let mut cache = self.pool.take();
-        let result = self.inst_children(e, node, 0, subst, &mut cache);
+        let result = self.map_loose_children(e, node, 0, |st, x, off| st.inst_go(x, off, subst, &mut cache));
         self.pool.give(cache);
         result
     }
@@ -496,140 +552,75 @@ impl Store {
         if let Some(r) = cache.get(e, off) {
             return r;
         }
-        let r = self.inst_children(e, node, off, subst, cache);
+        let r = self.map_loose_children(e, node, off, |st, x, depth| st.inst_go(x, depth, subst, cache));
         cache.put(e, off, r);
         r
     }
 
+    /// Substitution and shifting visit exactly the same fields under the
+    /// same binders. Work directly on the node so a reader resolves each
+    /// term once and preserves the binder, metadata and projection bits.
     #[inline(always)]
-    fn inst_children(&mut self, e: Expr, mut node: Node, off: u32, subst: &[Expr], cache: &mut TCache) -> Expr {
+    fn map_loose_children(
+        &mut self, e: Expr, mut node: Node, off: u32,
+        mut visit: impl FnMut(&mut Self, Expr, u32) -> Expr,
+    ) -> Expr {
         match node.tag & 0xff {
             T_APP => {
-                let f = self.inst_go(Expr(node.a), off, subst, cache);
-                let a = self.inst_go(Expr(node.b), off, subst, cache);
-                return self.ex.intern(&self.lv, Node { tag: T_APP, a: f.0, b: a.0, c: 0, d: 0 });
+                let f = visit(self, Expr(node.a), off);
+                let a = visit(self, Expr(node.b), off);
+                return self.app(f, a);
             }
             T_LAM | T_PI => {
-                node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
-                node.c = self.inst_go(Expr(node.c), off + 1, subst, cache).0;
+                node.b = visit(self, Expr(node.b), off).0;
+                node.c = visit(self, Expr(node.c), off + 1).0;
             }
             T_LET => {
-                node.b = self.inst_go(Expr(node.b), off, subst, cache).0;
-                node.c = self.inst_go(Expr(node.c), off, subst, cache).0;
-                node.d = self.inst_go(Expr(node.d), off + 1, subst, cache).0;
+                node.b = visit(self, Expr(node.b), off).0;
+                node.c = visit(self, Expr(node.c), off).0;
+                node.d = visit(self, Expr(node.d), off + 1).0;
             }
-            T_PROJ => node.c = self.inst_go(Expr(node.c), off, subst, cache).0,
-            T_MDATA => node.b = self.inst_go(Expr(node.b), off, subst, cache).0,
+            T_PROJ => node.c = visit(self, Expr(node.c), off).0,
+            T_MDATA => node.b = visit(self, Expr(node.b), off).0,
             _ => return e,
         }
         self.ex.intern(&self.lv, node)
     }
+
     /// Add `k` to loose bound variables at index `>= s`.
     pub fn lift_loose(&mut self, e: Expr, s: u32, k: u32) -> Expr {
-        if k == 0 || self.ex.lbr(e) <= s {
-            return e;
-        }
-        let mut cache = self.pool.take();
-        let r = self.lift_go(e, s, k, &mut cache);
-        self.pool.give(cache);
-        r
+        self.shift_loose(e, s, k, |i, k| i + k)
     }
-    fn lift_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut TCache) -> Expr {
-        if self.ex.lbr(e) <= s {
-            return e;
-        }
-        if let Some(r) = cache.get(e, s) {
-            return r;
-        }
-        let r = match self.get(e) {
-            E::BVar(i) => self.bvar(i + k),
-            E::App(f, a) => {
-                let f2 = self.lift_go(f, s, k, cache);
-                let a2 = self.lift_go(a, s, k, cache);
-                self.app(f2, a2)
-            }
-            E::Lam(x, bi, t, b) => {
-                let t2 = self.lift_go(t, s, k, cache);
-                let b2 = self.lift_go(b, s + 1, k, cache);
-                self.lam(x, bi, t2, b2)
-            }
-            E::Pi(x, bi, t, b) => {
-                let t2 = self.lift_go(t, s, k, cache);
-                let b2 = self.lift_go(b, s + 1, k, cache);
-                self.pi(x, bi, t2, b2)
-            }
-            E::Let(x, t, v, b, nd) => {
-                let t2 = self.lift_go(t, s, k, cache);
-                let v2 = self.lift_go(v, s, k, cache);
-                let b2 = self.lift_go(b, s + 1, k, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
-            }
-            E::Proj(n, i, x) => {
-                let x2 = self.lift_go(x, s, k, cache);
-                self.mk(E::Proj(n, i, x2))
-            }
-            E::MData(kv, x) => {
-                let x2 = self.lift_go(x, s, k, cache);
-                self.mk(E::MData(kv, x2))
-            }
-            _ => e,
-        };
-        cache.put(e, s, r);
-        r
-    }
+
     /// Subtract `k` from loose bound variables at index `>= s` (which must be `>= s + k`).
     pub fn lower_loose(&mut self, e: Expr, s: u32, k: u32) -> Expr {
-        if k == 0 || self.ex.lbr(e) <= s {
-            return e;
-        }
+        self.shift_loose(e, s, k, |i, k| i - k)
+    }
+
+    #[inline]
+    fn shift_loose(&mut self, e: Expr, s: u32, k: u32, shift: impl Fn(u32, u32) -> u32 + Copy) -> Expr {
+        if k == 0 || self.ex.lbr(e) <= s { return e; }
         let mut cache = self.pool.take();
-        let r = self.lower_go(e, s, k, &mut cache);
+        let r = self.shift_open(e, s, &mut cache, move |i| shift(i, k));
         self.pool.give(cache);
         r
     }
-    fn lower_go(&mut self, e: Expr, s: u32, k: u32, cache: &mut TCache) -> Expr {
-        if self.ex.lbr(e) <= s {
-            return e;
-        }
-        if let Some(r) = cache.get(e, s) {
-            return r;
-        }
-        let r = match self.get(e) {
-            E::BVar(i) => self.bvar(i - k),
-            E::App(f, a) => {
-                let f2 = self.lower_go(f, s, k, cache);
-                let a2 = self.lower_go(a, s, k, cache);
-                self.app(f2, a2)
-            }
-            E::Lam(x, bi, t, b) => {
-                let t2 = self.lower_go(t, s, k, cache);
-                let b2 = self.lower_go(b, s + 1, k, cache);
-                self.lam(x, bi, t2, b2)
-            }
-            E::Pi(x, bi, t, b) => {
-                let t2 = self.lower_go(t, s, k, cache);
-                let b2 = self.lower_go(b, s + 1, k, cache);
-                self.pi(x, bi, t2, b2)
-            }
-            E::Let(x, t, v, b, nd) => {
-                let t2 = self.lower_go(t, s, k, cache);
-                let v2 = self.lower_go(v, s, k, cache);
-                let b2 = self.lower_go(b, s + 1, k, cache);
-                self.mk(E::Let(x, t2, v2, b2, nd))
-            }
-            E::Proj(n, i, x) => {
-                let x2 = self.lower_go(x, s, k, cache);
-                self.mk(E::Proj(n, i, x2))
-            }
-            E::MData(kv, x) => {
-                let x2 = self.lower_go(x, s, k, cache);
-                self.mk(E::MData(kv, x2))
-            }
-            _ => e,
+
+    #[inline(never)]
+    fn shift_open(&mut self, e: Expr, off: u32, cache: &mut TCache, shift: impl Fn(u32) -> u32 + Copy) -> Expr {
+        if let Some(r) = cache.get(e, off) { return r; }
+        let node = self.ex.node(e);
+        let r = if node.tag == T_BVAR {
+            self.bvar(shift(node.a))
+        } else {
+            self.map_loose_children(e, node, off, |st, x, depth| {
+                if st.ex.lbr(x) <= depth { x } else { st.shift_open(x, depth, cache, shift) }
+            })
         };
-        cache.put(e, s, r);
+        cache.put(e, off, r);
         r
     }
+
     /// Whether `e` has a loose bound variable with index below `d`. The variables `e`'s own binders bind are not loose.
     pub fn has_loose_bvar_below(&self, e: Expr, d: u32) -> bool {
         self.has_loose_bvar_in(e, 0, d)
@@ -1301,6 +1292,33 @@ mod tests {
         assert!(!st.expr_equal(renamed, persisted, true));
     }
 
+    /// Deep shared DAGs compare in linear time via the deduplication cache, and repeated calls reuse the scratch set
+    /// without leaking entries from prior comparisons.
+    #[test]
+    fn expr_equal_handles_deep_dags_and_reuses_scratch() {
+        let mut st = store();
+        let p = st.prop();
+        let n1 = st.names.of("a");
+        let n2 = st.names.of("b");
+        let b0 = st.bvar(0);
+        let b1 = st.bvar(1);
+        let mut dag1 = st.lam(n1, BI::Default, p, b0);
+        let mut dag2 = st.lam(n2, BI::Default, p, b0);
+        for _ in 0..40 {
+            dag1 = st.app(dag1, dag1);
+            dag2 = st.app(dag2, dag2);
+        }
+        assert!(st.expr_eqv(dag1, dag2));
+        assert!(!st.expr_equal(dag1, dag2, true));
+        // Second call reuses the cleared scratch set and still detects a leaf difference at the bottom.
+        let mut dag3 = st.lam(n1, BI::Default, p, b1);
+        for _ in 0..40 {
+            dag3 = st.app(dag3, dag3);
+        }
+        assert!(!st.expr_eqv(dag1, dag3));
+        assert!(st.expr_eqv(dag1, dag2));
+    }
+
     /// Metadata compares as stock's `expr_eq_fn` compares it: the entries pairwise in order, values included.
     #[test]
     fn metadata_equality_compares_entries_in_order() {
@@ -1473,6 +1491,28 @@ mod tests {
             let expected = st.app(binder, outside);
             assert_eq!(st.instantiate1(body, v), expected);
         }
+    }
+
+    #[test]
+    fn shifting_preserves_binders_and_revisits_shared_terms_at_each_depth() {
+        let mut st = store();
+        let (zero, one, two, three) = (st.bvar(0), st.bvar(1), st.bvar(2), st.bvar(3));
+        let name = crate::name::Name::ANON;
+        let pair = st.app(one, zero);
+        let proj = st.proj(name, 5, pair);
+        let let_ = st.mk(E::Let(name, pair, proj, pair, true));
+        let pi = st.pi(name, BI::Implicit, pair, let_);
+        let term = st.lam(name, BI::Default, pair, pi);
+        let outside = st.app(three, two);
+        let inside = st.app(three, zero);
+        let inside_proj = st.proj(name, 5, inside);
+        let inside_pi = st.pi(name, BI::Implicit, inside, let_);
+        let expected = st.lam(name, BI::Default, outside, inside_pi);
+        assert_eq!(st.lift_loose(term, 0, 2), expected);
+        assert_eq!(st.lower_loose(expected, 0, 2), term);
+        assert_eq!(st.lift_loose(proj, 1, 2), inside_proj);
+        assert_eq!(st.lower_loose(inside_proj, 1, 2), proj);
+        assert_eq!(st.lift_loose(term, 2, 1), term);
     }
 
     #[test]

@@ -66,17 +66,12 @@ impl<C: Core> Elab<C> {
         // scoped one those of the scopes where its namespace is active, a global one every scope's.
         let (ns, layer) = (self.command.scope.ns, self.m.local_entry_layer());
         let unerase = |s: &mut super::Scope| if s.ext_erased(decl) { s.ext_erasures.push((decl, false), layer) };
-        match kind {
-            AttrKind::Local => unerase(&mut self.command.scope),
-            AttrKind::Scoped => {
-                for s in self.command.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.command.scope]) {
-                    if s.active.contains(&ns) { unerase(s); }
-                }
-            }
-            AttrKind::Global => {
-                for s in self.command.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut self.command.scope]) {
-                    unerase(s);
-                }
+        if kind == AttrKind::Local {
+            unerase(&mut self.command.scope);
+        } else {
+            let command = &mut *self.command;
+            for scope in command.scopes.iter_mut().map(|o| &mut o.saved).chain([&mut command.scope]) {
+                if kind == AttrKind::Global || scope.active.contains(&ns) { unerase(scope); }
             }
         }
         if kind == AttrKind::Local {

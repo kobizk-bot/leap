@@ -56,6 +56,8 @@ const POP_CHECK: u32 = std::mem::offset_of!(NativeCtx, pop_check) as u32;
 const FILE_NAME_PTR: u32 = std::mem::offset_of!(NativeCtx, file_name_ptr) as u32;
 const FILE_NAME_OBSERVED: u32 = std::mem::offset_of!(NativeCtx, file_name_observed) as u32;
 const INIT_TABLE: u32 = std::mem::offset_of!(NativeCtx, init_table) as u32;
+const ARRAY_SET: u32 = std::mem::offset_of!(NativeCtx, array_set) as u32;
+const ARRAY_PUSH: u32 = std::mem::offset_of!(NativeCtx, array_push) as u32;
 
 /// Code for a runtime that checks reference counts (`rc-check`, [`lean_rt::native::CHECKED`]): the same code, inline
 /// forms, counting and allocation included, with an object's liveness checked before native code changes its count,
@@ -102,6 +104,10 @@ enum Form {
     PtrAddr,
     NameEq,
     StrEq,
+    /// `String.append` in place when exclusive with spare capacity.
+    StrAppend,
+    /// `String.push` of an ASCII character in place when exclusive with spare capacity.
+    StrPush,
     /// `String.Pos.Raw.next` and `get` (and their variants taking a proof) at an ASCII byte, and `atEnd`.
     StrNext,
     StrGet,
@@ -136,6 +142,23 @@ enum Form {
     ExprIs(u8),
     /// `Lean.Expr.isAtomic` on non-external expressions.
     ExprIsAtomic,
+    /// `Lean.Expr.cleanupAnnotations` (`strip_mdata: true`) and `Lean.Expr.consumeTypeAnnotations` (`strip_mdata: false`):
+    /// zero-RC identity return when not an annotation or external handle.
+    ExprCleanup { strip_mdata: bool },
+    /// `Lean.Expr.consumeMData`: strip plain `mdata` wrappers inline.
+    ExprConsumeMData,
+    /// `Lean.Expr.appFnCleanup`: project `app.fn` and return it when unannotated.
+    ExprAppFnCleanup,
+    /// `Lean.Expr.getAppFn` / `getAppFn'`: walk plain `app` (and `mdata` when `mdata`) spine inline.
+    ExprAppFn { mdata: bool },
+    /// `Lean.Expr.getAppNumArgs` / `getAppNumArgs'`: count plain `app` (skipping `mdata` when `mdata`) spine inline.
+    ExprAppNumArgs { mdata: bool },
+    /// `Lean.Expr.isConstOf`: check plain `const` tag and name inline.
+    ExprIsConstOf,
+    /// `Lean.Expr.isAppOf`: walk plain `app` spine and check head `const` name inline.
+    ExprIsAppOf,
+    /// `Lean.Expr.isAppOfArity` / `isAppOfArity'`: peel `arity` plain `app`s (skipping `mdata` when `mdata`) and check head `const` name inline.
+    ExprIsAppOfArity { mdata: bool },
     /// `Lean.Expr.mkData` for small `looseBVarRange`.
     ExprMkData,
     /// `Lean.Level.mkData` for small `depth`.
@@ -173,11 +196,22 @@ impl Form {
             return Some(format!("H:{bi:?}"));
         }
         Some(match self {
-            Form::Bi(Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. }) | Form::PtrAddr | Form::NameEq | Form::ExprEqv | Form::StrEq
+            Form::Bi(
+                Bi::ArraySize | Bi::ArrayUSize | Bi::Get { .. } | Bi::NatEq | Bi::NatLt | Bi::NatLe
+                | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg | Bi::IntEq | Bi::IntLt | Bi::IntLe
+                | Bi::IntAdd | Bi::IntSub | Bi::IntMul
+            ) | Form::PtrAddr | Form::NameEq | Form::ExprEqv | Form::StrEq
             | Form::StrNext | Form::StrGet | Form::StrAtEnd | Form::RefGet | Form::RefTake | Form::GetD { .. }
             | Form::BytesSize { .. } | Form::ByteGet { string: false, .. }
             | Form::NameHash { .. } | Form::ExprHash | Form::ExprHas { .. } | Form::ExprIs(_) | Form::ExprIsAtomic
+            | Form::ExprConsumeMData | Form::ExprAppFn { .. } | Form::ExprAppNumArgs { .. }
+            | Form::ExprIsConstOf | Form::ExprIsAppOf
             | Form::LevelBeq | Form::ExprHasLooseBVar | Form::ArrayMkEmpty | Form::RefPtrEq => "B",
+            Form::Bi(Bi::IntOfNat | Bi::IntNegSucc) | Form::ExprCleanup { .. } => "o",
+            Form::ExprAppFnCleanup => "o-",
+            Form::ExprIsAppOfArity { .. } => "bbo",
+            Form::StrAppend => "ob",
+            Form::StrPush => "o-",
             Form::ByteGet { string: true, .. } => "bo-",
             Form::ExprMkData => "-o-----",
             Form::LevelMkData => "-o--",
@@ -202,6 +236,8 @@ impl Form {
 fn inline_form(name: &str, nargs: usize) -> Option<Form> {
     match name {
         "String.decEq" if nargs == 2 => return Some(Form::StrEq),
+        "String.append" if nargs == 2 => return Some(Form::StrAppend),
+        "String.push" if nargs == 2 => return Some(Form::StrPush),
         "Lean.Name.hash" | "Lean.instHashableName.hash" if nargs == 1 => return Some(Form::NameHash { mix_zero: false }),
         "Lean.instHashableFVarId.hash" | "Lean.instHashableMVarId.hash"
         | "Lean.instHashableLMVarId.hash" if nargs == 1 => return Some(Form::NameHash { mix_zero: true }),
@@ -227,6 +263,18 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
         "Lean.Expr.isMData" if nargs == 1 => return Some(Form::ExprIs(10)),
         "Lean.Expr.isProj" if nargs == 1 => return Some(Form::ExprIs(11)),
         "Lean.Expr.isAtomic" if nargs == 1 => return Some(Form::ExprIsAtomic),
+        "Lean.Expr.cleanupAnnotations" if nargs == 1 => return Some(Form::ExprCleanup { strip_mdata: true }),
+        "Lean.Expr.consumeTypeAnnotations" if nargs == 1 => return Some(Form::ExprCleanup { strip_mdata: false }),
+        "Lean.Expr.consumeMData" if nargs == 1 => return Some(Form::ExprConsumeMData),
+        "Lean.Expr.appFnCleanup" if nargs == 2 => return Some(Form::ExprAppFnCleanup),
+        "Lean.Expr.getAppFn" if nargs == 1 => return Some(Form::ExprAppFn { mdata: false }),
+        "Lean.Expr.getAppFn'" if nargs == 1 => return Some(Form::ExprAppFn { mdata: true }),
+        "Lean.Expr.getAppNumArgs" if nargs == 1 => return Some(Form::ExprAppNumArgs { mdata: false }),
+        "Lean.Expr.getAppNumArgs'" if nargs == 1 => return Some(Form::ExprAppNumArgs { mdata: true }),
+        "Lean.Expr.isConstOf" if nargs == 2 => return Some(Form::ExprIsConstOf),
+        "Lean.Expr.isAppOf" if nargs == 2 => return Some(Form::ExprIsAppOf),
+        "Lean.Expr.isAppOfArity" if nargs == 3 => return Some(Form::ExprIsAppOfArity { mdata: false }),
+        "Lean.Expr.isAppOfArity'" if nargs == 3 => return Some(Form::ExprIsAppOfArity { mdata: true }),
         "Lean.Expr.mkData" if nargs == 7 => return Some(Form::ExprMkData),
         "Lean.Level.mkData" if nargs == 4 => return Some(Form::LevelMkData),
         "Lean.Level.beq" if nargs == 2 => return Some(Form::LevelBeq),
@@ -266,11 +314,17 @@ fn inline_form(name: &str, nargs: usize) -> Option<Form> {
             let bits = match name { "UInt8.ofNat" => 8, "UInt16.ofNat" => 16, "UInt32.ofNat" => 32, _ => 64 };
             return Some(Form::OfNat(bits));
         }
+        "UInt8.ofNatLT" | "UInt16.ofNatLT" | "UInt32.ofNatLT" | "UInt64.ofNatLT" | "USize.ofNatLT" | "USize.ofNat32" if nargs == 2 => {
+            let bits = match name { "UInt8.ofNatLT" => 8, "UInt16.ofNatLT" => 16, "UInt32.ofNatLT" => 32, _ => 64 };
+            return Some(Form::OfNat(bits));
+        }
         _ => {}
     }
     let bi = builtin(name)?;
     Some(match bi {
-        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatLand | Bi::NatLor | Bi::NatXor | Bi::NatShr | Bi::NatEq | Bi::NatLt | Bi::NatLe if nargs == 2 => Form::Bi(bi),
+        Bi::NatAdd | Bi::NatSub | Bi::NatMul | Bi::NatDiv | Bi::NatMod | Bi::NatLand | Bi::NatLor | Bi::NatXor | Bi::NatShr | Bi::NatEq | Bi::NatLt | Bi::NatLe
+        | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::IntAdd | Bi::IntSub | Bi::IntMul if nargs == 2 => Form::Bi(bi),
+        Bi::IntOfNat | Bi::IntNegSucc | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg if nargs == 1 => Form::Bi(bi),
         Bi::Add(_) | Bi::Sub(_) | Bi::Mul(_) | Bi::Land(_) | Bi::Lor(_) | Bi::Xor(_) | Bi::Shl(_) | Bi::Shr(_)
         | Bi::Eq(_) | Bi::Lt(_) | Bi::Le(_) if nargs == 2 => Form::Bi(bi),
         Bi::ToNat(_) | Bi::Trunc(_) if nargs == 1 => Form::Bi(bi),
@@ -842,12 +896,58 @@ impl Fun<'_> {
             _ => {
                 // Forms with a fallback: the common case in `fast`, else the primitive.
                 let (fast, slow, done) = (self.l(), self.l(), self.l());
-                // Fast paths read scalars only, so that the primitive's ownership of its arguments does not matter.
+                match bi {
+                    Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::IntAdd | Bi::IntSub | Bi::IntMul => {
+                        self.live(&vs[0]);
+                        self.live(&vs[1]);
+                    }
+                    Bi::IntOfNat | Bi::IntNegSucc | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg => {
+                        self.live(&vs[0]);
+                    }
+                    _ => {}
+                }
                 let cond = match bi {
                     Bi::ToNat(_) => {
                         let c = self.t();
                         self.line(&format!("{c} = icmp ule i64 {}, {MAX_SMALL_NAT}", vs[0]));
                         c
+                    }
+                    Bi::NatEq | Bi::NatLt | Bi::NatLe | Bi::IntEq => {
+                        let o = self.t();
+                        self.line(&format!("{o} = or i64 {}, {}", vs[0], vs[1]));
+                        self.is_scalar(&o)
+                    }
+                    Bi::IntOfNat => {
+                        // A big `Nat` (non-scalar MPZ > 2^63-1) or a small `Nat <= i32::MAX` (hi 32 bits == 0) is already a canonical `Int`.
+                        let lo = self.t();
+                        self.line(&format!("{lo} = and i64 {}, 1", vs[0]));
+                        let big = self.t();
+                        self.line(&format!("{big} = icmp eq i64 {lo}, 0"));
+                        let hi = self.t();
+                        self.line(&format!("{hi} = lshr i64 {}, 32", vs[0]));
+                        let small = self.t();
+                        self.line(&format!("{small} = icmp eq i64 {hi}, 0"));
+                        let ok = self.t();
+                        self.line(&format!("{ok} = or i1 {big}, {small}"));
+                        ok
+                    }
+                    Bi::IntNegSucc => {
+                        // Scalar (`bit 0 == 1`) with `0 <= n <= i32::MAX` (`bits 32..63 == 0`).
+                        let m = self.t();
+                        self.line(&format!("{m} = and i64 {}, -4294967295", vs[0]));
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp eq i64 {m}, 1"));
+                        c
+                    }
+                    Bi::IntNatAbs | Bi::IntDecNonneg => self.is_scalar(&vs[0]),
+                    Bi::IntNeg => {
+                        // Scalar and not `i32::MIN` (`((0x8000_0000u64) << 1) | 1 == 4294967297`), whose negation overflows `i32`.
+                        let sc = self.is_scalar(&vs[0]);
+                        let not_min = self.t();
+                        self.line(&format!("{not_min} = icmp ne i64 {}, 4294967297", vs[0]));
+                        let ok = self.t();
+                        self.line(&format!("{ok} = and i1 {sc}, {not_min}"));
+                        ok
                     }
                     _ => {
                         let a = self.t();
@@ -857,12 +957,19 @@ impl Fun<'_> {
                 };
                 self.line(&format!("br i1 {cond}, label %{fast}, label %{slow}"));
                 self.begin(&fast);
-                let (x, y) = if matches!(bi, Bi::ToNat(_) | Bi::NatEq) { (String::new(), String::new()) } else {
+                let (x, y) = if matches!(
+                    bi,
+                    Bi::ToNat(_) | Bi::NatEq | Bi::NatLt | Bi::NatLe
+                    | Bi::IntOfNat | Bi::IntNegSucc | Bi::IntNatAbs | Bi::IntNeg | Bi::IntDecNonneg
+                    | Bi::IntEq | Bi::IntLt | Bi::IntLe | Bi::IntAdd | Bi::IntSub | Bi::IntMul
+                ) {
+                    (String::new(), String::new())
+                } else {
                     (self.unbx(&vs[0]), self.unbx(&vs[1]))
                 };
                 // A result that may not be small branches to `slow` too.
                 let v = match bi {
-                    Bi::NatEq => {
+                    Bi::NatEq | Bi::IntEq => {
                         let c = self.t();
                         self.line(&format!("{c} = icmp eq i64 {}, {}", vs[0], vs[1]));
                         let r = self.t();
@@ -870,11 +977,96 @@ impl Fun<'_> {
                         r
                     }
                     Bi::NatLt | Bi::NatLe => {
+                        let both_w = self.t();
+                        self.line(&format!("{both_w} = and i64 {}, {}", vs[0], vs[1]));
+                        let both = self.is_scalar(&both_w);
                         let c = self.t();
-                        self.line(&format!("{c} = icmp {} i64 {x}, {y}", if bi == Bi::NatLt { "ult" } else { "ule" }));
+                        self.line(&format!("{c} = icmp {} i64 {}, {}", if bi == Bi::NatLt { "ult" } else { "ule" }, vs[0], vs[1]));
+                        let a_sc = self.is_scalar(&vs[0]);
+                        let res = self.t();
+                        self.line(&format!("{res} = select i1 {both}, i1 {c}, i1 {a_sc}"));
+                        let r = self.t();
+                        self.line(&format!("{r} = zext i1 {res} to i64"));
+                        r
+                    }
+                    Bi::IntOfNat => vs[0].clone(),
+                    Bi::IntNegSucc => {
+                        let u = self.unbx(&vs[0]);
+                        let u32v = self.t();
+                        self.line(&format!("{u32v} = trunc i64 {u} to i32"));
+                        let inv = self.t();
+                        self.line(&format!("{inv} = xor i32 {u32v}, -1"));
+                        let z = self.t();
+                        self.line(&format!("{z} = zext i32 {inv} to i64"));
+                        self.bx(&z)
+                    }
+                    Bi::IntNatAbs => {
+                        let u = self.unbx(&vs[0]);
+                        let s32 = self.t();
+                        self.line(&format!("{s32} = trunc i64 {u} to i32"));
+                        let neg = self.t();
+                        self.line(&format!("{neg} = sub i32 0, {s32}"));
+                        let is_neg = self.t();
+                        self.line(&format!("{is_neg} = icmp slt i32 {s32}, 0"));
+                        let abs32 = self.t();
+                        self.line(&format!("{abs32} = select i1 {is_neg}, i32 {neg}, i32 {s32}"));
+                        let abs64 = self.t();
+                        self.line(&format!("{abs64} = zext i32 {abs32} to i64"));
+                        self.bx(&abs64)
+                    }
+                    Bi::IntNeg => {
+                        let u = self.unbx(&vs[0]);
+                        let s32 = self.t();
+                        self.line(&format!("{s32} = trunc i64 {u} to i32"));
+                        let neg = self.t();
+                        self.line(&format!("{neg} = sub i32 0, {s32}"));
+                        let z = self.t();
+                        self.line(&format!("{z} = zext i32 {neg} to i64"));
+                        self.bx(&z)
+                    }
+                    Bi::IntDecNonneg => {
+                        let u = self.unbx(&vs[0]);
+                        let s32 = self.t();
+                        self.line(&format!("{s32} = trunc i64 {u} to i32"));
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp sge i32 {s32}, 0"));
                         let r = self.t();
                         self.line(&format!("{r} = zext i1 {c} to i64"));
                         r
+                    }
+                    Bi::IntLt | Bi::IntLe => {
+                        let ua = self.unbx(&vs[0]);
+                        let ub = self.unbx(&vs[1]);
+                        let sa = self.t();
+                        let sb = self.t();
+                        self.line(&format!("{sa} = trunc i64 {ua} to i32"));
+                        self.line(&format!("{sb} = trunc i64 {ub} to i32"));
+                        let c = self.t();
+                        self.line(&format!("{c} = icmp {} i32 {sa}, {sb}", if bi == Bi::IntLt { "slt" } else { "sle" }));
+                        let r = self.t();
+                        self.line(&format!("{r} = zext i1 {c} to i64"));
+                        r
+                    }
+                    Bi::IntAdd | Bi::IntSub | Bi::IntMul => {
+                        let ua = self.unbx(&vs[0]);
+                        let ub = self.unbx(&vs[1]);
+                        let sa = self.t();
+                        let sb = self.t();
+                        self.line(&format!("{sa} = trunc i64 {ua} to i32"));
+                        self.line(&format!("{sb} = trunc i64 {ub} to i32"));
+                        let op = match bi { Bi::IntAdd => "sadd", Bi::IntSub => "ssub", _ => "smul" };
+                        let w = self.t();
+                        let r32 = self.t();
+                        let ov = self.t();
+                        self.line(&format!("{w} = call {{ i32, i1 }} @llvm.{op}.with.overflow.i32(i32 {sa}, i32 {sb})"));
+                        self.line(&format!("{r32} = extractvalue {{ i32, i1 }} {w}, 0"));
+                        self.line(&format!("{ov} = extractvalue {{ i32, i1 }} {w}, 1"));
+                        let fit = self.l();
+                        self.line(&format!("br i1 {ov}, label %{slow}, label %{fit}"));
+                        self.begin(&fit);
+                        let z = self.t();
+                        self.line(&format!("{z} = zext i32 {r32} to i64"));
+                        self.bx(&z)
                     }
                     Bi::NatSub => {
                         let c = self.t();
@@ -1178,34 +1370,388 @@ impl Fun<'_> {
                 self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{sizes} ], [ {r}, %{bytes} ]"));
                 return v;
             }
-            Form::NameEq => {
-                // `lean_name_eq`: the same object, else two names of the same cached hash compared by the runtime.
-                let (a, b) = (&vs[0], &vs[1]);
-                let (objects, hashes, call, done) = (self.l(), self.l(), self.l(), self.l());
+            Form::StrAppend => {
+                // `lean_string_append`: in place when `s` is exclusive, distinct from `t`, and has room for `t`.
+                let (s, t) = (&vs[0], &vs[1]);
+                self.observe_str(s);
+                self.observe_str(t);
+                self.live(s);
+                self.live(t);
+                let (check_cap, fast, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                let distinct = self.t();
+                self.line(&format!("{distinct} = icmp ne i64 {s}, {t}"));
+                let rc = self.load_rc(s);
+                let excl = self.t();
+                self.line(&format!("{excl} = icmp eq i32 {rc}, 1"));
+                let ok1 = self.t();
+                self.line(&format!("{ok1} = and i1 {distinct}, {excl}"));
+                self.line(&format!("br i1 {ok1}, label %{check_cap}, label %{slow}, !prof !2"));
+                self.begin(&check_cap);
+                let s_size = self.load("i64", s, layout::STRING_SIZE);
+                let s_cap = self.load("i64", s, layout::STRING_CAPACITY);
+                let t_size = self.load("i64", t, layout::STRING_SIZE);
+                let avail = self.t();
+                self.line(&format!("{avail} = sub i64 {s_cap}, {s_size}"));
+                let t_len = self.t();
+                self.line(&format!("{t_len} = sub i64 {t_size}, 1"));
+                let fits = self.t();
+                self.line(&format!("{fits} = icmp uge i64 {avail}, {t_len}"));
+                self.line(&format!("br i1 {fits}, label %{fast}, label %{slow}, !prof !2"));
+                self.begin(&fast);
+                let s_len = self.t();
+                self.line(&format!("{s_len} = sub i64 {s_size}, 1"));
+                let s_data = self.at(s, layout::STRING_DATA);
+                let dst = self.t();
+                self.line(&format!("{dst} = getelementptr i8, ptr {s_data}, i64 {s_len}"));
+                let t_data = self.at(t, layout::STRING_DATA);
+                self.line(&format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {t_data}, i64 {t_size}, i1 false)"));
+                let new_size = self.t();
+                self.line(&format!("{new_size} = add i64 {s_size}, {t_len}"));
+                self.store("i64", s, layout::STRING_SIZE, &new_size);
+                let s_chars = self.load("i64", s, layout::STRING_LENGTH);
+                let t_chars = self.load("i64", t, layout::STRING_LENGTH);
+                let new_chars = self.t();
+                self.line(&format!("{new_chars} = add i64 {s_chars}, {t_chars}"));
+                self.store("i64", s, layout::STRING_LENGTH, &new_chars);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((s, &fast_end), (&r, &slow_end));
+            }
+            Form::StrPush => {
+                // `lean_string_push`: in place for an ASCII byte when `s` is exclusive and has at least one spare byte.
+                // The runtime primitive (`string_ensure_capacity(r, 5)`) reserves 5 bytes ahead for a worst-case
+                // 4-byte UTF-8 sequence plus NUL, whereas an ASCII byte (`c < 128`) only needs one byte past the
+                // existing NUL (`size < capacity`); strings carry no heartbeat so the earlier reuse is unobservable.
+                let (s, c) = (&vs[0], &vs[1]);
+                self.observe_str(s);
+                self.live(s);
+                let (check_cap, fast, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                let ascii = self.t();
+                self.line(&format!("{ascii} = icmp ult i64 {c}, 128"));
+                let rc = self.load_rc(s);
+                let excl = self.t();
+                self.line(&format!("{excl} = icmp eq i32 {rc}, 1"));
+                let ok1 = self.t();
+                self.line(&format!("{ok1} = and i1 {ascii}, {excl}"));
+                self.line(&format!("br i1 {ok1}, label %{check_cap}, label %{slow}, !prof !2"));
+                self.begin(&check_cap);
+                let s_size = self.load("i64", s, layout::STRING_SIZE);
+                let s_cap = self.load("i64", s, layout::STRING_CAPACITY);
+                let fits = self.t();
+                self.line(&format!("{fits} = icmp ult i64 {s_size}, {s_cap}"));
+                self.line(&format!("br i1 {fits}, label %{fast}, label %{slow}, !prof !2"));
+                self.begin(&fast);
+                let s_len = self.t();
+                self.line(&format!("{s_len} = sub i64 {s_size}, 1"));
+                let s_data = self.at(s, layout::STRING_DATA);
+                let p0 = self.t();
+                self.line(&format!("{p0} = getelementptr i8, ptr {s_data}, i64 {s_len}"));
+                let c8 = self.t();
+                self.line(&format!("{c8} = trunc i64 {c} to i8"));
+                self.line(&format!("store i8 {c8}, ptr {p0}"));
+                let p1 = self.t();
+                self.line(&format!("{p1} = getelementptr i8, ptr {s_data}, i64 {s_size}"));
+                self.line(&format!("store i8 0, ptr {p1}"));
+                let new_size = self.t();
+                self.line(&format!("{new_size} = add i64 {s_size}, 1"));
+                self.store("i64", s, layout::STRING_SIZE, &new_size);
+                let s_chars = self.load("i64", s, layout::STRING_LENGTH);
+                let new_chars = self.t();
+                self.line(&format!("{new_chars} = add i64 {s_chars}, 1"));
+                self.store("i64", s, layout::STRING_LENGTH, &new_chars);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let r = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((s, &fast_end), (&r, &slow_end));
+            }
+            Form::NameEq => return self.name_eq(&vs[0], &vs[1]),
+            Form::ExprCleanup { strip_mdata } => {
+                let o = &vs[0];
+                let (ok, slow, done) = (self.l(), self.l(), self.l());
+                self.branch_if_unannotated(o, strip_mdata, &ok, &slow);
+                self.begin(&ok);
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((o, &ok), (&s, &slow_end));
+            }
+            Form::ExprAppFnCleanup => {
+                let e = &vs[0];
+                self.live(e);
+                let tg = self.load("i8", e, layout::TAG);
+                let is_app = self.t();
+                self.line(&format!("{is_app} = icmp eq i64 {tg}, 5"));
+                let (got_app, ok, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                self.line(&format!("br i1 {is_app}, label %{got_app}, label %{slow}, !prof !2"));
+                self.begin(&got_app);
+                let f = self.load("i64", e, layout::ctor_word(0));
+                self.branch_if_unannotated(&f, true, &ok, &slow);
+                self.begin(&ok);
+                self.inc_n(&f, 1);
+                self.dec_obj(e);
+                let ok_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&f, &ok_end), (&s, &slow_end));
+            }
+            Form::ExprConsumeMData => {
+                let e = &vs[0];
                 let entry = self.cur();
-                let same = self.t();
-                self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
-                self.line(&format!("br i1 {same}, label %{done}, label %{objects}"));
-                self.begin(&objects);
-                let either = self.t();
-                self.line(&format!("{either} = or i64 {a}, {b}"));
-                let scalar = self.is_scalar(&either);
-                self.line(&format!("br i1 {scalar}, label %{done}, label %{hashes}"));
-                self.begin(&hashes);
-                let ha = self.load("i64", a, layout::ctor_scalar(2, 0));
-                let hb = self.load("i64", b, layout::ctor_scalar(2, 0));
-                let equal = self.t();
-                self.line(&format!("{equal} = icmp eq i64 {ha}, {hb}"));
-                self.line(&format!("br i1 {equal}, label %{call}, label %{done}"));
-                self.begin(&call);
-                let f = self.rt_fn(NAME_EQ);
-                let r = self.t();
-                self.line(&format!("{r} = call i64 {f}(i64 {a}, i64 {b})"));
-                let call_end = self.cur();
+                let (lp, peel, check_ext, fast, slow, done) = (self.l(), self.l(), self.l(), self.l(), self.l(), self.l());
+                let cur = self.t();
+                let next = self.t();
+                self.line(&format!("br label %{lp}"));
+                self.begin(&lp);
+                self.line(&format!("{cur} = phi i64 [ {e}, %{entry} ], [ {next}, %{peel} ]"));
+                self.live(&cur);
+                let tg = self.load("i8", &cur, layout::TAG);
+                let is_md = self.t();
+                self.line(&format!("{is_md} = icmp eq i64 {tg}, 10"));
+                self.line(&format!("br i1 {is_md}, label %{peel}, label %{check_ext}, !prof !0"));
+                self.begin(&peel);
+                let p = self.at(&cur, layout::ctor_word(1));
+                self.line(&format!("{next} = load i64, ptr {p}"));
+                self.line(&format!("br label %{lp}"));
+                self.begin(&check_ext);
+                let is_ext = self.t();
+                self.line(&format!("{is_ext} = icmp eq i64 {tg}, {EXTERNAL}"));
+                self.line(&format!("br i1 {is_ext}, label %{slow}, label %{fast}, !prof !0"));
+                self.begin(&fast);
+                self.inc_n(&cur, 1);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&cur, &fast_end), (&s, &slow_end));
+            }
+            Form::ExprAppFn { mdata } => {
+                let e = &vs[0];
+                let entry = self.cur();
+                let (lp, peel_app, fast, slow, done) = (self.l(), self.l(), self.l(), self.l(), self.l());
+                let cur = self.t();
+                let next_app = self.t();
+                let (peel_md, next_md) = if mdata { (Some(self.l()), Some(self.t())) } else { (None, None) };
+                self.line(&format!("br label %{lp}"));
+                self.begin(&lp);
+                if let (Some(pmd), Some(nmd)) = (&peel_md, &next_md) {
+                    self.line(&format!("{cur} = phi i64 [ {e}, %{entry} ], [ {next_app}, %{peel_app} ], [ {nmd}, %{pmd} ]"));
+                } else {
+                    self.line(&format!("{cur} = phi i64 [ {e}, %{entry} ], [ {next_app}, %{peel_app} ]"));
+                }
+                self.live(&cur);
+                let tg = self.load("i8", &cur, layout::TAG);
+                if let Some(pmd) = &peel_md {
+                    self.line(&format!("switch i64 {tg}, label %{fast} [ i64 5, label %{peel_app}  i64 10, label %{pmd}  i64 {EXTERNAL}, label %{slow} ]"));
+                } else {
+                    self.line(&format!("switch i64 {tg}, label %{fast} [ i64 5, label %{peel_app}  i64 {EXTERNAL}, label %{slow} ]"));
+                }
+                self.begin(&peel_app);
+                let pa = self.at(&cur, layout::ctor_word(0));
+                self.line(&format!("{next_app} = load i64, ptr {pa}"));
+                self.line(&format!("br label %{lp}"));
+                if let (Some(pmd), Some(nmd)) = (&peel_md, &next_md) {
+                    self.begin(pmd);
+                    let pm = self.at(&cur, layout::ctor_word(1));
+                    self.line(&format!("{nmd} = load i64, ptr {pm}"));
+                    self.line(&format!("br label %{lp}"));
+                }
+                self.begin(&fast);
+                self.inc_n(&cur, 1);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&cur, &fast_end), (&s, &slow_end));
+            }
+            Form::ExprAppNumArgs { mdata } => {
+                let e = &vs[0];
+                let entry = self.cur();
+                let (lp, peel_app, fast, slow, done) = (self.l(), self.l(), self.l(), self.l(), self.l());
+                let (cur, cnt, next_app, cnt_next) = (self.t(), self.t(), self.t(), self.t());
+                let (peel_md, next_md) = if mdata { (Some(self.l()), Some(self.t())) } else { (None, None) };
+                self.line(&format!("br label %{lp}"));
+                self.begin(&lp);
+                if let (Some(pmd), Some(nmd)) = (&peel_md, &next_md) {
+                    self.line(&format!("{cur} = phi i64 [ {e}, %{entry} ], [ {next_app}, %{peel_app} ], [ {nmd}, %{pmd} ]"));
+                    self.line(&format!("{cnt} = phi i64 [ 0, %{entry} ], [ {cnt_next}, %{peel_app} ], [ {cnt}, %{pmd} ]"));
+                } else {
+                    self.line(&format!("{cur} = phi i64 [ {e}, %{entry} ], [ {next_app}, %{peel_app} ]"));
+                    self.line(&format!("{cnt} = phi i64 [ 0, %{entry} ], [ {cnt_next}, %{peel_app} ]"));
+                }
+                self.live(&cur);
+                let tg = self.load("i8", &cur, layout::TAG);
+                if let Some(pmd) = &peel_md {
+                    self.line(&format!("switch i64 {tg}, label %{fast} [ i64 5, label %{peel_app}  i64 10, label %{pmd}  i64 {EXTERNAL}, label %{slow} ]"));
+                } else {
+                    self.line(&format!("switch i64 {tg}, label %{fast} [ i64 5, label %{peel_app}  i64 {EXTERNAL}, label %{slow} ]"));
+                }
+                self.begin(&peel_app);
+                let pa = self.at(&cur, layout::ctor_word(0));
+                self.line(&format!("{next_app} = load i64, ptr {pa}"));
+                self.line(&format!("{cnt_next} = add i64 {cnt}, 1"));
+                self.line(&format!("br label %{lp}"));
+                if let (Some(pmd), Some(nmd)) = (&peel_md, &next_md) {
+                    self.begin(pmd);
+                    let pm = self.at(&cur, layout::ctor_word(1));
+                    self.line(&format!("{nmd} = load i64, ptr {pm}"));
+                    self.line(&format!("br label %{lp}"));
+                }
+                self.begin(&fast);
+                let res = self.bx(&cnt);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((&res, &fast_end), (&s, &slow_end));
+            }
+            Form::ExprIsConstOf => {
+                let (e, n) = (&vs[0], &vs[1]);
+                self.live(e);
+                let tg = self.load("i8", e, layout::TAG);
+                let (check_name, ret_false, slow, done) = (self.l(), self.l(), self.l(), self.l());
+                self.line(&format!("switch i64 {tg}, label %{ret_false} [ i64 4, label %{check_name}  i64 {EXTERNAL}, label %{slow} ]"));
+                self.begin(&check_name);
+                let c = self.load("i64", e, layout::ctor_word(0));
+                let eq = self.name_eq(&c, n);
+                let name_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&ret_false);
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
                 self.line(&format!("br label %{done}"));
                 self.begin(&done);
                 let v = self.t();
-                self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{objects} ], [ 0, %{hashes} ], [ {r}, %{call_end} ]"));
+                self.line(&format!("{v} = phi i64 [ {eq}, %{name_end} ], [ 0, %{ret_false} ], [ {s}, %{slow_end} ]"));
+                return v;
+            }
+            Form::ExprIsAppOf => {
+                let (e, n) = (&vs[0], &vs[1]);
+                let entry = self.cur();
+                let (lp, peel_app, check_name, ret_false, slow, done) = (self.l(), self.l(), self.l(), self.l(), self.l(), self.l());
+                let (cur, next_app) = (self.t(), self.t());
+                self.line(&format!("br label %{lp}"));
+                self.begin(&lp);
+                self.line(&format!("{cur} = phi i64 [ {e}, %{entry} ], [ {next_app}, %{peel_app} ]"));
+                self.live(&cur);
+                let tg = self.load("i8", &cur, layout::TAG);
+                self.line(&format!("switch i64 {tg}, label %{ret_false} [ i64 5, label %{peel_app}  i64 4, label %{check_name}  i64 {EXTERNAL}, label %{slow} ]"));
+                self.begin(&peel_app);
+                let pa = self.at(&cur, layout::ctor_word(0));
+                self.line(&format!("{next_app} = load i64, ptr {pa}"));
+                self.line(&format!("br label %{lp}"));
+                self.begin(&check_name);
+                let c = self.load("i64", &cur, layout::ctor_word(0));
+                let eq = self.name_eq(&c, n);
+                let name_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&ret_false);
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ {eq}, %{name_end} ], [ 0, %{ret_false} ], [ {s}, %{slow_end} ]"));
+                return v;
+            }
+            Form::ExprIsAppOfArity { mdata } => {
+                let (e, n, arity) = (&vs[0], &vs[1], &vs[2]);
+                let (start, lp, check_rem, need_app, peel_app, at_zero, check_name, ret_false, slow, done) =
+                    (self.l(), self.l(), self.l(), self.l(), self.l(), self.l(), self.l(), self.l(), self.l(), self.l());
+                let is_sc = self.is_scalar(arity);
+                self.line(&format!("br i1 {is_sc}, label %{start}, label %{slow}, !prof !2"));
+                self.begin(&start);
+                let rem0 = self.unbx(arity);
+                let start_end = self.cur();
+                let (cur, rem, next_app, rem_dec) = (self.t(), self.t(), self.t(), self.t());
+                let (peel_md, not_md, next_md) = if mdata {
+                    (Some(self.l()), Some(self.l()), Some(self.t()))
+                } else {
+                    (None, None, None)
+                };
+                self.line(&format!("br label %{lp}"));
+                self.begin(&lp);
+                if let (Some(pmd), Some(nmd)) = (&peel_md, &next_md) {
+                    self.line(&format!("{cur} = phi i64 [ {e}, %{start_end} ], [ {next_app}, %{peel_app} ], [ {nmd}, %{pmd} ]"));
+                    self.line(&format!("{rem} = phi i64 [ {rem0}, %{start_end} ], [ {rem_dec}, %{peel_app} ], [ {rem}, %{pmd} ]"));
+                } else {
+                    self.line(&format!("{cur} = phi i64 [ {e}, %{start_end} ], [ {next_app}, %{peel_app} ]"));
+                    self.line(&format!("{rem} = phi i64 [ {rem0}, %{start_end} ], [ {rem_dec}, %{peel_app} ]"));
+                }
+                self.live(&cur);
+                let tg = self.load("i8", &cur, layout::TAG);
+                if let (Some(pmd), Some(nmd_lbl), Some(nmd)) = (&peel_md, &not_md, &next_md) {
+                    let is_md = self.t();
+                    self.line(&format!("{is_md} = icmp eq i64 {tg}, 10"));
+                    self.line(&format!("br i1 {is_md}, label %{pmd}, label %{nmd_lbl}, !prof !0"));
+                    self.begin(pmd);
+                    let pm = self.at(&cur, layout::ctor_word(1));
+                    self.line(&format!("{nmd} = load i64, ptr {pm}"));
+                    self.line(&format!("br label %{lp}"));
+                    self.begin(nmd_lbl);
+                }
+                let is_ext = self.t();
+                self.line(&format!("{is_ext} = icmp eq i64 {tg}, {EXTERNAL}"));
+                self.line(&format!("br i1 {is_ext}, label %{slow}, label %{check_rem}, !prof !0"));
+                self.begin(&check_rem);
+                let is_zero = self.t();
+                self.line(&format!("{is_zero} = icmp eq i64 {rem}, 0"));
+                self.line(&format!("br i1 {is_zero}, label %{at_zero}, label %{need_app}"));
+                self.begin(&need_app);
+                let is_app = self.t();
+                self.line(&format!("{is_app} = icmp eq i64 {tg}, 5"));
+                self.line(&format!("br i1 {is_app}, label %{peel_app}, label %{ret_false}"));
+                self.begin(&peel_app);
+                let pa = self.at(&cur, layout::ctor_word(0));
+                self.line(&format!("{next_app} = load i64, ptr {pa}"));
+                self.line(&format!("{rem_dec} = sub i64 {rem}, 1"));
+                self.line(&format!("br label %{lp}"));
+                self.begin(&at_zero);
+                let is_const = self.t();
+                self.line(&format!("{is_const} = icmp eq i64 {tg}, 4"));
+                self.line(&format!("br i1 {is_const}, label %{check_name}, label %{ret_false}"));
+                self.begin(&check_name);
+                let c = self.load("i64", &cur, layout::ctor_word(0));
+                let eq = self.name_eq(&c, n);
+                let name_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&ret_false);
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let s = self.call_slot(k, vs, false);
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let v = self.t();
+                self.line(&format!("{v} = phi i64 [ {eq}, %{name_end} ], [ 0, %{ret_false} ], [ {s}, %{slow_end} ]"));
                 return v;
             }
             Form::ExprEqv => {
@@ -1449,6 +1995,86 @@ impl Fun<'_> {
                 self.begin(&done);
                 return self.phi((&w, &fast), (&s, &slow_end));
             }
+            Form::Push => {
+                let (arr, val) = (&vs[1], &vs[2]);
+                let (fast, slow, done) = (self.l(), self.l(), self.l());
+                let rc = self.load_rc(arr);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
+                let n = self.load("i64", arr, layout::ARRAY_SIZE);
+                let cap = self.load("i64", arr, layout::ARRAY_CAPACITY);
+                let room = self.t();
+                self.line(&format!("{room} = icmp ult i64 {n}, {cap}"));
+                let c = self.t();
+                self.line(&format!("{c} = and i1 {e}, {room}"));
+                self.line(&format!("br i1 {c}, label %{fast}, label %{slow}, !prof !2"));
+                self.begin(&fast);
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {n}, 3"));
+                let base = self.at(arr, layout::ARRAY_DATA);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                self.line(&format!("store i64 {val}, ptr {p}"));
+                let n1 = self.t();
+                self.line(&format!("{n1} = add i64 {n}, 1"));
+                self.store("i64", arr, layout::ARRAY_SIZE, &n1);
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&slow);
+                let f = self.rt_fn(ARRAY_PUSH);
+                let s = self.t();
+                self.line(&format!("{s} = call i64 {f}(i64 {arr}, i64 {val})"));
+                let slow_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                return self.phi((arr, &fast_end), (&s, &slow_end));
+            }
+            Form::Set { usize } => {
+                let (arr, idx, val) = (&vs[1], &vs[2], &vs[3]);
+                let (check_inb, inbounds, fast, shared, oob, done) =
+                    (self.l(), self.l(), self.l(), self.l(), self.l(), self.l());
+                if !usize {
+                    let sc = self.is_scalar(idx);
+                    self.line(&format!("br i1 {sc}, label %{check_inb}, label %{oob}, !prof !2"));
+                    self.begin(&check_inb);
+                }
+                let i = if usize { idx.clone() } else { self.unbx(idx) };
+                let n = self.load("i64", arr, layout::ARRAY_SIZE);
+                let inb = self.t();
+                self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
+                self.line(&format!("br i1 {inb}, label %{inbounds}, label %{oob}, !prof !2"));
+                self.begin(&inbounds);
+                let rc = self.load_rc(arr);
+                let e = self.t();
+                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
+                self.line(&format!("br i1 {e}, label %{fast}, label %{shared}"));
+                self.begin(&fast);
+                let off = self.t();
+                self.line(&format!("{off} = shl i64 {i}, 3"));
+                let base = self.at(arr, layout::ARRAY_DATA);
+                let p = self.t();
+                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
+                let old = self.t();
+                self.line(&format!("{old} = load i64, ptr {p}"));
+                self.dec_obj(&old);
+                self.line(&format!("store i64 {val}, ptr {p}"));
+                let fast_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&shared);
+                let f = self.rt_fn(ARRAY_SET);
+                let sh = self.t();
+                self.line(&format!("{sh} = call i64 {f}(i64 {arr}, i64 {i}, i64 {val})"));
+                let shared_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&oob);
+                let sl = self.call_slot(k, vs, false);
+                let oob_end = self.cur();
+                self.line(&format!("br label %{done}"));
+                self.begin(&done);
+                let res = self.t();
+                self.line(&format!("{res} = phi i64 [ {arr}, %{fast_end} ], [ {sh}, %{shared_end} ], [ {sl}, %{oob_end} ]"));
+                return res;
+            }
             Form::ArrayPop => {
                 let a = &vs[1];
                 let (fast, nonempty, slow, done) = (self.l(), self.l(), self.l(), self.l());
@@ -1677,36 +2303,6 @@ impl Fun<'_> {
                 let n = self.load("i64", &vs[2], layout::ARRAY_SIZE);
                 self.line(&format!("{r} = icmp ult i64 {i}, {n}"));
                 r
-            }
-            Form::Push => {
-                let rc = self.load_rc(&vs[1]);
-                let e = self.t();
-                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
-                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
-                let cap = self.load("i64", &vs[1], layout::ARRAY_CAPACITY);
-                let room = self.t();
-                self.line(&format!("{room} = icmp ult i64 {n}, {cap}"));
-                let c = self.t();
-                self.line(&format!("{c} = and i1 {e}, {room}"));
-                c
-            }
-            Form::Set { usize } => {
-                let ok = self.l();
-                if !usize {
-                    let s = self.is_scalar(&vs[2]);
-                    self.line(&format!("br i1 {s}, label %{ok}, label %{slow}"));
-                    self.begin(&ok);
-                }
-                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
-                let rc = self.load_rc(&vs[1]);
-                let e = self.t();
-                self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
-                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
-                let inb = self.t();
-                self.line(&format!("{inb} = icmp ult i64 {i}, {n}"));
-                let c = self.t();
-                self.line(&format!("{c} = and i1 {e}, {inb}"));
-                c
             }
             Form::RefGet | Form::RefTake => {
                 let rc = self.load_rc(&vs[2]);
@@ -1991,6 +2587,94 @@ impl Fun<'_> {
         v
     }
 
+    /// `lean_name_eq`: the same object, else two names of the same cached hash compared by the runtime.
+    fn name_eq(&mut self, a: &str, b: &str) -> String {
+        let (objects, hashes, call, done) = (self.l(), self.l(), self.l(), self.l());
+        let entry = self.cur();
+        let same = self.t();
+        self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+        self.line(&format!("br i1 {same}, label %{done}, label %{objects}"));
+        self.begin(&objects);
+        let either = self.t();
+        self.line(&format!("{either} = or i64 {a}, {b}"));
+        let scalar = self.is_scalar(&either);
+        self.line(&format!("br i1 {scalar}, label %{done}, label %{hashes}"));
+        self.begin(&hashes);
+        self.live(a);
+        self.live(b);
+        let ha = self.load("i64", a, layout::ctor_scalar(2, 0));
+        let hb = self.load("i64", b, layout::ctor_scalar(2, 0));
+        let equal = self.t();
+        self.line(&format!("{equal} = icmp eq i64 {ha}, {hb}"));
+        self.line(&format!("br i1 {equal}, label %{call}, label %{done}"));
+        self.begin(&call);
+        let f = self.rt_fn(NAME_EQ);
+        let r = self.t();
+        self.line(&format!("{r} = call i64 {f}(i64 {a}, i64 {b})"));
+        let call_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        let v = self.t();
+        self.line(&format!("{v} = phi i64 [ 1, %{entry} ], [ 0, %{objects} ], [ 0, %{hashes} ], [ {r}, %{call_end} ]"));
+        v
+    }
+
+    /// Branch to `ok` when `o` is provably a plain `Expr` untouched by `cleanupAnnotations` (`strip_mdata`)
+    /// or `consumeTypeAnnotations` (`!strip_mdata`), otherwise branch to `slow`.
+    fn branch_if_unannotated(&mut self, o: &str, strip_mdata: bool, ok: &str, slow: &str) {
+        let h_out = lean_rt::name::mix_hash(1723, lean_rt::name::string_hash(b"outParam"));
+        let h_semi = lean_rt::name::mix_hash(1723, lean_rt::name::string_hash(b"semiOutParam"));
+        let h_opt = lean_rt::name::mix_hash(1723, lean_rt::name::string_hash(b"optParam"));
+        let h_auto = lean_rt::name::mix_hash(1723, lean_rt::name::string_hash(b"autoParam"));
+        self.live(o);
+        let tg = self.load("i8", o, layout::TAG);
+        let (check_app, app1_const, app1_hash, app2, app2_const, app2_hash) =
+            (self.l(), self.l(), self.l(), self.l(), self.l(), self.l());
+        if strip_mdata {
+            self.line(&format!("switch i64 {tg}, label %{ok} [ i64 5, label %{check_app}  i64 10, label %{slow}  i64 {EXTERNAL}, label %{slow} ]"));
+        } else {
+            self.line(&format!("switch i64 {tg}, label %{ok} [ i64 5, label %{check_app}  i64 {EXTERNAL}, label %{slow} ]"));
+        }
+        self.begin(&check_app);
+        let f = self.load("i64", o, layout::ctor_word(0));
+        self.live(&f);
+        let ftg = self.load("i8", &f, layout::TAG);
+        self.line(&format!("switch i64 {ftg}, label %{ok} [ i64 4, label %{app1_const}  i64 5, label %{app2}  i64 {EXTERNAL}, label %{slow} ]"));
+        self.begin(&app1_const);
+        let c = self.load("i64", &f, layout::ctor_word(0));
+        let sc = self.is_scalar(&c);
+        self.line(&format!("br i1 {sc}, label %{ok}, label %{app1_hash}, !prof !0"));
+        self.begin(&app1_hash);
+        self.live(&c);
+        let h = self.load("i64", &c, layout::ctor_scalar(2, 0));
+        let m1 = self.t();
+        let m2 = self.t();
+        let m = self.t();
+        self.line(&format!("{m1} = icmp eq i64 {h}, {h_out}"));
+        self.line(&format!("{m2} = icmp eq i64 {h}, {h_semi}"));
+        self.line(&format!("{m} = or i1 {m1}, {m2}"));
+        self.line(&format!("br i1 {m}, label %{slow}, label %{ok}, !prof !0"));
+        self.begin(&app2);
+        let f2 = self.load("i64", &f, layout::ctor_word(0));
+        self.live(&f2);
+        let f2tg = self.load("i8", &f2, layout::TAG);
+        self.line(&format!("switch i64 {f2tg}, label %{ok} [ i64 4, label %{app2_const}  i64 {EXTERNAL}, label %{slow} ]"));
+        self.begin(&app2_const);
+        let c2 = self.load("i64", &f2, layout::ctor_word(0));
+        let sc2 = self.is_scalar(&c2);
+        self.line(&format!("br i1 {sc2}, label %{ok}, label %{app2_hash}, !prof !0"));
+        self.begin(&app2_hash);
+        self.live(&c2);
+        let h2 = self.load("i64", &c2, layout::ctor_scalar(2, 0));
+        let m3 = self.t();
+        let m4 = self.t();
+        let m_2 = self.t();
+        self.line(&format!("{m3} = icmp eq i64 {h2}, {h_opt}"));
+        self.line(&format!("{m4} = icmp eq i64 {h2}, {h_auto}"));
+        self.line(&format!("{m_2} = or i1 {m3}, {m4}"));
+        self.line(&format!("br i1 {m_2}, label %{slow}, label %{ok}, !prof !0"));
+    }
+
     /// `Name.quickCmp` of the names `a` and `b` (borrowed) as 0, 1 or 2 (`Ordering`), as `name_quick_cmp_raw` gives
     /// it: equal for the same object, else by their hashes (the anonymous name's 1723, another's after its fields), and
     /// only names of equal hashes compared by the runtime.
@@ -2162,7 +2846,7 @@ impl Fun<'_> {
                 && i + 1 == n
                 && returned == Some(*x)
                 && !ys.is_empty()
-                && inline_form(&name_string(self.slots[*g as usize].name.borrow()), ys.len()).is_none()
+                && (*g == self.me || inline_form(&name_string(self.slots[*g as usize].name.borrow()), ys.len()).is_none())
             {
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
                 if *g == self.me {
@@ -2374,7 +3058,7 @@ impl Fun<'_> {
                 }
                 let vs: Vec<String> = ys.iter().map(|a| self.arg(a)).collect();
                 let name = name_string(self.slots[*g as usize].name.borrow());
-                if let Some(form) = inline_form(&name, ys.len()) {
+                if *g != self.me && let Some(form) = inline_form(&name, ys.len()) {
                     if let Some(rule) = form.rule() && !self.prims.iter().any(|p| p.0 == name) { self.prims.push((name, rule)); }
                     return match form {
                         Form::Bi(bi) => self.inline(bi, *g, &vs),
@@ -2805,7 +3489,11 @@ const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
 declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)
+declare { i32, i1 } @llvm.sadd.with.overflow.i32(i32, i32)
+declare { i32, i1 } @llvm.ssub.with.overflow.i32(i32, i32)
+declare { i32, i1 } @llvm.smul.with.overflow.i32(i32, i32)
 declare i32 @memcmp(ptr, ptr, i64)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
 
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}

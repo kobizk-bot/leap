@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## 4.37-0.14
+
+- Support for Lean 4.37.0: elaborator, meta layer, runtime, verified kernel (including Lean 4.37 partial-application structure eta), Mathlib, and binary caches.
+- All caching, incremental-build, and compatibility improvements from 4.36-0.14:
+  - A first build from `leap cache get` is faster for Mathlib (removing 4.36-0.13's first-build slowdown): the dependency snapshot ships with both its module visibility cache and its parser import plan, rebuilt automatically if incomplete.
+  - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
+  - Warm single-file edits, targeted builds, and incremental builds finish faster and use less memory (#327, #341, #357, #363, #391, #396).
+  - Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
+  - Compatibility fixes matching stock Lean: `instantiateMVars` compression write-back, pass-1 delayed-assignment handling, and non-external subterm pointer identity; native simproc `MData` handling and `Lean.Internal.coeM` `resultIsOutParamSupport` gating; `extraModUses` ordering; realized-constant async kernel-check marker propagation; shadowed-declaration restoration between stock `.olean` conversions; and stdio flushing on fast worker exit.
+
+## 4.36-0.14
+
+- A first build from `leap cache get` is faster for Mathlib (about 0.55 s faster, removing 4.36-0.13's known first-build slowdown): the dependency snapshot now ships with both its module visibility cache and its parser import plan, rebuilt automatically if incomplete, over a rebuilt Lean 4.36 core.
+- `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
+- Warm single-file edits and targeted incremental `leap build` runs in large workspaces finish faster and use less memory by compiling imported `Lean.ParserDescr` entries lazily on first use, certifying initial scoped-import states, and deferring unopened scoped parser tables (#391), sharing imported reducibility indices across cached module views (#396), and trimming startup, cache-prefix, dependency-snapshot, and elaboration overhead (#327, #341, #357, #363).
+- Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) now report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
+- Compatibility fixes matching stock Lean: `instantiateMVars` compression write-back, pass-1 delayed-assignment handling, and non-external subterm pointer identity (#370, #378, #387); native simproc `MData` handling and `Lean.Internal.coeM` `resultIsOutParamSupport` gating (#384); `extraModUses` ordering (#376); shadowed-declaration restoration between stock `.olean` conversions (#331); and stdio flushing on fast worker exit (#329).
+
+## 4.36-0.13
+
 - `leap cache get --baseline=ID` takes a workspace's dependencies as the published producer ID (the nightly build of main) built them, of the same Lean core and artifact format, as the workspace's dependency set, which builds then use as it is: for comparing binaries over the same dependencies. `leap cache build-baseline` and `leap cache pack-baseline DIR` make a baseline of a workspace.
 - What a top package's build derived from its dependency set travels as a pack of the kernel image and one of the snapshot, without the startup caches, and enters a user's cache only for the dependency set the user's own workspace makes of the package's modules, from their sources and the artifacts it took under its own keys, and only when it loads over that set: a kernel image made over it serves a workspace of part of the set only when that workspace imports one of the package's modules.
 - On a full disk, `bundle-programs` and dependency-set writes report the failed path and clean up incomplete copies and temporary sets (#232).
@@ -10,6 +30,12 @@
 - Incremental builds after a leaf edit in a large workspace start and finish faster (#265).
 - Single-file and targeted incremental builds start faster with less fixed overhead across CLI planning, startup prefetch, and module setup (#275).
 - Incremental builds cut CLI planning, cache-prefix lookup, and workspace dependency-set update overhead on large workspaces (#285).
+- Builds and the language server load dependency snapshots faster using flat binary visibility and module-data caches and lighter single-target view setup (#291).
+- Incremental builds cut startup CPU overhead across dependency-set index loading, import image construction, and one-shot module initializers (#299).
+- Warm incremental builds skip redundant background startup prefetch reads when files are already resident in the page cache and reduce elaboration overlay and immutability-walk overhead (#305).
+- Incremental builds speed up CLI cache lookups with a flat binary file-stamp cache, settled source-digest caching, and typed index reads (#312).
+- Incremental builds cut CLI manifest hashing/hex-decoding overhead and startup image-entry, prepared-cache, and native-range lookup overhead (#322).
+- Known issue: a first Mathlib build after `leap cache get` takes about 0.6 s longer than with 4.36-0.12: the Mathlib cache no longer carries the module visibility data, which the build then computes. A fix follows in a later release.
 
 ## 4.36-0.12
 

@@ -7,29 +7,29 @@ use crate::expr::{E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Reducibility when each definition enabled realizations. Imported declarations share the
 /// import environment. Consecutive declarations with the same view share its persistent roots.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct EquationViews {
-    imported: Option<Rc<crate::info::Reducibility>>,
-    latest: Option<Rc<crate::info::Reducibility>>,
-    definitions: crate::elab::PersistentMap<Name, Rc<crate::info::Reducibility>>,
+    imported: Option<Arc<crate::info::Reducibility>>,
+    latest: Option<Arc<crate::info::Reducibility>>,
+    definitions: crate::elab::PersistentMap<Name, Arc<crate::info::Reducibility>>,
 }
 
 impl EquationViews {
     pub(in crate::elab) fn new_file(&mut self, red: &crate::info::Reducibility) {
         self.definitions.clear();
-        self.imported = Some(Rc::new(red.clone()));
+        self.imported = Some(Arc::new(red.clone()));
         self.latest = self.imported.clone();
     }
 
     pub(in crate::elab) fn enable(&mut self, name: Name, red: &crate::info::Reducibility) {
         if self.definitions.contains_key(&name) { return; }
-        let latest = self.latest.get_or_insert_with(|| Rc::new(red.clone()));
+        let latest = self.latest.get_or_insert_with(|| Arc::new(red.clone()));
         if !latest.same_view(red) {
-            *latest = Rc::new(red.clone());
+            *latest = Arc::new(red.clone());
         }
         self.definitions.insert(name, latest.clone());
     }
@@ -43,7 +43,7 @@ impl<C: Core> Elab<C> {
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.command.equation_views.definitions.get(&owner).or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).and(self.command.equation_views.imported.as_ref())
-        }).map(Rc::as_ref);
+        }).map(Arc::as_ref);
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
             let mark = self.aux_restore.len();
             let saved_xcache = self.m.stash_xcache();
@@ -183,7 +183,16 @@ impl<C: Core> Elab<C> {
         let name = self.eq_like_name(c, "eq_unfold");
         if self.realizes(name) {
             if self.m.find(name).is_some() {
+                let warn_names: Vec<Name> = match self.realization_of(name) {
+                    Some(made) => made.iter().copied().filter(|n| !self.branch_realized.contains(n)).collect(),
+                    None => if !self.branch_realized.contains(&name) { vec![name] } else { Vec::new() },
+                };
                 self.replay_found_realization(name);
+                for n in warn_names {
+                    if let Some(decl) = self.m.find(n).cloned() {
+                        self.warn_if_realization_uses_sorry(&decl)?;
+                    }
+                }
                 return Ok(Some(name));
             }
             self.realize_const(c, name, |me| me.with_equation_options(c, |me| {
@@ -645,12 +654,22 @@ impl<C: Core> Elab<C> {
                 // Lean 4.37 `mkEqns` realizes all equations in a single `realizeConst declName eq1`.
                 // A proof branch that realizes them again receives the first realization's diagnostics
                 // and replays its memo (including `c.eq_def`, matchers, and `eq_1..eq_n`).
+                let made = self.realization_of(eq1);
+                let warn_names: Vec<Name> = made
+                    .as_deref()
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+                    .filter(|n| !self.branch_realized.contains(n))
+                    .collect();
                 self.replay_realization_of(eq1);
-                if let Some(made) = self.realization_of(eq1) {
+                for n in warn_names {
+                    if let Some(c) = self.m.find(n).cloned() {
+                        self.warn_if_realization_uses_sorry(&c)?;
+                    }
+                }
+                if let Some(made) = made {
                     for &n in made.iter() {
-                        if !self.branch_realized.contains(&n) && let Some(c) = self.m.find(n).cloned() {
-                            self.warn_if_realization_uses_sorry(&c)?;
-                        }
                         self.note_realized(n);
                         self.replayed.push(n);
                     }

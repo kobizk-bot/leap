@@ -975,7 +975,6 @@ fn frontend_info_report_preserves_linter_locals_and_message_order() {
     ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
     assert!(!synchronous.contains("localIndex"), "{messages}");
 }
-
 /// Reusing reductions inside UTF-8 decoding and encoding keeps both decisions within the default recursion depth.
 #[test]
 fn decide_utf8_length_and_prefix() {
@@ -997,7 +996,6 @@ fn deep_inference_shares_arguments_and_respects_the_cache_setting() {
 fn budgeted_equality_visits_children_before_binder_names() {
     check_project(&[("CompPoly", include_str!("../fixtures/budgeted_equality.lean"))]);
 }
-
 /// `elabAppArgs` enables `resultIsOutParamSupport` only when `Lean.Internal.coeM` is in scope, matching
 /// stock Lean's expected-type propagation of `@&` (`borrowed`) metadata in prelude modules.
 #[test]
@@ -1038,4 +1036,23 @@ fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
     assert_eq!(messages.matches("elaborator tried").count(), 1, "{messages}");
     assert_eq!(messages.matches("macro tried").count(), 1, "{messages}");
     assert!(messages.contains(": info: List.{u}"), "{messages}");
+}
+
+#[test]
+fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unresolvable_delayed_compression.lean"))]);
+}
+
+/// Lazily compiled imported `Lean.ParserDescr` parsers match stock Lean when forced via
+/// `runParserCategory`, `collectTokens`, and `collectKinds`.
+#[test]
+fn lazy_imported_parsers_match_stock_when_forced() {
+    check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
+}
+
+/// A bare delayed metavariable survives `instantiateMVars` unchanged while Pass 1 still compresses its
+/// pending assignment back into `MetavarContext.eAssignment`.
+#[test]
+fn bare_delayed_pending_compression_normalizes_in_pass1() {
+    check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
 }

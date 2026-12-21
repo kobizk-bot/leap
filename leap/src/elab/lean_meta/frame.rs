@@ -3,6 +3,7 @@
 //! what the run leaves (`Leap.Out`).
 #![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
+use std::sync::Arc;
 use super::{state, syntax, MetaHost};
 use crate::core::Core;
 use crate::elab::hygiene::QuotationScope;
@@ -195,11 +196,11 @@ pub(super) fn section_variables_of<C: Core>(
     let mut us: Vec<Obj<lean::Name>> = Vec::with_capacity(uids.len());
     let mut prefix = 0;
     if let Some(((k, u), (cached_ds, cached_us))) = &rt.host.section_vars {
-        if u.as_slice() == uids && k.len() == decls.len() && k.iter().zip(decls).all(|(a, b)| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1) {
+        if u.as_slice() == uids && k.len() == decls.len() && k.iter().zip(decls).all(|(a, b)| Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1) {
             return (cached_ds.clone(), cached_us.clone());
         }
         prefix = k.iter().zip(decls).zip(u.iter().zip(uids))
-            .take_while(|((a, b), (ua, ub))| std::rc::Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && ua == ub)
+            .take_while(|((a, b), (ua, ub))| Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1 && ua == ub)
             .count();
         for i in 0..prefix {
             ds.push(cached_ds.borrow().get(i).expect("cached section var decl").to_owned());

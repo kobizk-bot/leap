@@ -71,6 +71,7 @@ pub(super) struct RegionFrame {
     pub(super) envs_mark: usize,
     pub(super) frame_values_mark: usize,
     pub(super) nats_mark: usize,
+    pub(super) nats_bytes_mark: usize,
     pub(super) substs_mark: usize,
     pub(super) locals_mark: usize,
     pub(super) next_ckpt: usize,
@@ -102,6 +103,7 @@ enum EvacHead {
     Const(Name, List, Class),
     Var(u32, ValRef),
     Local(u32),
+    Let(ValRef, ValRef),
     Proj(Name, u32, ValRef),
     Stuck(ValRef),
 }
@@ -268,6 +270,11 @@ impl Engine<'_> {
                         mix(&mut h, 13);
                         mix(&mut h, u64::from(lid));
                     }
+                    Head::Let(val, ty) => {
+                        mix(&mut h, 16);
+                        mix(&mut h, self.val_fingerprint(val, depth - 1));
+                        mix(&mut h, self.val_fingerprint(ty, depth - 1));
+                    }
                     Head::Proj(n, idx, r) => {
                         mix(&mut h, 14);
                         mix(&mut h, pack(n, idx));
@@ -382,7 +389,7 @@ impl Engine<'_> {
         }
         // Keep enough of the persistent prefix to force the same release
         // before any later finite check can reuse the worker's store.
-        if self.s.live_size() <= crate::parse::STORE_BYTES * 3 {
+        if self.s.table_live_size() <= crate::parse::STORE_BYTES * 3 {
             self.region_at = cur_vals.saturating_add(REGION_INNER_TRIGGER);
             return false;
         }
@@ -399,6 +406,7 @@ impl Engine<'_> {
             envs_mark: self.s.envs.len(),
             frame_values_mark: self.s.frame_values.len(),
             nats_mark: self.s.nats.len(),
+            nats_bytes_mark: self.s.nats_bytes,
             substs_mark: self.s.substs.len(),
             locals_mark: self.s.locals.len(),
             next_ckpt: REGION_INNER_TRIGGER,
@@ -634,6 +642,14 @@ impl Engine<'_> {
                                                 work.push(EvacWork::Val(ty, false));
                                             }
                                         }
+                                        Head::Let(val, ty) => {
+                                            if (val.0 as usize) >= vals_mark && !seen_vals.contains_key(&val.0) {
+                                                work.push(EvacWork::Val(val, false));
+                                            }
+                                            if (ty.0 as usize) >= vals_mark && !seen_vals.contains_key(&ty.0) {
+                                                work.push(EvacWork::Val(ty, false));
+                                            }
+                                        }
                                         Head::Proj(_, _, r) | Head::Stuck(r) => {
                                             if (r.0 as usize) >= vals_mark && !seen_vals.contains_key(&r.0) {
                                                 work.push(EvacWork::Val(r, false));
@@ -684,6 +700,7 @@ impl Engine<'_> {
                                         Head::Const(n, ls, c) => EvacHead::Const(n, ls, c),
                                         Head::Var(lv, ty) => EvacHead::Var(lv, resolve_v(ty)),
                                         Head::Local(id) => EvacHead::Local(id),
+                                        Head::Let(val, ty) => EvacHead::Let(resolve_v(val), resolve_v(ty)),
                                         Head::Proj(n, i, r) => EvacHead::Proj(n, i, resolve_v(r)),
                                         Head::Stuck(f) => EvacHead::Stuck(resolve_v(f)),
                                     };
@@ -748,6 +765,7 @@ impl Engine<'_> {
         self.s.envs.truncate(frame.envs_mark);
         self.s.frame_values.truncate(frame.frame_values_mark);
         self.s.nats.truncate(frame.nats_mark);
+        self.s.nats_bytes = frame.nats_bytes_mark;
         self.s.substs.truncate(frame.substs_mark);
     }
 
@@ -907,6 +925,7 @@ impl Engine<'_> {
                                 found
                             } else {
                                 let nat_idx = id(self.s.nats.len());
+                                self.s.nats_bytes = self.s.nats_bytes.saturating_add(super::nat_limb_bytes(&big));
                                 self.s.nats.push(big.clone());
                                 let v = self.push(Val::Nat(nat_idx));
                                 self.insert_nat_id(big, v);
@@ -961,6 +980,17 @@ impl Engine<'_> {
                                     Head::Var(lv, t)
                                 }
                                 EvacHead::Local(lid) => Head::Local(lid),
+                                EvacHead::Let(val, ty) => {
+                                    let vv = match val {
+                                        ValRef::Pre(v0) => v0,
+                                        ValRef::Plan(j) => new_vals[j],
+                                    };
+                                    let tt = match ty {
+                                        ValRef::Pre(t0) => t0,
+                                        ValRef::Plan(j) => new_vals[j],
+                                    };
+                                    Head::Let(vv, tt)
+                                }
                                 EvacHead::Proj(n, i, r) => {
                                     let rr = match r {
                                         ValRef::Pre(vv) => vv,
@@ -1497,6 +1527,7 @@ impl Engine<'_> {
     #[cfg(any(debug_assertions, test))]
     pub(super) fn assert_region_roots(&self) {
         let s = &self.s;
+        assert_eq!(s.nats_bytes, s.expected_nats_bytes());
         let value = |v: V| (v.0 as usize) < s.vals.len();
         let env = |e: EnvId| (e.0 as usize) < s.envs.len();
         let level = |l: Level| (l as usize) < s.u.levels.len();
@@ -1516,6 +1547,7 @@ impl Engine<'_> {
                         && match head {
                             Head::Var(_, ty) => value(ty),
                             Head::Local(i) => (i as usize) < s.locals.len(),
+                            Head::Let(val, ty) => value(val) && value(ty),
                             Head::Proj(_, _, r) | Head::Stuck(r) => value(r),
                             Head::Const(_, l, _) => list(l),
                         }

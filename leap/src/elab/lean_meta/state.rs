@@ -734,7 +734,6 @@ impl<C: Core> Sync<C> {
             || self.held.contains_key(&addr)
             || self.find_version_by_addr(addr).is_some()
     }
-
     /// A one-off reduction can cost more to synchronize than to run in Lean. Keep the
     /// engine for small contexts, saved versions and small extensions of its current
     /// declarations. This only predicts cost. Entry still synchronizes assignments.
@@ -1188,7 +1187,7 @@ fn nat_of<T: TryFrom<u64>>(n: Ref<'_, lean_rt::view::Nat>, message: &str) -> R<T
 
 /// Whether Lean code holds the context `obj` besides the version's reference.
 pub(super) fn held(obj: Ref<'_>) -> bool {
-    !obj.is_scalar() && obj.ref_count() != 1
+    !obj.is_scalar() && !obj.is_sole_reference()
 }
 
 fn kind_byte(k: MKind) -> u64 {
@@ -4063,7 +4062,7 @@ pub(super) fn record_compression<C: Core>(
             }
         }
     }
-    for j in expr_reassigned {
+    for j in expr_reassigned.into_iter().chain(comp.prior_expr_mvars) {
         if !updated_e.insert(j) {
             continue;
         }
@@ -4078,7 +4077,7 @@ pub(super) fn record_compression<C: Core>(
             changed = true;
         }
     }
-    for j in level_reassigned {
+    for j in level_reassigned.into_iter().chain(comp.prior_level_mvars) {
         if !updated_l.insert(j) {
             continue;
         }
@@ -4121,7 +4120,6 @@ pub(super) fn record_compression<C: Core>(
     }
     Ok(m)
 }
-
 
 #[cfg(test)]
 #[path = "state_tests.rs"]

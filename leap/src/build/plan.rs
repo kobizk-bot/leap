@@ -219,7 +219,15 @@ impl Module {
 }
 
 const PLAN_BIN_MAGIC: &[u8; 8] = b"LPBN0002";
-const RUN_PLAN_BIN_MAGIC: &[u8; 8] = b"LPRN0001";
+const RUN_PLAN_BIN_MAGIC: &[u8; 8] = b"LPRN0002";
+
+/// Extra metadata carried alongside a per-invocation run plan (`LPRN0002`) so trimmed workspace run plans
+/// preserve precomputed native keys and precompiled dependency module names without shipping full dependency rows.
+#[derive(Default)]
+pub struct RunPlanMeta {
+    pub native_keys: Option<std::collections::HashMap<String, String>>,
+    pub precompiled_deps: Vec<String>,
+}
 
 #[derive(Deserialize, Serialize)]
 struct StandaloneNativePkgBin {
@@ -429,8 +437,8 @@ pub struct Import {
 
 impl Import {
     /// The import's flags as `imports.txt` writes them: `p` public, `a` import all, `m` meta.
-    pub fn flags(&self) -> String {
-        [(self.is_exported, 'p'), (self.import_all, 'a'), (self.is_meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect()
+    pub fn flags(&self) -> &'static str {
+        super::deps::import_flags_str(self.is_exported, self.import_all, self.is_meta)
     }
 }
 
@@ -686,21 +694,31 @@ impl Plan {
     }
 
     pub fn load(path: &Path) -> Plan {
-        Self::load_with_native_keys(path).0
+        Self::load_for_run(path).0
     }
 
-    /// Load a build plan file (per-invocation `LPRN0001` with optional precomputed native keys,
-    /// `LPBN0002` binary plan, or JSON plan).
-    pub fn load_with_native_keys(path: &Path) -> (Plan, Option<std::collections::HashMap<String, String>>) {
+    /// Load a build plan file (per-invocation `LPRN0002` with optional precomputed native keys and trimmed
+    /// precompiled dependency names, `LPBN0002` binary plan, or JSON plan).
+    pub fn load_for_run(path: &Path) -> (Plan, RunPlanMeta) {
         let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         if let Some(decoded) = Self::from_run_bin(&text) {
             return decoded;
         }
         if let Some(plan) = Self::from_bin(&text) {
-            return (plan, None);
+            return (plan, RunPlanMeta::default());
         }
         let plan = serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()));
-        (plan, None)
+        (plan, RunPlanMeta::default())
+    }
+
+    /// Names of all precompiled modules in this plan, including any omitted from a trimmed run plan (`extra`).
+    pub fn precompiled_modules(&self, extra: &[String]) -> Vec<String> {
+        self.modules
+            .iter()
+            .filter(|m| m.precompile)
+            .map(|m| m.name.clone())
+            .chain(extra.iter().cloned())
+            .collect()
     }
 
     /// Encode this plan in a compact binary format (`LPBN0002`) for fast internal cache and daemon IPC reads.
@@ -713,14 +731,18 @@ impl Plan {
         out
     }
 
-    /// Encode a per-invocation run plan (`LPRN0001`), optionally carrying precomputed transitive native
-    /// fingerprints for the modules kept in a trimmed workspace run plan.
-    pub fn to_run_bin(&self, native_keys: Option<&std::collections::HashMap<String, String>>) -> Vec<u8> {
+    /// Encode a per-invocation run plan (`LPRN0002`), optionally carrying precomputed transitive native
+    /// fingerprints for the kept modules and the names of precompiled dependency modules omitted by trimming.
+    pub fn to_run_bin(
+        &self,
+        native_keys: Option<&std::collections::HashMap<String, String>>,
+        precompiled_deps: &[String],
+    ) -> Vec<u8> {
         let bin = PlanBin::from_plan(self);
         let keys: Option<Vec<(String, String)>> = native_keys.map(|m| {
             m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
         });
-        let body = bincode::serialize(&(bin, keys)).expect("serialize binary run plan");
+        let body = bincode::serialize(&(bin, keys, precompiled_deps)).expect("serialize binary run plan");
         let mut out = Vec::with_capacity(RUN_PLAN_BIN_MAGIC.len() + body.len());
         out.extend_from_slice(RUN_PLAN_BIN_MAGIC);
         out.extend_from_slice(&body);
@@ -735,12 +757,13 @@ impl Plan {
     }
 
     /// Decode a per-invocation run plan previously encoded by [`Plan::to_run_bin`].
-    pub fn from_run_bin(bytes: &[u8]) -> Option<(Plan, Option<std::collections::HashMap<String, String>>)> {
+    pub fn from_run_bin(bytes: &[u8]) -> Option<(Plan, RunPlanMeta)> {
         let body = bytes.strip_prefix(RUN_PLAN_BIN_MAGIC)?;
-        let (bin, keys): (PlanBin, Option<Vec<(String, String)>>) = bincode::deserialize(body).ok()?;
+        let (bin, keys, precompiled_deps): (PlanBin, Option<Vec<(String, String)>>, Vec<String>) =
+            bincode::deserialize(body).ok()?;
         let plan = bin.into_plan().ok()?;
         let native_keys = keys.map(|v| v.into_iter().collect());
-        Some((plan, native_keys))
+        Some((plan, RunPlanMeta { native_keys, precompiled_deps }))
     }
 
     /// The modules of the workspace's other packages in plan order (without canonical topological sorting),
@@ -1606,6 +1629,9 @@ struct ParsedLib<'a> {
     lib: &'a LibMeta,
     roots: Vec<Vec<&'a str>>,
     globs: Vec<(GlobKind, Vec<&'a str>)>,
+    /// Precomputed `clean_lexical_path(cwd, &lib.src_dir)` and its trailing-slash byte prefix when `cwd` is given.
+    clean_src_dir: Option<PathBuf>,
+    clean_src_prefix: Vec<u8>,
 }
 
 /// Split a Lean `Name.toString` into raw component strings (respecting `«...»` escapes so dots inside guillemets stay
@@ -1668,7 +1694,21 @@ impl<'a> ParsedLib<'a> {
             };
             Some((kind, split_lean_name(&g.name)))
         }).collect();
-        Self { lib, roots, globs }
+        Self { lib, roots, globs, clean_src_dir: None, clean_src_prefix: Vec::new() }
+    }
+
+    fn new_in(lib: &'a LibMeta, cwd: &Path) -> Self {
+        let mut parsed = Self::new(lib);
+        let clean = clean_lexical_path(cwd, &lib.src_dir);
+        let bytes = clean.as_os_str().as_encoded_bytes();
+        let mut prefix = Vec::with_capacity(bytes.len() + 1);
+        prefix.extend_from_slice(bytes);
+        if !prefix.is_empty() && *prefix.last().unwrap() != b'/' {
+            prefix.push(b'/');
+        }
+        parsed.clean_src_dir = Some(clean);
+        parsed.clean_src_prefix = prefix;
+        parsed
     }
 
     /// `Lake.LeanLibConfig.isBuildableModule`.
@@ -1681,15 +1721,57 @@ impl<'a> ParsedLib<'a> {
     }
 }
 
+/// Whether raw path bytes are a clean absolute POSIX path (no `//`, `/./`, or trailing `/.`) so byte-prefix
+/// matching against a `clean_lexical_path` directory with trailing `/` matches `Path::strip_prefix` exactly.
+fn is_clean_absolute_bytes(b: &[u8]) -> bool {
+    !b.is_empty()
+        && b[0] == b'/'
+        && !b.windows(2).any(|w| w == b"//")
+        && !b.windows(3).any(|w| w == b"/./")
+        && !b.ends_with(b"/.")
+}
+
 /// Mirror `Workspace.findModuleBySrc?` over `parsed_libs` (already ordered `packages` forward, `pkg.leanLibs.reverse`):
 /// returns the first library index and module components whose `srcDir` + buildable-module rule owns `abs_file`.
 fn find_ws_lib_by_src<'a>(abs_file: &'a Path, parsed_libs: &[ParsedLib<'_>], cwd: &Path) -> Option<(usize, Vec<String>)> {
     if abs_file.extension() != Some(std::ffi::OsStr::new("lean")) {
         return None;
     }
+    let abs_bytes = abs_file.as_os_str().as_encoded_bytes();
+    let abs_clean = is_clean_absolute_bytes(abs_bytes);
     for (li, parsed) in parsed_libs.iter().enumerate() {
-        let src_dir = clean_lexical_path(cwd, &parsed.lib.src_dir);
-        let Ok(rel) = abs_file.strip_prefix(&src_dir) else { continue };
+        if abs_clean && !parsed.clean_src_prefix.is_empty() && parsed.clean_src_prefix[0] == b'/' {
+            let Some(rel_bytes) = abs_bytes.strip_prefix(parsed.clean_src_prefix.as_slice()) else {
+                continue;
+            };
+            let Some(rel_str) = std::str::from_utf8(rel_bytes).ok() else { continue };
+            let Some(stem) = rel_str.strip_suffix(".lean") else { continue };
+            let mut part_refs: smallvec::SmallVec<[&str; 8]> = smallvec::SmallVec::new();
+            let mut ok = true;
+            for seg in stem.split('/') {
+                if seg.is_empty() || seg == "." || seg == ".." {
+                    ok = false;
+                    break;
+                }
+                part_refs.push(seg);
+            }
+            if !ok || part_refs.is_empty() {
+                continue;
+            }
+            if parsed.is_buildable_module(&part_refs) {
+                return Some((li, part_refs.into_iter().map(str::to_owned).collect()));
+            }
+            continue;
+        }
+        let owned_src_dir;
+        let src_dir: &Path = match &parsed.clean_src_dir {
+            Some(d) => d.as_path(),
+            None => {
+                owned_src_dir = clean_lexical_path(cwd, &parsed.lib.src_dir);
+                owned_src_dir.as_path()
+            }
+        };
+        let Ok(rel) = abs_file.strip_prefix(src_dir) else { continue };
         let rel_no_ext = rel.with_extension("");
         let mut parts: Vec<String> = Vec::new();
         let mut ok = true;
@@ -1833,7 +1915,7 @@ fn resolve_from_meta_with_kept(
     let seed_idx: FxHashMap<&str, usize> = meta.seed_modules.iter().enumerate()
         .map(|(i, s)| (s.name.as_str(), i))
         .collect();
-    let parsed_libs: Vec<ParsedLib<'_>> = meta.libs.iter().map(ParsedLib::new).collect();
+    let parsed_libs: Vec<ParsedLib<'_>> = meta.libs.iter().map(|lib| ParsedLib::new_in(lib, cwd)).collect();
     let mut ws_cache: FxHashMap<String, Option<usize>> = FxHashMap::default();
     let mut find_ws_lib = |name: &str| -> Option<usize> {
         if let Some(&cached) = ws_cache.get(name) {
@@ -2780,17 +2862,17 @@ fn canonical(deps: Vec<&Module>) -> Vec<&Module> {
 mod tests {
     use super::{lake_imports, line_col, parse_imports};
 
-    fn imports(input: &str) -> (bool, Vec<(String, String)>) {
+    fn imports(input: &str) -> (bool, Vec<(String, &'static str)>) {
         let (module, is) = parse_imports(input).unwrap_or_else(|e| panic!("{e:?}"));
         (module, is.iter().map(|i| (i.module.clone(), i.flags())).collect())
     }
 
     #[test]
     fn headers() {
-        let init = || vec![("Init".to_owned(), "p".to_owned()), ("Init".to_owned(), "pm".to_owned())];
-        let with = |more: &[(&str, &str)]| init().into_iter().chain(more.iter().map(|(m, f)| (m.to_string(), f.to_string()))).collect::<Vec<_>>();
+        let init = || vec![("Init".to_owned(), "p"), ("Init".to_owned(), "pm")];
+        let with = |more: &[(&str, &'static str)]| init().into_iter().chain(more.iter().map(|&(m, f)| (m.to_string(), f))).collect::<Vec<_>>();
         assert_eq!(imports("import Lean\nimport Lake.DSL\n\ndef x := 1"), (false, with(&[("Lean", "p"), ("Lake.DSL", "p")])));
-        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p".into())]));
+        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p")]));
         assert_eq!(imports("module\n\npublic import A\nmeta import B.«c d»\nimport all C\npublic meta import «D»"),
             (true, with(&[("A", "p"), ("B.«c d»", "m"), ("C", "a"), ("D", "pm")])));
         assert_eq!(imports("/- a /- nested -/ comment -/ -- line\nimport A /-- doc -/ def f := 1"), (false, with(&[("A", "p")])));
@@ -4514,8 +4596,13 @@ mod tests {
         let full_resolved = full.resolve_natives_for_run(std::path::Path::new("/tmp/full.bin"));
         assert!(full_resolved.fingerprints.contains_key("Ws.Leaf"));
 
-        // Trimmed run plan drops `Dep.Native` (already in build_base) but carries `Ws.Leaf`'s precomputed key.
-        let mut trimmed = full.clone();
+        // Trimmed run plan drops `Dep.Native` (already in build_base) but carries `Ws.Leaf`'s precomputed key
+        // and preserves `Dep.Native` in `precompiled_deps` when precompiled.
+        let mut dep_pre = full.modules[0].clone();
+        dep_pre.precompile = true;
+        let mut full_pre = full.clone();
+        full_pre.modules[0] = dep_pre;
+        let mut trimmed = full_pre.clone();
         trimmed.modules = vec![leaf_mod];
         let kept_keys: std::collections::HashMap<String, String> = full_resolved
             .fingerprints
@@ -4523,17 +4610,72 @@ mod tests {
             .filter(|(k, _)| k.as_str() == "Ws.Leaf")
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
-        let bytes = trimmed.to_run_bin(Some(&kept_keys));
-        let (decoded, pre) = Plan::from_run_bin(&bytes).expect("decode LPRN0001");
+        let precompiled_deps = vec!["Dep.Native".to_owned()];
+        let bytes = trimmed.to_run_bin(Some(&kept_keys), &precompiled_deps);
+        let (decoded, meta) = Plan::from_run_bin(&bytes).expect("decode LPRN0002");
         assert_eq!(decoded.modules.len(), 1);
-        let resolved = decoded.resolve_natives_for_run_with(std::path::Path::new("/tmp/trimmed.bin"), pre);
+        assert_eq!(decoded.precompiled_modules(&meta.precompiled_deps), vec!["Dep.Native".to_owned()]);
+        assert_eq!(full_pre.precompiled_modules(&[]), vec!["Dep.Native".to_owned()]);
+        let resolved = decoded.resolve_natives_for_run_with(std::path::Path::new("/tmp/trimmed.bin"), meta.native_keys);
         assert_eq!(resolved.fingerprints.get("Ws.Leaf"), full_resolved.fingerprints.get("Ws.Leaf"));
 
-        // `settings_for` includes only requested buildable modules.
+        // `settings_for` includes only requested buildable modules, independent of `precompiled_modules`.
         let keep: rustc_hash::FxHashSet<&str> = ["Ws.Leaf"].into_iter().collect();
-        let filtered = full.settings_for(&keep);
+        let filtered = full_pre.settings_for(&keep);
         assert_eq!(filtered.len(), 1);
         assert!(filtered.contains_key("Ws.Leaf"));
         assert!(!filtered.contains_key("Dep.Native"));
+    }
+
+    #[test]
+    fn find_ws_lib_by_src_fast_prefix_matches_fallback() {
+        use super::{GlobMeta, LibMeta, ParsedLib, find_ws_lib_by_src};
+        use serde_json::value::RawValue;
+        use std::path::{Path, PathBuf};
+
+        let make_lib = |name: &str, src_dir: &str, root: &str| LibMeta {
+            pkg_id: None,
+            pkg_base_name: name.into(),
+            pkg_key_name: name.into(),
+            pkg_pretty_name: name.into(),
+            pkg_dir: "/ws".into(),
+            name: name.into(),
+            src_dir: PathBuf::from(src_dir),
+            roots: vec![root.into()],
+            globs: vec![GlobMeta { kind: "andSubmodules".into(), name: root.into() }],
+            settings: RawValue::from_string("[]".into()).unwrap(),
+            lean_args: Vec::new(),
+            weak_lean_args: Vec::new(),
+            server_options: None,
+            precompile: false,
+            allow_non_modules: true,
+            requires_module_system: false,
+            has_natives: false,
+            elab_only_default: false,
+        };
+        let cwd = Path::new("/ws");
+        let libs = vec![
+            make_lib("pkg", "/ws/pkg", "Pkg"),
+            make_lib("pkg2", "pkg2/./src", "Pkg2"),
+            make_lib("rootlib", "/", "RootMod"),
+        ];
+        let fast: Vec<ParsedLib<'_>> = libs.iter().map(|l| ParsedLib::new_in(l, cwd)).collect();
+        let slow: Vec<ParsedLib<'_>> = libs.iter().map(ParsedLib::new).collect();
+        for p in [
+            "/ws/pkg/Pkg.lean",
+            "/ws/pkg/Pkg/Sub/Mod.lean",
+            "/ws/pkg2/src/Pkg2/A.lean",
+            "/ws/pkg2/Pkg.lean",
+            "/ws/pkg/.lean",
+            "/ws/pkg/Pkg/../Pkg/A.lean",
+            "/ws/pkg//Pkg/A.lean",
+            "/ws/pkg/./Pkg/A.lean",
+            "/RootMod/Top.lean",
+            "/ws/pkg/Other.lean",
+            "/ws/pkg/Pkg.txt",
+        ] {
+            let path = Path::new(p);
+            assert_eq!(find_ws_lib_by_src(path, &fast, cwd), find_ws_lib_by_src(path, &slow, cwd), "path={p}");
+        }
     }
 }

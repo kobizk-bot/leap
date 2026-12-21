@@ -324,6 +324,9 @@ impl FlatExport {
         *h.finalize().as_bytes()
     }
 
+    /// The flat parser export at `path` with its names interned into `names`, or none when there is none or it is not
+    /// one this table reads whole (its sections, names and references checked before `names` changes), so that a
+    /// caller makes it again.
     pub(super) fn open(path: &Path, names: &mut Names) -> Option<Self> {
         let file = match File::open(path) {
             Ok(f) => f,
@@ -331,11 +334,95 @@ impl FlatExport {
             Err(e) => panic!("{}: {e}", path.display()),
         };
         let mmap = Arc::new(crate::artifact::map_immutable(&file).unwrap_or_else(|e| panic!("{}: {e}", path.display())));
-        let inner = Self::validate(mmap).unwrap_or_else(|e| panic!("{}: invalid flat parser export: {e}", path.display()));
-        let delta: NameDelta = bincode::deserialize(&inner.mmap[inner.sections[SEC_NAMES][0]..inner.sections[SEC_NAMES][0] + inner.sections[SEC_NAMES][1]])
-            .expect("flat parser export names");
+        let flat = Self { inner: Arc::new(Self::validate(mmap).ok()?) };
+        let delta: NameDelta = bincode::deserialize(flat.bytes(SEC_NAMES)).ok()?;
+        let builtin = serde_json::from_slice::<serde_json::Value>(flat.bytes(SEC_BUILTIN)).ok()?;
+        if !delta.fits(names) || !flat.bounds_valid(names.len() + delta.len()) || !Self::builtin_valid(&builtin) {
+            return None;
+        }
         delta.restore(names);
-        Some(Self { inner: Arc::new(inner) })
+        Some(flat)
+    }
+
+    /// Whether `builtin` is a builtin state a parser replay reads (`Parsers::new`): an object whose `inits` and `kinds`
+    /// are arrays of names, each an array of string and natural-number components.
+    fn builtin_valid(builtin: &serde_json::Value) -> bool {
+        let name = |v: &serde_json::Value| v.as_array().is_some_and(|parts| parts.iter().all(|p| p.is_string() || p.is_u64()));
+        ["inits", "kinds"].iter().all(|key| builtin.get(key).and_then(|v| v.as_array()).is_some_and(|names| names.iter().all(name)))
+    }
+
+    /// Whether every module name, import target, string and name reference of the export lies in bounds, its names
+    /// being the first `total_names` of the table it is read into.
+    fn bounds_valid(&self, total_names: usize) -> bool {
+        let strings = self.bytes(SEC_STRINGS);
+        let mods = self.mods();
+        if self.mod_table().iter().any(|&i| i != u32::MAX && (i as usize) >= mods.len()) {
+            return false;
+        }
+        let gcats_all = self.gcats_all();
+        if gcats_all.iter().any(|&c| (c as usize) >= total_names) {
+            return false;
+        }
+        let imports_all = self.imports_all();
+        let entries_all = self.entries_all();
+        let valid_str = |off: u32, len: u32| -> bool {
+            let Some(end) = (off as usize).checked_add(len as usize) else { return false };
+            strings.get(off as usize..end).is_some_and(|b| std::str::from_utf8(b).is_ok())
+        };
+        for m in mods {
+            if !valid_str(m.name_off, m.name_len) {
+                return false;
+            }
+            if (m.gcat_start as usize).checked_add(m.gcat_len as usize).is_none_or(|end| end > gcats_all.len()) {
+                return false;
+            }
+            let Some(imp_end) = (m.imp_start as usize).checked_add(m.imp_len as usize) else { return false };
+            if imp_end > imports_all.len() {
+                return false;
+            }
+            for imp in &imports_all[m.imp_start as usize..imp_end] {
+                if (imp.target as usize) >= mods.len() {
+                    return false;
+                }
+            }
+            let Some(ent_end) = (m.ent_start as usize).checked_add(m.ent_len as usize) else { return false };
+            if ent_end > entries_all.len() {
+                return false;
+            }
+            for &e in &entries_all[m.ent_start as usize..ent_end] {
+                if e.scoped != u32::MAX && (e.scoped as usize) >= total_names {
+                    return false;
+                }
+                match e.tag {
+                    ENT_TOKEN => {
+                        if !valid_str(e.a, e.b) {
+                            return false;
+                        }
+                    }
+                    ENT_KIND => {
+                        if (e.a as usize) >= total_names {
+                            return false;
+                        }
+                    }
+                    ENT_CATEGORY => {
+                        if (e.a as usize) >= total_names
+                            || (e.b as usize) >= total_names
+                            || behavior_from_u8(e.behavior).is_none()
+                        {
+                            return false;
+                        }
+                    }
+                    ENT_PARSER => {
+                        if (e.a as usize) >= total_names || (e.b as usize) >= total_names {
+                            return false;
+                        }
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        // Each module is found under its own name: a lookup by name reaches every row it holds.
+        (0..mods.len()).all(|i| self.lookup(self.mod_name(i)) == Some(i))
     }
 
     /// Fallibly open a base snapshot's flat parser export and materialize its builtin JSON and defined modules
@@ -369,69 +456,11 @@ impl FlatExport {
         if !mid_delta.prefixes_valid(base_env_names) || !export_delta.prefixes_valid(orig_first) {
             return None;
         }
-        let builtin_raw = flat.bytes(SEC_BUILTIN);
-        let builtin: serde_json::Value = if builtin_raw.is_empty() {
-            serde_json::Value::Null
-        } else {
-            serde_json::from_slice(builtin_raw).ok()?
-        };
-        let strings = flat.bytes(SEC_STRINGS);
-        let mods = flat.mods();
-        let imports_all = flat.imports_all();
-        let entries_all = flat.entries_all();
-        let valid_str = |off: u32, len: u32| -> bool {
-            let Some(end) = (off as usize).checked_add(len as usize) else { return false };
-            strings.get(off as usize..end).is_some_and(|b| std::str::from_utf8(b).is_ok())
-        };
-        for m in mods {
-            if !valid_str(m.name_off, m.name_len) {
-                return None;
-            }
-            let imp_end = (m.imp_start as usize).checked_add(m.imp_len as usize)?;
-            if imp_end > imports_all.len() {
-                return None;
-            }
-            for imp in &imports_all[m.imp_start as usize..imp_end] {
-                if (imp.target as usize) >= mods.len() {
-                    return None;
-                }
-            }
-            let ent_end = (m.ent_start as usize).checked_add(m.ent_len as usize)?;
-            if ent_end > entries_all.len() {
-                return None;
-            }
-            for &e in &entries_all[m.ent_start as usize..ent_end] {
-                if e.scoped != u32::MAX && (e.scoped as usize) >= orig_total {
-                    return None;
-                }
-                match e.tag {
-                    ENT_TOKEN => {
-                        if !valid_str(e.a, e.b) {
-                            return None;
-                        }
-                    }
-                    ENT_KIND => {
-                        if (e.a as usize) >= orig_total {
-                            return None;
-                        }
-                    }
-                    ENT_CATEGORY => {
-                        if (e.a as usize) >= orig_total
-                            || (e.b as usize) >= orig_total
-                            || behavior_from_u8(e.behavior).is_none()
-                        {
-                            return None;
-                        }
-                    }
-                    ENT_PARSER => {
-                        if (e.a as usize) >= orig_total || (e.b as usize) >= orig_total {
-                            return None;
-                        }
-                    }
-                    _ => return None,
-                }
-            }
+        let builtin: serde_json::Value = serde_json::from_slice(flat.bytes(SEC_BUILTIN)).ok()?;
+        if !flat.bounds_valid(orig_total) || !Self::builtin_valid(&builtin) {
+            return None;
         }
+        let mods = flat.mods();
         // All bounds validated; safe to intern and remap names.
         let mid_remap = mid_delta.remap_from(base_env_names, base_env_names, &[], names)?;
         let delta_remap = export_delta.remap_from(orig_first, base_env_names, &mid_remap, names)?;
@@ -745,7 +774,7 @@ mod tests {
                 entries: vec![(None, Entry::Token("tokB".into()))],
             },
         );
-        let builtin = serde_json::json!({"tokens": []});
+        let builtin = serde_json::json!({"tokens": [], "inits": [], "kinds": []});
 
         let flat_a = write_export_with(&path, &names, first, &builtin, &mods_a, || {
             let _ = write_export(&path, &names, first, &builtin, &mods_b);
@@ -804,7 +833,7 @@ mod tests {
                 ],
             },
         );
-        let builtin = serde_json::json!({"tokens": ["x"]});
+        let builtin = serde_json::json!({"tokens": ["x"], "inits": [["Base", "init"]], "kinds": [["Base", "kind", 1]]});
         let _flat = write_export(&path, &base_names, first_export, &builtin, &mods);
 
         // Extend base names with unrelated workspace names BEFORE remapping.
@@ -837,6 +866,49 @@ mod tests {
         assert!(FlatExport::try_materialize_remapped(&path, 1, base_fp, &mut clean_names).is_none());
         assert!(FlatExport::try_materialize_remapped(&path, base_env_names, [0x99u8; 32], &mut clean_names).is_none());
         assert_eq!(clean_names.len(), len_before, "failed validation must not mutate names");
+
+        // `open` reads an export whole or not at all: over the table it was written from it reads, and one that does
+        // not validate, one cut short and one whose names the table has already each leave the table as it was.
+        let table = |extra: &[&str]| {
+            let mut names = Names::try_open_base(&dir).unwrap();
+            for n in ["Mid.Ns"].iter().chain(extra) { let _ = names.of(n); }
+            names
+        };
+        let mut good = table(&[]);
+        assert_eq!(good.len(), first_export);
+        assert!(FlatExport::open(&path, &mut good).is_some());
+        assert_eq!(good.display(Name(first_export as u32)), "Mid.Ns.MyParser");
+        for (what, bytes) in [("junk", b"junk".to_vec()), ("cut", std::fs::read(&path).unwrap()[..64].to_vec())] {
+            let bad = dir.join(format!("{what}.bin"));
+            std::fs::write(&bad, bytes).unwrap();
+            let mut names = table(&[]);
+            assert!(FlatExport::open(&bad, &mut names).is_none(), "{what}");
+            assert_eq!(names.len(), first_export, "{what}");
+        }
+        // A builtin state a replay cannot read (its `inits` renamed, keeping the length), and a module the table no
+        // longer finds under its name, each read as none too.
+        let original = std::fs::read(&path).unwrap();
+        let renamed = dir.join("renamed.bin");
+        let at = original.windows(7).position(|w| w == b"\"inits\"").expect("the builtin's inits");
+        let mut bytes = original.clone();
+        bytes[at + 1] = b'x';
+        std::fs::write(&renamed, &bytes).unwrap();
+        let mut names = table(&[]);
+        assert!(FlatExport::open(&renamed, &mut names).is_none(), "a builtin without inits");
+        assert_eq!(names.len(), first_export);
+        let hdr: Header = *bytemuck::from_bytes(&original[..std::mem::size_of::<Header>()]);
+        let [off, len] = [hdr.sections[SEC_MOD_TABLE][0] as usize, hdr.sections[SEC_MOD_TABLE][1] as usize];
+        let mut bytes = original.clone();
+        for slot in bytes[off..off + len].chunks_exact_mut(4) { slot.copy_from_slice(&u32::MAX.to_le_bytes()); }
+        let unfound = dir.join("unfound.bin");
+        std::fs::write(&unfound, &bytes).unwrap();
+        let mut names = table(&[]);
+        assert!(FlatExport::open(&unfound, &mut names).is_none(), "a module its table does not find");
+        assert_eq!(names.len(), first_export);
+        let mut taken = table(&["Mid.Ns.MyParser"]);
+        let taken_len = taken.len();
+        assert!(FlatExport::open(&path, &mut taken).is_none(), "an export of names the table has");
+        assert_eq!(taken.len(), taken_len);
 
         let mut alt_names = Names::new();
         let _ = alt_names.of("Other.Cat");

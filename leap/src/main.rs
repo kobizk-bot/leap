@@ -40,6 +40,16 @@ fn main() {
     stack::run(command)
 }
 
+/// Flush Rust and C `stdout`/`stderr` plus tracked output-capable C [`leap_sys::stdio::Stream`]
+/// buffers, run registered temporary-directory cleanups, and exit without walking thread-local
+/// Lean runtime state or `dlclose`-ing the native library.
+fn fast_exit(code: i32) -> ! {
+    use std::io::Write;
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    leap_sys::process::run_registered_dir_cleanups();
+    leap_sys::process::exit_flushing_stdio(code)
+}
+
 fn command() {
     let args: Vec<String> = std::env::args().collect();
     // Run as `leap`, the command line that replaces Lake's.
@@ -97,6 +107,9 @@ fn command() {
         }
         Some("build") => {
             let status = build::recovery::supervise(&args[2..]);
+            if std::env::var_os("LEAP_PROFILE_BUILD").is_none() {
+                fast_exit(status);
+            }
             std::process::exit(status);
         }
         Some("artifact-format") => {
@@ -141,6 +154,9 @@ fn command() {
             let (inputs, rest) = build::Inputs::parse(&args[2..]);
             let t = build::targets(&rest[1..]);
             build::driver::build(&inputs, std::path::Path::new(&rest[0]), &t);
+            if std::env::var_os("LEAP_PROFILE_BUILD").is_none() {
+                fast_exit(0);
+            }
         }
         Some("equiv") => {
             // equiv STOCK.bin OURS.bin [STOCK.jsonl OURS.jsonl]

@@ -193,18 +193,26 @@ fn built<'a, C: Core>(rt: &mut Rt<H<C>>, addr: usize, l: &'a LazyValue) -> R<Ref
         if let Some(&handle) = rt.host.exts.lazy_type_handles.get(&addr) {
             return Ok(handle);
         }
-        return super::env::import_work(rt, |rt| {
-            let e = decode(&mut rt.host, l);
+        if let Some(&b) = l.built.get() { return Ok(b.get()); }
+        let e = super::env::import_work(rt, |rt| Ok(decode(&mut rt.host, l)))?;
+        if rt.elab().m.st_ref().ex.is_stable(e) {
             let handle = handles::term(&mut rt.host, e).erase().persist();
             rt.host.exts.lazy_type_handles.insert(addr, handle);
-            Ok(handle)
-        });
+            return Ok(handle);
+        }
+        // A private decode has no handle that could outlive this read. Share
+        // the Lean graph of that type just as for values.
+        return publish(rt, l, e);
     }
     if let Some(&b) = l.built.get() {
         return Ok(b.get());
     }
+    let e = super::env::import_work(rt, |rt| Ok(decode(&mut rt.host, l)))?;
+    publish(rt, l, e)
+}
+
+fn publish<'a, C: Core>(rt: &mut Rt<H<C>>, l: &'a LazyValue, e: Expr) -> R<Ref<'a>> {
     super::env::import_work(rt, |rt| {
-        let e = decode(&mut rt.host, l);
         let mut graph = Some(genuine(rt, e)?);
         // Only the initialization that wins makes its graph persistent: another thread's graph of the same value, built
         // meanwhile, stays owned and is dropped here.
