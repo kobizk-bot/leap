@@ -67,7 +67,7 @@ impl<C: Core> Meta<C> {
         let key = NameRef(syntax::lean_name_ref(&mut self.rt.host, stx.kind()));
         let locals = self.rt.elab().module_macros_for(stx.kind());
         let mut entries = Vec::new();
-        let table = std::mem::take(&mut self.rt.host.macros);
+        let table = super::take_keyed_table(&mut self.rt, Table::Macros);
         for f in self.applicable(Table::Macros, &table, key) {
             let name = self.decl_name(f);
             let h = match locals.iter().find(|m| m.decl == name) {
@@ -76,18 +76,18 @@ impl<C: Core> Meta<C> {
             };
             entries.push((name, h));
         }
-        self.rt.host.macros = table;
+        super::put_keyed_table(&mut self.rt, Table::Macros, table);
         // A freshly elaborated macro can run natively before its compiled function enters the runtime.
         let mut local_entries: Vec<_> = locals.into_iter().filter(|m| !entries.iter().any(|(n, _)| *n == m.decl))
             .map(|m| (m.decl, Handler::Module(m))).collect();
         local_entries.append(&mut entries);
-        let table = std::mem::take(&mut self.rt.host.tactics);
+        let table = super::take_keyed_table(&mut self.rt, Table::Tactics);
         for f in self.applicable(Table::Tactics, &table, key) {
             let name = self.decl_name(f);
             let builtin = table.get(&key).into_iter().flatten().any(|e| e.0 == f && e.2 == usize::MAX);
             local_entries.push((name, Handler::Tactic(f, self.is_core(&table, key, f), builtin)));
         }
-        self.rt.host.tactics = table;
+        super::put_keyed_table(&mut self.rt, Table::Tactics, table);
         if local_entries.is_empty() { return None; }
         Some(self.eval_handlers(kind, stx, goals, local_entries))
     }

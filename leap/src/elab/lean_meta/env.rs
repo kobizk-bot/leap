@@ -1374,6 +1374,8 @@ pub struct Exts {
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<Ref<'static>>,
+    pub(super) symm_ext: Option<Ref<'static>>,
+    pub(super) symm_trie_cache: Option<(State, super::simp::SymmLookup)>,
     congr_kinds_ext: Option<Ref<'static>>,
     persistent_ext_names: FxHashMap<usize, std::rc::Rc<str>>,
     image_entry_tables: FxHashMap<String, std::rc::Rc<ImageEntryTable>>,

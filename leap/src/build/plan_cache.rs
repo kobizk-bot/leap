@@ -1022,7 +1022,7 @@ fn equals_join(path: &Path, dir: &Path, name: &std::ffi::OsStr) -> bool {
 
 /// Canonicalize `paths` equivalently to `std::fs::canonicalize(p).ok()`, caching canonicalized parent directories
 /// so symlinked package roots are resolved once per directory instead of repeating `readlink` for every file.
-fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
+pub(super) fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
     if paths.len() <= 8 {
         return super::par::map(paths, |p| std::fs::canonicalize(p).ok());
     }
@@ -1035,7 +1035,8 @@ fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
             unique_parents.push(parent);
         }
     }
-    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let resolved_parents = canonicalize_parents(&unique_parents, &never);
     let parent_map: rustc_hash::FxHashMap<&[u8], Option<PathBuf>> = unique_parents
         .into_iter()
         .map(|p| p.as_os_str().as_encoded_bytes())
@@ -1398,12 +1399,7 @@ fn validate_settled_with_bg<T: Send>(
                     unique_parents.push(parent);
                 }
             }
-            let resolved_parents = super::par::map(&unique_parents, |dir| {
-                if aborted.load(Ordering::Relaxed) {
-                    return None;
-                }
-                std::fs::canonicalize(dir).ok()
-            });
+            let resolved_parents = canonicalize_parents(&unique_parents, &aborted);
             unique_parents
                 .into_iter()
                 .map(|p| p.as_os_str().as_encoded_bytes())
@@ -1552,6 +1548,107 @@ fn validate_settled_with_bg<T: Send>(
     } else {
         None
     }
+}
+
+/// Canonicalize a batch of parent directory paths with one `lstat` per unique ancestor directory instead of
+/// repeating `readlink` on shared path prefixes inside `std::fs::canonicalize`. Any non-clean, relative, missing,
+/// non-directory, or symlinked path (or path with a symlinked ancestor) falls back to `std::fs::canonicalize`.
+pub(super) fn canonicalize_parents(
+    unique_parents: &[&Path],
+    aborted: &std::sync::atomic::AtomicBool,
+) -> Vec<Option<PathBuf>> {
+    use std::os::unix::ffi::OsStrExt;
+    use std::sync::atomic::Ordering;
+
+    fn is_clean_abs_dir(bytes: &[u8]) -> bool {
+        if bytes.first() != Some(&b'/') {
+            return false;
+        }
+        if bytes.len() == 1 {
+            return true;
+        }
+        if bytes.last() == Some(&b'/') {
+            return false;
+        }
+        bytes[1..].split(|&b| b == b'/').all(|seg| !seg.is_empty() && seg != b"." && seg != b"..")
+    }
+
+    fn intern_clean_dir<'a>(
+        bytes: &'a [u8],
+        idx_map: &mut rustc_hash::FxHashMap<&'a [u8], usize>,
+        dirs: &mut Vec<(&'a [u8], usize)>,
+    ) -> usize {
+        if let Some(&i) = idx_map.get(bytes) {
+            return i;
+        }
+        let parent_idx = if bytes == b"/" {
+            usize::MAX
+        } else {
+            let slash = bytes.iter().rposition(|&b| b == b'/').expect("absolute path");
+            let parent = if slash == 0 { &b"/"[..] } else { &bytes[..slash] };
+            intern_clean_dir(parent, idx_map, dirs)
+        };
+        let id = dirs.len();
+        dirs.push((bytes, parent_idx));
+        idx_map.insert(bytes, id);
+        id
+    }
+
+    let mut idx_map: rustc_hash::FxHashMap<&[u8], usize> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(unique_parents.len() + 32, Default::default());
+    let mut dirs: Vec<(&[u8], usize)> = Vec::with_capacity(unique_parents.len() + 32);
+    let mut parent_ids: Vec<Option<usize>> = Vec::with_capacity(unique_parents.len());
+    for &p in unique_parents {
+        let bytes = p.as_os_str().as_bytes();
+        if is_clean_abs_dir(bytes) {
+            parent_ids.push(Some(intern_clean_dir(bytes, &mut idx_map, &mut dirs)));
+        } else {
+            parent_ids.push(None);
+        }
+    }
+
+    let is_real_dir: Vec<bool> = super::par::map(&dirs, |&(bytes, _)| {
+        if aborted.load(Ordering::Relaxed) {
+            return false;
+        }
+        if bytes == b"/" {
+            return true;
+        }
+        let p = Path::new(std::ffi::OsStr::from_bytes(bytes));
+        std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink() && m.is_dir())
+    });
+
+    // `intern_clean_dir` inserts parents before children (`parent_idx < i`), so a single forward pass suffices.
+    let mut canonical_self = vec![false; dirs.len()];
+    for i in 0..dirs.len() {
+        let parent_idx = dirs[i].1;
+        canonical_self[i] = is_real_dir[i] && (parent_idx == usize::MAX || canonical_self[parent_idx]);
+    }
+
+    let mut out: Vec<Option<PathBuf>> = vec![None; unique_parents.len()];
+    let mut fallback: Vec<(usize, &Path)> = Vec::new();
+    for (idx, (&p, cid)) in unique_parents.iter().zip(parent_ids).enumerate() {
+        if aborted.load(Ordering::Relaxed) {
+            return out;
+        }
+        if let Some(id) = cid && canonical_self[id] {
+            out[idx] = Some(p.to_path_buf());
+        } else {
+            fallback.push((idx, p));
+        }
+    }
+    if !fallback.is_empty() {
+        let resolved = super::par::map(&fallback, |&(_, dir)| {
+            if aborted.load(Ordering::Relaxed) {
+                return None;
+            }
+            std::fs::canonicalize(dir).ok()
+        });
+        for ((idx, _), res) in fallback.into_iter().zip(resolved) {
+            out[idx] = res;
+        }
+    }
+    out
 }
 
 fn deferred_hash_checks_ok(obs: &ObservedBin, deferred: &[usize], plan: Option<&Plan>) -> bool {
@@ -4056,5 +4153,48 @@ mod tests {
             "lookup_for_file must recover from corrupt Vec<Content> section via JSON"
         );
         std::fs::write(&first_src, "import Init\ndef m0 := 0\n").unwrap();
+    }
+
+    #[test]
+    fn canonicalize_parents_matches_fs_canonicalize_across_symlinks_and_edge_cases() {
+        let dir = Dir::new("canon-parents");
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let a = root.join("a");
+        let b = a.join("b");
+        let c = b.join("c");
+        std::fs::create_dir_all(&c).unwrap();
+        let file = a.join("plain.txt");
+        std::fs::write(&file, b"hi").unwrap();
+        let link_leaf = a.join("link_c");
+        std::os::unix::fs::symlink(&c, &link_leaf).unwrap();
+        let link_mid = root.join("link_a");
+        std::os::unix::fs::symlink(&a, &link_mid).unwrap();
+        let through_link = link_mid.join("b/c");
+        let missing = root.join("does/not/exist");
+        let with_dotdot = b.join("../b/c");
+        let trailing = PathBuf::from(format!("{}/", b.display()));
+        let rel = PathBuf::from(".");
+
+        let inputs: Vec<&Path> = vec![
+            Path::new("/"),
+            root.as_path(),
+            a.as_path(),
+            b.as_path(),
+            c.as_path(),
+            file.as_path(),
+            link_leaf.as_path(),
+            link_mid.as_path(),
+            through_link.as_path(),
+            missing.as_path(),
+            with_dotdot.as_path(),
+            trailing.as_path(),
+            rel.as_path(),
+        ];
+        let aborted = std::sync::atomic::AtomicBool::new(false);
+        let got = canonicalize_parents(&inputs, &aborted);
+        for (p, actual) in inputs.iter().zip(got) {
+            let expected = std::fs::canonicalize(p).ok();
+            assert_eq!(actual, expected, "canonicalize_parents mismatch for {}", p.display());
+        }
     }
 }

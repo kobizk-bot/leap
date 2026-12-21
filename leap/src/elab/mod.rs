@@ -81,6 +81,7 @@ pub mod simp_grind;
 pub mod simp_lit;
 pub mod simp_stats;
 pub mod size_of;
+pub mod solve_by_elim;
 pub mod split;
 pub mod split_match;
 pub mod structinst;
