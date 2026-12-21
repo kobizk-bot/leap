@@ -16,7 +16,8 @@ impl<C: Core> Elab<C> {
     /// `env.contains`: in an exporting scope of a `module` file, the public environment, without privately imported
     /// modules (`Environment.setExporting`). Private names are `isInaccessiblePrivateName`'s
     /// (`backward.privateInPublic`).
-    pub(super) fn has_constant(&self, n: Name) -> bool {
+    pub(super) fn has_constant(&mut self, n: Name) -> bool {
+        super::lean_meta::proof_worker::resolve_nested(self, n);
         if self.module_file && self.exporting() && !self.m.st_ref().names.is_private(n) {
             self.m.contains_public(n)
         } else {
@@ -518,7 +519,7 @@ pub(crate) trait GlobalNames {
     /// `containsDeclOrReserved`.
     fn contains(&mut self, n: Name) -> bool;
     /// A declaration of the environment (`env.contains`).
-    fn has_decl(&self, n: Name) -> bool;
+    fn has_decl(&mut self, n: Name) -> bool;
     fn is_protected(&self, n: Name) -> bool;
     /// The `export` alias targets of `n` (`aliasExtension`).
     fn alias_targets(&self, n: Name) -> Vec<Name>;
@@ -536,7 +537,7 @@ impl<C: Core> GlobalNames for Elab<C> {
     fn contains(&mut self, n: Name) -> bool {
         self.exists(n)
     }
-    fn has_decl(&self, n: Name) -> bool {
+    fn has_decl(&mut self, n: Name) -> bool {
         self.has_constant(n)
     }
     fn is_protected(&self, n: Name) -> bool {
@@ -579,7 +580,7 @@ impl GlobalNames for EnvNames<'_> {
     fn contains(&mut self, n: Name) -> bool {
         self.env.contains(n)
     }
-    fn has_decl(&self, n: Name) -> bool {
+    fn has_decl(&mut self, n: Name) -> bool {
         self.env.contains(n)
     }
     fn is_protected(&self, n: Name) -> bool {

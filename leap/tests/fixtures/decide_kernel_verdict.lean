@@ -10,3 +10,9 @@ termination_by xs => (xs.length, 0)
 example : wfFoo ([] : List Unit) = 0 := by
   fail_if_success decide +kernel
   simp [wfFoo]
+
+theorem mustCatch : wfFoo ([] : List Unit) = 0 := by
+  fail_if_success decide +kernel
+  simp [wfFoo]
+
+theorem afterKernelQuery : wfFoo ([] : List Unit) = 0 := mustCatch
