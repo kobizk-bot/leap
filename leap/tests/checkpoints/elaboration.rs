@@ -825,3 +825,9 @@ fn in_place_linters_see_async_proofs_as_holes() {
 fn do_elaborator_traces_match_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/do_trace.lean"))]);
 }
+
+/// Reusing reductions inside UTF-8 decoding and encoding keeps both decisions within the default recursion depth.
+#[test]
+fn decide_utf8_length_and_prefix() {
+    check_project(&[("CompPoly", include_str!("../fixtures/decide_utf8.lean"))]);
+}
