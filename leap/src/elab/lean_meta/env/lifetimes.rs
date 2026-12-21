@@ -142,7 +142,7 @@ pub(in crate::elab::lean_meta) const WARMED_SCOPED_EXTENSIONS: &[&str] = &[
 
 /// For each extension in [`WARMED_SCOPED_EXTENSIONS`], the longest prefix of its imported dependency-image entries
 /// that every target's scoped chain starts with: `(extension, first_target, scoped_layer)`. Sources are compared by
-/// their entry arrays, which is how a fold's entry key identifies them (`entry_key`).
+/// their entry arrays, which is how a fold's entry key identifies them (`nonempty_entry_key`).
 pub(in crate::elab::lean_meta) fn scoped_prefixes<C: Core>(rt: &mut Rt<H<C>>, e: &crate::elab::Elab<crate::meta::Meta>, targets: &[u32])
     -> R<Vec<(&'static str, u32, usize)>>
 {
