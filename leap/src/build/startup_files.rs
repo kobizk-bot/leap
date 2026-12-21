@@ -72,7 +72,7 @@ std::thread_local! {
 
 /// Private output of a helper build run by `bundle-programs`. Only the packager needs to capture
 /// the complete build, including the pages used lazily by the elaborator.
-pub(crate) const CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
+pub(crate) use lean_rt::native::BUNDLE_STARTUP_CAPTURE as CAPTURE;
 
 /// Maximum worker threads used by background [`spawn_read`], leaving at least one core for the main startup thread.
 const BG_READ_THREADS: usize = 8;
@@ -264,11 +264,15 @@ fn read_exact_at(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> b
 fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>) {
     let Ok(maps) = std::fs::read_to_string(format!("/proc/{pid}/maps")) else { return };
     let Ok(pagemap) = std::fs::File::open(format!("/proc/{pid}/pagemap")) else { return };
+    record_mappings(&maps, &pagemap, page, std::env::var_os(CAPTURE).is_some(), out);
+}
+
+fn record_mappings(
+    maps: &str, pagemap: &std::fs::File, page: u64, capture: bool,
+    out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>,
+) {
     let mut buf = Vec::new();
-    // Include writable private mappings during packaging. Lean's compact regions use
-    // these for relocation and fault in their contents as the helper elaborates.
-    let capture = std::env::var_os(CAPTURE).is_some();
-    for line in maps.lines() {
+    'mapping: for line in maps.lines() {
         // `start-end perms offset dev inode path`
         let mut f = line.split_whitespace();
         let (Some(range), Some(perms), Some(offset), Some(_), Some(inode)) = (f.next(), f.next(), f.next(), f.next(), f.next()) else { continue };
@@ -279,7 +283,12 @@ fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<Pa
         let (Ok(start), Ok(end), Ok(file_off)) = (u64::from_str_radix(start, 16), u64::from_str_radix(end, 16), u64::from_str_radix(offset, 16)) else { continue };
         if start >= end || start % page != 0 || end % page != 0 || file_off % page != 0 { continue; }
         let total_pages = ((end - start) / page) as usize;
-        let runs = out.entry(PathBuf::from(path.join(" "))).or_default();
+        let path = PathBuf::from(path.join(" "));
+        // Compact regions are mapped privately for relocation. Capture a touched region as
+        // a unit, independent of how many neighboring pages the kernel faulted in. Test the
+        // mapping here: a read-only constants mapping can share the region's last file page.
+        let compact = capture && perms.starts_with("rw-p") && path.extension().is_some_and(|ext| ext == "oleap");
+        let runs = out.entry(path).or_default();
         let mut done = 0usize;
         while done < total_pages {
             let chunk = PAGEMAP_CHUNK_PAGES.min(total_pages - done);
@@ -288,12 +297,16 @@ fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<Pa
                 buf.resize(want, 0);
             }
             let pm_off = (start / page + done as u64) * 8;
-            if !read_exact_at(&pagemap, &mut buf[..want], pm_off) {
+            if !read_exact_at(pagemap, &mut buf[..want], pm_off) {
                 break;
             }
             for (j, raw) in buf[..want].chunks_exact(8).enumerate() {
                 let entry = u64::from_ne_bytes(raw.try_into().unwrap());
                 if entry & PAGEMAP_PRESENT != 0 {
+                    if compact {
+                        runs.push((file_off, end - start));
+                        continue 'mapping;
+                    }
                     let at = file_off + (done + j) as u64 * page;
                     match runs.last_mut() {
                         Some(last) if last.0 + last.1 == at => last.1 += page,
@@ -627,31 +640,10 @@ fn relative_path(path: &Path, root: &Path, base: &Path) -> Option<PathBuf> {
     release_path(&rel).then_some(rel)
 }
 
-/// A file fault can install neighboring pages that happen to be resident. For a release, use
-/// those page tables to identify the compact regions the helpers accessed, then read each such
-/// region as a whole. Leave unrelated regions and sparse reads outside them alone.
-fn include_compact_regions(file: &mut Listed, directory: &crate::artifact::Directory) {
-    use crate::artifact::Section;
-    let recorded = file.ranges.len();
-    for section in [Section::Entries, Section::Ir, Section::ColdEntries] {
-        let Ok((start, len, _)) = directory.place(section) else { continue };
-        let start = start as u64;
-        let end = start.saturating_add(len as u64);
-        if len != 0 && file.ranges[..recorded].iter().any(|&(off, n)| off < end && off + n > start) {
-            file.ranges.push((start, len as u64));
-        }
-    }
-    file.ranges = merge(&mut file.ranges, file.id[0]);
-}
-
 /// Save the toolchain working set from compiling the release's helper programs.
-pub(crate) fn bundle(set: &super::deps::DependencySet, out: &Path, captures: &[PathBuf]) {
+pub(crate) fn bundle(base: &Path, out: &Path, key: crate::artifact::Hash, captures: &[PathBuf]) {
     let Some(root) = crate::cli::exe_root() else { return };
-    let Ok(base) = set.dir.canonicalize() else { return };
-    let artifacts = base.join("artifacts");
-    let directories: std::collections::HashMap<_, _> = set.modules.iter()
-        .map(|m| (crate::artifact::path(&artifacts, &m.hash), &m.directory)).collect();
-    let key = set.key();
+    let Ok(base) = base.canonicalize() else { return };
     let mut files = Vec::new();
     for path in captures {
         if let Ok(text) = std::fs::read_to_string(path)
@@ -661,11 +653,8 @@ pub(crate) fn bundle(set: &super::deps::DependencySet, out: &Path, captures: &[P
         }
     }
     let mut bundled = Vec::new();
-    for mut f in files {
+    for f in files {
         let Some(path) = relative_path(&f.path, &root, &base) else { continue };
-        if let Some(directory) = directories.get(&f.path) {
-            include_compact_regions(&mut f, directory);
-        }
         if !path.ends_with("kernel.image") {
             bundled.push(Bundled { path, size: f.id[0], ranges: f.ranges });
         }
@@ -828,41 +817,24 @@ mod tests {
     }
 
     #[test]
-    fn bundle_covers_only_touched_compact_regions_independently_of_neighboring_pages() {
-        use crate::artifact::{self, Artifact, Header, Origin, Section};
-        let dir = scratch("bundle-regions").canonicalize().unwrap();
-        let base = dir.join("set");
-        let store = base.join("artifacts");
-        let out = dir.join("programs");
-        std::fs::create_dir_all(&out).unwrap();
-        let header = Header { module: "A".into(), origin: Origin::Built, base: [0; 32], direct: vec![] };
-        let region = vec![0u8; 4 * 4096];
-        let hash = artifact::store(&store, &header, &[], &[
-            (Section::Entries, &region), (Section::Ir, &region), (Section::Constants, &region),
-            (Section::ColdEntries, &region),
-        ]).unwrap();
-        let path = artifact::path(&store, &hash);
-        let (_, directory) = Artifact::header(&path, &hash).unwrap();
-        let section = |s| directory.place(s).unwrap().0 as u64;
-        let entries = section(Section::Entries);
-        let ir = section(Section::Ir);
-        let constants = section(Section::Constants);
-        let cold = section(Section::ColdEntries);
-        assert_eq!(entries + 4 * 4096, ir);
-        let set = crate::build::deps::DependencySet {
-            dir: base.clone(), modules: vec![crate::build::deps::Module { header, hash, path: path.clone(), directory }],
-            layers: None, lossy_modules: vec![], reader_lease: None,
+    fn capture_distinguishes_a_compact_root_from_constants_on_the_same_page() {
+        let dir = scratch("mapping");
+        let file = std::fs::File::create_new(dir.join("pagemap")).unwrap();
+        file.set_len(8 * 8).unwrap();
+        // A 4-page + 512-byte IR region and the constants after it both map file page 4.
+        let maps = "1000-6000 rw-p 00000000 00:01 1 /tmp/a.oleap\n\
+                    6000-8000 r--p 00004000 00:01 1 /tmp/a.oleap\n";
+        let ranges = |capture| {
+            let mut out = std::collections::BTreeMap::new();
+            record_mappings(maps, &file, 4096, capture, &mut out);
+            out.remove(Path::new("/tmp/a.oleap")).unwrap_or_default()
         };
-        let capture = dir.join("capture");
-        let mut file = Listed { id: identity(&std::fs::metadata(&path).unwrap()), path, ranges: vec![] };
-        for (off, size) in [(ir + 4096, 4096), (ir, 4 * 4096)] {
-            file.ranges = vec![(off, size), (constants + 4096, 4096), (cold + 4096, 4096)];
-            write_list(&capture, std::slice::from_ref(&file));
-            bundle(&set, &out, std::slice::from_ref(&capture));
-            let bytes = std::fs::read(out.join(BUNDLE)).unwrap();
-            file.ranges = vec![(ir, 4 * 4096), (constants + 4096, 4096), (cold, 4 * 4096)];
-            assert_eq!(installed_files(&bytes, &set.key(), &dir, &base), Some(vec![file.clone()]));
-        }
+        file.write_all_at(&PAGEMAP_PRESENT.to_ne_bytes(), 6 * 8).unwrap();
+        assert_eq!(ranges(true), [(4 * 4096, 4096)]);
+        file.write_all_at(&0u64.to_ne_bytes(), 6 * 8).unwrap();
+        file.write_all_at(&PAGEMAP_PRESENT.to_ne_bytes(), 5 * 8).unwrap();
+        assert_eq!(ranges(true), [(0, 5 * 4096)]);
+        assert!(ranges(false).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -881,11 +853,8 @@ mod tests {
         write_list(&paths[0], &[a.clone(), local]);
         a.ranges = vec![(8192, 4096)];
         write_list(&paths[1], std::slice::from_ref(&a));
-        let set = crate::build::deps::DependencySet {
-            dir: base.clone(), modules: vec![], layers: None, lossy_modules: vec![], reader_lease: None,
-        };
-        let key = set.key();
-        bundle(&set, &out, &paths);
+        let key = [8; 32];
+        bundle(&base, &out, key, &paths);
         let bytes = std::fs::read(out.join(BUNDLE)).unwrap();
         a.ranges = vec![(0, 4096), (8192, 4096)];
         assert_eq!(installed_files(&bytes, &key, &dir, &base), Some(vec![a, image]));
