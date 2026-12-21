@@ -410,4 +410,5 @@ Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply as GuardWhitespace
 Lean.Syntax.hasMissing as SyntaxHasMissing
 _private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0 as GlobalAttributeIn
 Lean.mkAppB as MkAppB
+String.Slice.trimAscii as TrimAscii
 Lean.registerPersistentEnvExtensionUnsafe._redArg as RegisterPersistentExtension

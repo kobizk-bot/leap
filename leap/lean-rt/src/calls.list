@@ -575,4 +575,6 @@ Leap.extendLibraryTree as extend_library_tree
 Lean.Meta.LibrarySearch.libSearchFindDecls as library_search_find_decls
 Leap.logLibraryFailures as log_library_failures
 Leap.declValueInfo as decl_value_info
+Leap.guardedCommand as guarded_command
+Leap.collectGuardedCommand as collect_guarded_command
 Leap.registerPersistentExtension._redArg as register_persistent_extension
