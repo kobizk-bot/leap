@@ -257,6 +257,9 @@ pub struct Handles {
     /// Recent applications of two engine terms, each with the slot of its result's handle in the local or lasting
     /// table. Clear these rows before removing or replacing those handles.
     applications: FxHashMap<(u32, u32), usize>,
+    /// The last deep applications compared equal with binders. Holding both roots
+    /// keeps each identity alive and prevents in-place changes to their fields.
+    pub(super) equal_apps: Option<(Obj<lean_rt::views::Expr>, Obj<lean_rt::views::Expr>)>,
     /// The slots of handles by store id: lasting terms', the declaration's terms' (with [`LOCAL`] set). A lasting id
     /// whose term two handles persisted to has the newer one's.
     lasting: FxHashMap<u32, usize>,
@@ -401,6 +404,8 @@ impl Handles {
     pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
         self.applications.clear();
         other.applications.clear();
+        self.equal_apps = None;
+        other.equal_apps = None;
         self.context_swap_gen = next_alts_generation();
         other.context_swap_gen = next_alts_generation();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
@@ -644,6 +649,7 @@ impl Handles {
         let is_alt = self.fvar_alts.contains_key(&id);
         let old = self.fvar_of.insert(id, x);
         if old != Some(x) {
+            self.equal_apps = None;
             self.fvar_map_gen = next_alts_generation();
             self.context_swap_gen = next_alts_generation();
             if old.is_some() {
@@ -696,6 +702,7 @@ impl Handles {
             self.fvar_alts_log.push((id.clone(), x));
             self.fvar_alts.get_mut(&id).expect("checked").push(x);
         }
+        self.equal_apps = None;
         self.alts_generation = next_alts_generation();
     }
 
@@ -706,6 +713,7 @@ impl Handles {
 
     /// Forget the converted objects and the alpha-shared forms of handles, releasing them.
     pub fn release_conversions(&mut self) {
+        self.equal_apps = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         for bucket in &mut self.conversions { bucket.clear(); }
         self.conv.clear();
@@ -725,6 +733,7 @@ impl Handles {
     /// Keep a conversion while every binding it observed is still valid.
     #[inline]
     fn forget_bindings(&mut self, changed: u8) {
+        self.equal_apps = None;
         for (deps, bucket) in self.conversions.iter_mut().enumerate() {
             if deps as u8 & changed != 0 {
                 for o in bucket.drain(..) { self.conv.remove(&o.borrow().addr()); }
@@ -762,6 +771,9 @@ impl Handles {
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
     fn collect_conversions(&mut self) {
+        if self.equal_apps.as_ref().is_some_and(|(x, y)| x.borrow().is_sole_reference() || y.borrow().is_sole_reference()) {
+            self.equal_apps = None;
+        }
         self.conv_rev.clear();
         let before = self.conv_tracked_len();
         // Each parent's mask contains every bit in its children. Descending
