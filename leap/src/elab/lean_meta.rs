@@ -6320,15 +6320,25 @@ pub(super) fn running_program() -> bool {
 fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) -> Vec<bool> {
     let modules = im.modules();
     let Some(roots) = roots else { return vec![true; modules.len()] };
-    let index: FxHashMap<String, usize> = modules.iter().enumerate().map(|(i, m)| (name_string(m.name), i)).collect();
+    let root_set: rustc_hash::FxHashSet<&str> = roots.iter().map(String::as_str).chain(["LeapMeta"]).collect();
+    let mut index: FxHashMap<lean_rt::name::AnyNameRef<'_>, usize> =
+        FxHashMap::with_capacity_and_hasher(modules.len(), Default::default());
+    let mut todo = Vec::with_capacity(root_set.len());
+    let mut name_buf = String::new();
+    for (i, m) in modules.iter().enumerate() {
+        index.insert(lean_rt::name::AnyNameRef(m.name.erase()), i);
+        lean_rt::name::write_to_str(m.name, &mut name_buf);
+        if root_set.contains(name_buf.as_str()) {
+            todo.push(i);
+        }
+    }
     let mut seen = vec![false; modules.len()];
-    let mut todo: Vec<usize> = roots.iter().map(String::as_str).chain(["LeapMeta"]).filter_map(|r| index.get(r).copied()).collect();
     while let Some(i) = todo.pop() {
         if std::mem::replace(&mut seen[i], true) { continue; }
         let imports = modules[i].ir.root().field(lean_rt::region::module_data::IMPORTS);
         for k in 0..imports.array_size() {
-            let m = lean_rt::name::to_string(imports.array_get(k).field(0).downcast().expect("import module name"));
-            if let Some(&j) = index.get(&m) { todo.push(j); }
+            let m = imports.array_get(k).field(0);
+            if let Some(&j) = index.get(&lean_rt::name::AnyNameRef(m)) { todo.push(j); }
         }
     }
     seen

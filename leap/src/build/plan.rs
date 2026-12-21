@@ -437,8 +437,8 @@ pub struct Import {
 
 impl Import {
     /// The import's flags as `imports.txt` writes them: `p` public, `a` import all, `m` meta.
-    pub fn flags(&self) -> String {
-        [(self.is_exported, 'p'), (self.import_all, 'a'), (self.is_meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect()
+    pub fn flags(&self) -> &'static str {
+        super::deps::import_flags_str(self.is_exported, self.import_all, self.is_meta)
     }
 }
 
@@ -2781,17 +2781,17 @@ fn canonical(deps: Vec<&Module>) -> Vec<&Module> {
 mod tests {
     use super::parse_imports;
 
-    fn imports(input: &str) -> (bool, Vec<(String, String)>) {
+    fn imports(input: &str) -> (bool, Vec<(String, &'static str)>) {
         let (module, is) = parse_imports(input).unwrap_or_else(|e| panic!("{e:?}"));
         (module, is.iter().map(|i| (i.module.clone(), i.flags())).collect())
     }
 
     #[test]
     fn headers() {
-        let init = || vec![("Init".to_owned(), "p".to_owned()), ("Init".to_owned(), "pm".to_owned())];
-        let with = |more: &[(&str, &str)]| init().into_iter().chain(more.iter().map(|(m, f)| (m.to_string(), f.to_string()))).collect::<Vec<_>>();
+        let init = || vec![("Init".to_owned(), "p"), ("Init".to_owned(), "pm")];
+        let with = |more: &[(&str, &'static str)]| init().into_iter().chain(more.iter().map(|&(m, f)| (m.to_string(), f))).collect::<Vec<_>>();
         assert_eq!(imports("import Lean\nimport Lake.DSL\n\ndef x := 1"), (false, with(&[("Lean", "p"), ("Lake.DSL", "p")])));
-        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p".into())]));
+        assert_eq!(imports("prelude\nimport Init.Core"), (false, vec![("Init.Core".into(), "p")]));
         assert_eq!(imports("module\n\npublic import A\nmeta import B.«c d»\nimport all C\npublic meta import «D»"),
             (true, with(&[("A", "p"), ("B.«c d»", "m"), ("C", "a"), ("D", "pm")])));
         assert_eq!(imports("/- a /- nested -/ comment -/ -- line\nimport A /-- doc -/ def f := 1"), (false, with(&[("A", "p")])));
