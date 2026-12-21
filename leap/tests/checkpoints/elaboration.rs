@@ -1039,3 +1039,8 @@ fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
     assert_eq!(messages.matches("macro tried").count(), 1, "{messages}");
     assert!(messages.contains(": info: List.{u}"), "{messages}");
 }
+
+#[test]
+fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
+}

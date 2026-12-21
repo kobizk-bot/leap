@@ -1497,20 +1497,8 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, view: ExprV
     let declared = match view {
         ExprView::Const(v) => {
             let name = v.decl_name(rt)?;
-            let found = {
-                let core = m.csref.get_owned();
-                let env = super::env::Env::resolve(rt, core.borrow().env())?;
-                if super::env::has_current_type_binding(rt, env, name.erase()) {
-                    None
-                } else {
-                    Some(super::env::find_const_val_in(rt, env, name.erase())?)
-                }
-            };
-            if let Some(found) = found {
-                let levels = v.us(rt)?;
-                return infer_const_val_of(rt, name, levels, found, m);
-            }
-            None
+            let levels = v.us(rt)?;
+            return infer_const_type_of(rt, name, levels, m);
         }
         ExprView::Fvar(v) => {
             let id = v.fvar_id(rt)?;
@@ -2188,8 +2176,32 @@ impl<'a> MetaRefs<'a> {
     fn reduction_result<C: Core, T, U>(self, rt: &mut Rt<H<C>>, r: crate::meta::R<T>) -> Result<T, R<Obj<IoResult<U>>>> {
         reduction_result(rt, r).map_err(|e| self.ex_result(rt, e))
     }
-    /// A native limit without a source reference belongs to the calling MetaM action.
+    /// Native reductions throw in the calling MetaM action. Keep its Core reader
+    /// (including options and syntax) and project the local context at the throw,
+    /// even when the inference telescope has unwound by the time we observe it.
     pub(super) fn ex_result<C: Core, T>(self, rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
+        if let Some(msg) = e.error_msg()
+            && msg.reference().is_none()
+            && let Some(data) = msg.structure()
+            && let Some((reader, msg)) = data.native_throw()
+        {
+            let m = &mut rt.elab().m;
+            let roots = msg.roots(m.st());
+            let diagnostic = m.project_diagnostic(&reader, &roots);
+            let caller = self.sref.get_owned();
+            let local = state::extend_captured_context(rt, caller.borrow().mctx().to_owned(), &diagnostic.variables)?;
+            let mut st = caller.into_mut();
+            st.set_mctx(local);
+            let temporary = rt.new_ref(st.into_obj());
+            let mut ctx = self.ctx.to_owned().into_mut();
+            ctx.set_lctx(state::lean_lctx(rt, diagnostic.local)?);
+            ctx.set_local_instances(state::lean_insts(rt, diagnostic.local)?);
+            let action = throw_action(rt, "", &msg)?;
+            return rt.apply_obj(action.into_obj(), [
+                ctx.into_obj().erase(), temporary.erase(), self.cctx.to_owned().erase(),
+                self.csref.to_owned().erase(), Obj::scalar(0),
+            ]);
+        }
         let ex = exception_with_ref(rt, e, |_| self.cctx.ref_().to_owned())?;
         Ok(Obj::<IoResult<T>>::error(ex))
     }

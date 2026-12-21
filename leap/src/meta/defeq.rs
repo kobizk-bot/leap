@@ -1340,14 +1340,7 @@ impl Meta {
                 let n = self.st.lv.list_get(us).len();
                 match self.find(c) {
                     Some(k) if k.lparams.len() == n => Ok(()),
-                    Some(_) => Err(Ex::error("incorrect number of universe levels")),
-                    None => {
-                        let text = format!("Unknown constant `{}`", self.st.names.display(c));
-                        let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
-                        let ctx = super::projection::DiagnosticReader::capture(self);
-                        let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
-                        Err(Ex::error(super::ErrMsg::from(text).with_structure(data)))
-                    }
+                    _ => Err(self.invalid_constant(e, c)),
                 }
             }
             E::Proj(_, _, x) => {
