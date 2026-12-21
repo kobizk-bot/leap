@@ -139,7 +139,7 @@ case $side in
     build=(env -u LEAN_PATH -u LEAP_LEAN_PATH -u LEAN_SRC_PATH -u LEAN_SYSROOT -u LEAP_TOOLCHAIN -u LEAP_BUILD_CACHE
       -u LEAP_BUILD_LANES -u LAKE_OVERRIDE_LEAN -u LEAP_PROFILE_BUILD HOME="$work/home" RUSTUP_HOME="$HOME/.rustup" CARGO_HOME="$HOME/.cargo" ELAN_HOME="$work/elan"
       ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= TMPDIR="$work/tmp"
-      PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "$work/bin/leap" build)
+      PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "$work/bin/leap" build --no-cache)
     [ -z "$lanes" ] || build+=(-j "$lanes")
     ;;
   stock)
@@ -218,6 +218,8 @@ a, b = read(before), read(after)
     'reclaimPages': {k: b[k] - a[k] for k in a},
     'calibrationSeconds': [float(c) for c in calibrated.split()],
     'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
+    # What the build took from the leap cache rather than building it (its log's downloads): none in a measurement.
+    'cacheDownloads': sum('from the leap cache' in l for l in (out / 'build.out').read_text(errors='replace').splitlines()),
 }, indent=1) + '\n')
 print((out / 'result.json').read_text())
 RESULT
