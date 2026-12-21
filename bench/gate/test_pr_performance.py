@@ -101,6 +101,18 @@ class Steadiness(unittest.TestCase):
         self.assertEqual(status["state"], "failure")
         self.assertIn("edit wall", status["description"])
 
+    def test_the_status_names_only_changes_beyond_noise(self):
+        # #362: warm wall 25 -> 32 ms, +29% but under the 50 ms floor; #359: one slow pair.
+        samples = rows([700] * 4)
+        for r, wall in zip(samples, (25, 32, 33, 31)):
+            r["base"]["warm"]["wall"], r["merge"]["warm"]["wall"] = 25, wall
+        samples[0]["merge"]["edit"]["wall"] = 900
+        self.assertEqual(self.judged(samples), {"state": "success", "description": "Smoke passed · no change beyond noise"})
+        faster = rows([900, 910, 905, 895], [700, 710, 690, 705])
+        self.assertEqual(self.judged(faster)["description"], "Smoke passed · edit wall -22.2%")
+        slower = rows([700, 710, 690, 705], [900, 910, 905, 895])
+        self.assertEqual(self.judged(slower)["description"], "Smoke passed · edit wall +28.9%")
+
     def test_a_failed_smoke_fails(self):
         self.assertEqual(self.judged(rows([700] * 4), smoke=False)["state"], "failure")
 
