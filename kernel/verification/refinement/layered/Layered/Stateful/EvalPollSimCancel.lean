@@ -6756,15 +6756,16 @@ private theorem compound_let_cancel (own : Option InputId) : CompoundArm own .Le
     cases Result.ok_injective ret
     exact .noReads (fun _ => ready) stop.symm
   continue_member_route
-  checked_child
-  rename_i letTuple _
+  rename_i letTuple
   rcases letTuple with ⟨_, _, _, letOpt⟩
+  checked_child
+  have hnext : next.aborted = false := post.1 rfl
   cases letOpt with
   | none =>
     obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
     have mode := Rec.nbe.Engine.extend.rec_mode next.native next.wanted next.aborted next.probe
       next env₁ _ (inner, extended) ⟨rfl, rfl, rfl, rfl⟩ extend
-    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode.2.2.2.1.trans ready)
+    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode.2.2.2.1.trans hnext)
   | some letTy0 =>
     obtain ⟨_, _, run⟩ := bind_lift_ok run
     obtain ⟨⟨wrapped, en1⟩, hwrap, run⟩ := bind_lift_ok run
@@ -6773,7 +6774,7 @@ private theorem compound_let_cancel (own : Option InputId) : CompoundArm own .Le
     obtain ⟨⟨inner, extended⟩, extend, run⟩ := bind_lift_ok run
     have mode2 := Rec.nbe.Engine.extend.rec_mode en1.native en1.wanted en1.aborted en1.probe
       en1 env₁ _ (inner, extended) ⟨rfl, rfl, rfl, rfl⟩ extend
-    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode2.2.2.1.trans (mode1.2.2.2.1.trans ready))
+    exact (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal (mode2.2.2.1.trans (mode1.2.2.2.1.trans hnext))
 
 private theorem source_binder_cancel {en next : nbe.Engine} {e : U32} {f : nbe.Fail}
     {q rest : Cursor pureSignature}
