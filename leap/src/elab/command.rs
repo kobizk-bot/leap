@@ -949,11 +949,8 @@ impl<C: Core> Elab<C> {
             };
         }
         if kind == self.k.end_local_scope {
-            let depth = stx.args().get(1)
-                .and_then(|n| n.args().first())
-                .and_then(|a| a.atom_val())
-                .and_then(|s| s.parse::<usize>().ok())
-                .unwrap_or(0);
+            let num = syntax.arg(1).arg(0);
+            let depth = num.atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
             self.end_local_scope(depth);
             return Ok(());
         }
@@ -3792,10 +3789,11 @@ impl<C: Core> Elab<C> {
             self.leave_local_simp_scope(self.command.scopes.len() + 1);
             self.command.scope = outer.saved;
             if let Some(added) = propagated {
+                let mark = self.command.scope.local_attrs_len();
                 if let Some(next_outer) = self.command.scopes.last_mut()
                     && next_outer.local_attrs_from.is_some()
                 {
-                    next_outer.local_attrs_from = Some(self.command.scope.local_attrs_len());
+                    next_outer.local_attrs_from = Some(mark);
                 }
                 self.command.scope.add_local_attrs(added);
             }
@@ -3852,26 +3850,24 @@ mod tests {
         let pre_b = e.m.n("pre_b");
         let post_b = e.m.n("post_b");
         let post_a = e.m.n("post_a");
-        let push_red = |e: &mut Elab<Meta>, name: Name| {
-            e.command.scope.red_scope.push(crate::info::RedScopeEvent {
-                name,
-                change: crate::info::RedScopeChange::Local(crate::info::Red::Reducible),
-            });
+        let push_local = |e: &mut Elab<Meta>, name: Name| {
+            e.command.scope.simproc_erasures.push((name, true), 0);
         };
 
         e.push_scope(ns_a, ns_a).unwrap();
-        push_red(&mut e, pre_a);
+        push_local(&mut e, pre_a);
         e.push_scope(ns_b, ns_b).unwrap();
-        push_red(&mut e, pre_b);
+        push_local(&mut e, pre_b);
         // `end_local_scope 0` and over-deep `end_local_scope 99` must not panic; depth 2 clears both A and B.
         e.end_local_scope(0);
         e.end_local_scope(2);
-        push_red(&mut e, post_b);
+        push_local(&mut e, post_b);
         e.end_scopes(Some(ns_b)).unwrap();
-        push_red(&mut e, post_a);
+        push_local(&mut e, post_a);
         e.end_scopes(Some(ns_a)).unwrap();
+        e.end_local_scope(99);
 
-        let kept: Vec<Name> = e.command.scope.red_scope.iter().map(|ev| ev.name).collect();
+        let kept: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
         assert_eq!(kept, vec![post_b, post_a]);
     }
 }
