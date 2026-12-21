@@ -7064,9 +7064,11 @@ mod tests {
 
         let mut st = crate::env::Store::empty();
         let env = crate::env::Env::new(Vec::new());
+        let ns = st.names.of("MyScopedNs");
         let mut export = crate::parse::state::Export::default();
         let mut m = crate::parse::state::Module::default();
         m.entries.push((None, crate::parse::state::Entry::Token("my_ws_tok".into())));
+        m.entries.push((Some(ns), crate::parse::state::Entry::Token("my_scoped_tok".into())));
         export.add("WsMod".into(), m);
         export.omit_empty_dependencies(&["WsMod".to_owned()]);
 
@@ -7088,6 +7090,8 @@ mod tests {
         }
 
         let mut fresh_st = crate::env::Store::empty();
+        let ns_fresh = fresh_st.names.of("MyScopedNs");
+        assert_eq!(ns, ns_fresh);
         let mut loaded = crate::parse::cache::load(&path, &mut fresh_st).expect("load compiled parsers-base");
         assert!(loaded.has_compiled_module("WsMod"), "reloaded parsers-base must retain compiled modules");
 
@@ -7097,9 +7101,21 @@ mod tests {
             ns: &crate::parse::parsers::TopScope,
         };
         let mut src = crate::parse::parsers::Src::new(&mut tables, None);
-        let imports = [crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }];
-        let scope = loaded.scope_once(&mut src, &export, &imports, false);
-        assert!(scope.tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat module entries");
+        let mut fe = crate::parse::module::Frontend {
+            file: crate::parse::module::File::new(""),
+            scopes: Vec::new(),
+            delimits_local: Vec::new(),
+            imports: vec![crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }],
+            is_module: false,
+        };
+        fe.start_once(&mut loaded, &mut src, &export);
+        assert!(fe.scope().tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat global entries");
+        assert!(!fe.scope().tokens.contains("my_scoped_tok"), "scoped token must remain inactive before open");
+        assert!(fe.scope().deferred_scoped.contains_key(&ns_fresh), "scope_once must defer flat scoped entries");
+        assert!(!fe.scope().scoped.contains_key(&ns_fresh), "scope_once must not eagerly decode unopened flat scoped entries");
+        fe.activate_with(&mut loaded, &mut src, ns_fresh);
+        assert!(fe.scope().tokens.contains("my_scoped_tok"), "activate_with must materialize deferred flat scoped entries");
+        assert!(!fe.scope().deferred_scoped.contains_key(&ns_fresh));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
