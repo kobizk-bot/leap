@@ -1027,18 +1027,23 @@ fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
         return super::par::map(paths, |p| std::fs::canonicalize(p).ok());
     }
     let mut unique_parents: Vec<&Path> = Vec::new();
-    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let mut seen_parents: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
     for &p in paths {
-        if let Some((parent, _, _)) = split_normal(p) && seen_parents.insert(parent) {
+        if let Some((parent, _, _)) = split_normal(p)
+            && seen_parents.insert(parent.as_os_str().as_encoded_bytes())
+        {
             unique_parents.push(parent);
         }
     }
     let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
-    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
-        unique_parents.into_iter().zip(resolved_parents).collect();
+    let parent_map: rustc_hash::FxHashMap<&[u8], Option<PathBuf>> = unique_parents
+        .into_iter()
+        .map(|p| p.as_os_str().as_encoded_bytes())
+        .zip(resolved_parents)
+        .collect();
     super::par::map(paths, |p| {
         if let Some((parent, name, must_be_dir)) = split_normal(p)
-            && let Some(Some(real_parent)) = parent_map.get(parent)
+            && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
         {
             let candidate = real_parent.join(name);
             if let Ok(meta) = std::fs::symlink_metadata(&candidate)
@@ -1108,26 +1113,50 @@ fn snapshot_with_captured(
         taken = taken.min(bs.taken);
     }
 
-    let base_read: rustc_hash::FxHashMap<&Path, (Option<Stamp>, &Content)> = base
+    let base_read: rustc_hash::FxHashMap<&[u8], (Option<Stamp>, &Content)> = base
         .map(|(bo, bs)| {
             bo.read
                 .iter()
                 .zip(bs.stamps.iter().zip(&bs.read))
-                .map(|(p, (&st, c))| (p.as_path(), (st, c)))
+                .map(|(p, (&st, c))| (p.as_os_str().as_encoded_bytes(), (st, c)))
                 .collect()
         })
         .unwrap_or_default();
-    let base_listed: rustc_hash::FxHashMap<&Path, &Option<String>> = base
-        .map(|(bo, bs)| bo.listed.iter().zip(&bs.listed).map(|(p, l)| (p.as_path(), l)).collect())
+    let base_listed: rustc_hash::FxHashMap<&[u8], &Option<String>> = base
+        .map(|(bo, bs)| {
+            bo.listed
+                .iter()
+                .zip(&bs.listed)
+                .map(|(p, l)| (p.as_os_str().as_encoded_bytes(), l))
+                .collect()
+        })
         .unwrap_or_default();
-    let base_stat: rustc_hash::FxHashMap<&Path, Kind> = base
-        .map(|(bo, bs)| bo.stat.iter().zip(&bs.stat).map(|(p, &k)| (p.as_path(), k)).collect())
+    let base_stat: rustc_hash::FxHashMap<&[u8], Kind> = base
+        .map(|(bo, bs)| {
+            bo.stat
+                .iter()
+                .zip(&bs.stat)
+                .map(|(p, &k)| (p.as_os_str().as_encoded_bytes(), k))
+                .collect()
+        })
         .unwrap_or_default();
-    let base_lstat: rustc_hash::FxHashMap<&Path, Kind> = base
-        .map(|(bo, bs)| bo.lstat.iter().zip(&bs.lstat).map(|(p, &k)| (p.as_path(), k)).collect())
+    let base_lstat: rustc_hash::FxHashMap<&[u8], Kind> = base
+        .map(|(bo, bs)| {
+            bo.lstat
+                .iter()
+                .zip(&bs.lstat)
+                .map(|(p, &k)| (p.as_os_str().as_encoded_bytes(), k))
+                .collect()
+        })
         .unwrap_or_default();
-    let base_real: rustc_hash::FxHashMap<&Path, &Option<PathBuf>> = base
-        .map(|(bo, bs)| bo.real.iter().zip(&bs.real).map(|(p, r)| (p.as_path(), r)).collect())
+    let base_real: rustc_hash::FxHashMap<&[u8], &Option<PathBuf>> = base
+        .map(|(bo, bs)| {
+            bo.real
+                .iter()
+                .zip(&bs.real)
+                .map(|(p, r)| (p.as_os_str().as_encoded_bytes(), r))
+                .collect()
+        })
         .unwrap_or_default();
     let base_env: rustc_hash::FxHashMap<&str, &Option<String>> = base
         .map(|(bo, bs)| bo.env.iter().zip(&bs.env).map(|(k, v)| (k.as_str(), v)).collect())
@@ -1142,7 +1171,7 @@ fn snapshot_with_captured(
     for (i, path) in o.read.iter().enumerate() {
         if let Some(cap) = captured.as_deref_mut().and_then(|c| c.read.remove(path)) {
             pre_reads.push(Some((cap.stamp, cap.content)));
-        } else if let Some(&(st, content)) = base_read.get(path.as_path()) {
+        } else if let Some(&(st, content)) = base_read.get(path.as_os_str().as_encoded_bytes()) {
             pre_reads.push(Some((st, content.clone())));
         } else {
             pre_reads.push(None);
@@ -1182,7 +1211,7 @@ fn snapshot_with_captured(
     for (i, dir) in o.listed.iter().enumerate() {
         if let Some(cap) = captured.as_deref_mut().and_then(|c| c.listed.remove(dir)) {
             pre_listed.push(Some(cap));
-        } else if let Some(&l) = base_listed.get(dir.as_path()) {
+        } else if let Some(&l) = base_listed.get(dir.as_os_str().as_encoded_bytes()) {
             pre_listed.push(Some(l.clone()));
         } else {
             pre_listed.push(None);
@@ -1209,7 +1238,7 @@ fn snapshot_with_captured(
     for (i, p) in o.stat.iter().enumerate() {
         if let Some(k) = captured.as_deref_mut().and_then(|c| c.stat.remove(p)) {
             pre_stat.push(Some(k));
-        } else if let Some(&k) = base_stat.get(p.as_path()) {
+        } else if let Some(&k) = base_stat.get(p.as_os_str().as_encoded_bytes()) {
             pre_stat.push(Some(k));
         } else {
             pre_stat.push(None);
@@ -1226,7 +1255,7 @@ fn snapshot_with_captured(
     for (i, p) in o.lstat.iter().enumerate() {
         if let Some(k) = captured.as_deref_mut().and_then(|c| c.lstat.remove(p)) {
             pre_lstat.push(Some(k));
-        } else if let Some(&k) = base_lstat.get(p.as_path()) {
+        } else if let Some(&k) = base_lstat.get(p.as_os_str().as_encoded_bytes()) {
             pre_lstat.push(Some(k));
         } else {
             pre_lstat.push(None);
@@ -1244,7 +1273,7 @@ fn snapshot_with_captured(
     for (i, p) in o.real.iter().enumerate() {
         if let Some(r) = captured.as_deref_mut().and_then(|c| c.real.remove(p)) {
             real.push(r);
-        } else if let Some(&r) = base_real.get(p.as_path()) {
+        } else if let Some(&r) = base_real.get(p.as_os_str().as_encoded_bytes()) {
             real.push(r.clone());
         } else {
             real.push(None);
@@ -1359,11 +1388,13 @@ fn validate_settled_with_bg<T: Send>(
         });
         let bg_handle = s.spawn(bg);
 
-        let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> = if obs.real.len() > 8 {
+        let parent_map: rustc_hash::FxHashMap<&[u8], Option<PathBuf>> = if obs.real.len() > 8 {
             let mut unique_parents: Vec<&Path> = Vec::new();
-            let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+            let mut seen_parents: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
             for p in &obs.real {
-                if let Some((parent, _, _)) = split_normal(p) && seen_parents.insert(parent) {
+                if let Some((parent, _, _)) = split_normal(p)
+                    && seen_parents.insert(parent.as_os_str().as_encoded_bytes())
+                {
                     unique_parents.push(parent);
                 }
             }
@@ -1373,7 +1404,11 @@ fn validate_settled_with_bg<T: Send>(
                 }
                 std::fs::canonicalize(dir).ok()
             });
-            unique_parents.into_iter().zip(resolved_parents).collect()
+            unique_parents
+                .into_iter()
+                .map(|p| p.as_os_str().as_encoded_bytes())
+                .zip(resolved_parents)
+                .collect()
         } else {
             rustc_hash::FxHashMap::default()
         };
@@ -1446,7 +1481,7 @@ fn validate_settled_with_bg<T: Send>(
                 if !parent_map.is_empty()
                     && let Some(rec_path) = expected_real
                     && let Some((parent, name, must_be_dir)) = split_normal(path)
-                    && let Some(Some(real_parent)) = parent_map.get(parent)
+                    && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
                     && equals_join(rec_path, real_parent, name)
                     && let Ok(lm) = std::fs::symlink_metadata(rec_path)
                     && !lm.file_type().is_symlink()
@@ -1470,7 +1505,7 @@ fn validate_settled_with_bg<T: Send>(
                 if !parent_map.is_empty()
                     && let Some(rec_path) = expected
                     && let Some((parent, name, must_be_dir)) = split_normal(p)
-                    && let Some(Some(real_parent)) = parent_map.get(parent)
+                    && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
                     && equals_join(rec_path, real_parent, name)
                     && let Ok(lm) = std::fs::symlink_metadata(rec_path)
                     && !lm.file_type().is_symlink()

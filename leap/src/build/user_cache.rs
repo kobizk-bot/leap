@@ -1865,7 +1865,35 @@ pub(crate) fn module_source_root(source: &Path, module_name: &str) -> Option<Pat
     Some(cur.to_path_buf())
 }
 
+fn is_clean_abs_path(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && bytes[i] != b'/' {
+            i += 1;
+        }
+        let seg = &bytes[start..i];
+        if seg.is_empty() || seg == b"." || seg == b".." {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub(crate) fn normalize_source(source: &Path) -> PathBuf {
+    if is_clean_abs_path(source.as_os_str().as_encoded_bytes()) {
+        return source.to_path_buf();
+    }
     let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
     let mut out = PathBuf::new();
     for comp in abs.components() {
@@ -1910,20 +1938,23 @@ pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)>
     }
     let norms: Vec<PathBuf> = super::par::map(sources, |p| normalize_source(p));
     let mut unique_parents: Vec<&Path> = Vec::new();
-    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let mut seen_parents: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
     for norm in &norms {
         if let Some((parent, _, _)) = split_normal(norm)
-            && seen_parents.insert(parent)
+            && seen_parents.insert(parent.as_os_str().as_encoded_bytes())
         {
             unique_parents.push(parent);
         }
     }
     let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
-    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
-        unique_parents.into_iter().zip(resolved_parents).collect();
+    let parent_map: rustc_hash::FxHashMap<&[u8], Option<PathBuf>> = unique_parents
+        .into_iter()
+        .map(|p| p.as_os_str().as_encoded_bytes())
+        .zip(resolved_parents)
+        .collect();
     let reals: Vec<PathBuf> = super::par::map(&norms, |norm| {
         if let Some((parent, name, trailing_slash)) = split_normal(norm)
-            && let Some(Some(real_parent)) = parent_map.get(parent)
+            && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
         {
             let candidate = real_parent.join(name);
             if let Ok(meta) = std::fs::symlink_metadata(&candidate)
@@ -3446,6 +3477,37 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn normalize_source_fast_path_matches_component_walk() {
+        use std::path::{Path, PathBuf};
+        let reference = |source: &Path| {
+            let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
+            let mut out = PathBuf::new();
+            for comp in abs.components() {
+                if !matches!(comp, std::path::Component::CurDir) {
+                    out.push(comp.as_os_str());
+                }
+            }
+            out
+        };
+        for case in [
+            "/",
+            "/a",
+            "/a/b/c.lean",
+            "/a/.hidden/..dots/file.lean",
+            "/a/b/",
+            "/a//b/c.lean",
+            "/a/./b.lean",
+            "/a/.",
+            "/a/../b.lean",
+            "relative/path.lean",
+            "./relative.lean",
+        ] {
+            let p = Path::new(case);
+            assert_eq!(super::normalize_source(p), reference(p), "case {case:?}");
+        }
     }
 
     #[test]
