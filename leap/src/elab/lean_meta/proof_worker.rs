@@ -53,20 +53,14 @@ pub(crate) struct Pending {
     pub(crate) header_revision: usize,
     pub(in crate::elab) name: Name,
     pub(in crate::elab) goals_accomplished: Option<crate::syntax::Syntax>,
-    limit: crate::kernel::worker::CheckLimit,
     owner: Rc<Owner>,
     tasks_before: usize,
-    result: Completion,
+    installed: Option<Box<Report>>,
 }
 
 /// The native declarations must be installed before a declaration
 /// attribute can query the kernel. The task log and trees still belong
 /// to the enclosing command, reported at its position in the file.
-enum Completion {
-    Waiting(command_runtime::Reply<(Output, env::reader::Returned)>),
-    Installed(Box<Report>),
-}
-
 struct Report {
     finished: Finished,
     tasks: Option<super::LeanSnapshotTasks>,
@@ -162,9 +156,9 @@ impl CheckedAxiom {
         Self { levels: start..terms.names.len(), ty }
     }
 
-    fn read(self, name: Name, terms: &TermRoots) -> Const {
+    fn read(&self, name: Name, terms: &TermRoots) -> Const {
         Const {
-            name, lparams: terms.names[self.levels].to_vec(), ty: terms.exprs[self.ty],
+            name, lparams: terms.names[self.levels.clone()].to_vec(), ty: terms.exprs[self.ty],
             kind: crate::env::Kind::Axiom, unsafe_: false,
         }
     }
@@ -230,15 +224,22 @@ impl Realized {
         Ok(Self { packet, memos, owners, names })
     }
 
+    fn declarations(&self, e: &mut Elab<Native>) -> Result<Vec<Const>> {
+        if self.packet.constants.is_empty() { return Ok(Vec::new()); }
+        let current = e.m.modules.as_ref().and_then(|ms| ms.current).ok_or("no current module")?;
+        let (decls, wf, structural) = crate::build::const_section::read_all(
+            &mut e.m.st, current, &self.packet.constants, &Default::default(), false,
+        );
+        if !wf.is_empty() || !structural.is_empty() { return Err("recursive realization in proof".into()); }
+        Ok(decls)
+    }
+
     fn install_constants(&self, e: &mut Elab<Native>) -> Result<Published> {
         let mut reused = Vec::new();
         let mut made = Vec::with_capacity(self.packet.exports.len());
         if !self.packet.constants.is_empty() {
             let current = e.m.modules.as_ref().and_then(|ms| ms.current).ok_or("no current module")?;
-            let (decls, wf, structural) = crate::build::const_section::read_all(
-                &mut e.m.st, current, &self.packet.constants, &Default::default(), false,
-            );
-            if !wf.is_empty() || !structural.is_empty() { return Err("recursive realization in proof".into()); }
+            let decls = self.declarations(e)?;
             for (c, export) in decls.into_iter().zip(self.packet.exports.iter().copied()) {
                 // A main-branch attribute can realize a name first
                 // projected from this proof. Its public view takes
@@ -637,25 +638,27 @@ impl Input {
         let header_revision = super::record_revision();
         let epoch = self.frame.info_epoch;
         let job = Arc::new(Job { frame: self.frame, body });
-        let owner = Rc::new(Owner {
-            name, job: Arc::clone(&job), roots: self.roots, proof: proof.clone(), verify: lane.verify,
-            header: e.m.engine().kernel_pending.clone(),
-            options: options::SavedOptions::capture(), completed: RefCell::default(),
-        });
+        let options = options::SavedOptions::capture();
+        let reader = Arc::clone(&job);
         let result = lane.submit_then(self.version, move |e, values| {
-            job.read(e, values, self.options.install())
+            reader.read(e, values, self.options.install())
         }, move |response| match response {
             Ok((output, _)) => writer.finish(output.take_proof()),
             Err(command_runtime::Decline::Retired(_) | command_runtime::Decline::Capture(_)) => writer.request_owner(),
             Err(_) => drop(writer),
         }).map_err(|d| d.to_string())?;
+        let owner = Rc::new(Owner {
+            name, index, limit, job, roots: self.roots, proof: proof.clone(), verify: lane.verify,
+            header: e.m.engine().kernel_pending.clone(), options, completed: RefCell::default(),
+            reply: RefCell::new(Some(result)),
+        });
         let mut layer = Meta::<C>::enter(e).ok_or("no proof runtime")?;
         layer.rt.host.proofs.add(&owner);
         drop(layer);
         e.info.proof_epoch = Some(epoch);
         Ok((proof, Pending {
-            index, name, limit, kernel_position, header_records, header_revision, owner, goals_accomplished: None,
-            tasks_before: self.tasks_before, result: Completion::Waiting(result),
+            index, name, kernel_position, header_records, header_revision, owner, goals_accomplished: None,
+            tasks_before: self.tasks_before, installed: None,
         }))
     }
 }
@@ -732,6 +735,9 @@ impl Job {
 /// source-order turn to submit the check.
 struct Owner {
     name: Name,
+    index: usize,
+    limit: crate::kernel::worker::CheckLimit,
+    reply: RefCell<Option<command_runtime::Reply<(Output, env::reader::Returned)>>>,
     verify: bool,
     job: Arc<Job>,
     header: crate::shared::Shared<Vec<Name>>,
@@ -752,6 +758,55 @@ impl Owner {
         let status = result.as_ref().map(|_| ()).map_err(Clone::clone);
         *self.completed.borrow_mut() = Some(result);
         status
+    }
+
+    /// Only the kernel may advance ahead of the driver. Read the same
+    /// immutable packet that publication will consume, without installing
+    /// resources or touching the caller's command, messages or extension log.
+    fn submit(&self, e: &mut Elab<Native>) -> Result<()> {
+        use crate::elab::command::Refusal;
+        if e.m.kernel.is_none() { return Ok(()); }
+        let local = self.completed.borrow();
+        let mut reply = self.reply.borrow_mut();
+        let output = if let Some(result) = local.as_ref() {
+            &result.as_ref().map_err(Clone::clone)?.0
+        } else {
+            let Some(reply) = reply.as_mut() else { return Ok(()) };
+            &reply.peek()?.0
+        };
+        let effects = &output.effects;
+        let mut staged = Vec::new();
+        for c in effects.realized.declarations(e)? {
+            // A realization can also be present in a later header.
+            let c = if e.m.sees_name_in_view(c.name) {
+                e.m.env.get(&e.m.st, c.name).ok_or("missing proof realization")?.clone()
+            } else { c };
+            staged.push((c, crate::kernel::worker::CheckLimit::default()));
+        }
+        let terms = effects.declarations.terms.read(&e.m.st);
+        let mut aux = effects.declarations.entries.iter().zip(&effects.aux);
+        for position in 0..=aux.len() {
+            if position == effects.main {
+                if !e.m.env.is_commit_abandoned(self.index) {
+                    let theorem = e.m.env.completed_theorem(&e.m.st, self.index).ok_or("missing proof value")?;
+                    staged.push((theorem, self.limit));
+                }
+                continue;
+            }
+            let (entry, a) = aux.next().ok_or("missing auxiliary")?;
+            let c = match a.refusal.as_deref() {
+                Some(Refusal::Checked { axiom, .. } | Refusal::Malformed { replacement: Some(axiom), .. }) =>
+                    axiom.read(terms.names[entry.name], &terms),
+                _ => entry.constant(&terms),
+            };
+            staged.push((c, a.limit.unwrap_or(self.limit)));
+        }
+        e.m.select_kernel_branch();
+        let m = &mut e.m;
+        let header = self.header.iter().map(|&name| {
+            m.env.get(&m.st, name).ok_or("missing statement auxiliary")
+        }).collect::<std::result::Result<Vec<_>, _>>()?;
+        m.kernel.as_mut().expect("proof kernel").submit_proof(&mut m.st, &m.env, &header, &staged)
     }
 
     fn run(&self, rt: &mut Runtime) -> Result<(Output, Vec<Obj>)> {
@@ -781,6 +836,9 @@ impl Owner {
                 exchange(e, outer);
             },
             |rt| {
+                // This proof can perform synchronous kernel work before
+                // the driver returns to its publication queue.
+                Owners::advance(rt, self.index, true).map_err(Trap)?;
                 self.job.setup(rt.elab(), &values).map_err(Trap)?;
                 let (out, roots) = self.job.run(rt, &self.options).map_err(Trap)?;
                 // Promote every root before closing the proof's handle
@@ -798,36 +856,6 @@ impl Owner {
     }
 }
 
-/// While elaborating a later command the driver's queue owns the
-/// earlier commands. An effect or full lookup can finish that prefix at
-/// the point of demand, using the same publication and kernel ordering
-/// as an ordinary command boundary. The loan is exclusive, so a resumed
-/// proof cannot recursively drain its successors.
-pub(crate) enum Prefix {
-    Proofs,
-    Commands,
-}
-
-impl leap_sys::lent::Family for Prefix {
-    type Value<'a> = dyn FnMut(&mut Elab<Native>, Prefix) -> crate::meta::R<()> + 'a;
-}
-
-thread_local! {
-    static PREFIX: leap_sys::lent::LentSlot<Prefix> = Default::default();
-}
-
-pub(crate) fn with_prefix<T>(
-    finish: &mut dyn FnMut(&mut Elab<Native>, Prefix) -> crate::meta::R<()>,
-    f: impl FnOnce() -> T,
-) -> T {
-    PREFIX.with(|slot| slot.lend(finish, f))
-}
-
-pub(in crate::elab) fn before_command<C: Core>(e: &mut Elab<C>) -> crate::meta::R<()> {
-    let e = (e as &mut dyn std::any::Any).downcast_mut::<Elab<Native>>().expect("native proof owner");
-    PREFIX.with(|slot| slot.with(|finish| finish(e, Prefix::Commands))).expect("the command's completion queue")
-}
-
 #[derive(Default)]
 pub(super) struct Owners(std::collections::VecDeque<Weak<Owner>>);
 
@@ -838,8 +866,8 @@ pub(in crate::elab) fn resolve_nested<C: Core>(e: &mut Elab<C>, n: Name) {
         return;
     }
     if let Some(mut layer) = Meta::<C>::enter(e) {
-        // The driver retains any error from completing the prefix. Name
-        // resolution itself reports candidates, including on failure.
+        // The task retains any error for its own command. Resolution
+        // itself reports candidates, including on failure.
         let _ = Owners::nested(&mut layer.rt, n);
     }
 }
@@ -872,42 +900,43 @@ impl Owners {
             None if let Some((parent, _)) = m.env().proof_parent(m.st_ref(), name) => parent,
             _ => return Ok(()),
         };
-        // Release the queue entry before publication. Only the active
-        // declaration can still own a pending proof after the prefix.
         let interrupted = rt.host.proofs.0.iter().filter_map(Weak::upgrade)
             .find(|j| j.name == name).is_some_and(|job| job.proof.needs_owner());
         if interrupted { Self::resume(rt)?; }
         Ok(())
     }
 
-    /// The kernel is sequential even when elaboration can use just a
-    /// signature. Submit the preceding commands while still in the live
-    /// branch, before the query selects a saved view of its environment.
+    /// A later command can switch environments or roll back a header at
+    /// any time. It can demand checked declarations, never the publication
+    /// of earlier commands' records, diagnostics and compiler work.
     pub(super) fn submit_prefix<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>,
     ) -> lean_rt::interp::R<()> {
         if rt.host.proofs.0.is_empty() || !rt.host.elab_ref().m.env().has_pending_theorems() { return Ok(()); }
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
-        if rt.elab().m.in_realization() { return Ok(()); }
-        PREFIX.with(|slot| slot.with(|finish| finish(rt.elab(), Prefix::Proofs)))
-            .transpose().map_err(|_| Trap("could not finish the preceding proofs".into()))?;
-        Ok(())
+        Self::advance(rt, usize::MAX, true).map_err(Trap)
     }
 
-    /// Interruption retires the entire pool. Resolve all accepted
-    /// attempts in source order before allowing another owner effect.
+    /// Interruption retires the pool. Finish the bodies on their original
+    /// branches in source order before allowing another owner effect.
     pub(super) fn resume<C: Core>(
         rt: &mut lean_rt::interp::Rt<super::MetaHost<C>>,
     ) -> lean_rt::interp::R<()> {
         if rt.host.proofs.0.is_empty() { return Ok(()); }
-        Self::submit_prefix(rt)?;
         let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a native proof pool");
-        // A body requested by its own declaration is not in the queue
-        // yet. Its enclosing command still owns its effects and receipts.
-        if let Some(job) = rt.host.proofs.0.iter().find_map(Weak::upgrade)
-            && job.proof.needs_owner()
-        {
-            job.resolve(rt).map_err(Trap)?;
+        Self::advance(rt, usize::MAX, false).map_err(Trap)
+    }
+
+    fn advance(rt: &mut Runtime, before: usize, submit: bool) -> Result<()> {
+        let jobs: Vec<_> = rt.host.proofs.0.iter().filter_map(Weak::upgrade)
+            .take_while(|job| job.index < before).collect();
+        for job in jobs {
+            let env = &rt.elab().m.env;
+            if env.index_of(job.name) != Some(job.index) || env.pending_theorem(job.index).is_none() {
+                continue;
+            }
+            if job.proof.needs_owner() { job.resolve(rt)?; }
+            if submit { job.submit(rt.elab())?; }
         }
         Ok(())
     }
@@ -941,28 +970,23 @@ impl Output {
 
 impl Pending {
     pub(crate) fn ready(&mut self) -> bool {
-        match &mut self.result {
-            Completion::Waiting(reply) => reply.ready(),
-            Completion::Installed(_) => true,
-        }
+        self.owner.reply.borrow_mut().as_mut().is_none_or(|r| r.ready())
     }
 
     pub(in crate::elab) fn before_attributes<C: Core>(self, e: &mut Elab<C>) -> Result<Self> {
         let e = (e as &mut dyn std::any::Any).downcast_mut::<Elab<Native>>().expect("native proof owner");
-        let Completion::Waiting(reply) = self.result else { unreachable!("attributes applied once") };
-        let report = Self::publish(e, reply, None, &self.owner, self.index, self.limit)?;
+        let report = self.publish(e, None)?;
         if let Some(kernel) = &mut e.m.kernel {
             kernel.order_proof(&e.m.env, self.index, &report.finished.published.constants);
         }
-        Ok(Self { result: Completion::Installed(Box::new(report)), ..self })
+        Ok(Self { installed: Some(Box::new(report)), ..self })
     }
 
     /// When the command is still live its linter will capture the new
     /// entries. Otherwise update the command's frozen view as well.
-    fn publish(
-        e: &mut Elab<Native>, reply: command_runtime::Reply<(Output, env::reader::Returned)>,
-        lint: Option<&mut PendingCommandLint>, owner: &Owner, index: usize, limit: crate::kernel::worker::CheckLimit,
-    ) -> Result<Report> {
+    fn publish(&self, e: &mut Elab<Native>, lint: Option<&mut PendingCommandLint>) -> Result<Report> {
+        let owner = &*self.owner;
+        let reply = owner.reply.take().expect("one publication per proof");
         let release = reply.release();
         let response = reply.finish(e);
         let refused_result = matches!(response, Err(command_runtime::Decline::Capture(_)));
@@ -981,7 +1005,7 @@ impl Pending {
             }
             Err(d) => return Err(format!("proof of {}: {d}", e.m.st.names.display(owner.name))),
         };
-        let (published, values, shared) = output.effects.install(e, lint, index, owner, limit, returned)?;
+        let (published, values, shared) = output.effects.install(e, lint, self.index, owner, owner.limit, returned)?;
         let tasks = output.messages.read(&values)?.snapshot_tasks;
         let trees = output.trees.into_iter().map(|i| values[i].clone().downcast()).collect::<Result<Vec<_>>>()?;
         let recycle = shared.map(|roots| Recycle { release, roots: Some(roots) });
@@ -989,14 +1013,14 @@ impl Pending {
     }
 
     pub(crate) fn finish(self, e: &mut Elab<Native>, lint: &mut PendingCommandLint) -> Result<Finished> {
-        let Report { finished, tasks, trees, goals_accomplished } = match self.result {
-            Completion::Waiting(reply) => {
+        let Report { finished, tasks, trees, goals_accomplished } = match self.installed {
+            None => {
                 let later = e.m.kernel_pending.split_off(self.kernel_position);
-                let result = Self::publish(e, reply, Some(lint), &self.owner, self.index, self.limit);
+                let result = self.publish(e, Some(lint));
                 e.m.kernel_pending.extend(later);
                 result?
             }
-            Completion::Installed(report) => *report,
+            Some(report) => *report,
         };
         lint.frame.all.extend(finished.published.constants.iter().map(|c| c.name).filter(|n| *n != self.name));
         if let Some(tasks) = tasks {

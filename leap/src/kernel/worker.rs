@@ -1129,8 +1129,8 @@ impl BuildKernel {
             let name = env.name_at(index);
             if let Some(candidate) = w.kept.unresolved.iter().position(|u| u.name == name) {
                 if w.kept.unresolved[candidate].constant.as_ref().is_some_and(|checked| same(st, env.at(st, index), checked)) {
-                    w.kept.unresolved.swap_remove(candidate);
-                    w.kept.confirm_in_layer(name, Confirmed::At(index));
+                    let entry = w.kept.unresolved.swap_remove(candidate);
+                    w.kept.bind(entry, Confirmed::At(index));
                     w.revision = Some(env.revision());
                 } else {
                     let retracted = w.retract(env, &[name]);
@@ -1150,8 +1150,8 @@ impl BuildKernel {
             if let Some(candidate) = w.kept.unresolved.iter().position(|u| u.name == name) {
                 let held = &w.kept.held[&index];
                 if w.kept.unresolved[candidate].constant.as_ref().is_some_and(|checked| same(st, held, checked)) {
-                    w.kept.unresolved.swap_remove(candidate);
-                    w.kept.confirm_in_layer(name, Confirmed::Held(index));
+                    let entry = w.kept.unresolved.swap_remove(candidate);
+                    w.kept.bind(entry, Confirmed::Held(index));
                     w.revision = Some(env.revision());
                 } else {
                     let retracted = w.retract(env, &[name]);
@@ -1309,6 +1309,45 @@ impl BuildKernel {
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
         }
+    }
+
+    /// A synchronous request can demand a preceding proof while a later
+    /// header still owns the live elaborator. Its signature is installed.
+    /// Its auxiliaries are checked in that same ordered batch and bind to
+    /// their installations when the driver publishes their command.
+    pub(crate) fn submit_proof(
+        &mut self, st: &mut Store, env: &Env, header: &[&Const], staged: &[(Const, CheckLimit)],
+    ) -> Result<(), String> {
+        let w = match self {
+            Self::Background(w) => w,
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("command readers use the kernel process"),
+        };
+        let cs: Vec<_> = staged.iter().map(|(c, _)| c).collect();
+        w.finish()?;
+        w.settle_absent(st, env, &cs, &[]);
+        w.submit(st, env, header)?;
+        w.finish()?;
+        let branch = w.branch.clone();
+        let view = Declarations::branch(env, branch.as_ref(), w.own_from);
+        // Keep the entire check tentative until publication. In particular
+        // a rollback must not park a theorem for replay without its helpers.
+        let mut cs = w.kept.unchecked(st, &cs, view);
+        cs.retain(|c| !w.kept.unresolved.iter().any(|u| {
+            u.name == c.name && u.constant.as_ref().is_some_and(|checked| same(st, checked, c))
+        }));
+        if cs.is_empty() { return Ok(()); }
+        for &c in &cs {
+            if matches!(w.kept.key(st, view, c), Some(Confirmed::Named(_)) | None) {
+                w.kept.unresolved.push(Unresolved {
+                    name: c.name, checked_at: view.index_of(c.name),
+                    constant: Self::persist_const(st, c), pending_decide: false, fallback: None,
+                });
+            }
+        }
+        w.submit_checks(st, view, &cs, Vec::new(), staged);
+        w.finish()?;
+        Ok(())
     }
 
     pub fn limit_pending(&mut self, index: usize, heartbeats: u64, max_rec_depth: u32) {
@@ -2333,6 +2372,7 @@ impl BuildKernel {
                     checked_at: None,
                     constant,
                     pending_decide: false,
+                    fallback: None,
                 }));
                 Ok(out)
             }
@@ -2799,17 +2839,28 @@ impl Worker {
             self.refused.extend(preliminary);
             return Ok(())
         }
-        let (packet, written) = Writer::transport_ordered_in(st, env_view.env, &cs);
-        let batch: Vec<_> = written.iter().map(|c| (c.name, self.kept.key(st, env_view, c), name(st, c.name))).collect();
-        let budgets = self.check_limits(st, env_view, &written);
+        self.submit_checks(st, env_view, &cs, preliminary, &[]);
+        Ok(())
+    }
+
+    fn submit_checks(
+        &mut self, st: &Store, env_view: Declarations<'_>, cs: &[&Const],
+        preliminary: Vec<Refusal>, staged: &[(Const, CheckLimit)],
+    ) {
+        let (packet, written) = Writer::transport_ordered_in(st, env_view.env, cs);
+        let batch: Vec<_> = written.iter().map(|c| {
+            let key = self.kept.key(st, env_view, c).filter(|k| staged.is_empty() || !matches!(k, Confirmed::Named(_)));
+            (c.name, key, name(st, c.name))
+        }).collect();
+        let mut budgets = self.check_limits(st, env_view, &written);
+        Budget::apply_staged(&mut budgets, &written, staged);
         self.request(&Request::Check(packet, budgets));
         self.submitted += 1;
         let end = batch.iter().all(|(_, key, _)| matches!(key, Some(Confirmed::At(_) | Confirmed::Held(_))))
-            .then_some(env.len());
+            .then_some(env_view.env.len());
         self.pending.push_back(PendingBatch {
             names: batch, preliminary, receipt: Receipt::Pending, layer: self.kept.alloc_layer_id(), end,
         });
-        Ok(())
     }
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
     // so the build supervisor replays the checked prefix with a fresh kernel worker.
@@ -3150,8 +3201,8 @@ impl Worker {
         let mut layer_keys = Vec::new();
         for (n, k, wire) in names {
             layer_names.push(n);
+            let fallback = refused.iter().find(|r| r.name == wire).map(|r| r.fallback);
             if let Some(k) = k {
-                let fallback = refused.iter().find(|r| r.name == wire).map(|r| r.fallback);
                 if let Some(fallback) = fallback
                     && let Confirmed::At(i) | Confirmed::Held(i) = k
                 {
@@ -3160,6 +3211,8 @@ impl Worker {
                 if fallback == Some(Fallback::None) || self.kept.confirm(k) {
                     layer_keys.push(k);
                 }
+            } else if fallback.is_some() && let Some(u) = self.kept.unresolved.iter_mut().find(|u| u.name == n) {
+                u.fallback = fallback;
             }
         }
         // A refusal changes the checked environment. An editor snapshot that
@@ -3184,6 +3237,9 @@ struct Unresolved {
     checked_at: Option<usize>,
     constant: Option<Const>,
     pending_decide: bool,
+    /// A declaration checked before it has an installation can already
+    /// have a recovery axiom. Publication must retain that exact answer.
+    fallback: Option<Fallback>,
 }
 
 /// O(1) checkpoint of the open module's kernel tentative stack and client-side bookkeeping at a command boundary.
@@ -3326,6 +3382,15 @@ impl Kept {
             self.recompute_prefix_hashes(idx);
         }
     }
+    fn bind(&mut self, entry: Unresolved, key: Confirmed) {
+        if let Some(fallback) = entry.fallback {
+            let (Confirmed::At(index) | Confirmed::Held(index)) = key else { unreachable!() };
+            self.fallbacks.insert(index, fallback);
+            if fallback == Fallback::None { return; }
+        }
+        self.confirm_in_layer(entry.name, key);
+    }
+
     /// Confirm by position what the kernel has that the environment has added since it was checked, only when the
     /// published constant (or held axiom) matches the checked constant. Returns any names whose published constant
     /// differs from the checked one so the caller retracts their stale tentative layers.
@@ -3336,9 +3401,9 @@ impl Kept {
             match env.get_indexed(st, u.name) {
                 Some((i, indexed)) if Some(i) != u.checked_at => {
                     if let Some(checked) = &u.constant && self.held.get(&i).is_some_and(|h| same(st, h, checked)) {
-                        self.confirm_in_layer(u.name, Confirmed::Held(i));
+                        self.bind(u, Confirmed::Held(i));
                     } else if u.constant.as_ref().is_some_and(|checked| same(st, indexed, checked)) {
-                        self.confirm_in_layer(u.name, Confirmed::At(i));
+                        self.bind(u, Confirmed::At(i));
                     } else {
                         mismatched.push(u.name);
                         self.unresolved.push(u);
@@ -3447,6 +3512,7 @@ impl Kept {
                     checked_at: env.index_of(c.name),
                     constant: Some(c.clone()),
                     pending_decide: idx >= pending_decide_from,
+                    fallback: None,
                 }),
                 Some(k) => self.confirm_in_layer(c.name, k),
             }
@@ -7636,6 +7702,57 @@ mod tests {
         let bk = Worker::ready(None, Box::new(client_rw), Box::new(client_r), client_fd).unwrap();
 
         (bk, server_thread)
+    }
+
+    #[test]
+    fn early_proof_checks_bind_their_original_answers_at_publication() {
+        use crate::branch_terms::{BranchTerms, TermRoots};
+        use crate::env::{LazyExpr, Proof, ProofValue};
+        let (mut kernel, thread) = test_command_kernel();
+        kernel.register_module(0, "Module0").unwrap();
+        kernel.begin_module(native(0)).unwrap();
+        let mut st = Store::empty();
+        let p = Const { name: st.names.of("P"), lparams: Vec::new(), ty: st.prop(), kind: Kind::Axiom, unsafe_: false };
+        let ty = st.cnst(p.name, &[]);
+        let mut env = Env::new(vec![p.clone()]);
+        let index = env.len();
+        let theorem = Const {
+            name: st.names.of("result"), lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(index), all: Block::Alone },
+        };
+        let (proof, writer) = Proof::channel();
+        env.push_with_proof(theorem, Some(proof));
+        // The helper's value has type Prop instead of P. The kernel
+        // recovers with an axiom that the enclosing theorem can use.
+        let helper = Const {
+            name: st.names.of("helper"), lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: ty.into(), all: Block::Alone },
+        };
+        let value = st.cnst(helper.name, &[]);
+        writer.finish(Some(ProofValue {
+            value: BranchTerms::relative(&st, &TermRoots { exprs: vec![value], ..Default::default() }),
+            nested: None,
+        }));
+        let staged = [helper.clone(), env.completed_theorem(&st, index).unwrap()].map(|c| (c, CheckLimit::default()));
+        kernel.submit_proof(&mut st, &env, &[&p], &staged).unwrap();
+        let through = kernel.submitted();
+        kernel.submit_proof(&mut st, &env, &[&p], &staged).unwrap();
+        assert_eq!(kernel.submitted(), through);
+        let aux = env.push(helper.clone());
+        kernel.published(&st, &env, aux);
+        assert!(env.complete_proof(&st, index));
+        kernel.published(&st, &env, index);
+        kernel.submit(&st, &env, &[env.at(&st, aux), env.at(&st, index)]).unwrap();
+        assert_eq!(kernel.submitted(), through);
+        let refused = kernel.take_refusals();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert_eq!(refused[0].name(&mut st), helper.name);
+        let replacement = kernel.checked_replacement(&mut st, &env, helper.name).unwrap().unwrap().unwrap();
+        assert!(matches!(replacement.kind, Kind::Axiom));
+        assert!(kernel.declared(&st, env.name_at(index)));
+        kernel.rollback_module().unwrap();
+        drop(kernel);
+        thread.join().unwrap();
     }
 
     /// The peer supplies replies one fragment at a time. Nonblocking reads

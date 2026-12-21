@@ -30,9 +30,17 @@ impl<T> Ticket<T> {
         true
     }
 
-    pub(super) fn wait(self) -> Result<T, String> {
-        self.received.unwrap_or_else(|| self.rx.recv().unwrap_or_else(|_| Err("the command reader stopped".into())))
+    pub(super) fn peek(&mut self) -> Result<&T, &String> {
+        self.received.get_or_insert_with(|| receive(&self.rx)).as_ref()
     }
+
+    pub(super) fn wait(self) -> Result<T, String> {
+        self.received.unwrap_or_else(|| receive(&self.rx))
+    }
+}
+
+fn receive<T>(rx: &Receiver<Result<T, String>>) -> Result<T, String> {
+    rx.recv().unwrap_or_else(|_| Err("the command reader stopped".into()))
 }
 
 pub(super) struct CommandWorker<S> {
