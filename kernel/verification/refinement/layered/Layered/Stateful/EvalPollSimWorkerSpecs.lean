@@ -6550,9 +6550,6 @@ start_proof Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Ter
   obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok ((evalWith_dite_neg equal).symm.trans step)
   have child := ih _ _ _ _ _ call
   have post := child.2 legal ⟨ready.2.1, trivial, trivial⟩
-  have kept : WorkerKept x.2.1 first :=
-    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
-      (post.2.2.2 _ rfl).2⟩
   obtain ⟨_, cut⟩ := child.1
   have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok step
@@ -6560,6 +6557,9 @@ start_proof Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Ter
 
 open scoped Model.ProofParts in
 finish_proof Worker.Engine.probe_spines_loop := by
+  have kept : WorkerKept x.2.1 first :=
+    ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
+      (post.2.2.2 _ rfl).2⟩
   by_cases exhausted : first.aborted = true
   · erw [ite_eq_left exhausted] at finish
     cases Result.ok_injective finish
