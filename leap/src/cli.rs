@@ -9739,8 +9739,15 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
     let mut captures = Vec::new();
     for (kind, module, source) in programs {
         let capture = work.path().join(kind);
-        let env = [on.clone(), (crate::build::startup_files::CAPTURE, capture.display().to_string())];
-        let set_dir = program_set(&base, kind, module, source, &env).unwrap_or_else(|e| e.exit());
+        // A cache hit skips elaboration and its working-set capture. Build the release helpers
+        // from source in a private home, staging their sets beside the bundle for hard links.
+        let env = [
+            on.clone(),
+            ("HOME", work.path().display().to_string()),
+            (crate::build::startup_files::CAPTURE, capture.display().to_string()),
+        ];
+        let stage = TempPath::new(crate::build::deps::sibling_temp(&out.join(kind), "capture"));
+        let set_dir = build_program_set(&base_set, stage.path(), module, source, &env).unwrap_or_else(|e| e.exit());
         captures.push(capture);
         let built_set = crate::build::deps::DependencySet::load(&set_dir);
         let key = program_set_key(&base_set, module, source);
@@ -9782,7 +9789,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on);
         }
     }
-    crate::build::startup_files::bundle(&base, &out, base_set.key(), &captures);
+    crate::build::startup_files::bundle(&base_set, &out, &captures);
     if let Some(mut guard) = cleanup { guard.disarm(); }
     0
 }
@@ -10187,8 +10194,15 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
             return Ok(dir.join("set"));
         }
     }
+    build_program_set(&base_set, &dir, module, source, env)
+}
+
+fn build_program_set(
+    base_set: &crate::build::deps::DependencySet, dir: &Path, module: &str, source: &str, env: &[(&str, String)],
+) -> Result<PathBuf, ProgramError> {
+    let base = &base_set.dir;
     // Built in a unique staging directory beside its place and published atomically so a program's set exists only complete.
-    let work = crate::build::deps::sibling_temp(&dir, "tmp");
+    let work = crate::build::deps::sibling_temp(dir, "tmp");
     let mut cleanup = TempPath::new(work.clone());
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let file = work.join(format!("{module}.lean"));
@@ -10221,9 +10235,9 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
         }
         return Err(error_with_log(&format!("leap's build of {module} failed"), &log).into());
     }
-    crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
-        Some(crate::build::deps::Layers::over(&base_set)))?;
-    publish_program_dir(&work, &dir)?;
+    crate::build::deps::DependencySet::write(&work.join("set"), base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
+        Some(crate::build::deps::Layers::over(base_set)))?;
+    publish_program_dir(&work, dir)?;
     Ok(dir.join("set"))
 }
 
