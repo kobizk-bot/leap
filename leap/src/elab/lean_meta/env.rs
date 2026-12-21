@@ -8841,10 +8841,16 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
         // uses the same module sequence as its importedEntries and the environment header.
         let key = (module.0, i);
         if !rt.host.exts.imported_states.contains_key(&key) {
-            let add = p.ref_handle().field(2).to_owned();
             let ordered = lean_entries(rt, module, i, EntrySource::Declarations, &name, image_table.present(), |rt, m| Ok(visible_image_entries(rt, m, &image_table)), &build)?;
-            let out = rt.apply_obj(add, [ordered, ctx.clone(), Obj::scalar(0)])?;
-            let st = est_value_obj(rt, out, &format!("the state of {name}"))?;
+            let st = if name == "_private.Lean.Namespace.0.Lean.namespacesExt" {
+                let hdr = header(rt, module)?;
+                let modules = hdr.ref_handle().downcast::<lean::EnvironmentHeader>().map_err(Trap)?.modules();
+                maps::build_namespaces_state(modules, ordered.borrow())
+            } else {
+                let add = p.ref_handle().field(2).to_owned();
+                let out = rt.apply_obj(add, [ordered, ctx.clone(), Obj::scalar(0)])?;
+                est_value_obj(rt, out, &format!("the state of {name}"))?
+            };
             rt.host.exts.imported_states.insert(key, State::from(st));
         }
         (rt.host.exts.imported_states[&key].clone().into_obj(), false)
@@ -12617,11 +12623,11 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         && (is_imported_for_eval(rt, env, n)? || ir_decl_map_allows_direct(rt, env, n)?);
     let f = if direct {
         match found_f {
-            Some(f) if rt.fns[f as usize].head.is_some() => f,
+            Some(f) if rt.fns.has_head(f as usize) => f,
             _ => {
                 let n = n.to_owned().persist();
                 let f = rt.fun_id_of(n);
-                if rt.fns[f as usize].head.is_none() {
+                if !rt.fns.has_head(f as usize) {
                     <H<C> as lean_rt::interp::Host>::resolve(rt, f)?;
                 }
                 f
@@ -12635,10 +12641,10 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         let scoped = load_reachable(rt, env, n)?;
         rt.fun_id_of(scoped)
     };
-    if rt.fns[f as usize].head.is_none() {
+    if !rt.fns.has_head(f as usize) {
         return Ok(except_error(&format!("unknown declaration '{}' (no IR)", n.to_string())));
     }
-    if direct && let Some(culprit) = rt.fns[f as usize].head.as_ref().and_then(|h| h.sorry_dep()) {
+    if direct && let Some(culprit) = rt.fns.quick_sorry_dep(f as usize) {
         return Ok(except_error(&format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors")));
     }
     let v = match rt.arity(f).expect("a function with IR") {
@@ -12653,7 +12659,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
         }
         0 => {
             // An unboxed result is boxed, as Lean's interpreter boxes it for `evalConst`'s caller.
-            let ret = rt.fns[f as usize].head.as_ref().map(|h| h.ret.clone());
+            let ret = rt.fns.quick_return_type(f as usize);
             match ret {
                 Some(t @ (lean_rt::ir::Ty::U8 | lean_rt::ir::Ty::U16 | lean_rt::ir::Ty::U32 | lean_rt::ir::Ty::U64 | lean_rt::ir::Ty::USize | lean_rt::ir::Ty::Float | lean_rt::ir::Ty::Float32)) => {
                     let v = rt.call(f, &[])?;
@@ -12666,7 +12672,7 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, n: Ref<'_, lean::Name
             // Isolated evaluations may compile a fresh wrapper under a name the runtime has used before.
             let boxed = super::boxed_function(rt, f)?;
             if !direct && boxed != f {
-                let name = rt.fns[boxed as usize].name();
+                let name = rt.fns.imported_name(boxed as usize);
                 load_reachable(rt, env, name)?;
             }
             super::closure(rt, boxed)?
@@ -12686,11 +12692,17 @@ fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: Ref<'_>
     let names = Obj::<lean_rt::view::Array<lean::Name>>::array_of(std::iter::once(name.to_owned()));
     let out = lean_rt::calls::mark_mod_inits_run(rt, names.borrow(), Erased)?;
     est_value_obj(rt, out.erase(), "the imported modules' initializers")?;
-    let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns[f as usize].name().to_owned()));
-    let runs = lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?;
+    // `Leap.initsToRun` sets `initRuntime := Elab.inServer.get opts || mod.irPhases != .runtime`, so any
+    // non-`.runtime` import (tag != 0) runs every regular initializer unconditionally.
+    let runs = if import.ir_phases() != 0 {
+        None
+    } else {
+        let decls = Obj::<lean_rt::view::Array<lean::Name>>::array_of(inits.iter().map(|&f| rt.fns.imported_name(f as usize).to_owned()));
+        Some(lean_rt::calls::inits_to_run(rt, env.to_owned(), opts, import, decls)?)
+    };
     let mut completed = Vec::new();
     for (k, f) in inits.into_iter().enumerate() {
-        if runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
+        if let Some(ref runs) = runs && runs.borrow().get(k).is_none_or(|r| r.unbox() == 0) { continue; }
         if let Err(e) = rt.run_pending_init(f)? {
             return Ok(Err(e.into_raw()));
         }

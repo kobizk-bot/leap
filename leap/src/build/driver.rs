@@ -7237,13 +7237,17 @@ mod tests {
         drop(staging);
         assert!(!staging_dir.exists(), "staging dir must be cleaned up on drop");
 
-        // Once the lock is released, publication succeeds cleanly.
+        // A parallel test can fork while the lock is held. Model the inherited descriptor
+        // and release the lock on the shared open file description before retrying.
+        let inherited = held_writer.try_clone().unwrap();
+        held_writer.unlock().unwrap();
         drop(held_writer);
         let staging2 = crate::build::cache::WsDepStaging::create(&source).unwrap();
         let image2 = staging2.dir.join("kernel.image");
         std::fs::write(&image2, b"dummy-image").unwrap();
         assert!(super::publish_staged_dep_kernel_image(&source, &key, &image2, &sections, None).unwrap());
         assert!(crate::build::cache::snapshot_complete(&cache_root.join(&key), &key));
+        drop(inherited);
         drop(staging2);
 
         let _ = std::fs::remove_dir_all(cache_root.join(&key));

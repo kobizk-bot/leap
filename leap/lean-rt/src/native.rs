@@ -28,7 +28,8 @@ pub use abi::*;
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
 /// Direct-mapped cache size for `image_ranges` lookups (power of two).
-const RANGE_CACHE_LEN: usize = 4096;
+const RANGE_CACHE_BITS: u32 = 12;
+const RANGE_CACHE_LEN: usize = 1 << RANGE_CACHE_BITS;
 
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
@@ -263,6 +264,8 @@ impl State {
             file_name_ptr: std::cell::Cell::new(0),
             file_name_observed: std::cell::Cell::new(0),
             init_table: n_init_table::<H>,
+            array_set: n_array_set,
+            array_push: n_array_push,
         });
         Box::new(State {
             ctx,
@@ -570,7 +573,7 @@ impl<H: Host> Rt<H> {
         if ranges.is_empty() {
             return None;
         }
-        let slot = ((decl_addr >> 13).wrapping_mul(0x9e37_79b9)) & (RANGE_CACHE_LEN - 1);
+        let slot = ((decl_addr as u64 >> 13).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - RANGE_CACHE_BITS)) as usize;
         let cached = st.range_cache[slot].get() as usize;
         let r = if cached != u16::MAX as usize
             && cached < ranges.len()
@@ -842,14 +845,7 @@ impl<H: Host> Rt<H> {
 
     /// Look up a function by [`encode_name`]'s bytes without allocating a temporary `Name`.
     pub(crate) fn find_encoded(&self, bytes: &[u8]) -> Option<u32> {
-        let mut lean_hash = 1723u64;
-        for c in encoded_components(bytes).0 {
-            let k = match c {
-                crate::name::Comp::Str(s) => crate::name::string_hash(s.as_bytes()),
-                crate::name::Comp::Num(n) => n,
-            };
-            lean_hash = crate::name::mix_hash(lean_hash, k);
-        }
+        let lean_hash = encoded_name_hash(bytes);
         let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
         self.find_hashed(hash, |candidate| encoded_is(bytes, candidate))
     }
