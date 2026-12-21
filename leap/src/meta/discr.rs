@@ -808,9 +808,9 @@ type PageGroup = Shared<Vec<NodePage>>;
 #[derive(Clone, Default)]
 struct LaneNodes {
     /// Exact 1-bit-per-node bitmap over inherited nodes (`0..frozen_len`) present in `overrides`.
-    /// Frozen tries are the unflushed deltas (`Info::simp_data`, `InstTrie::added`) kept small by
-    /// zygote restaging (`LEAP_SIMP_RESTAGE_THMS = 4_000`, `LEAP_INST_RESTAGE_NODES = 15_000`),
-    /// so each bitmap is ~2 KiB even when copied on first post-snapshot edit.
+    /// Frozen tries are the unflushed deltas (`Info::simp_data`, `InstTrie::added`) kept bounded by
+    /// zygote restaging (`LEAP_SIMP_RESTAGE_THMS`, `LEAP_INST_RESTAGE_NODES`), with one bit per node
+    /// of that delta.
     edited_bits: Shared<Vec<u64>>,
     /// Lane-local copies of edited inherited nodes (`n < frozen_len`).
     overrides: im::HashMap<u32, Rc<Node>, rustc_hash::FxBuildHasher>,
