@@ -8468,7 +8468,7 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::sync::Arc<Logged>> {
         let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
-        if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
+        if self.realizing.is_empty() && let crate::record::Record::ExtraModUse { module, exported, meta } = r {
             self.command.mod_uses.record((module, exported, meta), self.async_proof, self.effects.entries.layer);
         }
         self.m.add_held_entry(&r);
@@ -10858,5 +10858,31 @@ mod region_header_cache_tests {
         assert!(!section_in_file_with(&h2, &missing, &empty_dir, crate::artifact::Section::ColdEntries, &unknown));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lean_record_extra_mod_use_inside_realization_does_not_unhide_proof_use() {
+        let mut elab = crate::elab::Elab::new(crate::meta::Meta::new(
+            crate::env::Store::empty(),
+            crate::env::Env::new(Vec::new()),
+            Default::default(),
+        ));
+        let mut mods = crate::modules::Modules::from_import_graph(&[vec![]], &[false]);
+        mods.current = Some(0);
+        elab.m.modules = Some(mods);
+        let module = elab.m.st.names.of("Init.Omega");
+        let proof = elab.m.st.names.of("proofOmega");
+        let owner = elab.m.st.names.of("realizedOwner");
+        let key = (module, false, false);
+        elab.command.mod_uses.record(key, Some(proof), crate::record::MODULE_LAYER);
+        elab.command.mod_uses.settle();
+        assert!(elab.command.mod_uses.hidden(key, None));
+        elab.realizing.push(owner);
+        let empty: Obj<lean_rt::view::Array<Any>> = Obj::array(std::iter::empty()).downcast().unwrap();
+        elab.take_lean_record(crate::record::Record::ExtraModUse { module, exported: false, meta: false }, &empty);
+        elab.realizing.pop();
+        elab.command.mod_uses.settle();
+        assert!(elab.command.mod_uses.hidden(key, None));
+        assert!(!elab.command.mod_uses.hidden(key, Some(proof)));
     }
 }

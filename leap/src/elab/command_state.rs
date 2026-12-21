@@ -63,7 +63,7 @@ impl ModUses {
 
     /// Preserve any main-branch registration made after this proof forked.
     pub(super) fn merge_proof(&mut self, key: ModUse, proof: Name, start: &Self) {
-        if self.main_count(key) == start.main_count(key) {
+        if self.main_count(key) <= start.main_count(key) {
             if let Some(pending) = &mut self.pending {
                 pending.push((key, Some(proof)), crate::record::MODULE_LAYER);
             } else {
@@ -380,12 +380,15 @@ mod tests {
         uses.settle();
         assert!(uses.hidden(key, None));
         uses.record(key, None, 7);
+        let at_fork = uses.clone();
         assert!(!uses.hidden(key, None));
         uses.select_layers(&|layer| (layer == 7).then_some(false));
         assert!(uses.hidden(key, None));
+        uses.merge_proof(key, Name(3), &at_fork);
         uses.settle();
         assert!(uses.hidden(key, None));
         assert!(!uses.hidden(key, Some(Name(2))));
+        assert!(!uses.hidden(key, Some(Name(3))));
     }
 
     #[test]
