@@ -1224,6 +1224,7 @@ theorem depEven_mutual_unfold_self :
     (motive_2 := fun n r => depOdd n = r)
     rfl (fun _ _ => rfl) rfl (fun _ _ => rfl)
 "#;
+    let seed_app_src = "import Dep\ndef seed : Nat := 0\n";
     let dep_lakefile = "name = \"dep\"\ndefaultTargets = [\"Dep\"]\n[[lean_lib]]\nname = \"Dep\"\n";
     let app_lakefile = "name = \"app\"\ndefaultTargets = [\"App\"]\n[[require]]\nname = \"dep\"\npath = \"packages/dep\"\n[[lean_lib]]\nname = \"App\"\n";
 
@@ -1235,24 +1236,52 @@ theorem depEven_mutual_unfold_self :
             ("lakefile.toml", app_lakefile),
             ("packages/dep/lakefile.toml", dep_lakefile),
             ("packages/dep/Dep.lean", dep_src),
-            ("App.lean", app_src),
+            ("App.lean", if name == "leap" { seed_app_src } else { app_src }),
         ] {
             fs::write(workspace.join(path), source).unwrap();
         }
-        let mut command = Command::new(bin);
-        if name == "leap" {
-            command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
-        }
-        command.current_dir(&workspace).args(["build", "App"]).env("LAKE_NO_CACHE", "1")
-            .env("LEAP_BUILD_LANES", "1").env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH")
-            .env_remove("LEAP_BUILD_CACHE");
-        let output = run_fixture_command(&mut command);
+        let run_app = || {
+            let mut command = Command::new(&bin);
+            if name == "leap" {
+                command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
+            }
+            command.current_dir(&workspace).args(["build", "App"]).env("LAKE_NO_CACHE", "1")
+                .env("LEAP_BUILD_LANES", "1").env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH")
+                .env_remove("LEAP_BUILD_CACHE");
+            run_fixture_command(&mut command)
+        };
+        let first = run_app();
         assert!(
-            output.status.success(),
-            "{name}:\n{}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+            first.status.success(),
+            "{name} (first):\n{}\n{}",
+            String::from_utf8_lossy(&first.stdout),
+            String::from_utf8_lossy(&first.stderr),
         );
+        if name == "leap" {
+            // Second build: overwrite App.lean with the induction theorems so App is elaborated
+            // over the cached `Dep` dependency snapshot (`BaseRecEqnIndex` from `set-data.bin`),
+            // not the cold same-process build.
+            fs::write(workspace.join("App.lean"), app_src).unwrap();
+            let second = run_app();
+            let second_log = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&second.stdout),
+                String::from_utf8_lossy(&second.stderr),
+            );
+            assert!(second.status.success(), "leap (cached dep set):\n{second_log}");
+            assert!(
+                second_log.contains("Dependencies cached (1 module).")
+                    && !second_log.contains("Building dependency set"),
+                "expected second build to reuse the cached Dep dependency set:\n{second_log}",
+            );
+            let status_rows = rows(&workspace.join(".lake/leap/build"));
+            let app_row = status_rows
+                .iter()
+                .find(|r| r["module"] == "App")
+                .unwrap_or_else(|| panic!("missing App status row:\n{second_log}"));
+            assert_eq!(app_row["status"], "built", "{app_row}\n{second_log}");
+            assert_ne!(app_row["cached"], true, "App must elaborate fresh over cached Dep:\n{app_row}\n{second_log}");
+        }
     }
 
     // Confirm the dependency snapshot wrote `set-data.bin` in LSDT0002 format.
