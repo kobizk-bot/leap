@@ -701,12 +701,35 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_fail {
             return self.tac_fail(stx, goals);
         }
-        if k == kk.tactic_with_reducible {
+        if k == kk.tactic_with_reducible
+            || k == kk.tactic_with_reducible_and_instances
+            || k == kk.tactic_with_implicit
+            || k == kk.tactic_with_unfolding_all
+            || k == kk.tactic_with_unfolding_none
+        {
+            let mode = if k == kk.tactic_with_reducible {
+                T::Reducible
+            } else if k == kk.tactic_with_reducible_and_instances {
+                T::Instances
+            } else if k == kk.tactic_with_implicit {
+                T::Implicit
+            } else if k == kk.tactic_with_unfolding_all {
+                T::All
+            } else {
+                T::None
+            };
             let old = self.m.transparency();
-            self.m.set_transparency(crate::meta::Transparency::Reducible);
+            self.m.set_transparency(mode);
             let r = self.eval_tactic(&stx.arg(1), goals);
             self.m.set_transparency(old);
             return r;
+        }
+        if k == kk.tactic_with_annotate_state {
+            let target = stx.arg(1);
+            let inner = stx.arg(2);
+            return self.with_tactic_info(&target, k, goals, |me, gs| {
+                me.with_reuse_context(&inner, |me| me.eval_tactic(&inner, gs))
+            });
         }
         if k == kk.tactic_seq1_sep {
             return self.eval_seq_items(&stx.arg(0), k, goals);
@@ -947,7 +970,7 @@ impl<C: Core> Elab<C> {
                 let at_by = Syntax(by_tk.0.clone(), by_tk.synth_info());
                 let case_tokens = Syntax::node(self.k.null, vec![at_by.clone(), at_by.clone()]);
                 let case_ref = Syntax::node(self.k.null, vec![at_by, by_tk.clone(), tacs.clone()]);
-                let annotate = self.m.n("Lean.Parser.Tactic.withAnnotateState");
+                let annotate = self.k.tactic_with_annotate_state;
                 let case = self.k.tactic_case;
                 let mut gs = vec![g];
                 self.with_ref(&case_ref, |me| me.close_using_or_admit(&mut gs, |me, gs| {
@@ -2946,5 +2969,42 @@ mod tactic_term_tests {
             let _ = err_ex.into_caught().unwrap_err().report();
             assert_eq!(crate::meta::take_swallowed(), 0);
         }
+    }
+
+    #[test]
+    fn transparency_and_annotate_state_wrappers_restore_state_and_record_info() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let prop = el.m.st.prop();
+        let m = el.m.new_mvar(prop, MKind::SyntheticOpaque);
+        let g = el.mvar_id(m);
+        let skip = Syntax::node(el.k.tactic_skip, vec![Syntax::atom("skip")]);
+        let fail = Syntax::node(el.k.tactic_fail, vec![Syntax::atom("fail"), Syntax::node(el.k.null, vec![])]);
+
+        for (kind, kw) in [
+            (el.k.tactic_with_reducible, "with_reducible"),
+            (el.k.tactic_with_reducible_and_instances, "with_reducible_and_instances"),
+            (el.k.tactic_with_implicit, "with_implicit"),
+            (el.k.tactic_with_unfolding_all, "with_unfolding_all"),
+            (el.k.tactic_with_unfolding_none, "with_unfolding_none"),
+        ] {
+            let ok_stx = Syntax::node(kind, vec![Syntax::atom(kw), skip.clone()]);
+            let mut goals = vec![g];
+            el.eval_tactic(&ok_stx, &mut goals).unwrap();
+            assert_eq!(el.m.transparency(), T::Default);
+            assert_eq!(goals, vec![g]);
+
+            let err_stx = Syntax::node(kind, vec![Syntax::atom(kw), fail.clone()]);
+            assert!(el.eval_tactic(&err_stx, &mut goals).is_err());
+            assert_eq!(el.m.transparency(), T::Default, "transparency must restore on failure for {kw}");
+        }
+
+        // `with_annotate_state tok tac` evaluates `tac` and records an info node for `tok`.
+        el.info.enabled = true;
+        let tok = Syntax::atom("]");
+        let ann = Syntax::node(el.k.tactic_with_annotate_state, vec![Syntax::atom("with_annotate_state"), tok, skip]);
+        let mut goals = vec![g];
+        el.eval_tactic(&ann, &mut goals).unwrap();
+        assert_eq!(goals, vec![g]);
+        assert!(!el.info.trees.is_empty());
     }
 }

@@ -249,6 +249,9 @@ pub struct OuterScope {
     pub id: u64,
     pub header: Name,
     pub saved: crate::shared::Shared<Scope>,
+    /// When `end_local_scope` cleared `delimitsLocal` on this scope, the `local_attrs_len()` mark
+    /// from which `end_scopes` propagates subsequent local attributes to `saved`.
+    pub local_attrs_from: Option<[usize; 5]>,
 }
 
 /// The current namespace and `open`s as the parser asks for them (`open … in` inside a command, parser names in
@@ -868,15 +871,12 @@ impl<C: Core> Elab<C> {
             }).and_then(|_| {
                 self.take_macro_scopes(1);
                 self.end_local_scope(1);
-                let before = self.command.scope.local_attrs_len();
-                self.elab_nested_command(&stx.args()[2])?;
-                Ok(self.command.scope.local_attrs_since(before))
+                self.elab_nested_command(&stx.args()[2])
             });
             self.take_macro_scopes(1);
-            self.end_scopes(None)?;
-            self.command.scope.add_local_attrs(r?);
-            self.command.scope.sync(&mut self.m);
-            return Ok(());
+            let ended = self.end_scopes(None);
+            r?;
+            return ended;
         }
         // `expandNamespacedDeclaration` runs before the command elaborators for a declaration.
         if builtin_macros && stx.node_kind() == Some(self.k.declaration)
@@ -948,6 +948,15 @@ impl<C: Core> Elab<C> {
                 _ => self.elab_gen_injective_theorems(&c),
             };
         }
+        if kind == self.k.end_local_scope {
+            let depth = stx.args().get(1)
+                .and_then(|n| n.args().first())
+                .and_then(|a| a.atom_val())
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(0);
+            self.end_local_scope(depth);
+            return Ok(());
+        }
         if [k.namespace, k.section, k.noncomputable_section, k.end, k.open, k.variable, k.universe,
             k.include, k.omit, k.attribute, k.set_option].contains(&kind)
         {
@@ -995,12 +1004,8 @@ impl<C: Core> Elab<C> {
         let depth = self.m.st_ref().names.num_parts(ns);
         self.end_local_scope(depth);
         self.command.scope.sync(&mut self.m);
-        let before = self.command.scope.local_attrs_len();
         let result = f(self);
-        let added = self.command.scope.local_attrs_since(before);
         let ended = self.end_scopes(Some(ns));
-        self.command.scope.add_local_attrs(added);
-        self.command.scope.sync(&mut self.m);
         result.and_then(|value| ended.map(|()| value))
     }
 
@@ -3657,7 +3662,7 @@ impl<C: Core> Elab<C> {
         self.register_namespace(ns)?;
         let saved = self.command.scope.clone();
         let id = self.alloc_scope_id();
-        self.command.scopes.push(OuterScope { id, header, saved });
+        self.command.scopes.push(OuterScope { id, header, saved, local_attrs_from: None });
         self.command.scope.simp_depth = self.command.scopes.len();
         self.command.scope.ns = ns;
         let layer = self.m.local_entry_layer();
@@ -3739,7 +3744,15 @@ impl<C: Core> Elab<C> {
     fn end_local_scope(&mut self, depth: usize) {
         let layer = self.m.local_entry_layer();
         self.scope_effect(ParserEffect::EndLocalScope(depth, layer));
-        self.command.scope.simp_depth = self.command.scopes[self.command.scopes.len() - depth].saved.simp_depth;
+        let d = depth.min(self.command.scopes.len());
+        if d > 0 {
+            let start = self.command.scopes.len() - d;
+            self.command.scope.simp_depth = self.command.scopes[start].saved.simp_depth;
+            let mark = self.command.scope.local_attrs_len();
+            for outer in &mut self.command.scopes[start..] {
+                outer.local_attrs_from.get_or_insert(mark);
+            }
+        }
     }
 
     /// Lean's `isNamespace`: a namespace of the imports, or one this file registered.
@@ -3774,9 +3787,18 @@ impl<C: Core> Elab<C> {
                     Some(_) => "invalid 'end', name mismatch".to_string(),
                 });
             }
+            let propagated = outer.local_attrs_from.map(|before| self.command.scope.local_attrs_since(before));
             // The scope's local simp theorems leave their sets.
             self.leave_local_simp_scope(self.command.scopes.len() + 1);
             self.command.scope = outer.saved;
+            if let Some(added) = propagated {
+                if let Some(next_outer) = self.command.scopes.last_mut()
+                    && next_outer.local_attrs_from.is_some()
+                {
+                    next_outer.local_attrs_from = Some(self.command.scope.local_attrs_len());
+                }
+                self.command.scope.add_local_attrs(added);
+            }
             let layer = self.m.local_entry_layer();
             self.scope_effect(ParserEffect::PopScope(layer));
         }
@@ -3819,5 +3841,37 @@ mod tests {
         assert!(e.m.find(flat).is_some());
         assert!(e.m.find(preloaded).is_none());
         assert!(e.m.find(equation).is_none());
+    }
+
+    #[test]
+    fn end_local_scope_propagates_only_post_marker_local_attrs_across_nested_scopes() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let ns_a = e.m.n("A");
+        let ns_b = e.m.n("B");
+        let pre_a = e.m.n("pre_a");
+        let pre_b = e.m.n("pre_b");
+        let post_b = e.m.n("post_b");
+        let post_a = e.m.n("post_a");
+        let push_red = |e: &mut Elab<Meta>, name: Name| {
+            e.command.scope.red_scope.push(crate::info::RedScopeEvent {
+                name,
+                change: crate::info::RedScopeChange::Local(crate::info::Red::Reducible),
+            });
+        };
+
+        e.push_scope(ns_a, ns_a).unwrap();
+        push_red(&mut e, pre_a);
+        e.push_scope(ns_b, ns_b).unwrap();
+        push_red(&mut e, pre_b);
+        // `end_local_scope 0` and over-deep `end_local_scope 99` must not panic; depth 2 clears both A and B.
+        e.end_local_scope(0);
+        e.end_local_scope(2);
+        push_red(&mut e, post_b);
+        e.end_scopes(Some(ns_b)).unwrap();
+        push_red(&mut e, post_a);
+        e.end_scopes(Some(ns_a)).unwrap();
+
+        let kept: Vec<Name> = e.command.scope.red_scope.iter().map(|ev| ev.name).collect();
+        assert_eq!(kept, vec![post_b, post_a]);
     }
 }

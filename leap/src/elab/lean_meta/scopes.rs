@@ -275,7 +275,8 @@ pub(super) fn set_native<C: Core>(rt: &mut Rt<H<C>>, list: Ref<List<lean::Comman
     let mut outer = Vec::new();
     for (header, scope, next_id) in stack {
         let id = current_id.unwrap_or_else(|| e.alloc_scope_id());
-        outer.push(OuterScope { id, header, saved: std::mem::replace(&mut current, scope) });
+        let local_attrs_from = e.command.scopes.iter().find(|o| o.id == id).and_then(|o| o.local_attrs_from);
+        outer.push(OuterScope { id, header, saved: std::mem::replace(&mut current, scope), local_attrs_from });
         current_id = next_id;
     }
     let previous = (std::mem::replace(&mut e.command.scope, current), std::mem::replace(&mut e.command.scopes, outer.into()));
