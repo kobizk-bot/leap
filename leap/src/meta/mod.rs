@@ -3706,6 +3706,27 @@ impl Meta {
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         self.reassign_with_wb(m, v, false, false);
     }
+    /// Replace a universe level assignment by an equivalent one (path compression).
+    pub fn lreassign_pub(&mut self, m: u32, l: Level) {
+        self.lreassign(m, l);
+    }
+    /// Current undo trail length.
+    pub fn trail_len(&self) -> usize {
+        self.trail.len()
+    }
+    /// Metavariables and universe metavariables compressed (`Undo::Reassign` / `Undo::LReassign`) since `from`.
+    pub fn reassigned_since(&self, from: usize) -> (Vec<u32>, Vec<u32>) {
+        let mut exprs = Vec::new();
+        let mut levels = Vec::new();
+        for u in &self.trail[from..] {
+            match *u {
+                Undo::Reassign(m, _, _, _) => exprs.push(m),
+                Undo::LReassign(m, _) => levels.push(m),
+                _ => {}
+            }
+        }
+        (exprs, levels)
+    }
     /// Replace an assignment by its Pass-1/direct path-compressed equivalent (when `fvars_in_context`
     /// was a no-op), recording `old` as a valid pre-compression ancestor for `compressed_from_epoch`.
     pub(super) fn reassign_compressed(&mut self, m: u32, v: Expr) {
