@@ -536,11 +536,9 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             if i < arr.array_size() {
                 let x = arr.array_get(i);
                 Some(if owned { x.to_owned().into_raw() as u64 } else { x.addr() as u64 })
-            } else if owned {
-                // `Array.get!Internal` reports the panic: the primitive's path.
-                None
             } else {
-                Some(a[1])
+                // Both `Array.get!Internal` and `Array.get!InternalBorrowed` report the panic: the primitive's path.
+                None
             }
         }
         Bi::Push => {
@@ -548,9 +546,22 @@ pub fn eval_bi_obj(bi: Bi, a: &[u64]) -> Option<u64> {
             Some(arr.push(v).into_raw() as u64)
         }
         Bi::Set { usize } => {
-            let i = if usize { a[2] as usize } else if a[2] & 1 == 1 { (a[2] >> 1) as usize } else { usize::MAX };
-            let (arr, v): (Obj<crate::view::Array<Any>>, Obj) = unsafe { (Obj::from_word(a[1]).cast(), Obj::from_word(a[3])) };
-            Some(arr.set(i, v).into_raw() as u64)
+            let i = if usize {
+                a[2] as usize
+            } else if a[2] & 1 == 1 {
+                (a[2] >> 1) as usize
+            } else {
+                return None;
+            };
+            // SAFETY: `a[1]` is an owned `Array` and `a[3]` is an owned element; check bounds before taking ownership
+            // so out-of-bounds falls back to the callee (preserving `Array.set!`'s panic message) without dropping them.
+            unsafe {
+                if !usize && i >= Ref::from_word(a[1]).array_size() {
+                    return None;
+                }
+                let (arr, v): (Obj<crate::view::Array<Any>>, Obj) = (Obj::from_word(a[1]).cast(), Obj::from_word(a[3]));
+                Some(arr.set(i, v).into_raw() as u64)
+            }
         }
         Bi::Swap => {
             if a[2] & 1 == 0 || a[3] & 1 == 0 {
@@ -1350,5 +1361,23 @@ mod bi_tests {
         assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e1.borrow().addr() as u64]), Some(1));
         assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e2.borrow().addr() as u64]), Some(0));
         assert_eq!(eval_bi(Bi::ExprEqv, [e1.borrow().addr() as u64, e3.borrow().addr() as u64]), None);
+
+        // `Bi::GetD` and `Bi::Set` fall back on out-of-bounds and non-scalar indices without consuming owned arguments.
+        let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+        let def = Obj::string("d");
+        let val = Obj::string("v");
+        let arr_w = arr.borrow().addr() as u64;
+        let def_w = def.borrow().addr() as u64;
+        let val_w = val.borrow().addr() as u64;
+        for owned in [true, false] {
+            assert_eq!(eval_bi_obj(Bi::GetD { owned }, &[0, def_w, arr_w, bx(2) as u64]), None);
+            assert_eq!(eval_bi_obj(Bi::GetD { owned }, &[0, def_w, arr_w, bx(9) as u64]), None);
+            assert_eq!(eval_bi_obj(Bi::GetD { owned }, &[0, def_w, arr_w, big_w]), None);
+        }
+        assert_eq!(eval_bi_obj(Bi::Set { usize: false }, &[0, arr_w, bx(2) as u64, val_w]), None);
+        assert_eq!(eval_bi_obj(Bi::Set { usize: false }, &[0, arr_w, bx(9) as u64, val_w]), None);
+        assert_eq!(eval_bi_obj(Bi::Set { usize: false }, &[0, arr_w, big_w, val_w]), None);
+        assert_eq!(arr.borrow().ref_count(), 1);
+        assert_eq!(val.borrow().ref_count(), 1);
     }
 }

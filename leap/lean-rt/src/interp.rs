@@ -6977,6 +6977,161 @@ mod tests {
         assert_eq!(out, Obj::scalar(42).into_raw() as u64);
     }
 
+    #[test]
+    fn interp_array_set_and_get_oob_match_stock_stderr() {
+        use crate::typed::Erased;
+        thread_local! {
+            static STDERR_LINES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+            static PUT_ID: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+        }
+        crate::prim! {
+            fn mock_put_str(_rt, s: Obj, _w: Erased) -> Obj {
+                STDERR_LINES.with(|lines| lines.borrow_mut().push(s.borrow().str().to_string()));
+                Ok(Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0)], 0))
+            }
+        }
+        crate::prim! {
+            fn mock_of_handle(_rt, _h: Obj) -> Obj {
+                let put = Obj::closure_of(PUT_ID.with(|p| p.get()), 2, Vec::new());
+                Ok(Obj::ctor(0, [Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), Obj::scalar(0), put], 0))
+            }
+        }
+        crate::prim! {
+            fn mock_set_if_in_bounds(_rt, _t: Erased, arr: Obj<crate::view::Array<Any>>, i: Ref, v: Obj) -> Obj<crate::view::Array<Any>> {
+                Ok(arr.set(i.index(), v))
+            }
+        }
+
+        let mut rt = Rt::new(TestHost);
+        crate::externs::register(&mut rt);
+        let put = mock_put_str::<TestHost>();
+        rt.prim("Test.mockPutStr", put.imp, crate::interp::Own::Typed(put.sig));
+        let of_h = mock_of_handle::<TestHost>();
+        rt.prim("IO.FS.Stream.ofHandle", of_h.imp, crate::interp::Own::Typed(of_h.sig));
+        let set_if = mock_set_if_in_bounds::<TestHost>();
+        rt.prim("Array.setIfInBounds", set_if.imp, crate::interp::Own::Typed(set_if.sig));
+        let intern_fn = |rt: &mut Rt<TestHost>, name: &str| rt.fun_id_of(Obj::<crate::views::Name>::of_str(name).persist());
+        PUT_ID.with(|p| p.set(intern_fn(&mut rt, "Test.mockPutStr")));
+        let of_h_name = Obj::<crate::views::Name>::of_str("IO.FS.Stream.ofHandle").persist();
+        let of_h_id = rt.fun_id_of(of_h_name);
+        rt.fns[of_h_id as usize].head = Some(DeclHead::new(
+            of_h_name,
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }],
+            Ty::Object,
+            None,
+        ).into());
+
+        let bi_lookup = |rt: &Rt<TestHost>, id: u32| crate::prog::builtin(&rt.name_of(id));
+        let install_wrapper = |rt: &mut Rt<TestHost>, wrapper: &str, callee: &str, params: Vec<Param>, args: Vec<Arg>| -> u32 {
+            let cid = rt.fun_id_of(Obj::<crate::views::Name>::of_str(callee).persist());
+            let wname = Obj::<crate::views::Name>::of_str(wrapper).persist();
+            let wid = rt.fun_id_of(wname);
+            let nvars = params.len() as u32 + 1;
+            let pvars: Vec<u32> = (0..params.len() as u32).collect();
+            rt.fns[wid as usize].head = Some(DeclHead::new(wname, params, Ty::Object, None).into());
+            let code = Code {
+                params: pvars,
+                nvars,
+                body: Block {
+                    instrs: vec![Instr::VDecl(nvars - 1, Ty::Object, Expr::Fap(cid, args))],
+                    term: Box::new(Term::Ret(Arg::Var(nvars - 1))),
+                },
+                jps: vec![],
+            };
+            let prog = Box::leak(Box::new(flatten(wid, code, &|id| bi_lookup(rt, id))));
+            assert!(prog.ops.iter().any(|op| matches!(op, crate::prog::Op::Bi { .. })), "{wrapper} must lower to Op::Bi");
+            rt.fns[wid as usize].kind = Kind::Ir;
+            rt.fns[wid as usize].code = Some(prog);
+            rt.entry[wid as usize] = Entry::Ir(prog);
+            wid
+        };
+
+        let set_bang = install_wrapper(
+            &mut rt, "Test.callSetBang", "Array.set!",
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: false, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+        let set_if_fn = install_wrapper(
+            &mut rt, "Test.callSetIf", "Array.setIfInBounds",
+            vec![Param { x: 0, borrow: false, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: false, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+        let get_owned = install_wrapper(
+            &mut rt, "Test.callGetOwned", "Array.get!Internal",
+            vec![Param { x: 0, borrow: true, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: true, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+        let get_borrowed = install_wrapper(
+            &mut rt, "Test.callGetBorrowed", "Array.get!InternalBorrowed",
+            vec![Param { x: 0, borrow: true, ty: Ty::Object }, Param { x: 1, borrow: true, ty: Ty::Object }, Param { x: 2, borrow: true, ty: Ty::Object }],
+            vec![Arg::Erased, Arg::Var(0), Arg::Var(1), Arg::Var(2)],
+        );
+
+        let take_lines = || STDERR_LINES.with(|lines| std::mem::take(&mut *lines.borrow_mut()));
+        let big = Obj::<crate::view::Nat>::of_big(num_bigint::BigInt::from(1u128 << 100)).erase();
+
+        // 1. Array.set! in-bounds: updates silently.
+        let _ = take_lines();
+        let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+        let out = obj_word(rt.call(set_bang, &[arr.into_raw() as u64, bx(1) as u64, Obj::string("c").into_raw() as u64]).unwrap());
+        assert!(take_lines().is_empty());
+        assert_eq!(out.borrow().array_get(1).str(), "c");
+        drop(out);
+
+        // 2. Array.set! OOB (small and big Nat): prints stock error, returns array unchanged, drops v.
+        for idx_word in [bx(5) as u64, big.borrow().addr() as u64] {
+            let _ = take_lines();
+            let v_keep = Obj::string("dropme");
+            let v_arg = v_keep.clone();
+            let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+            let out = obj_word(rt.call(set_bang, &[arr.into_raw() as u64, idx_word, v_arg.into_raw() as u64]).unwrap());
+            assert_eq!(take_lines(), ["Error: index out of bounds\n"]);
+            assert_eq!(out.borrow().array_size(), 2);
+            assert_eq!(out.borrow().array_get(0).str(), "a");
+            assert_eq!(out.borrow().array_get(1).str(), "b");
+            assert_eq!(v_keep.borrow().ref_count(), 1, "OOB set! must drop v");
+            drop(out);
+        }
+
+        // 3. Array.setIfInBounds OOB (small and big Nat): silent no-op, drops v.
+        for idx_word in [bx(5) as u64, big.borrow().addr() as u64] {
+            let _ = take_lines();
+            let v_keep = Obj::string("dropme");
+            let v_arg = v_keep.clone();
+            let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+            let out = obj_word(rt.call(set_if_fn, &[arr.into_raw() as u64, idx_word, v_arg.into_raw() as u64]).unwrap());
+            assert!(take_lines().is_empty());
+            assert_eq!(out.borrow().array_size(), 2);
+            assert_eq!(v_keep.borrow().ref_count(), 1, "OOB setIfInBounds must drop v");
+            drop(out);
+        }
+
+        // 4. Array.get!Internal and Array.get!InternalBorrowed OOB (small and big Nat): both print stock error.
+        let arr = Obj::array([Obj::string("a"), Obj::string("b")].into_iter());
+        let def = Obj::string("def");
+        // In-bounds borrowed: silent and returns element without bumping RC.
+        let _ = take_lines();
+        let inb = rt.call(get_borrowed, &[def.borrow().addr() as u64, arr.borrow().addr() as u64, bx(1) as u64]).unwrap();
+        assert!(take_lines().is_empty());
+        assert_eq!(inb, arr.borrow().array_get(1).addr() as u64);
+        assert_eq!(arr.borrow().array_get(1).ref_count(), 1);
+
+        for idx_word in [bx(5) as u64, big.borrow().addr() as u64] {
+            let _ = take_lines();
+            let got = obj_word(rt.call(get_owned, &[def.borrow().addr() as u64, arr.borrow().addr() as u64, idx_word]).unwrap());
+            assert_eq!(take_lines(), ["Error: index out of bounds\n"]);
+            assert_eq!(got.borrow().str(), "def");
+            drop(got);
+            assert_eq!(def.borrow().ref_count(), 1);
+
+            let _ = take_lines();
+            let got_b = rt.call(get_borrowed, &[def.borrow().addr() as u64, arr.borrow().addr() as u64, idx_word]).unwrap();
+            assert_eq!(take_lines(), ["Error: index out of bounds\n"]);
+            assert_eq!(got_b, def.borrow().addr() as u64);
+            assert_eq!(def.borrow().ref_count(), 1, "borrowed OOB get! must not bump default RC");
+        }
+    }
+
 }
 
 /// `lean_apply_n` from C code that this runtime called ([`Rt::call_foreign`]): `c` and `args` owned.
