@@ -4598,12 +4598,43 @@ impl<C: Core> Elab<C> {
         c == k.opt_param || c == k.auto_param || c == k.out_param || c == k.semi_out_param
     }
 
+    /// Read-only `Expr.cleanupAnnotations`: strips outer `MData` and type annotations (`optParam`,
+    /// `autoParam`, `outParam`, `semiOutParam`).
+    pub(super) fn cleanup_annotations_ref(&self, mut e: Expr) -> Expr {
+        let st = self.m.st_ref();
+        let k = self.m.k();
+        loop {
+            let mut e2 = e;
+            while let E::MData(_, x) = st.get(e2) {
+                e2 = x;
+            }
+            loop {
+                let Some(c) = st.const_name(st.app_fn(e2)) else { break };
+                let arity = if c == k.opt_param || c == k.auto_param {
+                    2
+                } else if c == k.out_param || c == k.semi_out_param {
+                    1
+                } else {
+                    break;
+                };
+                if st.app_nargs(e2) != arity {
+                    break;
+                }
+                e2 = st.app_arg(e2, 0);
+            }
+            if e2 == e {
+                return e;
+            }
+            e = e2;
+        }
+    }
+
     /// Decompose an application chain as Lean's `let_expr`/`match_expr` does: `cleanupAnnotations` at the root
     /// and after each `appFn` step (`Expr.appFnCleanup`).
-    pub(super) fn app_args_cleanup(&self, mut e: Expr) -> (Expr, smallvec::SmallVec<[Expr; 8]>) {
+    pub(super) fn app_args_cleanup(&self, mut e: Expr) -> (Expr, smallvec::SmallVec<[Expr; 16]>) {
         let mut args = smallvec::SmallVec::new();
         loop {
-            e = self.m.cleanup_annotations(e);
+            e = self.cleanup_annotations_ref(e);
             match self.m.st_ref().get(e) {
                 E::App(f, a) => {
                     args.push(a);
@@ -4618,7 +4649,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Fast-path `app_args_cleanup`: skips cleanup when the raw head is already a non-annotation `Const`.
-    pub(super) fn app_args_let_expr(&self, e: Expr) -> (Expr, smallvec::SmallVec<[Expr; 8]>) {
+    pub(super) fn app_args_let_expr(&self, e: Expr) -> (Expr, smallvec::SmallVec<[Expr; 16]>) {
         let (f, args) = self.m.st_ref().app_args(e);
         if let Some(c) = self.m.st_ref().const_name(f)
             && !self.is_type_annotation_const(c)
@@ -4630,7 +4661,7 @@ impl<C: Core> Elab<C> {
 
     /// Match a `let_expr` of head `ite`/`dite` (arity 5), allowing trailing arguments peeled from raw outer
     /// `App` nodes (matching `DiscrTree.getMatchWithExtra` + `SimprocEntry.try` + `let_expr`).
-    fn match_ite_simproc(&self, e: Expr) -> Option<(Expr, smallvec::SmallVec<[Expr; 8]>)> {
+    fn match_ite_simproc(&self, e: Expr) -> Option<(Expr, smallvec::SmallVec<[Expr; 16]>)> {
         let (ite, dite) = (self.m.k().ite, self.m.k().dite);
         let (f, args) = self.m.st_ref().app_args(e);
         if let Some(c) = self.m.st_ref().const_name(f) {

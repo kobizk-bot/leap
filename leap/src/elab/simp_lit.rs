@@ -15,7 +15,7 @@ use num_integer::Integer;
 use num_traits::{One, Signed, ToPrimitive, Zero};
 
 impl<C: Core> Elab<C> {
-    fn consume_mdata(&self, mut e: Expr) -> Expr {
+    fn strip_lit_mdata(&self, mut e: Expr) -> Expr {
         let st = self.m.st_ref();
         while let E::MData(_, x) = st.get(e) {
             e = x;
@@ -25,7 +25,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getNatValue?`: a raw literal or `OfNat.ofNat Nat n _` (consuming `MData`).
     fn lit_nat(&self, e: Expr) -> Option<BigUint> {
-        let e = self.consume_mdata(e);
+        let e = self.strip_lit_mdata(e);
         let st = self.m.st_ref();
         match st.get(e) {
             E::Nat(k) => return Some(BigUint::from(k)),
@@ -37,13 +37,13 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `getOfNatValue? e T`: `n` of `OfNat.ofNat T n _` with `n` a raw literal (consuming `MData`).
     fn of_nat_lit(&self, e: Expr, ty: Name) -> Option<BigUint> {
-        let e = self.consume_mdata(e);
+        let e = self.strip_lit_mdata(e);
         let st = self.m.st_ref();
         let (f, a) = st.app_args(e);
         if st.const_name(f) != Some(self.m.k().of_nat) || a.len() != 3 || !st.is_const_of(a[0], ty) {
             return None;
         }
-        let raw = self.consume_mdata(a[1]);
+        let raw = self.strip_lit_mdata(a[1]);
         match st.get(raw) {
             E::Nat(k) => Some(BigUint::from(k)),
             E::BigNat(i) => Some(st.ex.bignats[i as usize].clone()),
@@ -96,7 +96,7 @@ impl<C: Core> Elab<C> {
     /// require (`(_ + _ : Nat)` fixes the three types of `HAdd.hAdd`), ignoring `MData` like `DiscrTree`.
     fn typed(&self, a: &[Expr], idx: &[usize], ty: Name) -> bool {
         idx.iter().all(|&i| {
-            let e = self.consume_mdata(a[i]);
+            let e = self.strip_lit_mdata(a[i]);
             self.m.st_ref().is_const_of(e, ty)
         })
     }
@@ -276,7 +276,7 @@ impl<C: Core> Elab<C> {
         }
         if (c == k.natcast_natcast || c == k.nat_cast) && n == 3 && self.typed(a, &[0], int) {
             let name = if c == k.nat_cast { "Int.reduceNatCast'" } else { "Int.reduceNatCast" };
-            let inst = self.m.cleanup_annotations(a[1]);
+            let inst = self.cleanup_annotations_ref(a[1]);
             if !self.simproc_on(ctx, name) || !self.m.st_ref().is_const_of(inst, k.inst_natcast_int) {
                 return None;
             }
@@ -284,7 +284,7 @@ impl<C: Core> Elab<C> {
             return Some(self.int_lit_expr(BigInt::from(v)));
         }
         if n == 3 && self.m.st_ref().names.display(c) == "Complement.complement" {
-            let ty_clean = self.m.cleanup_annotations(a[0]);
+            let ty_clean = self.cleanup_annotations_ref(a[0]);
             let (t, bits) = UINTS.iter().copied().find(|(t, _)| {
                 self.m.st_ref().const_name(ty_clean).is_some_and(|cn| self.m.st_ref().names.display(cn) == *t)
             })?;
