@@ -517,11 +517,13 @@ impl<K: Clone + Eq + std::hash::Hash, V: Copy> LayeredCopyMap<K, V> {
     }
 }
 
-impl<K: Clone + Eq + std::hash::Hash + serde::Serialize, V: Copy + serde::Serialize> serde::Serialize for LayeredCopyMap<K, V> {
+impl<K: Clone + Eq + Ord + std::hash::Hash + serde::Serialize, V: Copy + serde::Serialize> serde::Serialize for LayeredCopyMap<K, V> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
-        let mut map = serializer.serialize_map(Some(self.len))?;
-        for (k, v) in self.iter() {
+        let mut entries: Vec<(&K, &V)> = self.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let mut map = serializer.serialize_map(Some(entries.len()))?;
+        for (k, v) in entries {
             map.serialize_entry(k, v)?;
         }
         map.end()
@@ -580,6 +582,11 @@ mod tests {
         assert_eq!(cm.base.get(&1), Some(&(10, 1)));
         assert_eq!(cm.base.get(&2), Some(&(20, 2)));
         assert_eq!(cm.base.get(&3), None);
+        // Canonical serialization is independent of insertion/freeze/tombstone history.
+        let mut cm2 = LayeredCopyMap::default();
+        cm2.insert(3u32, (30u32, 0u8));
+        cm2.insert(1u32, (11u32, 3u8));
+        assert_eq!(bincode::serialize(&cm).unwrap(), bincode::serialize(&cm2).unwrap());
 
         let mut vm: LayeredMap<u32, Vec<u32>> = LayeredMap::default();
         vm.entry_or_default_mut(7).push(1);

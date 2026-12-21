@@ -156,9 +156,9 @@ impl Published {
         assert!(self.zygote_nodes.is_empty(), "a lane forked from a lane");
         self.zygote_nodes = std::mem::take(&mut self.nodes);
         self.live_after_sweep = 0;
-        self.path = SmallPath::default();
-        self.unstable = FxHashSet::default();
-        self.open = Vec::new();
+        std::mem::forget(std::mem::take(&mut self.path));
+        std::mem::forget(std::mem::take(&mut self.unstable));
+        std::mem::forget(std::mem::take(&mut self.open));
     }
 
     fn shrink_scratch(&mut self) {
@@ -842,7 +842,7 @@ impl Objects {
     pub(crate) fn layer_for_lane(&mut self) {
         self.persistent.layer_for_lane();
         self.published.layer_for_lane();
-        self.scratch_values = FxHashMap::default();
+        std::mem::forget(std::mem::take(&mut self.scratch_values));
     }
 
     pub(crate) fn end_declaration(&mut self) {

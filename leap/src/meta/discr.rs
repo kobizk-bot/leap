@@ -8,7 +8,7 @@ use crate::shared::Shared;
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     Star,
     Other,
@@ -808,6 +808,9 @@ type PageGroup = Shared<Vec<NodePage>>;
 #[derive(Clone, Default)]
 struct LaneNodes {
     /// Exact 1-bit-per-node bitmap over inherited nodes (`0..frozen_len`) present in `overrides`.
+    /// Frozen tries are the unflushed deltas (`Info::simp_data`, `InstTrie::added`) kept small by
+    /// zygote restaging (`LEAP_SIMP_RESTAGE_THMS = 4_000`, `LEAP_INST_RESTAGE_NODES = 15_000`),
+    /// so each bitmap is ~2 KiB even when copied on first post-snapshot edit.
     edited_bits: Shared<Vec<u64>>,
     /// Lane-local copies of edited inherited nodes (`n < frozen_len`).
     overrides: im::HashMap<u32, Rc<Node>, rustc_hash::FxBuildHasher>,
@@ -2866,6 +2869,31 @@ mod tests {
         assert_eq!(t.vals(star), &[1000]);
         let c101 = t.child(0, Key::Const(Name(101), 2)).unwrap();
         assert_eq!(t.vals(c101), &[1001]);
+
+        // Snapshot after an inherited node is already overridden, then edit that same node again
+        // (exercising `Rc::make_mut` on the shared `Rc<Node>` in `overrides`) and verify snapshot isolation.
+        let snap_after_edit = t.clone();
+        t.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 9999);
+        t.insert(&[Key::Const(Name(102), 3)], 1002);
+        assert_eq!(snap_after_edit.vals(leaf), &[0, 999]);
+        assert_eq!(snap_after_edit.child(0, Key::Const(Name(102), 3)), None);
+        assert_eq!(t.vals(leaf), &[0, 999, 9999]);
+        let c102 = t.child(0, Key::Const(Name(102), 3)).unwrap();
+        assert_eq!(t.vals(c102), &[1002]);
+        // Inherited pages remain unmodified after repeated post-snapshot overrides.
+        assert_eq!(t.nodes.groups[0][0][0].children.len(), 12);
+
+        // Serialized bytes of a frozen/edited trie match an unfrozen trie built with the same operations.
+        let mut plain = Trie::new();
+        for i in 0..12u32 {
+            plain.insert(&[Key::Const(Name(i + 1), 0), Key::Lit(i as u64)], i);
+        }
+        plain.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 999);
+        plain.insert(&[Key::Const(Name(100), 1), Key::Star], 1000);
+        plain.insert(&[Key::Const(Name(101), 2)], 1001);
+        plain.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 9999);
+        plain.insert(&[Key::Const(Name(102), 3)], 1002);
+        assert_eq!(bincode::serialize(&t).unwrap(), bincode::serialize(&plain).unwrap());
 
         let mut flat_arr = FlatArrays::default();
         let range = t.flatten(&mut flat_arr);
