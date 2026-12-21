@@ -837,6 +837,15 @@ impl ExprPrefix {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct ExprBuffers(Option<(Slab<StoredNode>, Slab<u32>)>);
+
+impl Exprs {
+    pub(crate) fn into_buffers(self) -> ExprBuffers {
+        ExprBuffers(Some((self.nodes, self.properties)))
+    }
+}
+
 impl PublishedExpressions {
     pub(crate) fn at(&self, expr: Expr) -> Option<(Node, Properties)> {
         let index = expr.0 as usize;
@@ -851,12 +860,12 @@ impl PublishedExpressions {
         Some((node, Properties(properties)))
     }
 
-    pub(crate) fn branch(self) -> Exprs {
+    pub(crate) fn branch(self, buffers: ExprBuffers) -> Exprs {
         let base = Base {
             nodes: (*self.base).clone(), info: self.base_info, properties: self.base_properties, table: self.base_table,
         };
         let mut ex = Exprs::from_parts(base, self.bignats.branch(), self.strs.branch(), self.kvs.branch(),
-            Some(Box::new(self.inherited)));
+            Some(Box::new(self.inherited)), buffers);
         ex.base_limits = self.base_limits;
         ex.persist_closed();
         ex
@@ -955,10 +964,10 @@ impl Exprs {
     pub fn census_node_bytes() -> usize { std::mem::size_of::<StoredNode>() + 4 }
 
     pub fn new(base: Base<'static>, bignats: Vec<BigUint>, strs: Vec<Box<str>>, kvs: Vec<Box<[(Name, KVal)]>>) -> Exprs {
-        Exprs::from_parts(base, Pool::new(bignats), Pool::new(strs), Pool::new(kvs), None)
+        Exprs::from_parts(base, Pool::new(bignats), Pool::new(strs), Pool::new(kvs), None, ExprBuffers::default())
     }
 
-    fn from_parts(base: Base<'static>, bignats: Pool<BigUint>, strs: Pool<Box<str>>, kvs: Pool<Box<[(Name, KVal)]>>, prefix: Option<Box<ExprPrefix>>) -> Exprs {
+    fn from_parts(base: Base<'static>, bignats: Pool<BigUint>, strs: Pool<Box<str>>, kvs: Pool<Box<[(Name, KVal)]>>, prefix: Option<Box<ExprPrefix>>, buffers: ExprBuffers) -> Exprs {
         assert_eq!(base.nodes.len(), base.info.len(), "a base with a node count unlike its info count");
         assert_eq!(base.nodes.len(), base.properties.len());
         let base_len = u32::try_from(base.nodes.len()).expect("the base fits in an expression ID");
@@ -968,14 +977,18 @@ impl Exprs {
         let private_persist_start = first_persisted + prefix.as_ref().map_or(0, |p| p.nodes.persisted.as_slice().len() as u32);
         let persistent_capacity = (EXPR_ID_END - private_persist_start) as usize;
         assert!(persistent_capacity > 0, "space for persistent expression IDs");
+        let (nodes, properties) = match buffers.0 {
+            Some((nodes, properties)) => (nodes.recycle(persistent_capacity), properties.recycle(persistent_capacity)),
+            None => (Slab::new(persistent_capacity), Slab::new(persistent_capacity)),
+        };
         let mut e = Exprs {
             base_nodes: std::sync::Arc::new(base.nodes),
             base_info: base.info,
             base_properties: base.properties,
             base_table: base.table,
             base_id_mask: index_mask(base_len),
-            nodes: Slab::new(persistent_capacity),
-            properties: Slab::new(persistent_capacity),
+            nodes,
+            properties,
             local: LocalTable::new(),
             local_hashes: Vec::new(),
             app_table: vec![[0; 4]; 1 << APP_TABLE_MIN_BITS].into_boxed_slice(),
@@ -1348,6 +1361,22 @@ impl Exprs {
         }
     }
 
+    /// A node with a private child cannot occur in the published index,
+    /// even if the child has been persisted by this reader.
+    fn may_be_inherited(&self, lv: &LevelStore, n: &Node) -> bool {
+        let shared = |x| self.is_stable(Expr(x));
+        match n.tag & 0xff {
+            T_SORT => lv.is_stable(crate::level::Level(n.a)),
+            T_CONST => lv.list_is_stable(crate::level::Levels(n.b)),
+            T_APP => shared(n.a) && shared(n.b),
+            T_LAM | T_PI => shared(n.b) && shared(n.c),
+            T_LET => shared(n.b) && shared(n.c) && shared(n.d),
+            T_PROJ => shared(n.c),
+            T_MDATA => shared(n.b),
+            _ => true,
+        }
+    }
+
     /// Whether `n` can be a node of the base (all its parts are).
     #[inline]
     fn may_be_base(&self, n: &Node) -> bool {
@@ -1649,7 +1678,8 @@ impl Exprs {
             Persisted(usize),
         }
         let persist_start = self.persist_start();
-        if let Some(p) = &self.prefix && let Some(e) = p.find(self.base_len, h, &n) {
+        if let Some(p) = &self.prefix && self.may_be_inherited(lv, &n)
+            && let Some(e) = p.find(self.base_len, h, &n) {
             if e.0 >= persist_start {
                 self.note_persisted_use((e.0 - persist_start) as usize);
             }
@@ -2639,7 +2669,7 @@ mod tests {
         let later = st.ex.strs.intern("only in owner".into());
         let owner = st.mk(E::Str(later));
         let old = std::thread::spawn(move || {
-            let mut reader = published.branch();
+            let mut reader = published.branch(Default::default());
             assert_eq!(reader.fvar_root(46), 46);
             assert_eq!(reader.ex.find_fvar(45), None);
             assert_eq!(reader.ex.stored(app) as *const _ as usize, node);
@@ -2688,7 +2718,7 @@ mod tests {
         let first = st.nat_lit(10);
         let last = (2 * OPEN_RUN + 30) as u64;
         for i in 11..=last { st.nat_lit(i); }
-        let mut reader = published.branch();
+        let mut reader = published.branch(Default::default());
         assert_eq!(reader.nat_lit(9), known);
         assert_eq!(reader.nat_lit(last), first);
         assert_eq!(reader.nat_lit(10), Expr(first.0 + 1));

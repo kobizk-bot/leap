@@ -753,7 +753,7 @@ impl<C: Core> Elab<C> {
         for c in ordered {
             let (value, kind) = match c.kind {
                 Kind::Def { value, hints, .. } => (value, AuxKind::Def(hints)),
-                Kind::Thm { value, .. } => (self.m.thm_value(&value), AuxKind::Thm),
+                Kind::Thm { value, .. } => (self.m.thm_value(&value).ok_or_else(|| crate::meta::Ex::error("unfinished stock theorem"))?, AuxKind::Thm),
                 _ => return err("unexpected dependency kind"),
             };
             let mi = self.m.info().matchers.get(&c.name).map(|m| m.to_owned());
@@ -1339,7 +1339,7 @@ pub fn rec_census<C: Core>(e: &mut Elab<C>) {
         let c = Name(i);
         let Some(k) = e.m.env_get(c).cloned() else { continue };
         let Kind::Thm { ref value, .. } = k.kind else { continue };
-        let value = e.m.thm_value(value);
+        let Some(value) = e.m.thm_value(value) else { continue };
         let mut inds: Vec<Name> = Vec::new();
         let mut stack = vec![value];
         let mut seen = rustc_hash::FxHashSet::default();
