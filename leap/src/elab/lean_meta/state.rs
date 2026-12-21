@@ -177,11 +177,9 @@ pub struct Version<P> {
     /// its depth.
     pub mvars: usize,
     pub open: IdSet,
-    /// The engine's universe metavariables it declares, those it declares without an assignment, and how many
-    /// of the engine's named ones (`named_levels.log`) it has seen.
+    /// The universe metavariables in the Lean context and its unassigned subset.
     pub lmvars: IdSet,
     pub lopen: IdSet,
-    pub llog: usize,
     pub depth: usize,
     /// The engine's metavariables below `mvars` that Lean's context declares. Those below `mvars` it lacks are
     /// skipped: none of Lean's terms reached them when it was written (`Version::skipped`).
@@ -208,7 +206,7 @@ impl<P: Clone> Version<P> {
     /// The version with a reference of its own to its context.
     fn retained(&self) -> Self {
         Version { obj: self.obj.clone(), point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
-            lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), llog: self.llog, depth: self.depth,
+            lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), depth: self.depth,
             declared: self.declared.clone(), renamed: self.renamed.clone(), clamped: self.clamped }
     }
 
@@ -309,10 +307,13 @@ pub(super) struct CallbackCheckpoint {
     native_level_floor: u32,
     seq: u64,
     floor_len: usize,
+    caller_levels: LevelInputs,
 }
 
 /// The synchronized contexts of a suspended Lean caller.
 pub(super) struct FrameVersions<P> {
+    inputs: LevelInputs,
+    importing: Option<IdSet>,
     versions: Vec<Version<P>>,
     version_by_addr: FxHashMap<usize, smallvec::SmallVec<[usize; 1]>>,
     live_versions: Vec<usize>,
@@ -346,7 +347,27 @@ pub(super) struct LocalContexts {
     insts_of: FxHashMap<u32, Obj<Array<lean::LocalInstance>>>,
 }
 
+/// Universe inputs of one native call. Conversions request declarations in first-use
+/// order until write-back. A nested frame has its own requests, even when it borrows
+/// its caller's metavariable context.
+#[derive(Default)]
+struct LevelInputs {
+    ids: Vec<u32>,
+    seen: FxHashSet<u32>,
+}
+
+impl LevelInputs {
+    fn clear(&mut self) {
+        self.ids.clear();
+        self.seen.clear();
+    }
+}
+
 pub struct Sync<C: Core> {
+    inputs: LevelInputs,
+    /// During synchronization, conversions read the incoming declarations.
+    importing: Option<IdSet>,
+    pub(super) postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     /// The contexts from the frame's base to the current one, in the order they were synchronized.
     /// Mutations must go through the version-index helpers (`push_version`, `remove_version`,
     /// `truncate_versions_drop`, `release_above`, `collect_versions`, `clear`) to keep
@@ -387,11 +408,9 @@ pub struct Sync<C: Core> {
     floors: Vec<CallFloor>,
 }
 
-/// What a write-back from a version added to its context's universe maps from the engine's named universe
-/// metavariables (`Handles::named_levels.log`). Lean code that keeps going back to one context (a frame's base) writes back from
-/// that version again and again, and each write-back would declare every named universe metavariable anew, which the
-/// next return drops: a later write-back from the version, while the caller's universe maps are the version's, starts
-/// from this one's when the engine still has the assignments it wrote and the depths it declared.
+/// A cached projection of a version's universe maps. Reuse requires the exact
+/// ordered inputs as well as unchanged declarations and assignments. A later
+/// callback can request a different subset of the same live universes.
 struct LevelExtension {
     /// The addresses of the version's universe maps (`lDecls`, `lAssignment`) it extends.
     base: (usize, usize),
@@ -399,7 +418,7 @@ struct LevelExtension {
     l_assignment: Obj<lean::PersistentHashMap<lean::LevelMVarId, lean::Level>>,
     lmvars: IdSet,
     lopen: IdSet,
-    llog: usize,
+    requested: usize,
     lcounter: usize,
     /// The universe metavariables it declares beyond the version's, with their depths.
     declared: Vec<(u32, u32)>,
@@ -706,10 +725,27 @@ impl<C: Core> Sync<C> {
             active_rc_alts: None,
             f,
             callbacks: Chain::default(),
+            inputs: LevelInputs::default(),
+            importing: None,
+            postponed_cache: None,
             level_extensions: FxHashMap::default(),
             base_floor: 0,
             base_watermark: 0,
             floors: Vec::new(),
+        }
+    }
+
+    pub(super) fn level_declared(&self, id: u32) -> bool {
+        self.importing.as_ref().or_else(|| self.versions.last().map(|v| &v.lmvars)).is_some_and(|ids| ids.contains(&id))
+    }
+
+    pub(super) fn has_level_context(&self) -> bool {
+        self.importing.is_some() || !self.versions.is_empty()
+    }
+
+    pub(super) fn expose_level(&mut self, id: u32) {
+        if self.inputs.seen.insert(id) {
+            self.inputs.ids.push(id);
         }
     }
 
@@ -721,13 +757,13 @@ impl<C: Core> Sync<C> {
         sync
     }
     /// The synchronization of a task starts with its creator's versions and their name bindings.
-    /// Context conversions and the log of native universe metavariables named by the task start anew.
+    /// Input conversions and pending declarations are local to the task.
     pub(super) fn fork(&self) -> Self {
         let mut s = Sync::new(self.f);
         let fork = |v: &Version<C::Point>| {
             let obj = if v.clamped { v.obj.as_ref().map(|o| o.borrow().copy_ctor()) } else { v.obj.clone() };
             Version { obj, point: v.point.clone(), seq: v.seq, mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
-                lopen: v.lopen.clone(), llog: 0, depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone(), clamped: false }
+                lopen: v.lopen.clone(), depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone(), clamped: false }
         };
         s.versions = self.versions.iter().map(fork).collect();
         s.rebuild_version_index();
@@ -746,14 +782,17 @@ impl<C: Core> Sync<C> {
         (self.suspend(), std::mem::take(&mut self.locals))
     }
 
-    pub(super) fn resume_command(&mut self, (versions, locals): (FrameVersions<C::Point>, LocalContexts)) {
-        self.resume(versions);
+    fn install_command(&mut self, (versions, locals): (FrameVersions<C::Point>, LocalContexts)) {
+        self.install_frame(versions);
         self.locals = locals;
     }
 
     pub(super) fn suspend(&mut self) -> FrameVersions<C::Point> {
         self.scanned_revision = None;
+        self.postponed_cache = None;
         FrameVersions {
+            inputs: std::mem::take(&mut self.inputs),
+            importing: self.importing.take(),
             versions: std::mem::take(&mut self.versions),
             version_by_addr: std::mem::take(&mut self.version_by_addr),
             live_versions: std::mem::take(&mut self.live_versions),
@@ -766,8 +805,10 @@ impl<C: Core> Sync<C> {
         }
     }
 
-    pub(super) fn resume(&mut self, caller: FrameVersions<C::Point>) {
+    fn install_frame(&mut self, caller: FrameVersions<C::Point>) {
         self.clear();
+        self.inputs = caller.inputs;
+        self.importing = caller.importing;
         self.versions = caller.versions;
         self.version_by_addr = caller.version_by_addr;
         self.live_versions = caller.live_versions;
@@ -812,6 +853,9 @@ impl<C: Core> Sync<C> {
 
     /// Drop every version.
     pub(super) fn clear(&mut self) {
+        self.inputs.clear();
+        self.importing = None;
+        self.postponed_cache = None;
         self.versions.clear();
         self.version_by_addr.clear();
         self.live_versions.clear();
@@ -930,16 +974,17 @@ impl<C: Core> Sync<C> {
     }
 
     /// Put the context a callback left back on the path. The engine already extends it.
-    fn continue_version(&mut self, v: Version<C::Point>) {
+    fn continue_version(&mut self, v: Version<C::Point>) -> bool {
         let v = v.unclamped();
         if self.versions.last().is_some_and(|last| last.addr() == v.addr()) {
-            return;
+            return false;
         }
         if self.held.get(&v.addr()).is_some_and(|h| h.seq == v.seq) {
             self.held.remove(&v.addr());
         }
         self.push_version(v);
         self.scanned_revision = None;
+        true
     }
 
     fn record(&mut self, mut version: Version<C::Point>) {
@@ -1000,6 +1045,8 @@ impl<C: Core> Sync<C> {
         self.clear();
         crate::shared::clear_vec(&mut self.versions);
         crate::shared::clear_map(&mut self.held);
+        crate::shared::clear_vec(&mut self.inputs.ids);
+        crate::shared::clear_set(&mut self.inputs.seen);
         crate::shared::clear_map(&mut self.locals.matched);
         crate::shared::clear_map(&mut self.locals.lctx_of);
         crate::shared::clear_vec(&mut self.locals.converted);
@@ -1805,7 +1852,7 @@ pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<
         nat_of(m.borrow().lmvar_counter(), "metavariable index out of range")?,
     );
     for &(i, depth, value) in &ctx.levels {
-        let id = super::handles::lmvar_name(&mut rt.host, i);
+        let id = super::handles::level_name(&mut rt.host, i);
         let index = rt.host.sync.level_indices.declare(i, &mut lcounter);
         m = add_level_decl(m, id.borrow(), depth, index);
         if let Some(v) = value {
@@ -1907,8 +1954,25 @@ fn chain_entry<C: Core>(rt: &Rt<MetaHost<C>>, top: Version<C::Point>) -> Option<
     }
 }
 
+/// Conversions made with a different context must expose the current bindings
+/// again. Pending inputs already held by this caller stay with its frame.
+fn resume_inputs<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    forget_level_inputs(&mut rt.host);
+    rt.host.hs.invalidate_level_inputs();
+}
+
+pub(super) fn resume<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVersions<C::Point>) {
+    rt.host.sync.install_frame(caller);
+    resume_inputs(rt);
+}
+
+pub(super) fn resume_command<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: (FrameVersions<C::Point>, LocalContexts)) {
+    rt.host.sync.install_command(caller);
+    resume_inputs(rt);
+}
+
 /// End a native simp callback's frame, its last version the context the next callback continues (`callback_context`),
-/// and go back to the caller's frame (`Sync::resume`). The contexts Lean code still holds are dropped with the frame's
+/// and go back to the caller's frame (`resume`). The contexts Lean code still holds are dropped with the frame's
 /// other versions, as a frame of their own would drop them.
 pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVersions<C::Point>) {
     let sync = &mut rt.host.sync;
@@ -1926,17 +1990,7 @@ pub(super) fn stash_callback<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: FrameVer
     if let Some(entry) = top.and_then(|top| chain_entry(rt, top)) {
         rt.host.sync.callbacks.push(entry);
     }
-    let sync = &mut rt.host.sync;
-    sync.versions = caller.versions;
-    sync.version_by_addr = caller.version_by_addr;
-    sync.live_versions = caller.live_versions;
-    sync.held = caller.held;
-    sync.level_extensions = caller.level_extensions;
-    sync.depth = caller.depth;
-    sync.base_floor = caller.base_floor;
-    sync.base_watermark = caller.base_watermark;
-    sync.floors = caller.floors;
-    sync.scanned_revision = None;
+    resume(rt, caller);
 }
 
 /// The context `m` (owned), the top version, at the engine's depth when that is deeper: a context of its own as
@@ -1989,12 +2043,12 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let point = rt.elab().m.point();
     let n = rt.elab().m.num_mvars();
     let obj = last.context().to_owned();
-    let llog = rt.host.hs.advance_named_levels();
+    begin_level_scope(rt);
     let renamed = rt.host.hs.renames();
     let sync = &mut rt.host.sync;
     sync.depth = depth;
     sync.record(Version { obj: Some(base), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
-        lopen: IdSet::default(), llog, depth, declared: IdSet::default(), renamed, clamped: false });
+        lopen: IdSet::default(), depth, declared: IdSet::default(), renamed, clamped: false });
     rt.host.sync.push_version(last);
     rt.host.sync.scanned_revision = None;
     let r = hand_over(rt, obj, roots)?;
@@ -2026,7 +2080,9 @@ pub(super) fn callback_context_after<C: Core>(rt: &mut Rt<MetaHost<C>>, caller: 
     let (el, sync) = rt.host.elab_and_sync();
     let last = sync.callbacks.newest(&el.m).filter(|v| v.seq > caller)?.retained();
     let m = last.context().to_owned();
-    sync.continue_version(last);
+    if sync.continue_version(last) {
+        resume_inputs(rt);
+    }
     Some(m)
 }
 
@@ -2053,7 +2109,9 @@ fn run_continued<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) -> Obj<lean::Metav
     match next {
         Some(last) => {
             let obj = last.context().to_owned();
-            sync.continue_version(last);
+            if sync.continue_version(last) {
+                resume_inputs(rt);
+            }
             obj
         }
         None => sync.runs[i].entry.clone(),
@@ -2127,9 +2185,19 @@ pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize
     let native_depth = rt.elab().m.mctx_depth();
     let native_level_floor = rt.elab().m.level_floor();
     let i = run_index(rt, env);
+    // Arguments and local projections are private to the callback. Its caller
+    // may already have converted an input that is due on its own return.
+    let caller_levels = std::mem::take(&mut rt.host.sync.inputs);
+    resume_inputs(rt);
     let m = run_continued(rt, i);
-    let m = callback_locals(rt, i, m)?;
-    let r = write_back(rt, m, roots)?;
+    let r = match callback_locals(rt, i, m).and_then(|m| write_back(rt, m, roots)) {
+        Ok(r) => r,
+        Err(e) => {
+            rt.host.sync.inputs = caller_levels;
+            resume_inputs(rt);
+            return Err(e);
+        }
+    };
     let sync = &mut rt.host.sync;
     let floor_index = sync.versions.len() - 1;
     let top = &sync.versions[floor_index];
@@ -2139,13 +2207,15 @@ pub(super) fn run_callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize
     let floor_len = sync.floors.len();
     let watermark = sync.seq;
     sync.floors.push(CallFloor { index: floor_index, watermark });
-    let entry = CallbackCheckpoint { depth: sync.depth, native_depth, native_level_floor, seq, floor_len };
+    let entry = CallbackCheckpoint { depth: sync.depth, native_depth, native_level_floor, seq, floor_len, caller_levels };
     sync.depth = top_depth;
     Ok((r, entry))
 }
 
 /// Resume the enclosing depth and retain changes to the callback's Lean context for later callbacks.
 pub(super) fn run_callback_left<C: Core>(rt: &mut Rt<MetaHost<C>>, env: usize, entry: CallbackCheckpoint, synced: bool) {
+    rt.host.sync.inputs = entry.caller_levels;
+    resume_inputs(rt);
     rt.host.sync.floors.truncate(entry.floor_len);
     rt.elab().m.set_mctx_depth(entry.native_depth);
     rt.elab().m.set_level_floor(entry.native_level_floor);
@@ -2189,6 +2259,30 @@ pub fn initial<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<Obj<lean:
     Ok(r)
 }
 
+/// A cached conversion can refer to an earlier binding of a universe name, or
+/// skip exposing a level that is absent from the current context. Keep the
+/// native-to-Lean projections and invalidate the reverse conversions together.
+fn forget_level_inputs<C: Core>(h: &mut MetaHost<C>) {
+    h.sync.postponed_cache = None;
+    let locals = &mut h.sync.locals;
+    locals.ctx_of.clear();
+    locals.by_last_slot.clear();
+    locals.matched.clear();
+}
+
+pub(super) fn bind_level<C: Core>(h: &mut MetaHost<C>, name: NameKey, i: u32) {
+    let retired = h.hs.retired_lmvar(name.name());
+    let previous = h.hs.bind_lean_mvar(name, i, true);
+    if previous.or(retired).is_some_and(|old| old != i) {
+        forget_level_inputs(h);
+    }
+}
+
+fn begin_level_scope<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.host.sync.inputs.clear();
+    resume_inputs(rt);
+}
+
 /// Record the engine's current state as a base version: an empty Lean context that the engine's metavariables are
 /// not in. Returns that context (owned).
 pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::MetavarContext>> {
@@ -2200,10 +2294,10 @@ pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Meta
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
-    let llog = rt.host.hs.advance_named_levels();
+    begin_level_scope(rt);
     let retained = m.clone();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog, depth, declared: IdSet::default(), renamed, clamped: false });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), depth, declared: IdSet::default(), renamed, clamped: false });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -2360,23 +2454,24 @@ pub(super) fn expr_decl(user_name: Obj<lean::Name>, lctx: Obj<lean::LocalContext
     Obj::<lean::MetavarDecl>::new(user_name, lctx, ty, nat(depth as usize), insts, kind, nat(num_scope_args), nat(index))
 }
 
-/// Declare the universe metavariables named since the version `v` describes, at indices from the context's universe
-/// counter `counter`, and write the assignments of `check`, its open ones assigned since, and of those named.
+/// Declare requested universes in first-use order and follow their assignments,
+/// including any new dependencies those assignments expose.
 fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), mut check: Vec<u32>, counter: &mut usize,
-    written: &mut LevelWrites) -> R<(Obj<lean::MetavarContext>, IdSet, IdSet, usize)> {
-    let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
-    // Assigned values may name further universe metavariables, which the log then lists.
+    written: &mut LevelWrites) -> R<(Obj<lean::MetavarContext>, IdSet, IdSet)> {
+    let (mut m, (mut lmvars, mut lopen, mut cursor)) = (m, v);
     loop {
-        while llog < rt.host.hs.named_levels.log.len() {
-            let i = rt.host.hs.named_levels.log[llog];
-            llog += 1;
+        while cursor < rt.host.sync.inputs.ids.len() {
+            // The input can predate a nested call that rebound its name.
+            let requested = rt.host.sync.inputs.ids[cursor];
+            let i = super::handles::visible_level_id(&mut rt.host, requested);
+            cursor += 1;
             let depth = rt.elab().m.lmvar_depth(i);
             if depth == u32::MAX {
                 continue;
             }
             if lmvars.insert(i) {
                 let index = rt.host.sync.level_indices.declare(i, counter);
-                let name = super::handles::lmvar_name(&mut rt.host, i);
+                let name = super::handles::level_name(&mut rt.host, i);
                 m = add_level_decl(m, name.borrow(), depth, index);
                 written.declared.push((i, depth));
                 lopen.insert(i);
@@ -2384,22 +2479,12 @@ fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v
             }
         }
         if check.is_empty() {
-            return Ok((m, lmvars, lopen, llog));
+            return Ok((m, lmvars, lopen));
         }
         for i in std::mem::take(&mut check) {
             if let Some(l) = rt.elab().m.lassignment(i) {
-                let name = super::handles::lmvar_name(&mut rt.host, i);
-                let mut todo = vec![l];
-                let mut seen = FxHashSet::default();
-                while let Some(u) = todo.pop() {
-                    if !rt.elab().m.st_ref().lv.has_mvar(u) || !seen.insert(u) { continue; }
-                    match rt.elab().m.st_ref().lv.get(u) {
-                        LNode::MVar(j) => { super::handles::lmvar_name(&mut rt.host, j); }
-                        LNode::Succ(u) => todo.push(u),
-                        LNode::Max(a, b) | LNode::IMax(a, b) => todo.extend([a, b]),
-                        _ => {}
-                    }
-                }
+                let name = super::handles::level_name(&mut rt.host, i);
+                super::handles::expose_level(&mut rt.host, l);
                 let v = super::handles::level(&mut rt.host, l);
                 m = assign_level(m, name.borrow(), v);
                 written.assigned.push((i, l));
@@ -2422,10 +2507,10 @@ struct LevelWrites {
 fn continue_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, seq: u64, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), fresh: Vec<u32>,
     counter: &mut usize, written: &mut LevelWrites) -> (Obj<lean::MetavarContext>, (IdSet, IdSet, usize), Vec<u32>) {
     let base = level_maps(m.borrow());
-    let logged = rt.host.hs.named_levels.log.len();
     let (el, sync) = rt.host.elab_and_sync();
     let Some(x) = sync.level_extensions.get(&seq) else { return (m, v, fresh) };
-    let holds = x.base == base && x.llog <= logged
+    let holds = x.base == base && x.requested == sync.inputs.ids.len()
+        && x.declared.iter().take(x.requested).map(|&(i, _)| i).eq(sync.inputs.ids.iter().copied())
         && x.assigned.iter().all(|&(i, l)| el.m.lassignment(i) == Some(l))
         && x.declared.iter().all(|&(i, d)| el.m.lmvar_depth(i) == d);
     if !holds { return (m, v, fresh) }
@@ -2437,7 +2522,7 @@ fn continue_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, seq: u64, m: Obj<lean::Met
     let mut m = m.into_mut();
     m.set_l_decls(x.l_decls.clone());
     m.set_l_assignment(x.l_assignment.clone());
-    ((m.into_obj()), (x.lmvars.clone(), x.lopen.clone(), x.llog), fresh)
+    ((m.into_obj()), (x.lmvars.clone(), x.lopen.clone(), x.requested), fresh)
 }
 
 /// Add engine metavariable `i`'s delayed assignment to `m` (consumed): `{ fvars, mvarIdPending }`.
@@ -2582,6 +2667,9 @@ fn enter_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     set_depth(rt, depth);
     rt.elab().m.set_level_floor(floor);
     rt.host.hs.rename_to(&renamed);
+    // A restored Lean context includes its own declarations, never pending
+    // projections from the branch we just left.
+    begin_level_scope(rt);
     rt.host.sync.scanned_revision = None;
 }
 
@@ -2879,14 +2967,15 @@ fn declared_as<C: Core>(rt: &mut Rt<MetaHost<C>>, d: Ref<'_, lean::MetavarDecl>,
 /// Bring the engine in line with Lean's metavariable context `m` (borrowed).
 pub fn sync<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Ref<'_, lean::MetavarContext>) -> R<()> {
     let floor = meta_depth(m.level_assign_depth())?;
-    if rt.profile.is_none() {
-        sync_go(rt, m)?;
-    } else {
-        let t = crate::instr::count();
-        let r = sync_go(rt, m);
-        rt.host.sync_instr += crate::instr::count() - t;
-        r?;
-    }
+    let t = rt.profile.is_some().then(crate::instr::count);
+    let previous = rt.host.sync.importing.take();
+    let result = sync_go(rt, m);
+    rt.host.sync.importing = previous;
+    // A failed conversion can cache aliases under the incoming declarations
+    // without advancing the version that identifies the current context.
+    if result.is_err() { resume_inputs(rt); }
+    if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
+    result?;
     rt.elab().m.set_level_floor(floor);
     Ok(())
 }
@@ -2951,12 +3040,12 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     if !independent && i < top {
         with_postponed(rt, |rt| restore_version(rt, i));
     }
-    let (mut open, mut declared, mut lmvars, mut lopen, llog) = if independent {
-        let llog = rt.host.hs.advance_named_levels();
-        (IdSet::default(), IdSet::default(), IdSet::default(), IdSet::default(), llog)
+    let (mut open, mut declared, mut lmvars, mut lopen) = if independent {
+        begin_level_scope(rt);
+        (IdSet::default(), IdSet::default(), IdSet::default(), IdSet::default())
     } else {
         let v = &rt.host.sync.versions[i];
-        (v.open.clone(), v.declared.clone(), v.lmvars.clone(), v.lopen.clone(), v.llog)
+        (v.open.clone(), v.declared.clone(), v.lmvars.clone(), v.lopen.clone())
     };
     let made_from = rt.elab().m.num_mvars();
     set_depth(rt, depth);
@@ -2986,6 +3075,8 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
             declared.remove(&j);
         }
     }
+    // Resolve assignment values after the complete level declaration map.
+    let mut existing = Vec::new();
     for (key, index, lean_depth) in level_decls {
         if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(key)) {
             let engine = &mut rt.elab().m;
@@ -2994,14 +3085,14 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
                     engine.redeclare_lmvar(j, lean_depth);
                 }
                 // The native caller may have assigned this universe since Lean captured the declaration.
-                let binding = super::phm::id_value(mc.l_assignment(), key);
-                let value = binding.map(|v| super::handles::to_level(&mut rt.host, v.erase())).transpose()?;
-                rt.elab().m.set_level_assignment(j, value);
+                existing.push((j, key));
                 rt.host.sync.level_indices.set(j, index);
                 lmvars.insert(j);
-                if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
                 continue;
             }
+            // A new declaration with this name supersedes the older depth.
+            lmvars.remove(&j);
+            lopen.remove(&j);
         }
         // A universe metavariable is its name, as an expression metavariable is: a name a restore retired keeps its
         // engine universe metavariable, which the engine's terms made through the name mention, declared anew.
@@ -3014,7 +3105,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
             let k = NameKey::of(key);
             rt.host.hs.lmvar_name.insert(j, k.clone());
             rt.host.sync.level_indices.set(j, index);
-            rt.host.hs.bind_lean_mvar(k, j, true);
+            bind_level(&mut rt.host, k, j);
             lmvars.insert(j);
             lopen.insert(j);
             continue;
@@ -3030,11 +3121,23 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         };
         let k = NameKey::of(key);
         rt.host.hs.lmvar_name.insert(j, k.clone());
-        rt.host.hs.named_levels.mark_seen(j);
         rt.host.sync.level_indices.set(j, index);
-        rt.host.hs.bind_lean_mvar(k, j, true);
+        bind_level(&mut rt.host, k, j);
         lmvars.insert(j);
         lopen.insert(j);
+    }
+    // Convert only after all names have their incoming bindings. In particular
+    // an independent MetaM can mention one of the caller's universes in a type
+    // without declaring it in its own lDecls.
+    rt.host.sync.importing = Some(lmvars.clone());
+    if rt.host.hs.has_rebound_names() {
+        resume_inputs(rt);
+    }
+    for (j, key) in existing {
+        let binding = super::phm::id_value(mc.l_assignment(), key);
+        let value = binding.map(|v| super::handles::to_level(&mut rt.host, v.erase())).transpose()?;
+        rt.elab().m.set_level_assignment(j, value);
+        if value.is_some() { lopen.remove(&j); } else { lopen.insert(j); }
     }
     for (k, v, _) in lassigns {
         let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(k)) else {
@@ -3247,7 +3350,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     let mvars = rt.elab().m.num_mvars();
     declared.insert_range(made_from as u32, mvars as u32);
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(mc.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, llog, depth, declared, renamed, clamped });
+    rt.host.sync.record(Version { obj: Some(mc.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, depth, declared, renamed, clamped });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -3274,7 +3377,11 @@ fn install_delayed<C: Core>(rt: &mut Rt<MetaHost<C>>, j: u32, v: Ref<'_, lean::D
 /// Take the versions after the first `n` off the path: the engine continues from the `n`-th (a native step that
 /// called Lean code may have undone what later ones hold).
 pub fn truncate<C: Core>(rt: &mut Rt<MetaHost<C>>, n: usize) {
+    let changed = rt.host.sync.versions.len() > n;
     rt.host.sync.release_above(n);
+    if changed {
+        resume_inputs(rt);
+    }
 }
 
 /// The metavariable context for Lean code that a native step calls and continues after: `write_back`'s, as a
@@ -3297,14 +3404,14 @@ pub fn hand_over<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
 /// Record `c` (borrowed), a context with what the top version declares, as a version with the engine's save point now.
 fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ref<lean::MetavarContext>) -> R<()> {
     let top = rt.host.sync.versions.last().expect("synchronized context");
-    let (open, lmvars, lopen, llog, declared) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.llog, top.declared.clone());
+    let (open, lmvars, lopen, declared) = (top.open.clone(), top.lmvars.clone(), top.lopen.clone(), top.declared.clone());
     let depth: u32 = nat_of(c.depth(), "metavariable depth out of range")?;
     let depth = depth as usize;
     let n = rt.elab().m.num_mvars();
     let point = rt.elab().m.point();
     let retained = c.to_owned();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, clamped: false });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -3340,7 +3447,6 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
     // Fast path: when the engine made no metavariable/level/assignment/depth changes since the synchronized
     // version `m`, and `roots` cannot introduce an undeclared metavariable, `write_back_go` is a no-op.
     {
-        let llog = rt.host.hs.named_levels.log.len();
         let (el, sync) = rt.host.elab_and_sync();
         let nm = el.m.num_mvars();
         let nlm = el.m.num_lmvars();
@@ -3351,7 +3457,7 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
             && last.addr() == m.borrow().addr()
             && last.mvars == nm
             && last.depth == el.m.mctx_depth() as usize
-            && last.llog == llog
+            && sync.inputs.ids.is_empty()
             && last.point.as_ref().is_some_and(|p| el.m.at_point(p))
             && (roots.is_empty()
                 || roots.iter().all(|&e| !el.m.st_ref().ex.has_any_mvar(e))
@@ -3376,6 +3482,7 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
             sync.level_indices.reserve(levels, lcounter, |i| el.m.undone_lmvar(i)))
     };
     let r = write_back_go(rt, m, roots)?;
+    rt.host.sync.inputs.clear();
     // A version stands for the full native metavariable state, including metavariables not exported in Lean's
     // `MetavarContext` (e.g. outer tactic metavariables assigned by `synthesizeSyntheticMVarsNoPostponing` inside
     // a custom `term_elab`): if the engine moved away from `last.point` without modifying Lean's exported subset,
@@ -3435,7 +3542,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
             None => v.lopen.iter().filter(assigned).collect(),
         }
     };
-    let mut levels_new = rt.host.hs.named_levels.log.len() > rt.host.sync.versions[top].llog || !lfresh.is_empty();
+    let mut levels_new = !rt.host.sync.inputs.ids.is_empty() || !lfresh.is_empty();
     if fresh.is_empty() && !levels_new { rt.host.sync.scanned_revision = Some(revision); }
     if fresh.is_empty() && !levels_new && roots.iter().all(|&e| !rt.elab().m.st_ref().ex.has_any_mvar(e)) {
         return Ok(m);
@@ -3445,8 +3552,8 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     // out of the returned term, a metavariable type, or its local context.
     let mut universe: Vec<_> = universe.into_iter().collect();
     universe.sort_unstable();
-    for i in universe { super::handles::lmvar_name(&mut rt.host, i); }
-    levels_new |= rt.host.hs.named_levels.log.len() > rt.host.sync.versions[top].llog;
+    for i in universe { super::handles::expose_mvar(&mut rt.host, i); }
+    levels_new |= !rt.host.sync.inputs.ids.is_empty();
     // Lean's own metavariables the engine has no declaration of (`meta::UNDECLARED`) keep Lean's.
     let mut decls: Vec<u32> = reach.iter().copied()
         .filter(|&i| i as usize >= known || rt.host.sync.versions[top].skipped(i))
@@ -3458,7 +3565,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     }
     let (mut open, lv) = {
         let v = &rt.host.sync.versions[top];
-        (v.open.clone(), (v.lmvars.clone(), v.lopen.clone(), v.llog))
+        (v.open.clone(), (v.lmvars.clone(), v.lopen.clone(), 0))
     };
     let mut declared = rt.host.sync.versions[top].declared.clone();
     for i in &decls {
@@ -3494,26 +3601,35 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     }
     let seq = rt.host.sync.versions[top].seq;
     let base = level_maps(m.borrow());
-    let extends_version = rt.host.sync.versions[top].obj.as_ref().is_some_and(|o| level_maps(o.borrow()) == base);
+    let extends_version = !rt.host.hs.has_rebound_names() && level_maps(rt.host.sync.versions[top].context()) == base;
+    let requested = rt.host.sync.inputs.ids.len();
     let mut written = LevelWrites::default();
     let (m, lv, lfresh) = if extends_version {
         continue_levels(rt, seq, m, lv, lfresh, &mut lcounter, &mut written)
     } else {
         (m, lv, lfresh)
     };
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh, &mut lcounter, &mut written)?;
-    if extends_version && (!written.declared.is_empty() || !written.assigned.is_empty()) {
+    let (m, lmvars, lopen) = add_levels(rt, m, lv, lfresh, &mut lcounter, &mut written)?;
+    if extends_version && (!written.declared.is_empty() || !written.assigned.is_empty())
+        && written.declared.iter().take(requested).map(|&(i, _)| i).eq(rt.host.sync.inputs.ids[..requested].iter().copied())
+    {
         let x = LevelExtension { base, l_decls: m.borrow().l_decls().to_owned(), l_assignment: m.borrow().l_assignment().to_owned(),
-            lmvars: lmvars.clone(), lopen: lopen.clone(), llog, lcounter, declared: written.declared, assigned: written.assigned };
+            lmvars: lmvars.clone(), lopen: lopen.clone(), requested, lcounter, declared: written.declared, assigned: written.assigned };
         rt.host.sync.level_extensions.insert(seq, x);
     }
     let m = with_counters(m, counter, lcounter);
+    // A requested input can already be declared or have gone out of scope. An unchanged
+    // context still names its original save point. Let write_back give an unexported
+    // native change its own wrapper, so restoring the original address rolls it back.
+    if rt.host.sync.versions[top].addr() == m.borrow().addr() {
+        return Ok(m);
+    }
     // A native callback can write into a deeper scope than the source version.
     let depth = meta_depth(m.borrow().depth())? as usize;
     let point = rt.elab().m.point();
     let retained = m.clone();
     let renamed = rt.host.hs.renames();
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, clamped: false });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, depth, declared, renamed, clamped: false });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -3606,7 +3722,6 @@ pub(super) fn record_compression<C: Core>(
             let open = top.open.clone();
             let lmvars = top.lmvars.clone();
             let lopen = top.lopen.clone();
-            let llog = top.llog;
             let depth = top.depth;
             let declared = top.declared.clone();
             let point = rt.elab().m.point();
@@ -3621,7 +3736,6 @@ pub(super) fn record_compression<C: Core>(
                 open,
                 lmvars,
                 lopen,
-                llog,
                 depth,
                 declared,
                 renamed,
@@ -3916,7 +4030,6 @@ mod pa_tests {
                 open: IdSet::default(),
                 lmvars: IdSet::default(),
                 lopen: IdSet::default(),
-                llog: 0,
                 depth: 0,
                 declared: IdSet::default(),
                 renamed: Default::default(),
@@ -3962,7 +4075,7 @@ mod pa_tests {
         let frame = sync.suspend();
         assert!(sync.versions.is_empty() && sync.live_versions.is_empty());
         assert_eq!(sync.find_version_by_addr(a1), None);
-        sync.resume(frame);
+        sync.install_frame(frame);
         assert_eq!(sync.find_version_by_addr(a1), Some(1));
         assert_eq!(sync.find_version_by_addr(a3), Some(3));
         assert_eq!(sync.live_versions, vec![0, 1, 3]);

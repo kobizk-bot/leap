@@ -4849,12 +4849,16 @@ impl ExternalEntry {
     /// Own `v` as field `i` (below `EXTERNAL_FIELD_COUNT`, not set yet), which the object carries from now on (unless
     /// it is shared between threads: `set_external_field`).
     pub fn set_field(&mut self, i: usize, v: Obj) {
-        assert!(self.fields[i].is_null(), "setting a field twice");
-        let v = v.into_raw();
+        self.set_host_field(i, v);
         if self.carries() {
-            self.object().set_external_field_raw(i, v);
+            self.object().set_external_field_raw(i, self.fields[i]);
         }
-        self.fields[i] = v;
+    }
+    /// Keep a projection for borrowing through the host alone. Native code must still
+    /// enter the host when observing a field has an effect in the caller's context.
+    pub fn set_host_field(&mut self, i: usize, v: Obj) {
+        assert!(self.fields[i].is_null(), "setting a field twice");
+        self.fields[i] = v.into_raw();
     }
     /// The entry's fields and its prior entry's, which it no longer owns.
     fn release_fields(&mut self) -> [Option<Obj>; 2 * EXTERNAL_FIELD_COUNT] {

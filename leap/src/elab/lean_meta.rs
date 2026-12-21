@@ -241,7 +241,6 @@ pub struct MetaHost<C: Core> {
     option_diff_cache: Option<(Obj<lean_rt::views::Options>, Obj<lean_rt::views::Options>, std::rc::Rc<[(String, String)]>)>,
     simp_reducible_cfg_cache: Option<(Obj<lean_rt::views::MetaConfigWithKey>, u8, Obj<lean_rt::views::MetaConfigWithKey>)>,
     simp_method_const_cache: FxHashMap<u32, lean_rt::interp::SimpMethodConst>,
-    postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     simp_bases_cache: Option<(Obj, Obj, env::BuiltStateStamp, Vec<(usize, Option<usize>)>, std::rc::Rc<Vec<(Obj<lean_rt::views::Name>, Obj<lean_rt::views::MetaSimpTheorems>)>>)>,
     /// Cached `simp::closest(&simp_bases, t)` answers for the current `simp_bases_cache`, keyed by `t.addr()`.
     simp_closest_cache: FxHashMap<usize, (Obj<lean_rt::views::MetaSimpTheorems>, Option<usize>)>,
@@ -2552,7 +2551,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         option_diff_cache: None,
         simp_reducible_cfg_cache: None,
         simp_method_const_cache: FxHashMap::default(),
-        postponed_cache: None,
         simp_bases_cache: None,
         simp_closest_cache: FxHashMap::default(),
         simproc_bases_cache: None,
@@ -6964,7 +6962,6 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.smart_unfolding_cache = None;
         m.rt.host.option_diff_cache = None;
         m.rt.host.simp_reducible_cfg_cache = None;
-        m.rt.host.postponed_cache = None;
         m.rt.host.simp_bases_cache = None;
         m.rt.host.simp_closest_cache.clear();
         m.rt.host.simproc_bases_cache = None;
@@ -7203,7 +7200,7 @@ impl<C: Core> Meta<C> {
         }
         // The run's `MetaM` transparency is its own: the engine's is the caller's again.
         self.rt.elab().m.set_transparency(transparency);
-        self.rt.host.sync.resume(outer);
+        state::resume(&mut self.rt, outer);
         if let Some(s) = core_state
             && let Err(t) = frame::give_macro_scope(&mut self.rt, s.borrow())
         {
