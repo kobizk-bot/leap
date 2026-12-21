@@ -985,5 +985,5 @@ fn result_out_param_support_requires_coe_m() {
 /// `Nat.reducePow`, etc.) clean up annotations (`MData`), while `isAppOfArity` simprocs preserve outer `MData`.
 #[test]
 fn native_simprocs_match_mdata_like_stock() {
-    check_project(&[("CompPoly", include_str!("../fixtures/simproc_mdata.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/simproc_mdata.lean"))]);
 }
