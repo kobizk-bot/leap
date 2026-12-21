@@ -842,6 +842,11 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(prefix: &str) -> Self {
+        Self::try_new(prefix).unwrap_or_else(|e| fail(&e))
+    }
+
+    /// [`TempDir::new`], its directory's failure an error.
+    fn try_new(prefix: &str) -> Result<Self, String> {
         let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = if seq == 0 {
             format!("{prefix}-{}", std::process::id())
@@ -850,9 +855,9 @@ impl TempDir {
         };
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("{}: {e}", dir.display())));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         TEMP_DIRS.lock().unwrap_or_else(|e| e.into_inner()).push(dir.clone());
-        Self(dir)
+        Ok(Self(dir))
     }
 
     fn path(&self) -> &Path {
@@ -9985,10 +9990,11 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
 /// The startup snapshot of the toolchain set `base` (its dependency snapshot, kernel image and `startup/` indices),
 /// made in the user's cache of the home `home` by a build of a module that imports `Init` alone over it.
 fn toolchain_startup_snapshots(base: &Path, home: &Path) -> Result<(), String> {
-    let temp = TempDir::new("leap-toolchain-snap");
+    let temp = TempDir::try_new("leap-toolchain-snap")?;
     let work = temp.path();
+    let write = |path: &Path, bytes: &[u8]| write_atomic(path, bytes).map_err(|e| format!("{}: {e}", path.display()));
     let seed_file = work.join("StartupSeed.lean");
-    write_output(&seed_file, "import Init\n");
+    write(&seed_file, b"import Init\n")?;
     let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
     let plan = serde_json::json!({
         "targets": [],
@@ -10005,9 +10011,9 @@ fn toolchain_startup_snapshots(base: &Path, home: &Path) -> Result<(), String> {
         }]
     });
     let plan_path = work.join("plan.json");
-    write_output(&plan_path, plan.to_string());
+    write(&plan_path, plan.to_string().as_bytes())?;
     let build_out = work.join("build");
-    let mut build = Command::new(std::env::current_exe().expect("this executable"));
+    let mut build = Command::new(std::env::current_exe().map_err(|e| format!("this executable: {e}"))?);
     own_build(&mut build);
     build
         .arg("build")
@@ -11951,6 +11957,27 @@ mod tests {
             assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), usize::from(existing));
             if existing { assert_eq!(std::fs::read(&path).unwrap(), b"complete"); }
         }
+    }
+
+    /// The toolchain's startup snapshot made for a get (`toolchain_startup_snapshots`) where its temporary directory
+    /// cannot be made (TMPDIR a regular file): an error its caller takes, not an exit. Run in a process of its own, whose
+    /// environment it sets.
+    #[test]
+    fn a_toolchain_snapshot_without_its_work_directory_is_an_error() {
+        const CHILD: &str = "LEAP_TEST_TOOLCHAIN_SNAPSHOT_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let e = super::toolchain_startup_snapshots(std::path::Path::new("/nonexistent-toolchain"), std::path::Path::new("/nonexistent-home")).unwrap_err();
+            assert!(e.contains("leap-toolchain-snap"), "{e}");
+            return;
+        }
+        let file = std::env::temp_dir().join(format!("leap-not-a-directory-{}", std::process::id()));
+        std::fs::write(&file, b"a file").unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cli::tests::a_toolchain_snapshot_without_its_work_directory_is_an_error", "--nocapture"])
+            .env(CHILD, "1").env("TMPDIR", &file).output().unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&out.stdout));
     }
 
     #[test]
