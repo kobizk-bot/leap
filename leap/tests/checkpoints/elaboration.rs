@@ -860,3 +860,10 @@ fn unresolvable_delayed_pending_compression_applies_pass1_and_pass2() {
 fn lazy_imported_parsers_match_stock_when_forced() {
     check_project(&[("Aeneas", include_str!("../fixtures/lazy_imported_parser.lean"))]);
 }
+
+/// A bare delayed metavariable survives `instantiateMVars` unchanged while Pass 1 still compresses its
+/// pending assignment back into `MetavarContext.eAssignment`.
+#[test]
+fn bare_delayed_pending_compression_normalizes_in_pass1() {
+    check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
+}
