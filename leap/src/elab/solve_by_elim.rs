@@ -855,7 +855,8 @@ impl<C: Core> Elab<C> {
         let mut out = Vec::new();
         if include_locals {
             for x in self.m.ctx_fvars(lctx) {
-                if self.m.fdecl(x).kind != LocalKind::ImplDetail {
+                // `LocalDecl.isImplementationDetail`: `d.kind != .default` (excludes both `ImplDetail` and `AuxDecl`).
+                if self.m.fdecl(x).kind == LocalKind::Default {
                     let fv = self.m.st().fvar(x);
                     if !removed.contains(&fv) {
                         out.push(fv);
@@ -1294,5 +1295,23 @@ mod tests {
         let bad = Syntax::node(el.k.pos_config_item, vec![Syntax::atom("+"), Syntax::ident(el.m.n("intro"))]);
         let opt_bad = Syntax::node(el.k.opt_config, vec![Syntax::node(el.k.null, vec![bad])]);
         assert!(el.parse_solve_by_elim_config(&opt_bad, ConfigKind::ApplyRules).is_none());
+    }
+
+    #[test]
+    fn solve_by_elim_skips_impl_detail_and_aux_decl_locals() {
+        let mut el = mk_empty_elab();
+        let prop = el.m.st.prop();
+        let p = push_named(&mut el, "P", prop);
+        let aux_n = el.m.n("rec_self");
+        let aux = push_named(&mut el, "rec_self", p);
+        let aux_id = el.m.fvar_id(aux);
+        el.m.set_local_kind(aux_id, LocalKind::AuxDecl(Some(aux_n)));
+        let imp = push_named(&mut el, "impl_tmp", p);
+        let imp_id = el.m.fvar_id(imp);
+        el.m.set_local_kind(imp_id, LocalKind::ImplDetail);
+        let g = new_goal(&mut el, p);
+        let cfg = SolveByElimConfig { exfalso: false, intro: false, constructor: false, ..SolveByElimConfig::solve_by_elim_default() };
+        let spec = AssumptionSpec { only: false, star: false, add: &[], remove: &[] };
+        assert!(el.solve_by_elim_process(&cfg, &spec, &[g]).is_err(), "AuxDecl and ImplDetail must not be used as hypotheses");
     }
 }
