@@ -2,7 +2,7 @@ import Lean
 
 open Lean
 
-private def checkLeft (t : Syntax.Traverser) : CoreM Unit := do
+private def checkLeft (t : Syntax.Traverser) : Elab.Command.CommandElabM Unit := do
   let expected := if t.parents.isEmpty then t else t.up.down (t.idxs.back! - 1)
   let got := t.left
   unless got.cur == expected.cur && got.idxs == expected.idxs && got.parents == expected.parents do
