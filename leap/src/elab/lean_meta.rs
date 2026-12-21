@@ -9766,8 +9766,8 @@ impl<C: Core> Elab<C> {
     }
 
     /// A native synchronous check reads the same visible proof prefix
-    /// as a kernel request made by Lean. Readers have no kernel and
-    /// record their demand on the local engine for the owner to resume.
+    /// as a kernel request made by Lean. A reader skips this step.
+    /// The kernel operation sets `kernel_missed` so the owner can resume.
     pub(super) fn checked_prefix(&mut self) -> R<&mut C> {
         if self.m.env().has_pending_theorems() && !self.m.st_ref().names.is_reader() {
             let mut layer = Meta::<C>::enter(self).ok_or("no proof runtime").map_err(crate::meta::Ex::error)?;
