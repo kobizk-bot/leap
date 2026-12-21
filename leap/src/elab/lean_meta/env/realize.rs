@@ -791,7 +791,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let mut root_view = View::for_context(&rt.host.exts, None);
     let (visible, project, missing) = view_modules(rt, view);
     let order: Vec<(ModuleId, bool)> = order.iter().map(|(m, private)| (rt.host.exts.intern_module(m), *private)).collect();
-    let project = super::project_imports(project, &order, &rt.host.exts.module_names.names);
+    let project = super::project_imports(project, &order, &rt.host.exts.artifacts.module_names.names);
     root_view.visible = Some(visible.into());
     root_view.project = project.into();
     root_view.module_error = missing;

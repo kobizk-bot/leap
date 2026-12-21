@@ -2791,8 +2791,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             // Expression compression: instantiating `?a` rewrites `?a := Prop` in the returned mctx.
             let a_lean = super::super::terms::constructors::mk_mvar(a_name.clone());
             let pair = super::super::boundary::instantiate_mvars_of(rt, mctx.borrow(), a_lean.borrow()).unwrap();
-            let out_mctx: Obj<lean::MetavarContext> = pair.borrow().fst().to_owned();
-            let out_expr: Obj<lean::Expr> = pair.borrow().snd().to_owned();
+            let (out_mctx, out_expr) = pair;
             let prop_lean = super::super::boundary::lean_expr(&mut rt.host, prop);
             assert!(super::super::terms::eq(rt, out_expr.borrow(), prop_lean.borrow(), false).unwrap());
             let a_val = super::super::phm::id_value(out_mctx.borrow().e_assignment(), a_name.borrow())
@@ -2868,7 +2867,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             let c1_handle = super::super::boundary::lean_expr(&mut rt.host, c1);
             let pair_p = super::super::boundary::instantiate_mvars_of(rt, prior_mc.borrow(), c1_handle.borrow()).unwrap();
             assert_eq!(rt.elab().m.trail_len(), trail_after_precomp, "no new native trail entry during call");
-            let out_p: Obj<lean::MetavarContext> = pair_p.borrow().fst().to_owned();
+            let (out_p, _out_p_expr) = pair_p;
             for (label, nm) in [("?c1", &c1_name), ("?c2", &c2_name)] {
                 let val = super::super::phm::id_value(out_p.borrow().e_assignment(), nm.borrow())
                     .expect("pre-compressed expression entry in eAssignment");
@@ -2913,7 +2912,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             let stage2_mc = write_back(rt, stage1_mc.clone(), &[d3]).unwrap();
             let d1_handle = super::super::boundary::lean_expr(&mut rt.host, d1);
             let pair_d = super::super::boundary::instantiate_mvars_of(rt, stage2_mc.borrow(), d1_handle.borrow()).unwrap();
-            let out_d: Obj<lean::MetavarContext> = pair_d.borrow().fst().to_owned();
+            let (out_d, _out_d_expr) = pair_d;
             let prop_to_prop_lean = super::super::boundary::lean_expr(&mut rt.host, prop_to_prop);
             for (label, mid, nm) in [("?d1", d1_id, &d1_name), ("?d2", d2_id, &d2_name)] {
                 assert_eq!(
@@ -2980,9 +2979,9 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
 
             drop((
                 mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, pair, out_mctx, out_expr,
-                prop_lean, lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
-                prior_mc, c1_handle, pair_p, out_p, lpair_p, out_p2,
-                d1_name, d2_name, stage1_mc, stage2_mc, d1_handle, pair_d, out_d, prop_to_prop_lean,
+                out_mctx, out_expr, lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
+                prior_mc, c1_handle, out_p, _out_p_expr, lpair_p, out_p2,
+                d1_name, d2_name, stage1_mc, stage2_mc, d1_handle, out_d, _out_d_expr, prop_to_prop_lean,
                 ul1_name, ul2_name, ul3_name, ul1_l, lstage1_mc, lstage2_mc, lpair_d, out_d2,
             ));
             rt.host.sync.end_declaration();

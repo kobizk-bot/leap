@@ -100,7 +100,7 @@ pub(super) struct Registrations {
 impl Registrations {
     pub(super) fn cache(&self) -> XCache {
         XCache { red_version: self.red_version, inst_prefixes: self.inst_prefixes.clone(),
-            scoped: self.scoped.clone(), stored: self.stored, ..XCache::default() }
+            scoped: self.scoped.clone(), stores: self.stored, ..XCache::default() }
     }
 }
 
@@ -1466,7 +1466,7 @@ impl XCache {
         });
     }
     pub(super) fn registrations(&self) -> Registrations {
-        Registrations { stored: self.stored, red_version: self.red_version,
+        Registrations { stored: self.stores, red_version: self.red_version,
             inst_prefixes: self.inst_prefixes.clone(), scoped: self.scoped.clone() }
     }
     pub(crate) fn environment(&self) -> Self {

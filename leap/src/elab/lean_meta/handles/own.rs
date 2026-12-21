@@ -1286,7 +1286,7 @@ impl Objects {
         } else {
             Ref::scalar(0)
         };
-        self.copy_graph::<_, true>(rt, root, previous)
+        self.copy_graph::<_, true, false>(rt, root, previous)
     }
 
     /// The value written into a cell that outlives its invocation, after the cell's `previous` value (by address; may
@@ -1299,7 +1299,7 @@ impl Objects {
                     .or_else(|| self.escaped_with_refs.get(&id))
                     .map(|r| r.clone().into_obj())
             }));
-        let (value, _, escaped_kind) = self.copy_graph::<_, true>(rt, root, previous.as_ref().map_or_else(|| Ref::scalar(0), Obj::borrow))?;
+        let (value, _, escaped_kind) = self.copy_graph::<_, true, false>(rt, root, previous.as_ref().map_or_else(|| Ref::scalar(0), Obj::borrow))?;
         if target != 0 {
             if escaped_kind != EscapedKind::ThunksOnly && self.escaped_cells.contains(&target) {
                 // A `Thunk` reachable from `escaped` now holds an `ST.Ref`, incomplete task, promise,

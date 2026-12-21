@@ -96,7 +96,6 @@ pub(super) struct EnvSaved {
     matchers: usize,
     entries: usize,
     layers: (crate::record::RecordLayerMask, crate::record::RecordLayerMask),
-    pending_mod_uses: super::command_state::PendingModUses,
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
@@ -284,7 +283,6 @@ impl<C: Core> Elab<C> {
             matchers: self.module_matchers.len(),
             entries: self.new_entries.len(),
             layers: (self.new_entries.save_visibility(), self.effects.entries.save_visibility()),
-            pending_mod_uses: self.command.pending_mod_uses.clone(),
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
@@ -381,7 +379,6 @@ impl<C: Core> Elab<C> {
         self.command.main_projections = f.after.main_projections.clone();
         self.command.mod_uses = f.after.mod_uses.clone();
         self.restore_hint_scopes(&f.after);
-        self.command.pending_mod_uses.clone_from(&f.after.pending_mod_uses);
         self.new_entries.restore_visibility(&f.after.layers.0);
         self.effects.entries.restore_visibility(&f.after.layers.1);
         let aux = self.m.aux_len();
@@ -432,7 +429,6 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
-        self.command.pending_mod_uses.clone_from(&s.pending_mod_uses);
         self.restore_environment_storage(s);
         self.command.eqn_thm_owner = s.eqn_thm_owner.clone();
         self.command.main_projections = s.main_projections.clone();

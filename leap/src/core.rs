@@ -1458,7 +1458,7 @@ impl Core for Meta {
             });
             let saved_hints = hints.is_some().then(|| self.hint_overlay.clone());
             self.simp_only_overlay = Some(crate::meta::localinst::SimpOnlyOverlay::Saved(
-                crate::meta::localinst::LightSaved { simp: saved_simp, red: saved_red, hints: saved_hints },
+                crate::meta::localinst::LightSaved { simp: saved_simp, red: saved_red, hints: saved_hints, xcache: None },
             ));
             self.overlay_entries.push(Vec::new());
             if has_simp {

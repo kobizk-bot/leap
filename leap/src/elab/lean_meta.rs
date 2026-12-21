@@ -4931,7 +4931,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.deprecated_args.clear();
     rt.host.realization_ext_replays.clear();
     rt.host.realization_exts.clear();
-    rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
@@ -4940,7 +4939,6 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
     rt.host.last_cmd_stx = None;
-    rt.host.exts.lazy_compiled_parsers.1.clear();
     let source = persistent_source(text);
     set_source_file(rt, file, source)
         .and_then(|()| options::prepare_import(rt, settings))
@@ -4997,7 +4995,6 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.deprecated_args.clear();
     rt.host.realization_ext_replays.clear();
     rt.host.realization_exts.clear();
-    rt.host.info_lasting_exprs.clear();
     rt.host.info_elaborators_key = None;
     rt.host.info_elaborators.clear();
     rt.host.boxed_fn_cache.clear();
@@ -5006,7 +5003,6 @@ pub fn begin_stand_in_module<C: Core>(
     rt.host.open_decls_cache = None;
     rt.host.outer_scopes.clear();
     rt.host.last_cmd_stx = None;
-    rt.host.exts.lazy_compiled_parsers.1.clear();
     let source = persistent_source(text);
     let private_data = images.olean.root(images.parts - 1)
         .downcast::<lean_rt::views::ModuleData>()
@@ -9610,15 +9606,6 @@ impl<C: Core> Elab<C> {
             self.add_extra_mod_use(module, exported, meta);
         }
         Ok(())
-    }
-
-    /// The branches whose local `extraModUses` contain this entry. The checked environment
-    /// accumulates entries from every branch and cannot answer a local membership query.
-    fn note_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
-        if !self.realizing.is_empty() { return; }
-        let proof = self.async_proof.then_some(self.decl_name);
-        self.command.pending_mod_uses.get_or_insert_with(Default::default)
-            .push(((module, exported, meta), proof), self.effects.entries.layer);
     }
 
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).

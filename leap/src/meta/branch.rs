@@ -212,7 +212,7 @@ impl BranchContext {
         let roots = self.terms.replay(&mut m.st);
         // FVar IDs survive replay, but their expression nodes have indices in the receiving store.
         m.st.clear_fvar_aliases();
-        for (alias, root) in self.fvar_alias {
+        for (&alias, &root) in &self.fvar_alias {
             m.st.add_fvar_alias(alias, root);
         }
         let names = &roots.names;

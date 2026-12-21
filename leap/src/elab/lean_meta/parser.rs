@@ -695,7 +695,7 @@ mod tests {
                     .expect("eval Lean.Parser.Command.versoCommentBody");
                 let k = Kinds::new(&mut el.m.st().names);
                 let vk = VersoKinds::new(&mut el.m.st().names);
-                let scope = Rc::new(Scope {
+                let scope = std::sync::Arc::new(Scope {
                     tokens: TokenTable::default(),
                     cats: Default::default(),
                     scoped: Default::default(),
@@ -825,7 +825,7 @@ mod tests {
                     .expect("eval Lean.Parser.Command.versoCommentBody");
                 let k = Kinds::new(&mut el.m.st().names);
                 let vk = VersoKinds::new(&mut el.m.st().names);
-                let scope = Rc::new(Scope {
+                let scope = std::sync::Arc::new(Scope {
                     tokens: TokenTable::default(),
                     cats: Default::default(),
                     scoped: Default::default(),

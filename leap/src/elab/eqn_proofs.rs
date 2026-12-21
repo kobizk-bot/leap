@@ -152,7 +152,7 @@ impl<C: Core> Elab<C> {
         let name = c.name;
         // A realization already committed on the current module's main branch keeps its main-branch
         // export view (`asyncConstsMap.public` shadows `allRealizations` in Lean).
-        let existing_main_export = if self.async_proof && !self.command.dropped_realized.contains(&name) && !self.command.async_realized.contains(&name) {
+        let existing_main_export = if self.async_proof.is_some() && !self.command.dropped_realized.contains(&name) && !self.command.async_realized.contains(&name) {
             self.m.loaded_copy(name).and_then(|i| {
                 let modules = self.m.engine().modules.as_ref()?;
                 modules.exported_form(modules.current?, i)

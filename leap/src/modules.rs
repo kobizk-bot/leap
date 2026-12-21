@@ -1178,7 +1178,7 @@ mod tests {
         let mut names_warm = make_base_names();
         let warm = Modules::load_cached(&dir, &mut names_warm, &env);
         assert_eq!(names_warm.len(), names_cold.len());
-        assert_eq!(*warm.names, *cold.names);
+        assert_eq!(warm.names.iter().copied().collect::<Vec<_>>(), cold.names.iter().copied().collect::<Vec<_>>());
         assert_eq!(*warm.is_module, *cold.is_module);
         assert_eq!(warm.of_const.iter().copied().collect::<Vec<_>>(), cold.of_const.iter().copied().collect::<Vec<_>>());
         assert_eq!(warm.form.iter().copied().collect::<Vec<_>>(), cold.form.iter().copied().collect::<Vec<_>>());
@@ -1658,8 +1658,8 @@ fn decode_exported(b: u8) -> Option<Exported> {
 #[allow(clippy::too_many_arguments)]
 fn encode_flat_modules(
     added_names: &NameDelta,
-    names: &[Name],
-    imports: &[crate::shared::Shared<Vec<Import>>],
+    names: &crate::shared::AppendVec<Name>,
+    imports: &crate::shared::AppendVec<crate::shared::Shared<Vec<Import>>>,
     is_module: &[bool],
     of_const: &crate::shared::AppendVec<u32>,
     form: &crate::shared::AppendVec<Exported>,
@@ -1682,13 +1682,13 @@ fn encode_flat_modules(
     out.extend_from_slice(&(added_bytes.len() as u32).to_le_bytes());
     out.extend_from_slice(&added_bytes);
     out.extend_from_slice(&(names.len() as u32).to_le_bytes());
-    for &n in names {
+    for &n in names.iter() {
         out.extend_from_slice(&n.0.to_le_bytes());
     }
     for &b in is_module {
         out.push(u8::from(b));
     }
-    for imp_list in imports {
+    for imp_list in imports.iter() {
         out.extend_from_slice(&(imp_list.len() as u32).to_le_bytes());
         for imp in imp_list.iter() {
             out.extend_from_slice(&imp.module.to_le_bytes());
@@ -1714,7 +1714,7 @@ fn encode_flat_modules(
         out.extend_from_slice(&e.to_le_bytes());
     }
     out.extend_from_slice(&(by_module.extra.len() as u32).to_le_bytes());
-    for (&m, vals) in &by_module.extra {
+    for (&m, vals) in by_module.extra.iter() {
         out.extend_from_slice(&m.to_le_bytes());
         out.extend_from_slice(&(vals.len() as u32).to_le_bytes());
         for &v in vals.iter() {
@@ -1822,7 +1822,7 @@ fn decode_flat_modules(bytes: &[u8]) -> Option<FlatModules> {
         })
         .collect();
     let n_extra = read_u32(&mut cur)? as usize;
-    let mut extra = im::HashMap::default();
+    let mut extra = FxHashMap::with_capacity_and_hasher(n_extra, Default::default());
     for _ in 0..n_extra {
         let m = read_u32(&mut cur)?;
         let len = read_u32(&mut cur)? as usize;
@@ -1833,7 +1833,7 @@ fn decode_flat_modules(bytes: &[u8]) -> Option<FlatModules> {
             .collect();
         extra.insert(m, vals.into());
     }
-    let by_module = ModuleConstIndex { dep_ranges: dep_ranges.into(), extra };
+    let by_module = ModuleConstIndex { dep_ranges: dep_ranges.into(), extra: extra.into() };
     let n_adopted = read_u32(&mut cur)? as usize;
     if n_adopted > cur.len() / 8 {
         return None;

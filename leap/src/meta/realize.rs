@@ -100,7 +100,7 @@ pub struct Environment {
     revision: usize,
     constants: usize,
     registrations: super::xcache::Registrations,
-    parameters: crate::shared::Shared<Vec<u32>>,
+    parameters: crate::shared::AppendVec<u32>,
     local: super::localinst::LocalInsts,
     info: Info,
     modules: Option<crate::modules::Modules>,
@@ -163,7 +163,6 @@ impl EnvironmentReader {
         self.index = Some(inner.env.into_reader());
         self.memos = Some(super::RealizationMemos {
             imv_memo: inner.imv_memo,
-            imv_epoch: inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch),
             assign_epoch: inner.assign_epoch,
             undo_epoch: inner.undo_epoch,
             whnf_memo: inner.whnf_memo,
@@ -214,7 +213,7 @@ pub(super) struct Tables {
     trie: super::discr::InstTrie,
     local: super::localinst::LocalInsts,
     registrations: super::xcache::Registrations,
-    parameters: crate::shared::Shared<Vec<u32>>,
+    parameters: crate::shared::AppendVec<u32>,
 }
 
 /// What the tables depend on: the constants' branch, the metadata generation, the exporting view, the entries
@@ -720,7 +719,7 @@ mod tests {
         let before = m.environment_checkpoint();
         let first = write(&mut m, a);
         let after = m.environment_checkpoint();
-        assert!(std::rc::Rc::ptr_eq(&before.tables, &after.tables));
+        assert!(std::sync::Arc::ptr_eq(&before.tables, &after.tables));
         m.entries_changed();
         let second = write(&mut m, b);
 

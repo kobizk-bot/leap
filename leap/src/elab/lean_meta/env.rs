@@ -1681,14 +1681,14 @@ impl Exts {
     #[inline(always)]
     fn decl_entry_memo_valid(&self, module: Name) -> bool {
         self.decl_entries_memo_key.as_ref().is_some_and(|(m, rev, proj)| {
-            *m == module && *rev == self.owners_revision && proj.is(&self.project)
+            *m == module && *rev == self.artifacts.owners_revision && proj.is(&self.project)
         })
     }
 
     #[inline]
     fn reset_decl_entry_memo(&mut self, module: Name) {
         self.decl_entries_memo.clear();
-        self.decl_entries_memo_key = Some((module, self.owners_revision, Shared::identity(&self.project)));
+        self.decl_entries_memo_key = Some((module, self.artifacts.owners_revision, Shared::identity(&self.project)));
     }
 
     #[inline]
@@ -2383,6 +2383,7 @@ fn module_indices<C: Core>(rt: &mut Rt<H<C>>) -> &FxHashMap<String, usize> {
 /// Per-view inverted index of non-empty non-cold build-module entries, keyed by interned extension id.
 struct ProjectExtIndex {
     project: crate::shared::Shared<Vec<(ModuleId, bool)>>,
+    main_module: Option<ModuleId>,
     entries_revision: usize,
     by_ext: Vec<Vec<(ModuleId, Ref<'static>)>>,
 }
@@ -6221,7 +6222,7 @@ impl Exts {
     #[inline]
     fn select_module_idx_memo(&mut self, module: Name) {
         let matches = |m: &ModuleIdxMemo| m.module == module && m.owners_revision == self.artifacts.owners_revision
-            && crate::shared::Shared::ptr_eq(&m.project, &self.project);
+            && m.project.is(&self.project);
         if self.module_idx_memo.as_ref().is_some_and(matches) {
             return;
         }
@@ -6232,7 +6233,7 @@ impl Exts {
         self.previous_idx_memo = self.module_idx_memo.take().filter(|m| m.owners_revision == self.artifacts.owners_revision);
         self.module_idx_memo = Some(ModuleIdxMemo {
             module,
-            project: self.project.clone(),
+            project: Shared::identity(&self.project),
             owners_revision: self.artifacts.owners_revision,
             answers: FxHashMap::default(),
             persistent_answers: FxHashMap::default(),
@@ -6900,8 +6901,8 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>, i: usize
                     }
                     lean_rt::region::module_data::ENTRIES => {
                         ensure_module_ir_by_id(rt, id);
-                        let entries = rt.host.exts.module_ir_entries.get(&id).map_or(&[][..], |p| &p[..]);
-                        let fields = entries.iter().map(|&(ext, es)| (rt.host.exts.ext_names.name(ext), es)).collect();
+                        let entries = rt.host.exts.artifacts.module_ir_entries.get(&id).map_or(&[][..], |p| &p[..]);
+                        let fields = entries.iter().map(|&(ext, es)| (rt.host.exts.artifacts.ext_names.name(ext), es.get())).collect();
                         module_data_entries(fields)
                     }
                     _ => root.field(i),
@@ -7252,6 +7253,9 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
         by_ext.resize_with(ext_len, Vec::new);
     }
     for &(m, private) in project.iter() {
+        if Some(m) == main_module {
+            continue;
+        }
         let level = OLeanLevel::declaration(private) as usize;
         let parts = if let Some(parts) = rt.host.exts.artifacts.module_entries.get(&m) {
             Some(parts)
@@ -7271,7 +7275,7 @@ fn ensure_project_ext_index<C: Core>(rt: &mut Rt<H<C>>) {
             }
         }
     }
-    rt.host.exts.project_ext_index = Some(ProjectExtIndex { project, entries_revision, by_ext });
+    rt.host.exts.project_ext_index = Some(ProjectExtIndex { project, main_module, entries_revision, by_ext });
 }
 
 /// Whether any imported build module in the current view exports non-empty entries for extension `name`.
@@ -7290,6 +7294,9 @@ fn has_project_entries<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> bool {
     let main_module = rt.host.exts.main_module;
     let mut ext_id = rt.host.exts.artifacts.ext_names.get(name);
     for &(m, private) in project.iter() {
+        if Some(m) == main_module {
+            continue;
+        }
         if non_empty_array(module_entries_fast(rt, m, private, name, is_cold, &mut ext_id)) {
             return true;
         }
@@ -10809,7 +10816,7 @@ fn spec_cache_ext_state<C: Core>(
         }
     }
     let is_cold = is_cold_entry_ext(SPEC_CACHE_EXT);
-    let mut ext_id = rt.host.exts.ext_names.get(SPEC_CACHE_EXT);
+    let mut ext_id = rt.host.exts.artifacts.ext_names.get(SPEC_CACHE_EXT);
     for (k, id) in build_positions {
         let arr = module_entries_fast(rt, id, true, SPEC_CACHE_EXT, is_cold, &mut ext_id);
         if non_empty_array(arr) {
@@ -11256,7 +11263,7 @@ fn enter_module_resolved<C: Core>(
     compact_order: Vec<(ModuleId, bool)>,
     loads: impl Fn(Name) -> bool,
 ) {
-    let project = project_imports(project, &compact_order, &rt.host.exts.module_names.names);
+    let project = project_imports(project, &compact_order, &rt.host.exts.artifacts.module_names.names);
     // Conversions start empty in each module: Lean terms an earlier module of the process converted would otherwise
     // reach the module's commands without the store work their first conversion counts (ideas/heartbeats.md, rule 6).
     rt.host.hs.release_conversions();
@@ -12964,8 +12971,8 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: Ref<'_>) -> R<State> 
                 BuildIr::Exported => module_entries_fast(rt, *m, false, &name, is_cold, &mut ext_id),
                 BuildIr::Data => {
                     if name.as_ref() == "Lean.IR.declMapExt"
-                        && (rt.host.exts.module_ir_entries.get(m).is_some()
-                            || rt.host.exts.pending_module_ir.get(m).is_some())
+                        && (rt.host.exts.artifacts.module_ir_entries.get(m).is_some()
+                            || rt.host.exts.artifacts.pending_module_ir.get(m).is_some())
                     {
                         module_ir_entries_by_id(rt, *m, &name).unwrap_or_else(empty_array)
                     } else {
@@ -13189,8 +13196,8 @@ fn single_module_imported_entries<C: Core>(
                 Some(BuildIr::Exported) => Some(module_entries(rt, m, false, &name)),
                 Some(BuildIr::Data) => {
                     if name.as_ref() == "Lean.IR.declMapExt"
-                        && (rt.host.exts.module_ir_entries.get(&m).is_some()
-                            || rt.host.exts.pending_module_ir.get(&m).is_some())
+                        && (rt.host.exts.artifacts.module_ir_entries.get(&m).is_some()
+                            || rt.host.exts.artifacts.pending_module_ir.get(&m).is_some())
                     {
                         module_ir_entries_by_id(rt, m, &name)
                     } else {
@@ -13236,7 +13243,7 @@ fn single_module_decl_entries<C: Core>(
             return Ok(SingleModule::Fallback);
         };
         let is_cold = is_cold_entry_ext(&name);
-        let ext_id = rt.host.exts.ext_names.get(&name);
+        let ext_id = rt.host.exts.artifacts.ext_names.get(&name);
         rt.host.exts.ext_entry_meta.insert(i, ExtEntryMeta { name, is_cold, image_table: None, ext_id });
     }
     let view = imported(rt, current_mod)?;
@@ -13618,7 +13625,7 @@ fn get_state_unsafe_in<C: Core>(
         }
     }
     if reported {
-        let name = async_decl.downcast().map_err(Trap)?;
+        let name = async_decl.clone().downcast().map_err(Trap)?;
         if let Some(task) = async_extension_task(rt, checked_env, async_mode, name)? {
             let exts = lean_rt::calls::task_get(rt, Erased, task)?;
             return task_extension_state(rt, inst, ext, exts.borrow());
@@ -15408,7 +15415,7 @@ pub(super) fn imported_parser_first_tokens<C: Core>(
         })
     } else {
         let owner_str = rt.elab().m.st_ref().names.display(owner);
-        if let Some(&id) = rt.host.exts.module_names.ids.get(owner_str.as_str()) {
+        if let Some(&id) = rt.host.exts.artifacts.module_names.ids.get(owner_str.as_str()) {
             Some((Src::Build(owner, id), true))
         } else if let Some(&i) = rt.host.exts.module_indices.get(owner_str.as_str()) {
             Some((Src::Image(i as u32), true))
@@ -17803,7 +17810,7 @@ mod import_tests {
         let [a, b, current] = ["A", "B", "Current"].map(|name| exts.intern_module(name));
         let order = [(b, false), (a, true), (current, true)];
         let view = vec![(a, true), (current, false), (b, false)];
-        let names = &exts.module_names.names;
+        let names = &exts.artifacts.module_names.names;
         assert_eq!(project_imports(view.clone(), &order, names), [(b, false), (a, true)]);
         assert_eq!(project_imports(vec![(a, true), (b, false)], &order, names), [(b, false), (a, true)]);
         assert_eq!(project_imports(view, &[], names), [(a, true), (b, false), (current, false)]);
@@ -17842,7 +17849,7 @@ mod import_tests {
         exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, Some(Constant::of(v1.borrow())));
         assert!(exts.decl_entry_memo_valid(m1));
         assert!(!exts.decl_entry_memo_valid(m2));
-        exts.owners_revision += 1;
+        exts.artifacts.owners_revision += 1;
         assert!(!exts.decl_entry_memo_valid(m1));
         exts.insert_decl_entry_memo(m1, n1.borrow().erase(), k_names, None);
         assert!(exts.decl_entry_memo_valid(m1));
@@ -17874,7 +17881,7 @@ mod import_tests {
         assert_eq!(exts.module_idx_memo.as_ref().unwrap().answers[&2], None);
         exts.select_module_idx_memo(Name(2));
         assert!(exts.module_idx_memo.as_ref().unwrap().answers.is_empty());
-        exts.owners_revision += 1;
+        exts.artifacts.owners_revision += 1;
         exts.select_module_idx_memo(module);
         assert!(exts.module_idx_memo.as_ref().unwrap().answers.is_empty());
         assert!(exts.previous_idx_memo.is_none());

@@ -208,7 +208,6 @@ impl<C: Core> Elab<C> {
         let file_namespaces = self.command.file_namespaces.clone();
         let effects = std::mem::take(&mut self.effects);
         let realized = self.command.async_realized.clone();
-        let pending_mod_uses = self.command.pending_mod_uses.clone();
         let branch_realized = self.branch_realized.clone();
         let simp_const_thms = self.simp_const_thms.clone();
         let rec_eqn_infos = self.command.definitions.rec_eqn_infos.clone();
@@ -256,7 +255,6 @@ impl<C: Core> Elab<C> {
         self.command.file_namespaces = file_namespaces;
         self.effects = effects;
         self.command.async_realized = realized;
-        self.command.pending_mod_uses = pending_mod_uses;
         self.branch_realized = branch_realized;
         self.simp_const_thms = simp_const_thms;
         self.command.definitions.rec_eqn_infos = rec_eqn_infos;
