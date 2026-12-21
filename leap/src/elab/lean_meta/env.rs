@@ -5673,7 +5673,7 @@ lean_rt::prim! {
         if !checked_env.engine() || has_lean_async(checked_env) {
             return rt.fallback_fn((env, name));
         }
-        realize::with_environment(rt, checked_env, |rt| Ok(contains_in(rt, checked_env, name)? as u8))
+        Ok(environment_contains_miss(rt, checked_env, name, true)? as u8)
     }
 }
 
@@ -5735,7 +5735,7 @@ lean_rt::prim! {
 /// `Environment.contains` of `env` and `name` (both borrowed), after the caller's fast check missed.
 #[inline]
 fn environment_contains_miss<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, skip_realize: bool) -> R<u64> {
-    realize::with_environment(rt, env, |rt| {
+    let lookup = |rt: &mut Rt<H<C>>| realize::with_environment(rt, env, |rt| {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         let n = super::syntax::native_name_ref(&mut rt.host, name);
         if !skip_realize {
@@ -5746,7 +5746,14 @@ fn environment_contains_miss<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref
             return Ok((e.realization_of(n).is_some() && e.reserved_name(n).is_some()) as u64);
         }
         contains_in_named(rt, env, name, n)
-    })
+    });
+    if rt.host.formatting_message && env.scope() != 0 && env.scope() != rt.host.exts.realizations.active() {
+        let key = lean_rt::name::NameKey::of(name.downcast().map_err(Trap)?);
+        let query = super::reserved::Query::Contains { skip_realize };
+        Ok(super::reserved::query_in_format(rt, env.get(), key, query, |rt| Ok(lookup(rt)? != 0))? as u64)
+    } else {
+        lookup(rt)
+    }
 }
 
 #[cfg(test)]
@@ -5766,11 +5773,6 @@ fn environment_contains<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>,
 }
 /// Whether the current branch has constant `name` (borrowed): not one an earlier declaration's asynchronous proof
 /// realized and this branch did not realize again.
-#[inline]
-fn contains_in<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> R<u64> {
-    let n = super::syntax::native_name_ref(&mut rt.host, name);
-    contains_in_named(rt, env, name, n)
-}
 #[inline]
 fn contains_in_named<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>, n: Name) -> R<u64> {
     let e = rt.elab();

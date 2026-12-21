@@ -323,9 +323,8 @@ pub struct MetaHost<C: Core> {
     fresh_marks: Vec<(u64, Obj<lean_rt::view::StRef<lean_rt::views::CoreState>>, messages::SavedScope, crate::core::RecursionDepth)>,
     message_scope: Option<messages::Caller>,
     formatting_message: bool,
-    /// While a message is being formatted (`formatting_message`): `isReservedName`'s answers
-    /// ([`reserved::ReservedInFormat`]).
-    reserved_in_format: reserved::ReservedInFormat,
+    /// Name resolution queries during one message's formatting.
+    format_names: reserved::FormatNames,
     /// Cached verification of `Lean.reservedNamePredicatesExt` / `Lean.reservedNamePredicatesRef`.
     reserved_preds: reserved::BuiltinPredsCache,
     /// Synchronous `addDecl` kernel refusals returned to Lean code during the current command:
@@ -493,7 +492,7 @@ struct TaskCalls<C: Core> {
     message_scope: Option<messages::Caller>,
     forward_depth: usize,
     formatting_message: bool,
-    reserved_in_format: reserved::ReservedInFormat,
+    format_names: reserved::FormatNames,
     unfold_reducible_caches: smallvec::SmallVec<[(usize, terms::transform::UnfoldCache); 2]>,
 }
 
@@ -542,7 +541,7 @@ impl<C: Core> TaskContext<C> {
                 message_scope: None,
                 forward_depth: 0,
                 formatting_message: false,
-                reserved_in_format: Default::default(),
+                format_names: Default::default(),
                 unfold_reducible_caches: smallvec::SmallVec::new(),
             },
         }
@@ -595,7 +594,7 @@ impl<C: Core> TaskContext<C> {
         let c = &mut self.calls;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(swap(&mut h.$f, &mut c.$f);)* } }
         fields!(tasks, const_inits, core_depth, in_diagnostic_run, simp_runs, parsing, info_conv, realizing, command, command_aux, adds_native, eval_envs,
-            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, reserved_in_format,
+            eval_envs_held, term_states, unfold_failure, fresh_marks, message_scope, forward_depth, formatting_message, format_names,
             unfold_reducible_caches);
         // Native code holds the cell; the task's Lean caller is its value.
         c.core_state = h.replace_core_state(c.core_state.take());
@@ -2577,7 +2576,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         fresh_marks: Vec::new(),
         message_scope: None,
         formatting_message: false,
-        reserved_in_format: Default::default(),
+        format_names: Default::default(),
         reserved_preds: Default::default(),
         sync_kernel_refusals: Vec::new(),
         log_at_kernel_refusal: None,
