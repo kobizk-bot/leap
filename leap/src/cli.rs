@@ -3514,10 +3514,12 @@ impl Workspace {
         prefix: &Path,
         standalone: Option<&crate::build::plan::StandaloneNativePkg>,
     ) -> PathBuf {
-        let base = plan_cache::context_key(resolver, leap, dir, prefix);
+        // Include the package in the key so the table participates in plan_cache's bounded eviction.
         match standalone {
-            Some(pkg) => state.join("natives-check").join(format!("{base}-pkg-{}", Self::standalone_pkg_hash(pkg))),
-            None => state.join("natives-check").join(base),
+            Some(pkg) => state.join("natives-check").join(plan_cache::key(
+                resolver, leap, dir, prefix, &[Self::standalone_pkg_hash(pkg)],
+            )),
+            None => Self::native_check_entry_in(state, resolver, leap, dir, prefix),
         }
     }
 
@@ -5206,17 +5208,20 @@ impl Workspace {
         )>,
         cfg: BuildCfg,
     ) -> TempPath {
-        let (run_plan, kept_native_keys) = if let Some((present, ws_covered, native_keys)) = trim {
-            let modules: Vec<crate::build::plan::Module> = plan
-                .modules
-                .iter()
-                .filter(|m| !present.contains(m.name.as_str()) && !ws_covered.contains(m.name.as_str()))
-                .map(|m| {
-                    let mut m = m.clone();
-                    m.olean = None;
-                    m
-                })
-                .collect();
+        let (run_plan, kept_native_keys, precompiled_deps) = if let Some((present, ws_covered, native_keys)) = trim {
+            let mut modules = Vec::new();
+            let mut precompiled_deps = Vec::new();
+            for m in &plan.modules {
+                if present.contains(m.name.as_str()) || ws_covered.contains(m.name.as_str()) {
+                    if m.precompile {
+                        precompiled_deps.push(m.name.clone());
+                    }
+                    continue;
+                }
+                let mut m = m.clone();
+                m.olean = None;
+                modules.push(m);
+            }
             let kept_keys: std::collections::HashMap<String, String> = modules
                 .iter()
                 .filter_map(|m| native_keys.get(&m.name).map(|v| (m.name.clone(), v.clone())))
@@ -5237,7 +5242,7 @@ impl Workspace {
                 more_global_server_args: plan.more_global_server_args.clone(),
                 root_server_options: plan.root_server_options.clone(),
             };
-            (trimmed, Some(kept_keys))
+            (trimmed, Some(kept_keys), precompiled_deps)
         } else {
             let mut full = plan.clone();
             full.leap_only = cfg.no_olean;
@@ -5246,11 +5251,11 @@ impl Workspace {
             for m in &mut full.modules {
                 m.olean = oleans.get(&m.name).cloned();
             }
-            (full, None)
+            (full, None, Vec::new())
         };
         let path = self.state.join(format!("plan-run-{}.bin", unique_suffix()));
         let guard = TempPath::new(path.clone());
-        let bytes = run_plan.to_run_bin(kept_native_keys.as_ref());
+        let bytes = run_plan.to_run_bin(kept_native_keys.as_ref(), &precompiled_deps);
         std::fs::write(&path, bytes).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
         guard
     }
@@ -14759,6 +14764,30 @@ package dep
         assert_eq!(rows["TransitiveIface"]["onStandIns"], true);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn standalone_native_checks_participate_in_cache_eviction() {
+        use crate::build::{plan::StandaloneNativePkg, plan_cache};
+        let tmp = super::TempDir::new("leap-native-eviction");
+        let dir = tmp.path();
+        let entry = |pkg: Option<&StandaloneNativePkg>| super::Workspace::native_check_entry_for(dir, dir, dir, dir, dir, pkg);
+        let obs = lean_rt::prims::io::Observed::default();
+        for i in 0..12 {
+            let pkg = StandaloneNativePkg {
+                dir: dir.join(format!("pkg{i}")),
+                rel_config_file: "lakefile.lean".into(),
+                lake_opts: Vec::new(),
+            };
+            let path = entry(Some(&pkg));
+            assert_ne!(path, entry(None));
+            assert!(plan_cache::lookup_keyed_values(&path, &["lib"], &[]).is_empty());
+            assert!(plan_cache::store_keyed_values(&path, &obs, &[("lib", b"value", &obs)], &[]));
+            assert_eq!(plan_cache::lookup_keyed_values(&path, &["lib"], &[]).len(), 1);
+        }
+        let cached = std::fs::read_dir(dir.join("natives-check")).unwrap()
+            .filter(|e| e.as_ref().unwrap().path().is_dir()).count();
+        assert_eq!(cached, 8);
     }
 
     #[test]
