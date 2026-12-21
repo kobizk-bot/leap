@@ -951,7 +951,11 @@ impl<C: Core> Elab<C> {
         if kind == self.k.end_local_scope {
             let num = syntax.arg(1);
             let depth = if num.kind() == self.k.num {
-                num.arg(0).atom_val().and_then(|s| s.parse::<usize>().ok()).unwrap_or(0)
+                num.arg(0)
+                    .atom_val()
+                    .and_then(super::syntax_cmds::decode_numeral::<num_bigint::BigUint>)
+                    .map(|n| usize::try_from(&n).unwrap_or(usize::MAX))
+                    .unwrap_or(0)
             } else {
                 0
             };
@@ -3748,6 +3752,20 @@ impl<C: Core> Elab<C> {
         let len = self.command.scopes.len();
         let d = depth.min(len);
         if d > 0 {
+            // Flush already-marked inner scopes from innermost down before marking newly cleared outer scopes,
+            // so entries added after an earlier smaller `end_local_scope` stop at the scope that was delimiting
+            // when they were added (matching `ScopedEnvExtension.stateStackModify`).
+            for i in (0..len).rev() {
+                let Some(mark) = self.command.scopes[i].local_attrs_from else { break };
+                let (added, new_mark) = if i + 1 == len {
+                    (self.command.scope.local_attrs_since(mark), self.command.scope.local_attrs_len())
+                } else {
+                    let child = &self.command.scopes[i + 1].saved;
+                    (child.local_attrs_since(mark), child.local_attrs_len())
+                };
+                self.command.scopes[i].saved.add_local_attrs(added);
+                self.command.scopes[i].local_attrs_from = Some(new_mark);
+            }
             let start = len - d;
             let target_simp_depth = self.command.scopes[start].saved.simp_depth;
             self.command.scope.simp_depth = target_simp_depth;
@@ -3887,5 +3905,22 @@ mod tests {
 
         let kept: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
         assert_eq!(kept, vec![post_b, post_c, post_a]);
+
+        // Clearing an outer scope after an inner one already took entries must not leak the earlier entry out of A:
+        // `section A; section B; end_local_scope 1; add X; end_local_scope 2; add Y; end B; end A` keeps only Y outside.
+        let x = e.m.n("X");
+        let y = e.m.n("Y");
+        e.push_scope(ns_a, ns_a).unwrap();
+        e.push_scope(ns_b, ns_b).unwrap();
+        e.end_local_scope(1);
+        push_local(&mut e, x);
+        e.end_local_scope(2);
+        push_local(&mut e, y);
+        e.end_scopes(Some(ns_b)).unwrap();
+        let in_a: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
+        assert_eq!(in_a, vec![post_b, post_c, post_a, x, y]);
+        e.end_scopes(Some(ns_a)).unwrap();
+        let outside: Vec<Name> = e.command.scope.simproc_erasures.iter().map(|(n, _)| *n).collect();
+        assert_eq!(outside, vec![post_b, post_c, post_a, y]);
     }
 }

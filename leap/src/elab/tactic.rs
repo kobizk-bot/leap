@@ -351,7 +351,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_case {
             return stx.arg(1).args().iter().filter(|a| a.atom_val().is_none()).count() == 1;
         }
-        [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases].contains(&k)
+        [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases, kk.tactic_with_annotate_state].contains(&k)
     }
 
     /// Lean's `withTacticInfoContext`: its `getUnsolvedGoals` drops the solved goals from the list before the tactic
@@ -2998,10 +2998,11 @@ mod tactic_term_tests {
             assert_eq!(el.m.transparency(), T::Default, "transparency must restore on failure for {kw}");
         }
 
-        // `with_annotate_state tok tac` evaluates `tac` and records an info node for `tok`.
+        // `with_annotate_state tok tac` is `builtin_incremental`, evaluates `tac`, and records an info node for `tok`.
         el.info.enabled = true;
         let tok = Syntax::atom("]");
         let ann = Syntax::node(el.k.tactic_with_annotate_state, vec![Syntax::atom("with_annotate_state"), tok, skip]);
+        assert!(el.is_incremental_tactic(&ann));
         let mut goals = vec![g];
         el.eval_tactic(&ann, &mut goals).unwrap();
         assert_eq!(goals, vec![g]);

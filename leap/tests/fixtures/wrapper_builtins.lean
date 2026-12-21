@@ -76,3 +76,35 @@ example : (inferInstance : WrapScope.WrapTag 2).val = 20 := rfl
 Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command. -/
 #guard_msgs in
 example : WrapScope.WrapTag 1 := inferInstance
+
+-- Clearing an outer scope after an inner one already took entries (and hex depth numeral `0x2`)
+-- must not leak the earlier entry outside the outer scope.
+namespace WrapScope
+  @[instance_reducible] def instMid : WrapTag 3 := ⟨30⟩
+  @[instance_reducible] def instOut : WrapTag 4 := ⟨40⟩
+end WrapScope
+
+open scoped Lean.Parser.Command.InternalSyntax in
+macro "wrap_stepped_in" mid:command ";;" out:command : command =>
+  `(section
+      section
+        end_local_scope 1
+        $mid:command
+        end_local_scope 0x2
+        $out:command
+      end
+    end)
+
+wrap_stepped_in
+  attribute [local instance] WrapScope.instMid
+  ;;
+  attribute [local instance] WrapScope.instOut
+
+example : (inferInstance : WrapScope.WrapTag 4).val = 40 := rfl
+
+/-- error: failed to synthesize instance of type class
+  WrapScope.WrapTag 3
+
+Hint: Type class instance resolution failures can be inspected with the `set_option trace.Meta.synthInstance true` command. -/
+#guard_msgs in
+example : WrapScope.WrapTag 3 := inferInstance
