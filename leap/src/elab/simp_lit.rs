@@ -35,12 +35,15 @@ impl<C: Core> Elab<C> {
         self.of_nat_lit(e, self.m.k().nat)
     }
 
-    /// Lean's `getOfNatValue? e T`: `n` of `OfNat.ofNat T n _` with `n` a raw literal (consuming `MData`).
+    /// Lean's `getOfNatValue? e T`: `n` of `OfNat.ofNat T n _` with `n` a raw literal (`let_expr OfNat.ofNat`).
     fn of_nat_lit(&self, e: Expr, ty: Name) -> Option<BigUint> {
-        let e = self.strip_lit_mdata(e);
+        let (f, a) = self.app_args_let_expr(e);
         let st = self.m.st_ref();
-        let (f, a) = st.app_args(e);
-        if st.const_name(f) != Some(self.m.k().of_nat) || a.len() != 3 || !st.is_const_of(a[0], ty) {
+        if st.const_name(f) != Some(self.m.k().of_nat) || a.len() != 3 {
+            return None;
+        }
+        let ty_clean = self.cleanup_annotations_ref(a[0]);
+        if !st.is_const_of(ty_clean, ty) {
             return None;
         }
         let raw = self.strip_lit_mdata(a[1]);
@@ -93,10 +96,10 @@ impl<C: Core> Elab<C> {
     }
 
     /// Whether every argument in `idx` is the type `ty`, as the simproc's discrimination tree keys
-    /// require (`(_ + _ : Nat)` fixes the three types of `HAdd.hAdd`), ignoring `MData` like `DiscrTree`.
+    /// require (`(_ + _ : Nat)` fixes the three types of `HAdd.hAdd`), cleaning up annotations like `let_expr`/`DiscrTree`.
     fn typed(&self, a: &[Expr], idx: &[usize], ty: Name) -> bool {
         idx.iter().all(|&i| {
-            let e = self.strip_lit_mdata(a[i]);
+            let e = self.cleanup_annotations_ref(a[i]);
             self.m.st_ref().is_const_of(e, ty)
         })
     }
@@ -145,7 +148,6 @@ impl<C: Core> Elab<C> {
             (k.hand, "And"),
             (k.hor, "Or"),
             (k.hxor, "Xor"),
-            (k.hshl, "ShiftLeft"),
             (k.hshr, "ShiftRight"),
         ];
         if n == 6 && let Some(&(_, op)) = bin_ops.iter().find(|(h, _)| *h == c) {
@@ -160,10 +162,6 @@ impl<C: Core> Elab<C> {
                     "And" => x & y,
                     "Or" => x | y,
                     "Xor" => x ^ y,
-                    "ShiftLeft" => {
-                        if !self.m.check_shift_left(&x, &y, ctx.cfg.warn_exponents) { return None; }
-                        if x.is_zero() { BigUint::zero() } else { x << y.to_usize()? }
-                    }
                     _ => y.to_usize().map_or_else(BigUint::zero, |s| x >> s),
                 };
                 return Some(self.nat_expr(r));
@@ -236,6 +234,14 @@ impl<C: Core> Elab<C> {
         let k = self.m.k().clone();
         let (nat, int) = (k.nat, k.int);
         let n = a.len();
+        if c == k.hshl && n == 6 && self.typed(a, &[0, 1, 2], nat) && self.simproc_on(ctx, "Nat.reduceShiftLeft") {
+            let (x, y) = (self.lit_nat(a[4])?, self.lit_nat(a[5])?);
+            if !self.m.check_shift_left(&x, &y, ctx.cfg.warn_exponents) {
+                return None;
+            }
+            let r = if x.is_zero() { BigUint::zero() } else { x << y.to_usize()? };
+            return Some(self.nat_expr(r));
+        }
         if c == k.hpow && n == 6 {
             if self.typed(a, &[0, 1, 2], nat) && self.simproc_on(ctx, "Nat.reducePow") {
                 let (x, y) = (self.lit_nat(a[4])?, self.lit_nat(a[5])?);

@@ -1660,15 +1660,15 @@ impl<C: Core> Elab<C> {
         self.m.info().simprocs.iter().any(|s| s.name == c && self.m.visible_module(s.module))
     }
 
-    /// Lean's `getOfNatValue? e ty`: `n` of `OfNat.ofNat ty n _` with `n` a raw literal (consuming `MData`).
+    /// Lean's `getOfNatValue? e ty`: `n` of `OfNat.ofNat ty n _` with `n` a raw literal (`let_expr OfNat.ofNat`).
     fn of_nat_value(&self, e: Expr, ty: &str) -> Option<u64> {
+        let (f, args) = self.app_args_let_expr(e);
         let st = self.m.st_ref();
-        let mut e = e;
-        while let E::MData(_, x) = st.get(e) {
-            e = x;
+        if st.const_name(f) != Some(self.m.k().of_nat) || args.len() != 3 {
+            return None;
         }
-        let (f, args) = st.app_args(e);
-        if st.const_name(f) != Some(self.m.k().of_nat) || args.len() != 3 || st.head_const(args[0]).map(|c| st.names.display(c).to_string()).as_deref() != Some(ty) {
+        let ty_clean = self.cleanup_annotations_ref(args[0]);
+        if st.head_const(ty_clean).map(|c| st.names.display(c).to_string()).as_deref() != Some(ty) {
             return None;
         }
         let mut raw = args[1];
@@ -4648,12 +4648,20 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Fast-path `app_args_cleanup`: skips cleanup when the raw head is already a non-annotation `Const`.
+    /// Whether `f` (the raw head of an `app_args` spine) can be changed by `cleanupAnnotations`.
+    #[inline]
+    fn needs_cleanup(&self, f: Expr) -> bool {
+        match self.m.st_ref().get(f) {
+            E::MData(..) => true,
+            E::Const(c, _) => self.is_type_annotation_const(c),
+            _ => false,
+        }
+    }
+
+    /// Fast-path `app_args_cleanup`: skips cleanup when the raw head is neither `MData` nor an annotation constant.
     pub(super) fn app_args_let_expr(&self, e: Expr) -> (Expr, smallvec::SmallVec<[Expr; 16]>) {
         let (f, args) = self.m.st_ref().app_args(e);
-        if let Some(c) = self.m.st_ref().const_name(f)
-            && !self.is_type_annotation_const(c)
-        {
+        if !self.needs_cleanup(f) {
             return (f, args);
         }
         self.app_args_cleanup(e)
@@ -4661,16 +4669,14 @@ impl<C: Core> Elab<C> {
 
     /// Match a `let_expr` of head `ite`/`dite` (arity 5), allowing trailing arguments peeled from raw outer
     /// `App` nodes (matching `DiscrTree.getMatchWithExtra` + `SimprocEntry.try` + `let_expr`).
-    fn match_ite_simproc(&self, e: Expr) -> Option<(Expr, smallvec::SmallVec<[Expr; 16]>)> {
+    fn match_ite_simproc(&self, e: Expr, raw_f: Expr, raw_args: &[Expr]) -> Option<(Expr, smallvec::SmallVec<[Expr; 16]>)> {
         let (ite, dite) = (self.m.k().ite, self.m.k().dite);
-        let (f, args) = self.m.st_ref().app_args(e);
-        if let Some(c) = self.m.st_ref().const_name(f) {
-            if (c == ite || c == dite) && args.len() >= 5 {
-                return Some((f, args));
+        if !self.needs_cleanup(raw_f) {
+            let c = self.m.st_ref().const_name(raw_f)?;
+            if (c == ite || c == dite) && raw_args.len() >= 5 {
+                return Some((raw_f, smallvec::SmallVec::from_slice(raw_args)));
             }
-            if !self.is_type_annotation_const(c) {
-                return None;
-            }
+            return None;
         }
         let mut cur = e;
         let mut extra = smallvec::SmallVec::<[Expr; 4]>::new();
@@ -4696,11 +4702,14 @@ impl<C: Core> Elab<C> {
 
     /// The default simprocs leap-elab implements, by Lean's names.
     fn simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        if !matches!(self.m.st_ref().get(e), E::App(..) | E::MData(..)) {
+        let (raw_f, raw_args) = self.m.st_ref().app_args(e);
+        let raw_c = self.m.st_ref().const_name(raw_f);
+        let dirty = self.needs_cleanup(raw_f);
+        if raw_c.is_none() && !dirty {
             return Ok(None);
         }
         let (ite, dite) = (self.m.k().ite, self.m.k().dite);
-        if let Some((f, args)) = self.match_ite_simproc(e) {
+        if let Some((f, args)) = self.match_ite_simproc(e, raw_f, &raw_args) {
             let c = self.m.st_ref().const_name(f).unwrap();
             // `reduceIte`, `reduceDIte`: a condition that simplifies to `True` or `False`; on an application with
             // further arguments, the `ite` prefix, the result taking them again (`Step.addExtraArgs`).
@@ -4737,8 +4746,8 @@ impl<C: Core> Elab<C> {
                 return Ok(Some(Step::Visit(r)));
             }
         }
-        let (clean_f, clean_args) = self.app_args_let_expr(e);
-        let clean_c = self.m.st_ref().const_name(clean_f);
+        let (clean_f, clean_args) = if dirty { self.app_args_cleanup(e) } else { (raw_f, raw_args.clone()) };
+        let clean_c = if dirty { self.m.st_ref().const_name(clean_f) } else { raw_c };
         if !post {
             if clean_c == Some(self.m.k().eq) && clean_args.len() == 3 && self.native_on(ctx, "reduceCtorEq", false)
                 && let Some(r) = self.reduce_ctor_eq(e, clean_args[1], clean_args[2])?
@@ -4778,8 +4787,8 @@ impl<C: Core> Elab<C> {
         if let Some(v) = self.reduce_ctor_idx(ctx, e) {
             return Ok(Some(Step::Done(SRes::same(v))));
         }
-        let (f, args) = self.m.st_ref().app_args(e);
-        let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
+        let Some(c) = raw_c else { return Ok(None) };
+        let args = &raw_args;
         // `reduceBEq`, `reduceOrd`: by an instance's `@[method_specs]` theorems.
         if args.len() == 4 && c == self.m.n("BEq.beq") && self.simproc_listed(ctx, "reduceBEq") {
             let saved_only = ctx.simproc_only_name.take();
