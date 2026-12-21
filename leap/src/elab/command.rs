@@ -396,21 +396,18 @@ impl<C: Core> Elab<C> {
     /// `elabCommandTopLevel` records parser dependencies after elaboration of the original
     /// syntax, including its generated commands. Builtin kinds have no import dependency.
     pub(crate) fn record_used_syntax_kinds(&mut self, stx: &Syntax, builtin: &crate::name::NameSet) -> R<()> {
-        fn visit<C: Core>(el: &mut Elab<C>, stx: &Syntax, builtin: &crate::name::NameSet,
-            seen: &mut rustc_hash::FxHashSet<Name>) -> R<()> {
-            let crate::syntax::Node::Node(kind, args) = &*stx.0 else { return Ok(()) };
+        fn visit<C: Core>(el: &Elab<C>, stx: &Syntax, builtin: &crate::name::NameSet,
+            seen: &mut rustc_hash::FxHashSet<Name>, kinds: &mut Vec<Name>) {
+            let crate::syntax::Node::Node(kind, args) = &*stx.0 else { return };
             if !builtin.contains(kind) && seen.insert(*kind) && el.m.module_of(*kind).is_some_and(|m| m != el.module) {
-                // Lean checks the local extension state. A dependency
-                // recorded only by the proof is new on the main branch.
-                el.record_extra_mod_use_from_decl(*kind, true)?;
+                kinds.push(*kind);
             }
-            for arg in args { visit(el, arg, builtin, seen)?; }
-            Ok(())
+            for arg in args { visit(el, arg, builtin, seen, kinds); }
         }
-        self.with_exporting(false, |me| me.with_ref(stx, |me| {
-            visit(me, stx, builtin, &mut Default::default())?;
-            me.add_traces_as_messages(stx)
-        }))
+        let mut kinds = Vec::new();
+        visit(self, stx, builtin, &mut Default::default(), &mut kinds);
+        if kinds.is_empty() { return Ok(()); }
+        self.with_exporting(false, |me| me.lean_record_syntax_uses(&kinds, stx))
     }
 
     /// Lean's `elabCommand`: one command, its effects added to those `take_effects` returns. A command a syntax

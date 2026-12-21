@@ -3979,11 +3979,13 @@ def inductiveDocs : Command.CommandElab := fun block => Command.liftTermElabM do
     for item in block[1].getArgs do
       withoutExporting (when := isPrivateName item[0].getId) <| withRef item[1] <| addDocString item[0].getId item[2] ⟨item[3]⟩
 
-/-- Record the imported non-builtin syntax kinds of a top-level command in encounter order.
-Lean's declaration lookup also records indirect dependencies and the declaration's meta visibility. -/
-def recordUsedSyntaxKinds : Command.CommandElab := fun kinds => do
-  for id in kinds.getArgs do
-    recordExtraModUseFromDecl id.getId (isMeta := true)
+/-- Commit parser dependencies selected from the top-level command's local view.
+The checked extension may also contain uses recorded by an asynchronous proof. -/
+def recordUsedSyntaxKinds (uses : Array (ExtraModUse × Name)) : Command.CommandElab := fun _ => do
+  for (entry, hint) in uses do
+    trace[extraModUses] "recording {if entry.isExported then "public" else "private"} \
+      {if entry.isMeta then "meta" else "regular"} extra mod use {entry.module} of {hint}"
+    modifyEnv (extraModUses.addEntry · entry)
   addTraceAsMessages
 
 /-- The name of the extension of simp set `n` (`getSimpExtension?`'s `ext.ext.name`), the declaration its use records. -/

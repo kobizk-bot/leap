@@ -9394,6 +9394,41 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Syntax is recorded by the top-level command after the proof
+    /// forks. Select new entries against its local view, then apply them
+    /// to the checked extension in a single Lean command frame.
+    pub(super) fn lean_record_syntax_uses(&mut self, kinds: &[Name], stx: &crate::syntax::Syntax) -> R<()> {
+        let mut seen = rustc_hash::FxHashSet::default();
+        let mut uses = Vec::new();
+        for &kind in kinds {
+            for &key @ (module, exported, meta) in self.extra_mod_uses_entries(kind, true)?.iter() {
+                if seen.insert(key) && !self.has_extra_mod_use(module, exported, meta)? {
+                    uses.push((key, kind));
+                }
+            }
+        }
+        let Some(mut layer) = Meta::enter(self) else { return err("parser dependencies need the meta layer") };
+        let rt = &mut layer.rt;
+        let f = fun(rt, "Leap.recordUsedSyntaxKinds");
+        let entries = Obj::array_of(uses.into_iter().map(|((module, exported, meta), kind)| {
+            let name = syntax::lean_name_owned(&mut rt.host, module);
+            Obj::pair(Obj::<lean_rt::views::ExtraModUse>::new(name, exported, meta),
+                syntax::lean_name_owned(&mut rt.host, kind))
+        }));
+        let command = partial(rt, f, vec![entries.erase()]);
+        let reference = crate::syntax::Syntax::node(rt.elab().k.null, vec![]).with_ref_info(stx.synth_info());
+        let reference = syntax::to_lean_owned(&mut rt.host, &reference.to_stx());
+        let result = layer.run_lean_command(reference, |rt, spec| {
+            lean_rt::calls::run_command(rt, spec, command.clone(), Obj::<lean_rt::views::Syntax>::missing(), lean_rt::typed::Erased)
+        });
+        drop(layer);
+        match result {
+            Ok(Some(records)) => self.take_records(records),
+            Ok(None) => err("parser dependencies: unsupported syntax"),
+            Err(message) => err(message),
+        }
+    }
+
     /// Lean's `recordExtraModUseFromDecl decl isMeta` under the current exporting view: the module declaring `decl`
     /// (none of the current module), as a `meta` dependency when `is_meta` and `decl` is not itself `meta`, and the
     /// modules `indirectModUseExt` gives for `decl`, each recorded when new to the module.
