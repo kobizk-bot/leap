@@ -13,12 +13,40 @@ use std::hash::BuildHasher;
 use std::io::{self, Write};
 use std::path::PathBuf;
 
+/// The bytes of a directory part: a sidecar file mapped for the rest of the process, or this process's own.
+#[derive(Clone)]
+pub(crate) enum Bytes {
+    Mapped(&'static [u8]),
+    Own(std::sync::Arc<[u8]>),
+}
+
+impl std::ops::Deref for Bytes {
+    type Target = [u8];
+    #[inline(always)]
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Mapped(b) => b,
+            Self::Own(b) => b,
+        }
+    }
+}
+
+impl Bytes {
+    /// Release the clean pages of a mapped file, which it reads back on use. The process's own bytes have no file
+    /// to read them back from, and stay.
+    fn release_pages(&self) {
+        if let Self::Mapped(b) = self {
+            crate::region::release_arena_slice(b);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 enum FunctionSlots {
     #[default]
     Empty,
     Owned(Vec<u32>),
-    Mapped(&'static [u8]),
+    Bytes(Bytes),
 }
 
 impl FunctionSlots {
@@ -27,7 +55,7 @@ impl FunctionSlots {
         match self {
             Self::Empty => 0,
             Self::Owned(v) => v.len(),
-            Self::Mapped(b) => b.len() / 4,
+            Self::Bytes(b) => b.len() / 4,
         }
     }
 
@@ -41,7 +69,7 @@ impl FunctionSlots {
         match self {
             Self::Empty => 0,
             Self::Owned(v) => v[i],
-            Self::Mapped(b) => {
+            Self::Bytes(b) => {
                 let off = i * 4;
                 u32::from_le_bytes([b[off], b[off + 1], b[off + 2], b[off + 3]])
             }
@@ -57,8 +85,8 @@ pub(crate) struct FunctionIndex {
 
 impl FunctionIndex {
     pub(crate) fn release_pages(&self) {
-        if let FunctionSlots::Mapped(bytes) = &self.slots {
-            crate::region::release_arena_slice(bytes);
+        if let FunctionSlots::Bytes(bytes) = &self.slots {
+            bytes.release_pages();
         }
     }
 
@@ -138,12 +166,12 @@ impl FunctionIndex {
         Self { slots: FunctionSlots::Owned(slots), id_mask }
     }
 
-    fn extend_mapped_bytes(
-        prefix_slots: &'static [u8],
+    fn extend_mapped_bytes<'a>(
+        prefix_slots: &'a [u8],
         prefix_id_mask: u32,
         prefix_fns: usize,
         new_hashes: &[u64],
-    ) -> Option<(std::borrow::Cow<'static, [u8]>, u32)> {
+    ) -> Option<(std::borrow::Cow<'a, [u8]>, u32)> {
         let (id_mask, capacity) = Self::layout(prefix_fns + new_hashes.len());
         if prefix_id_mask != id_mask || prefix_slots.len() != capacity * 4 {
             return None;
@@ -170,14 +198,28 @@ impl FunctionIndex {
         Some((std::borrow::Cow::Owned(out), id_mask))
     }
 
-    fn from_mapped(bytes: &'static [u8], id_mask: u32) -> Self {
-        Self { slots: FunctionSlots::Mapped(bytes), id_mask }
+    fn from_bytes(bytes: Bytes, id_mask: u32) -> Self {
+        Self { slots: FunctionSlots::Bytes(bytes), id_mask }
+    }
+
+    /// The slots of the index of `base_fns` functions whose slots are `base` (or none) and name hashes `base_hashes`,
+    /// extended by the functions of name hashes `new_hashes` (`new_hash_bytes` little-endian), and their `id_mask`.
+    fn extended_bytes<'a>(
+        base: Option<(&'a [u8], u32)>, base_fns: usize, base_hashes: &[u8], new_hashes: &[u64], new_hash_bytes: &[u8],
+    ) -> (std::borrow::Cow<'a, [u8]>, u32) {
+        if let Some((slots, id_mask)) = base
+            && let Some(extended) = Self::extend_mapped_bytes(slots, id_mask, base_fns, new_hashes)
+        {
+            return extended;
+        }
+        let names = Self::from_hash_byte_parts(&[base_hashes, new_hash_bytes]);
+        (std::borrow::Cow::Owned(names.as_le_bytes()), names.id_mask)
     }
 
     fn as_le_bytes(&self) -> Vec<u8> {
         match &self.slots {
             FunctionSlots::Empty => Vec::new(),
-            FunctionSlots::Mapped(b) => b.to_vec(),
+            FunctionSlots::Bytes(b) => b.to_vec(),
             FunctionSlots::Owned(v) => {
                 let mut out = Vec::with_capacity(v.len() * 4);
                 for &w in v {
@@ -215,10 +257,17 @@ impl FunctionIndex {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, Copy)]
 pub(crate) struct Location {
     pub(crate) region: u32,
     offset: u64,
+}
+
+impl Location {
+    /// The module whose IR holds the object here, if it is no scalar.
+    pub(crate) fn module(self) -> Option<u32> {
+        (self.region != u32::MAX).then_some(self.region / 2)
+    }
 }
 
 pub(crate) struct Regions {
@@ -243,9 +292,23 @@ impl Regions {
         let offset = address - r.begin;
         (offset < r.size).then_some(Location { region: region.try_into().ok()?, offset: offset as u64 })
     }
+
+    /// The object (or scalar) at `loc`, which [`Regions::locate`] gave.
+    pub(crate) fn object(&self, loc: Location) -> Option<Ref<'static>> {
+        resolve_location(&self.ordered, loc.region, loc.offset)
+    }
 }
 
-const FLAT_ROW_BYTES: usize = 32;
+fn resolve_location(regions: &[Region], region: u32, offset: u64) -> Option<Ref<'static>> {
+    if region == u32::MAX {
+        return (offset == 1).then_some(Ref::scalar(0));
+    }
+    let r = regions.get(region as usize)?;
+    let off = usize::try_from(offset).ok()?;
+    r.object_at(off, 16)
+}
+
+pub(super) const FLAT_ROW_BYTES: usize = 32;
 const DIRECTORY_FORMAT_VERSION: u32 = 5;
 
 const BINDING_SHIFT: u32 = 29;
@@ -258,7 +321,7 @@ const BINDING_EXPAND: u32 = 4 << BINDING_SHIFT;
 
 /// Read-only `mmap`ped view of `ir-rows-*.bin` backing lazy chunked [`Functions`] decoding.
 pub(crate) struct MappedRows {
-    rows: &'static [u8],
+    rows: Bytes,
     regions: Box<[Region]>,
     sig_table: u16,
     signatures: &'static [u8],
@@ -284,9 +347,10 @@ impl MappedRows {
         }
     }
 
-    /// Both sidecars are whole, permanent, read-only file mappings.
+    /// Release the clean pages of the signatures sidecar, a whole, permanent, read-only file mapping, and of the rows
+    /// when they are one too ([`Bytes::release_pages`]): rows of this process's own stay.
     pub(crate) fn release_pages(&self) {
-        crate::region::release_arena_slice(self.rows);
+        self.rows.release_pages();
         crate::region::release_arena_slice(self.signatures);
     }
 
@@ -297,12 +361,7 @@ impl MappedRows {
 
     #[inline]
     fn resolve_raw(&self, region: u32, offset: u64) -> Option<Ref<'static>> {
-        if region == u32::MAX {
-            return (offset == 1).then_some(Ref::scalar(0));
-        }
-        let r = self.regions.get(region as usize)?;
-        let off = usize::try_from(offset).ok()?;
-        r.object_at(off, 16)
+        resolve_location(&self.regions, region, offset)
     }
 
     #[inline]
@@ -473,7 +532,7 @@ impl MappedRows {
     }
 }
 
-fn encode_binding<H: Host>(kind: &Kind<H>) -> (u32, bool) {
+pub(super) fn encode_binding<H: Host>(kind: &Kind<H>) -> (u32, bool) {
     match kind {
         Kind::Ir => (BINDING_IR, false),
         Kind::PrimBorrow(_) | Kind::PrimDecl(_) | Kind::PrimTyped(_) => (BINDING_REGISTERED, true),
@@ -490,7 +549,7 @@ fn encode_binding<H: Host>(kind: &Kind<H>) -> (u32, bool) {
     }
 }
 
-fn encode_flat_row(out: &mut Vec<u8>, name: Location, decl: Location, binding: u32, signature: u32) {
+pub(super) fn encode_flat_row(out: &mut Vec<u8>, name: Location, decl: Location, binding: u32, signature: u32) {
     out.extend_from_slice(&name.region.to_le_bytes());
     out.extend_from_slice(&decl.region.to_le_bytes());
     out.extend_from_slice(&name.offset.to_le_bytes());
@@ -547,7 +606,35 @@ pub(super) struct PrefixRestore {
     pub(super) extern_links: Vec<(u32, u32)>,
 }
 
+/// The directory a save extends: its functions are the first `fns` of the saved one.
+#[derive(Clone, Copy)]
+struct Base<'a> {
+    fns: usize,
+    rows: &'a [u8],
+    hashes: &'a [u8],
+    slots: &'a [u8],
+    slots_id_mask: u32,
+    signatures: &'a [u8],
+    registered_ids: &'a [u32],
+}
+
 impl PrefixRestore {
+    fn base(&self) -> Base<'_> {
+        Base {
+            fns: self.fns,
+            rows: self.rows_bytes,
+            hashes: self.hashes_bytes,
+            slots: self.slots_bytes,
+            slots_id_mask: self.slots_id_mask,
+            signatures: self.signatures,
+            registered_ids: &self.registered_ids,
+        }
+    }
+
+    pub(super) fn signatures_len(&self) -> usize {
+        self.signatures.len()
+    }
+
     fn release_hashes(&self) {
         crate::region::release_arena_slice(self.hashes_bytes);
     }
@@ -557,6 +644,42 @@ impl PrefixRestore {
         crate::region::release_arena_slice(self.hashes_bytes);
         crate::region::release_arena_slice(self.slots_bytes);
         crate::region::release_arena_slice(self.signatures);
+    }
+}
+
+/// The parts of a directory [`Cache::install`] installs.
+struct Parts<'a> {
+    rows: Bytes,
+    slots: Bytes,
+    slots_id_mask: u32,
+    signatures: &'static [u8],
+    registered_ids: &'a [u32],
+}
+
+/// A directory this process links and has not published: the restored prefix's functions and those the imports add,
+/// which [`Cache::install_private`] installs so that linking records its changes of them as a change of any imported
+/// function. Its signatures are the published sidecar's, mapped once: a published directory takes their table.
+pub(super) struct Private {
+    fns: usize,
+    rows: std::sync::Arc<[u8]>,
+    hashes: Vec<u8>,
+    slots: std::sync::Arc<[u8]>,
+    slots_id_mask: u32,
+    signatures: &'static [u8],
+    registered_ids: Vec<u32>,
+}
+
+impl Private {
+    fn base(&self) -> Base<'_> {
+        Base {
+            fns: self.fns,
+            rows: &self.rows,
+            hashes: &self.hashes,
+            slots: &self.slots,
+            slots_id_mask: self.slots_id_mask,
+            signatures: self.signatures,
+            registered_ids: &self.registered_ids,
+        }
     }
 }
 
@@ -762,28 +885,16 @@ impl Cache {
         } else {
             &[]
         };
-        let regions = Regions::new(im);
-        let sig_table = crate::ir::register_packed_signatures(signatures);
-        let mapped = MappedRows {
-            rows: rows_bytes,
-            regions: regions.ordered.into_boxed_slice(),
-            sig_table,
+        let parts = Parts {
+            rows: Bytes::Mapped(rows_bytes),
+            slots: Bytes::Mapped(slots_bytes),
+            slots_id_mask: dir.slots_file.2,
             signatures,
-            len: n,
-            allowed_modules: None,
+            registered_ids: &dir.registered_ids,
         };
-        let mut registered = FxHashMap::with_capacity_and_hasher(dir.registered_ids.len(), Default::default());
-        for &id in &dir.registered_ids {
-            let base = (id as usize) * FLAT_ROW_BYTES;
-            let chunk = &rows_bytes[base..base + FLAT_ROW_BYTES];
-            let name_region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-            let name_offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
-            let Some(raw_name) = mapped.resolve_raw(name_region, name_offset) else { return Ok(None) };
-            let Ok(name) = raw_name.downcast::<crate::views::Name>() else { return Ok(None) };
-            registered.insert(id, rt.registered_kind(name));
+        if !Self::install(rt, im, parts) {
+            return Ok(None);
         }
-        rt.install_mapped_imports(mapped, registered);
-        rt.imported_names = FunctionIndex::from_mapped(slots_bytes, dir.slots_file.2);
         rt.inits = dir.inits;
         rt.init_order = dir.init_order;
         rt.init_origins = dir.init_origins;
@@ -807,13 +918,43 @@ impl Cache {
         }))
     }
 
+    /// Install the directory of `parts` over `rt`, validating its registered functions' names first: false, with `rt`
+    /// untouched, when one is not a name.
+    fn install<H: Host>(rt: &mut Rt<H>, im: &Images, parts: Parts<'_>) -> bool {
+        let n = parts.rows.len() / FLAT_ROW_BYTES;
+        let regions = Regions::new(im).ordered.into_boxed_slice();
+        let mut registered = FxHashMap::with_capacity_and_hasher(parts.registered_ids.len(), Default::default());
+        for &id in parts.registered_ids {
+            let base = (id as usize) * FLAT_ROW_BYTES;
+            let chunk = &parts.rows[base..base + FLAT_ROW_BYTES];
+            let name_region = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            let name_offset = u64::from_le_bytes([chunk[8], chunk[9], chunk[10], chunk[11], chunk[12], chunk[13], chunk[14], chunk[15]]);
+            let Some(raw_name) = resolve_location(&regions, name_region, name_offset) else { return false };
+            let Ok(name) = raw_name.downcast::<crate::views::Name>() else { return false };
+            registered.insert(id, rt.registered_kind(name));
+        }
+        // The process registers a signatures mapping once: another install of the same mapping reuses its table.
+        let sig_table = crate::ir::register_packed_signatures(parts.signatures);
+        let mapped = MappedRows {
+            rows: parts.rows,
+            regions,
+            sig_table,
+            signatures: parts.signatures,
+            len: n,
+            allowed_modules: None,
+        };
+        rt.install_mapped_imports(mapped, registered);
+        rt.imported_names = FunctionIndex::from_bytes(parts.slots, parts.slots_id_mask);
+        true
+    }
+
     /// Once the sidecars are published, the linking process can use the same
     /// lazy directory as readers. Keep the linked functions until every mapping
     /// is ready since cache pruning can race publication.
     pub(super) fn save_and_map<H: Host>(
         &self, rt: &mut Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
     ) -> Result<bool, Error> {
-        let dir = self.save(rt, im, prefix, exports)?;
+        let dir = self.save(rt, im, prefix.map(PrefixRestore::base), exports)?;
         if let Some(p) = prefix {
             p.release_hashes();
         }
@@ -825,17 +966,119 @@ impl Cache {
         Ok(mapped)
     }
 
+    /// Install over `rt` the directory of its functions (a restored prefix's, or none) and those `scanned` adds,
+    /// with `scanned`'s `@[export]` links. `None`, with `rt` untouched, when the signatures sidecar cannot be published
+    /// beside the directory (a pruning process removed it).
+    pub(super) fn install_private<H: Host>(
+        &self, rt: &mut Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, scanned: super::scan::Scanned<H>,
+    ) -> Result<Option<Private>, Error> {
+        let base = prefix.map(PrefixRestore::base);
+        let prefix_fns = base.map_or(0, |b| b.fns);
+        debug_assert_eq!(rt.fns.len(), prefix_fns);
+        let Some((sig_hash, sig_len)) =
+            write_sidecar_parts(&self.path, "ir-signatures", &[base.map_or(&[][..], |b| b.signatures), &scanned.signatures])?
+        else {
+            return Ok(None);
+        };
+        let sig_path = sidecar_path_beside(&self.path, "ir-signatures", &sig_hash);
+        let Some(signatures) = map_readonly_file(&sig_path, sig_len, true)? else { return Ok(None) };
+        drop(scanned.signatures);
+        let n = prefix_fns + scanned.hashes.len();
+        let mut rows = Vec::with_capacity(n * FLAT_ROW_BYTES);
+        rows.extend_from_slice(base.map_or(&[][..], |b| b.rows));
+        rows.extend_from_slice(&scanned.rows);
+        drop(scanned.rows);
+        let new_hash_bytes: Vec<u8> = scanned.hashes.iter().flat_map(|h| h.to_le_bytes()).collect();
+        let prefix_hashes = base.map_or(&[][..], |b| b.hashes);
+        let (slots, slots_id_mask) = FunctionIndex::extended_bytes(
+            base.map(|b| (b.slots, b.slots_id_mask)), prefix_fns, prefix_hashes, &scanned.hashes, &new_hash_bytes,
+        );
+        let slots: std::sync::Arc<[u8]> = slots.into();
+        let mut hashes = Vec::with_capacity(n * 8);
+        hashes.extend_from_slice(prefix_hashes);
+        hashes.extend_from_slice(&new_hash_bytes);
+        drop(new_hash_bytes);
+        let mut registered_ids = base.map_or_else(Vec::new, |b| b.registered_ids.to_vec());
+        let mut registered = FxHashMap::with_capacity_and_hasher(registered_ids.len() + scanned.registered.len(), Default::default());
+        for &id in &registered_ids {
+            let name = rt.fns.imported_name(id as usize);
+            registered.insert(id, rt.registered_kind(name));
+        }
+        for (id, kind, host) in scanned.registered {
+            registered_ids.push(id);
+            registered.insert(id, (kind, host));
+        }
+        let rows: std::sync::Arc<[u8]> = rows.into();
+        let sig_table = crate::ir::register_packed_signatures(signatures);
+        let mapped = MappedRows {
+            rows: Bytes::Own(rows.clone()),
+            regions: Regions::new(im).ordered.into_boxed_slice(),
+            sig_table,
+            signatures,
+            len: n,
+            allowed_modules: None,
+        };
+        rt.extend_mapped_imports(mapped, registered);
+        rt.imported_names = FunctionIndex::from_bytes(Bytes::Own(slots.clone()), slots_id_mask);
+        for (id, imp) in scanned.exports {
+            rt.export(id, imp);
+        }
+        Ok(Some(Private { fns: n, rows, hashes, slots, slots_id_mask, signatures, registered_ids }))
+    }
+
+    /// Publish the directory `private` linked, with the changes `rt` made to its functions, and install it over `rt`:
+    /// the published one, or `private` with the changes when a pruning process removed the directory meanwhile.
+    pub(super) fn publish_private<H: Host>(
+        &self, rt: &mut Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, private: Private, exports: Vec<(String, u32)>,
+    ) -> Result<(), Error> {
+        debug_assert!(rt.fns.added_slice().is_empty());
+        let dir = self.save(rt, im, Some(private.base()), exports)?;
+        // The private directory holds the prefix's parts: its mappings are unused.
+        if let Some(p) = prefix {
+            p.release_all_pages();
+        }
+        if let Some(dir) = dir {
+            debug_assert_eq!(dir.signatures.1, private.signatures.len() as u64);
+            let rows = map_readonly_file(&sidecar_path_beside(&self.path, "ir-rows", &dir.rows_file.0), dir.rows_file.1, true)?;
+            let slots = map_readonly_file(&sidecar_path_beside(&self.path, "ir-slots", &dir.slots_file.0), dir.slots_file.1, true)?;
+            if let (Some(rows), Some(slots)) = (rows, slots) {
+                let parts = Parts {
+                    rows: Bytes::Mapped(rows),
+                    slots: Bytes::Mapped(slots),
+                    slots_id_mask: dir.slots_file.2,
+                    signatures: private.signatures,
+                    registered_ids: &dir.registered_ids,
+                };
+                if Self::install(rt, im, parts) {
+                    return Ok(());
+                }
+            }
+        }
+        let (rows, registered_ids) = patch_rows(rt, &private.rows, private.registered_ids)?;
+        let parts = Parts {
+            rows: Bytes::Own(rows.into()),
+            slots: Bytes::Own(private.slots),
+            slots_id_mask: private.slots_id_mask,
+            signatures: private.signatures,
+            registered_ids: &registered_ids,
+        };
+        if !Self::install(rt, im, parts) {
+            return Err(Error::Format("linked IR function name is not a name".into()));
+        }
+        Ok(())
+    }
+
     fn save<H: Host>(
-        &self, rt: &Rt<H>, im: &Images, prefix: Option<&PrefixRestore>, exports: Vec<(String, u32)>,
+        &self, rt: &Rt<H>, im: &Images, base: Option<Base<'_>>, exports: Vec<(String, u32)>,
     ) -> Result<Option<Directory>, Error> {
-        let prefix_fns = prefix.map_or(0, |p| p.fns);
+        let prefix_fns = base.map_or(0, |b| b.fns);
         debug_assert_eq!(rt.fns.imported_len(), prefix_fns);
         let added = rt.fns.added_slice();
         let n = prefix_fns + added.len();
         debug_assert_eq!(n, rt.fns.len());
-        let prefix_sig = prefix.map_or(&[][..], |p| p.signatures);
-        let prefix_rows = prefix.map_or(&[][..], |p| p.rows_bytes);
-        let prefix_hashes = prefix.map_or(&[][..], |p| p.hashes_bytes);
+        let prefix_sig = base.map_or(&[][..], |b| b.signatures);
+        let prefix_rows = base.map_or(&[][..], |b| b.rows);
+        let prefix_hashes = base.map_or(&[][..], |b| b.hashes);
         let mut new_packed = Vec::new();
         let mut new_rows_bytes = Vec::with_capacity(added.len() * FLAT_ROW_BYTES);
         let mut new_hashes = Vec::with_capacity(added.len());
@@ -868,40 +1111,15 @@ impl Cache {
             return Ok(None);
         };
         drop(new_packed);
-        let mut registered_ids = prefix.map_or_else(Vec::new, |p| p.registered_ids.clone());
+        let mut registered_ids = base.map_or_else(Vec::new, |b| b.registered_ids.to_vec());
         let rows_file = if rt.fns.changed_is_empty() {
             let Some(file) = write_sidecar_parts(&self.path, "ir-rows", &[prefix_rows, &new_rows_bytes])? else {
                 return Ok(None);
             };
             file
         } else {
-            let mut patched_prefix = prefix_rows.to_vec();
-            let mut registered_dirty = false;
-            for (id, f) in rt.fns.changed_iter() {
-                if f.head.is_none() {
-                    return Err(Error::Format("imported IR function missing head".into()));
-                }
-                let (binding, is_registered) = encode_binding(&f.kind);
-                let off = (id as usize) * FLAT_ROW_BYTES + 28;
-                let old_binding = u32::from_le_bytes([
-                    patched_prefix[off], patched_prefix[off + 1], patched_prefix[off + 2], patched_prefix[off + 3],
-                ]);
-                let was_registered = (old_binding & !BINDING_PAYLOAD_MASK) == BINDING_REGISTERED;
-                patched_prefix[off..off + 4].copy_from_slice(&binding.to_le_bytes());
-                if was_registered && !is_registered {
-                    if let Some(pos) = registered_ids.iter().position(|&r| r == id) {
-                        registered_ids.swap_remove(pos);
-                        registered_dirty = true;
-                    }
-                } else if !was_registered && is_registered {
-                    registered_ids.push(id);
-                    registered_dirty = true;
-                }
-            }
-            if registered_dirty {
-                registered_ids.sort_unstable();
-                registered_ids.dedup();
-            }
+            let patched_prefix;
+            (patched_prefix, registered_ids) = patch_rows(rt, prefix_rows, registered_ids)?;
             let Some(file) = write_sidecar_parts(&self.path, "ir-rows", &[&patched_prefix, &new_rows_bytes])? else {
                 return Ok(None);
             };
@@ -912,19 +1130,10 @@ impl Cache {
         let Some(hashes_file) = write_sidecar_parts(&self.path, "ir-hashes", &[prefix_hashes, &new_hashes_bytes])? else {
             return Ok(None);
         };
-        let slots_file = if let Some(p) = prefix
-            && let Some((slots_bytes, slots_id_mask)) =
-                FunctionIndex::extend_mapped_bytes(p.slots_bytes, p.slots_id_mask, prefix_fns, &new_hashes)
-        {
-            let Some((hash, len)) = write_sidecar_parts(&self.path, "ir-slots", &[&slots_bytes])? else {
-                return Ok(None);
-            };
-            (hash, len, slots_id_mask)
-        } else {
-            let names = FunctionIndex::from_hash_byte_parts(&[prefix_hashes, &new_hashes_bytes]);
-            let slots_id_mask = names.id_mask;
-            let slots_bytes = names.as_le_bytes();
-            drop(names);
+        let slots_file = {
+            let (slots_bytes, slots_id_mask) = FunctionIndex::extended_bytes(
+                base.map(|b| (b.slots, b.slots_id_mask)), prefix_fns, prefix_hashes, &new_hashes, &new_hashes_bytes,
+            );
             let Some((hash, len)) = write_sidecar_parts(&self.path, "ir-slots", &[&slots_bytes])? else {
                 return Ok(None);
             };
@@ -974,6 +1183,37 @@ impl Cache {
         }
         Ok(Some(dir))
     }
+}
+
+/// `rows` with the bindings of the functions `rt` changed patched in, and `registered_ids`, sorted, with those whose
+/// binding turned registered or not.
+fn patch_rows<H: Host>(rt: &Rt<H>, rows: &[u8], mut registered_ids: Vec<u32>) -> Result<(Vec<u8>, Vec<u32>), Error> {
+    let mut patched = rows.to_vec();
+    let mut registered_dirty = false;
+    for (id, f) in rt.fns.changed_iter() {
+        if f.head.is_none() {
+            return Err(Error::Format("imported IR function missing head".into()));
+        }
+        let (binding, is_registered) = encode_binding(&f.kind);
+        let off = (id as usize) * FLAT_ROW_BYTES + 28;
+        let old_binding = u32::from_le_bytes([patched[off], patched[off + 1], patched[off + 2], patched[off + 3]]);
+        let was_registered = (old_binding & !BINDING_PAYLOAD_MASK) == BINDING_REGISTERED;
+        patched[off..off + 4].copy_from_slice(&binding.to_le_bytes());
+        if was_registered && !is_registered {
+            if let Some(pos) = registered_ids.iter().position(|&r| r == id) {
+                registered_ids.swap_remove(pos);
+                registered_dirty = true;
+            }
+        } else if !was_registered && is_registered {
+            registered_ids.push(id);
+            registered_dirty = true;
+        }
+    }
+    if registered_dirty {
+        registered_ids.sort_unstable();
+        registered_ids.dedup();
+    }
+    Ok((patched, registered_ids))
 }
 
 /// A content-addressed sidecar file `<prefix>-<hash>.bin` beside `dir_path`.
@@ -1223,11 +1463,15 @@ mod tests {
     }
 
     fn mk_test_extern(name: &str) -> Obj<crate::views::IrDecl> {
+        mk_test_extern_sym(name, "c_bar")
+    }
+
+    fn mk_test_extern_sym(name: &str, sym: &str) -> Obj<crate::views::IrDecl> {
         use crate::view::{Array, List, Nat, Str};
         use crate::views::{IrDecl, IrParam, IrType, Name};
         let p = Obj::<IrParam>::new(Obj::<Nat>::small(0), true, Obj::<IrType>::object());
         let xs: Obj<Array<IrParam>> = Obj::array([p.erase()].into_iter()).downcast().unwrap();
-        let entry = Obj::ctor(2, [Obj::<Name>::of_str("all").erase(), Obj::<Str>::string_of("c_bar").erase()], 0);
+        let entry = Obj::ctor(2, [Obj::<Name>::of_str("all").erase(), Obj::<Str>::string_of(sym).erase()], 0);
         let nil: Obj<List<Any>> = Obj::scalar(0).downcast().unwrap();
         let entries = Obj::<List<Any>>::cons(entry, nil);
         Obj::<IrDecl>::extern_(Obj::<Name>::of_str(name), xs, Obj::<IrType>::object(), entries)
@@ -1405,6 +1649,318 @@ mod tests {
         assert!(matches!(rt_fb.fns[baz_red_id as usize].kind, Kind::Expand(id) if id == baz_id));
         assert_eq!(rt_fb.find_str("Test.BarImpl"), Some(bar_impl_id));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A module's image whose `ModuleData` holds the IR declarations `decls` and the `exportAttr`, `builtinInitAttr`
+    /// and `regularInitAttr` entries `(declaration, value)` (an initializer `None` is the anonymous name).
+    struct Fixture<'a> {
+        decls: Vec<Obj<crate::views::IrDecl>>,
+        exports: &'a [(&'a str, &'a str)],
+        builtin_inits: &'a [(&'a str, Option<&'a str>)],
+        regular_inits: &'a [(&'a str, Option<&'a str>)],
+    }
+
+    fn module_image(path: &std::path::Path, base: usize, f: Fixture<'_>) -> Region {
+        use crate::views::Name;
+        let pair = |a: Obj, b: Obj| Obj::ctor(0, [a, b], 0);
+        let name = |n: &str| Obj::<Name>::of_str(n).erase();
+        let inits = |es: &[(&str, Option<&str>)]| {
+            Obj::array(es.iter().map(|&(d, i)| pair(name(d), i.map_or_else(|| Obj::scalar(0), name))).collect::<Vec<_>>().into_iter())
+        };
+        let entries = [
+            ("Lean.IR.declMapExt", Obj::array(f.decls.into_iter().map(Obj::erase))),
+            ("Lean.exportAttr", Obj::array(f.exports.iter().map(|&(d, sym)| pair(name(d), name(sym))).collect::<Vec<_>>().into_iter())),
+            ("Lean.builtinInitAttr", inits(f.builtin_inits)),
+            ("Lean.regularInitAttr", inits(f.regular_inits)),
+        ];
+        let entries = Obj::array(entries.into_iter().map(|(ext, es)| pair(name(ext), es)));
+        let empty = || Obj::array(std::iter::empty());
+        let root = Obj::ctor(0, [empty(), empty(), empty(), empty(), entries], 0);
+        let mut compactor = crate::region::Compactor::new(base, Vec::new());
+        let mut no_ext = |_: Ref<'_>| -> Result<Obj, String> { Err("unexpected external".into()) };
+        compactor.save(path, root.borrow(), &mut no_ext, None).unwrap();
+        crate::region::read(path, &[]).unwrap()
+    }
+
+    fn dummy_prim(_: &mut Rt<NoHost>, _: &[u64]) -> crate::interp::R<u64> { Ok(1) }
+
+    static TYPED_OK: crate::typed::Sig = crate::typed::Sig { params: &[crate::typed::Pass::Borrowed], result: crate::typed::Pass::Owned };
+    static TYPED_BAD: crate::typed::Sig = crate::typed::Sig { params: &[crate::typed::Pass::Owned], result: crate::typed::Pass::Owned };
+
+    fn fixture_setup(rt: &mut Rt<NoHost>) {
+        rt.over("Test.Baz", dummy_prim, crate::interp::Own::Borrow);
+        rt.over("Test.Qux", dummy_prim, crate::interp::Own::Borrow);
+        rt.over("Test.HostExt", dummy_prim, crate::interp::Own::Borrow);
+        // A runtime primitive on an `fdecl` leaves it IR; on an `extern` it is the function.
+        rt.prim("Test.PrimFdecl", dummy_prim, crate::interp::Own::Borrow);
+        rt.prim("Test.PrimExt", dummy_prim, crate::interp::Own::Decl);
+        rt.prim("Test.Typed", dummy_prim, crate::interp::Own::Typed(&TYPED_OK));
+    }
+
+    /// Three modules: `ModA` (a prefix), `ModB` and `ModC`, covering duplicates, `_redArg` variants of replaced
+    /// functions, old and new `@[export]` symbols and initializers of both kinds.
+    fn fixture_regions(dir: &std::path::Path, base: usize, conflicting_export: bool) -> [Region; 3] {
+        let a = module_image(&dir.join("a.ir"), base, Fixture {
+            decls: vec![
+                mk_test_fdecl("Test.Foo"),
+                mk_test_extern_sym("Test.Bar", "c_bar"),
+                mk_test_fdecl("Test.Baz._redArg"),
+                mk_test_fdecl("Test.OldImpl"),
+                mk_test_extern_sym("Test.UsesOld", "c_old"),
+                mk_test_fdecl("Test.PrimFdecl"),
+                mk_test_extern_sym("Test.PrimExt", "c_prim"),
+                mk_test_extern_sym("Test.Typed", "c_typed"),
+                mk_test_fdecl("Test.initA"),
+                mk_test_fdecl("Test.initA.init"),
+                mk_test_fdecl("Test.regA"),
+                mk_test_fdecl("Test.regA.init"),
+            ],
+            exports: &[("Test.OldImpl", "c_old")],
+            builtin_inits: &[("Test.initA", Some("Test.initA.init"))],
+            regular_inits: &[("Test.regA", Some("Test.regA.init"))],
+        });
+        let b_exports: &[(&str, &str)] = if conflicting_export {
+            &[("Test.BarImpl", "c_bar"), ("Test.NewImpl", "c_old")]
+        } else {
+            &[("Test.BarImpl", "c_bar"), ("Test.NewImpl", "c_new")]
+        };
+        let b = module_image(&dir.join("b.ir"), base + 0x100_0000, Fixture {
+            decls: vec![
+                mk_test_fdecl("Test.BarImpl"),
+                mk_test_fdecl("Test.Baz"),
+                mk_test_fdecl("Test.Foo"),
+                mk_test_fdecl("Test.NewImpl"),
+                mk_test_extern_sym("Test.NewExt", "c_old"),
+                mk_test_extern_sym("Test.UsesNew", "c_new"),
+                mk_test_extern_sym("Test.HostExt", "c_new"),
+                mk_test_fdecl("Test.Qux"),
+                mk_test_fdecl("Test.Qux._redArg"),
+                mk_test_fdecl("Test.initB"),
+                mk_test_fdecl("Test.regB"),
+                mk_test_fdecl("Test.regB.init"),
+            ],
+            exports: b_exports,
+            builtin_inits: &[("Test.initB", None)],
+            regular_inits: &[("Test.regB", Some("Test.regB.init"))],
+        });
+        let c = module_image(&dir.join("c.ir"), base + 0x200_0000, Fixture {
+            decls: vec![mk_test_fdecl("Test.Foo"), mk_test_fdecl("Test.Marked"), mk_test_extern_sym("Test.Bar", "c_bar"), mk_test_fdecl("Test.initC")],
+            exports: &[],
+            builtin_inits: &[("Test.initC", None)],
+            regular_inits: &[],
+        });
+        [a, b, c]
+    }
+
+    fn fixture_images(regions: &[Region], cache: &std::path::Path, search: &[PathBuf]) -> Images {
+        let specs: Vec<(String, Region, [u8; 32])> = regions.iter().enumerate()
+            .map(|(i, &r)| (format!("Mod{i}"), r, *blake3::hash(format!("olean-{i}").as_bytes()).as_bytes())).collect();
+        let specs: Vec<(&str, Region, [u8; 32])> = specs.iter().map(|(n, r, f)| (n.as_str(), *r, *f)).collect();
+        let mut im = Images::from_test_ir_regions(&specs);
+        std::fs::create_dir_all(cache).unwrap();
+        im.registration_cache = Some((cache.join("ir-functions.bin"), blake3::hash(format!("id-{}", regions.len()).as_bytes())));
+        im.startup_search_dirs = search.to_vec();
+        im
+    }
+
+    /// Link `im`'s imports as `load` does, through the private directory (`fast`) or a function each.
+    fn link_as(im: &Images, first: &[bool], fast: bool) -> (Rt<NoHost>, Cache, Option<PrefixRestore>, super::super::Linked) {
+        let mut rt = Rt::new(NoHost);
+        crate::prims::register(&mut rt);
+        fixture_setup(&mut rt);
+        let cache = Cache::new(&rt, im, first).unwrap();
+        assert!(!cache.restore(&mut rt, im).unwrap());
+        let prefix = cache.restore_prefix(&mut rt, im).unwrap();
+        assert!(rt.links_directory_privately());
+        let linked = super::super::link(&mut rt, im, first, fast.then_some(&cache), prefix.as_ref()).unwrap();
+        assert_eq!(linked.private.is_some(), fast);
+        (rt, cache, prefix, linked)
+    }
+
+    fn load_as(im: &Images, first: &[bool], fast: bool) -> Rt<NoHost> {
+        let (mut rt, cache, prefix, linked) = link_as(im, first, fast);
+        super::super::publish(&mut rt, im, Some(&cache), prefix.as_ref(), linked).unwrap();
+        rt
+    }
+
+    /// Each function's name, binding, whether the host replaces it and whether it has a declaration.
+    fn functions(rt: &Rt<NoHost>) -> Vec<(String, u32, bool, bool)> {
+        (0..rt.fns.len()).map(|id| {
+            let f = &rt.fns[id];
+            (f.name().to_string(), encode_binding(&f.kind).0, f.host, f.head.is_some())
+        }).collect()
+    }
+
+    fn startup_state(rt: &Rt<NoHost>) -> impl PartialEq + std::fmt::Debug + use<> {
+        let sorted = |m: &FxHashMap<u32, u32>| { let mut v: Vec<_> = m.iter().map(|(&a, &b)| (a, b)).collect(); v.sort_unstable(); v };
+        let mut exports: Vec<_> = rt.export_symbols.iter().map(|(s, &id)| (s.clone(), id)).collect();
+        exports.sort_unstable();
+        (functions(rt), sorted(&rt.inits), rt.init_order.clone(), rt.init_origins.clone(), sorted(&rt.reduced_original),
+            sorted(&rt.exported_original), exports, rt.ir_dup_collisions.clone(), rt.extern_links.clone())
+    }
+
+    fn directory_files(cache: &std::path::Path) -> Vec<(String, Vec<u8>)> {
+        let d = read_dir_record(&cache.join("ir-functions.bin"));
+        let mut files = vec![("ir-functions.bin".to_string(), std::fs::read(cache.join("ir-functions.bin")).unwrap())];
+        for (prefix, hash) in [("ir-rows", d.rows_file.0), ("ir-hashes", d.hashes_file.0), ("ir-slots", d.slots_file.0), ("ir-signatures", d.signatures.0)] {
+            let path = sidecar_path_beside(&cache.join("ir-functions.bin"), prefix, &hash);
+            files.push((path.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(path).unwrap()));
+        }
+        files
+    }
+
+    /// From the same starting point (none, a restored prefix, marked modules), the private directory publishes the
+    /// same bytes as linking a function per declaration, and leaves the same runtime.
+    #[test]
+    fn private_directory_matches_eager_link() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-private-oracle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for conflicting in [false, true] {
+            let sub = dir.join(format!("c{}", conflicting as u8));
+            std::fs::create_dir_all(&sub).unwrap();
+            let base = if conflicting { 0x3800_0000 } else { 0x3000_0000 };
+            let regions = fixture_regions(&sub, base, conflicting);
+            let root = sub.join("startup");
+            // The prefix `[ModA]`, through the private directory.
+            let im_a = fixture_images(&regions[..1], &root.join("a"), &[]);
+            let rt_a = load_as(&im_a, &[false], true);
+            drop(rt_a);
+            let cases: [(&str, &[bool], &[PathBuf]); 3] = [
+                ("cold", &[false, false, false], &[]),
+                ("prefix", &[false, false, false], std::slice::from_ref(&root)),
+                ("marked", &[false, false, true], std::slice::from_ref(&root)),
+            ];
+            for (case, first, search) in cases {
+                let mut published = Vec::new();
+                let mut states = Vec::new();
+                for fast in [false, true] {
+                    let cache = sub.join(format!("{case}-{}", if fast { "fast" } else { "eager" }));
+                    let im = fixture_images(&regions, &cache, search);
+                    let (mut rt, c, prefix, linked) = link_as(&im, first, fast);
+                    assert_eq!(prefix.is_some(), case == "prefix", "{case}");
+                    super::super::publish(&mut rt, &im, Some(&c), prefix.as_ref(), linked).unwrap();
+                    published.push(directory_files(&cache));
+                    states.push(startup_state(&rt));
+                    // Restoring the published directory gives the same runtime.
+                    let mut restored = Rt::new(NoHost);
+                    crate::prims::register(&mut restored);
+                    fixture_setup(&mut restored);
+                    let c = Cache::new(&restored, &im, first).unwrap();
+                    assert!(c.restore(&mut restored, &im).unwrap());
+                    restored.fns.finish_imports();
+                    assert_eq!(startup_state(&restored), startup_state(&rt), "{case}");
+                }
+                assert_eq!(published[0], published[1], "{case}: published directories differ");
+                assert_eq!(states[0], states[1], "{case}: runtimes differ");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The private directory links the same functions whether a prefix directory is restored or not.
+    #[test]
+    fn private_directory_cold_matches_prefix_extension() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-private-cold-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions = fixture_regions(&dir, 0x4000_0000, false);
+        let root = dir.join("startup");
+        drop(load_as(&fixture_images(&regions[..1], &root.join("a"), &[]), &[false], true));
+        let im_cold = fixture_images(&regions, &dir.join("cold"), &[]);
+        let im_ext = fixture_images(&regions, &dir.join("ext"), std::slice::from_ref(&root));
+        let (mut rt_ext, c, prefix, linked) = link_as(&im_ext, &[false; 3], true);
+        assert!(prefix.as_ref().is_some_and(|p| p.modules == 1));
+        super::super::publish(&mut rt_ext, &im_ext, Some(&c), prefix.as_ref(), linked).unwrap();
+        let rt_cold = load_as(&im_cold, &[false; 3], true);
+        assert_eq!(startup_state(&rt_cold), startup_state(&rt_ext));
+        let (d_cold, d_ext) = (read_dir_record(&dir.join("cold/ir-functions.bin")), read_dir_record(&dir.join("ext/ir-functions.bin")));
+        assert_eq!((d_cold.rows_file, d_cold.hashes_file, d_cold.slots_file, d_cold.signatures),
+            (d_ext.rows_file, d_ext.hashes_file, d_ext.slots_file, d_ext.signatures));
+        assert_eq!(d_cold.registered_ids, d_ext.registered_ids);
+
+        // What the fixture links: duplicates go to their first declaration, `_redArg` variants of replaced functions
+        // expand to them, externs alias their `@[export]` implementations (an earlier module's too), and the
+        // initializers keep the builtin ones first.
+        let rt = rt_cold;
+        let id = |n: &str| rt.find_str(n).unwrap_or_else(|| panic!("{n}"));
+        let kind = |n: &str| &rt.fns[id(n) as usize].kind;
+        assert!(matches!(kind("Test.Bar"), Kind::Alias(i) if *i == id("Test.BarImpl")));
+        assert!(matches!(kind("Test.UsesOld"), Kind::Alias(i) if *i == id("Test.OldImpl")));
+        assert!(matches!(kind("Test.UsesNew"), Kind::Alias(i) if *i == id("Test.NewImpl")));
+        assert!(matches!(kind("Test.Baz._redArg"), Kind::Expand(i) if *i == id("Test.Baz")));
+        assert!(matches!(kind("Test.Qux._redArg"), Kind::Expand(i) if *i == id("Test.Qux")));
+        assert!(matches!(kind("Test.PrimFdecl"), Kind::Ir));
+        assert!(kind("Test.PrimExt").is_prim() && kind("Test.Typed").is_prim() && kind("Test.HostExt").is_prim());
+        assert!(rt.fns[id("Test.HostExt") as usize].host);
+        assert_eq!(rt.exported_original.get(&id("Test.HostExt")), Some(&id("Test.NewImpl")));
+        assert_eq!(rt.reduced_original.get(&id("Test.Baz")), Some(&id("Test.Baz._redArg")));
+        assert_eq!(rt.init_order, vec![id("Test.initA"), id("Test.initB"), id("Test.initC"), id("Test.regA"), id("Test.regB")]);
+        assert_eq!(rt.ir_dup_collisions, vec![(0, 1), (0, 2)]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When a pruning process removes the cache directory before the private directory is published, the runtime
+    /// keeps the private one with every binding linking made, and so does a runtime sharing its imports.
+    #[test]
+    fn private_directory_survives_pruning() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-private-pruned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions = fixture_regions(&dir, 0x4800_0000, false);
+        let cache = dir.join("pruned");
+        let im = fixture_images(&regions, &cache, &[]);
+        let expected = startup_state(&load_as(&fixture_images(&regions, &dir.join("kept"), &[]), &[false; 3], false));
+        let (mut rt, c, prefix, linked) = link_as(&im, &[false; 3], true);
+        assert!(!cache.join("ir-functions.bin").exists(), "linking publishes no function table");
+        std::fs::remove_dir_all(&cache).unwrap();
+        super::super::publish(&mut rt, &im, Some(&c), prefix.as_ref(), linked).unwrap();
+        assert!(!cache.join("ir-functions.bin").exists());
+        rt.release_directory_pages();
+        assert_eq!(startup_state(&rt), expected);
+        let (shared, _) = super::super::load_shared(NoHost, im.clone(), rt.shared_imports(), fixture_setup);
+        let id = |n: &str| shared.find_str(n).unwrap();
+        assert!(matches!(shared.fns[id("Test.Bar") as usize].kind, Kind::Alias(i) if i == id("Test.BarImpl")));
+        assert!(matches!(shared.fns[id("Test.Qux._redArg") as usize].kind, Kind::Expand(i) if i == id("Test.Qux")));
+        assert_eq!(functions(&shared), functions(&rt));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A typed primitive whose signature disagrees with its declaration fails the load before anything is published.
+    #[test]
+    fn private_directory_refuses_typed_signature_mismatch() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-private-typed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions = fixture_regions(&dir, 0x5000_0000, false);
+        let cache = dir.join("typed");
+        let im = fixture_images(&regions, &cache, &[]);
+        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            super::super::load(NoHost, im.clone(), &[], fixture_setup_typed_bad)
+        }));
+        let message = failed.err().and_then(|e| e.downcast::<String>().ok()).expect("a refused load");
+        assert!(message.contains("primitive Test.Typed:"), "{message}");
+        assert!(std::fs::read_dir(&cache).unwrap().next().is_none(), "published before refusing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn fixture_setup_typed_bad(rt: &mut Rt<NoHost>) {
+        rt.prim("Test.Typed", dummy_prim, crate::interp::Own::Typed(&TYPED_BAD));
+    }
+
+    /// `load` links a miss privately and restores what it published.
+    #[test]
+    fn load_publishes_private_directory_and_restores_it() {
+        let dir = std::env::temp_dir().join(format!("leap-rt-private-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let regions = fixture_regions(&dir, 0x5800_0000, false);
+        let im = fixture_images(&regions, &dir.join("load"), &[]);
+        let (miss, _) = super::super::load(NoHost, im.clone(), &[], fixture_setup).unwrap();
+        assert!(dir.join("load/ir-functions.bin").exists());
+        let (hit, _) = super::super::load(NoHost, im.clone(), &[], fixture_setup).unwrap();
+        assert_eq!(startup_state(&miss), startup_state(&hit));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
