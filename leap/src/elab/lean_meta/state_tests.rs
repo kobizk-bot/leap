@@ -2093,7 +2093,7 @@ fn restored_level_inputs_are_revisited_in_cached_contexts() {
                     for warm in [false, true] {
                         let active = if warm { &base } else { &first };
                         match source {
-                            "live" => { terms::instantiate_live_mvars(rt, active.borrow(), sort.borrow()).unwrap(); }
+                            "live" => { terms::instantiate_live_mvars_compress(rt, active.borrow(), sort.borrow(), &mut terms::Compressed::default()).unwrap(); }
                             "postponed" => {
                                 let (_, entries) = postponed::read_state(rt, state.borrow()).unwrap();
                                 assert_eq!(entries[0].lhs, u);
