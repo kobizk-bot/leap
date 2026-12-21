@@ -1,6 +1,27 @@
 //! C stdio streams, as Lean's runtime keeps its file handles (`FILE *`): the buffering and the errors are libc's, so
 //! that reads and writes behave as stock's.
 use std::ffi::CStr;
+use std::sync::Mutex;
+
+/// Live output-capable [`Stream`] handles (`*mut libc::FILE` as `usize`) registered at open and
+/// removed in [`Stream::drop`] before `fclose`. Holding this mutex during [`flush_all`] ensures
+/// no concurrent `Drop` closes a stream while `flush_all` is inspecting or flushing it.
+static OUTPUT_STREAMS: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+fn mode_writes(mode: &CStr) -> bool {
+    mode.to_bytes().iter().any(|&b| matches!(b, b'w' | b'a' | b'+'))
+}
+
+fn register_output_stream(fp: *mut libc::FILE) {
+    OUTPUT_STREAMS.lock().unwrap_or_else(|e| e.into_inner()).push(fp as usize);
+}
+
+fn unregister_output_stream(fp: *mut libc::FILE) {
+    let mut streams = OUTPUT_STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pos) = streams.iter().position(|&p| p == fp as usize) {
+        streams.swap_remove(pos);
+    }
+}
 
 /// Owned C stdio stream. libc serializes access to a FILE, and each I/O worker holds the stream
 /// alive until its call returns. Whether it is a regular file's opened by path, whose calls cannot block indefinitely
@@ -8,6 +29,7 @@ use std::ffi::CStr;
 pub struct Stream {
     fp: *mut libc::FILE,
     regular: bool,
+    tracked: bool,
 }
 
 unsafe impl Send for Stream {}
@@ -30,16 +52,25 @@ impl Stream {
                 libc::close(fd);
                 return Err(error);
             }
-            Ok(Stream { fp, regular })
+            let tracked = mode_writes(mode);
+            if tracked {
+                register_output_stream(fp);
+            }
+            Ok(Stream { fp, regular, tracked })
         }
     }
     /// The stream of descriptor `fd`, which it takes, in mode `mode`; not a regular file's.
     pub fn of_fd(fd: i32, mode: &CStr) -> Stream {
-        Stream { fp: unsafe { libc::fdopen(fd, mode.as_ptr()) }, regular: false }
+        let fp = unsafe { libc::fdopen(fd, mode.as_ptr()) };
+        let tracked = !fp.is_null() && mode_writes(mode);
+        if tracked {
+            register_output_stream(fp);
+        }
+        Stream { fp, regular: false, tracked }
     }
     /// The process's standard input.
     pub fn stdin() -> Stream {
-        Stream { fp: unsafe { stdin }, regular: false }
+        Stream { fp: unsafe { stdin }, regular: false, tracked: false }
     }
     /// Write `b`: whether all of it was written, and `errno`.
     pub fn write(&self, b: &[u8]) -> (bool, i32) {
@@ -48,7 +79,7 @@ impl Stream {
     }
     /// `fflush`: its result and `errno`.
     pub fn flush(&self) -> (i32, i32) {
-        flush_fp(self.fp)
+        flush_fp(self.fp, false)
     }
     /// Read at most `n` bytes into `buf`: whether the stream is at its end (which is cleared), and `errno`.
     pub fn read(&self, buf: &mut Vec<u8>, n: usize) -> (bool, i32) {
@@ -98,7 +129,11 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        // SAFETY: the stream this value owns, closed once; the standard input stays open.
+        if self.tracked {
+            unregister_output_stream(self.fp);
+        }
+        // SAFETY: removed from `OUTPUT_STREAMS` first so `flush_all` cannot access `self.fp`
+        // concurrently; the stream this value owns is closed once and standard input stays open.
         unsafe {
             if !self.fp.is_null() && self.fp != stdin {
                 libc::fclose(self.fp);
@@ -114,14 +149,33 @@ impl Stream {
     }
 }
 
-/// Flush every open C `stdio` output stream (`fflush(NULL)`). Must not be called from a signal handler.
+/// Flush every open output-capable [`Stream`] whose lock can be acquired without blocking
+/// (`ftrylockfile` + `fflush`). Streams currently held by another thread (such as one blocked in
+/// a pipe read) are skipped instead of hanging exit. Must not be called from a signal handler.
 pub fn flush_all() {
-    let _ = flush_fp(std::ptr::null_mut());
+    let streams = OUTPUT_STREAMS.lock().unwrap_or_else(|e| e.into_inner());
+    for &fp in streams.iter() {
+        let _ = flush_fp(fp as *mut libc::FILE, true);
+    }
 }
 
-fn flush_fp(fp: *mut libc::FILE) -> (i32, i32) {
-    // SAFETY: `fp` is either a valid owned `FILE*` or `NULL` (flushing all open output streams).
-    (unsafe { libc::fflush(fp) }, errno())
+fn flush_fp(fp: *mut libc::FILE, try_lock: bool) -> (i32, i32) {
+    // SAFETY: `fp` is a live `FILE*`. When `try_lock` is true, the caller holds `OUTPUT_STREAMS`
+    // so `Stream::drop` cannot close `fp` concurrently, and `ftrylockfile` avoids blocking behind
+    // another thread holding the stream lock.
+    unsafe {
+        if try_lock {
+            if ftrylockfile(fp) != 0 {
+                return (0, 0);
+            }
+            let r = libc::fflush(fp);
+            let e = errno();
+            funlockfile(fp);
+            (r, e)
+        } else {
+            (libc::fflush(fp), errno())
+        }
+    }
 }
 
 /// The calling thread's `errno`.
@@ -131,4 +185,6 @@ pub fn errno() -> i32 {
 
 unsafe extern "C" {
     static mut stdin: *mut libc::FILE;
+    fn ftrylockfile(stream: *mut libc::FILE) -> libc::c_int;
+    fn funlockfile(stream: *mut libc::FILE);
 }

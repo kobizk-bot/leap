@@ -318,8 +318,11 @@ fn assert_no_extra_threads(what: &str) {
 }
 
 /// Fork the process, returning `Ok(None)` in the child and `Ok(Some(pid))` in the parent.
-/// Callers ensure no background threads hold locks across the fork.
+/// Flushes all tracked output [`crate::stdio::Stream`] buffers first so the child inherits empty
+/// buffers and cannot duplicate the parent's pending writes. Callers ensure no background threads
+/// hold locks across the fork.
 pub fn fork_process() -> io::Result<Option<libc::pid_t>> {
+    crate::stdio::flush_all();
     // SAFETY: callers close worker pools / verify single-threaded state before calling `fork_process`.
     match unsafe { libc::fork() } {
         -1 => Err(io::Error::last_os_error()),
@@ -797,6 +800,116 @@ mod tests {
 
         let _ = std::fs::remove_file(&flushed);
         let _ = std::fs::remove_file(&raw);
+    }
+
+    #[test]
+    fn exit_flushing_stdio_does_not_block_on_locked_reader_stream() {
+        use std::io::Write;
+        use std::os::fd::IntoRawFd;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
+
+        let out_path = std::env::temp_dir().join(format!("leap-sys-blocked-flush-{}", std::process::id()));
+        let _ = std::fs::remove_file(&out_path);
+        let payload = b"flushed alongside blocked reader";
+
+        let pid = match fork_process().unwrap() {
+            None => {
+                // `r+` registers the stream in `OUTPUT_STREAMS` while a background thread blocks
+                // inside `getline`, holding its glibc `FILE*` lock indefinitely.
+                let (a, mut b) = UnixStream::pair().unwrap();
+                let blocked = Arc::new(crate::stdio::Stream::of_fd(a.into_raw_fd(), c"r+"));
+                let entered = Arc::new(AtomicBool::new(false));
+                let b_reader = Arc::clone(&blocked);
+                let entered_bg = Arc::clone(&entered);
+                std::thread::spawn(move || {
+                    let _ = b_reader.get_line();
+                    entered_bg.store(true, Ordering::Release);
+                    // Blocks forever with `FILE*` lock held because peer `b` stays open.
+                    let _ = b_reader.get_line();
+                });
+                b.write_all(b"go\n").unwrap();
+                while !entered.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                std::thread::sleep(Duration::from_millis(30));
+
+                let c_path = std::ffi::CString::new(out_path.as_os_str().as_encoded_bytes()).unwrap();
+                let out = crate::stdio::Stream::open(
+                    &c_path,
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+                    c"wb",
+                    true,
+                )
+                .unwrap();
+                let (ok, _) = out.write(payload);
+                assert!(ok);
+                std::mem::forget(out);
+                // Keep `b` alive until `_exit` so the reader thread remains blocked.
+                std::mem::forget(b);
+                exit_flushing_stdio(0);
+            }
+            Some(pid) => pid,
+        };
+
+        let pidfd = pidfd_open(pid).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut exited = false;
+        while Instant::now() < deadline {
+            if pidfd_exited(&pidfd) {
+                exited = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !exited {
+            kill_and_reap(pid);
+            let _ = std::fs::remove_file(&out_path);
+            panic!("exit_flushing_stdio hung behind a thread blocked in getline");
+        }
+        assert_eq!(std::fs::read(&out_path).unwrap(), payload);
+        let _ = std::fs::remove_file(&out_path);
+    }
+
+    #[test]
+    fn fork_flushes_parent_c_streams_so_child_does_not_duplicate() {
+        let path = std::env::temp_dir().join(format!("leap-sys-fork-dedup-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        match fork_process().unwrap() {
+            None => {
+                let c_path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).unwrap();
+                let stream = crate::stdio::Stream::open(
+                    &c_path,
+                    libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC,
+                    c"wb",
+                    true,
+                )
+                .unwrap();
+                let (ok, _) = stream.write(b"parent-before\n");
+                assert!(ok);
+                match fork_process().unwrap() {
+                    None => {
+                        std::mem::forget(stream);
+                        exit_flushing_stdio(0);
+                    }
+                    Some(child) => {
+                        let st = wait(child).unwrap();
+                        assert!(libc::WIFEXITED(st) && libc::WEXITSTATUS(st) == 0);
+                    }
+                }
+                let (ok, _) = stream.write(b"parent-after\n");
+                assert!(ok);
+                std::mem::forget(stream);
+                exit_flushing_stdio(0);
+            }
+            Some(pid) => {
+                let st = wait(pid).unwrap();
+                assert!(libc::WIFEXITED(st) && libc::WEXITSTATUS(st) == 0);
+            }
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), b"parent-before\nparent-after\n");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
