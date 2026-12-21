@@ -1747,7 +1747,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");
