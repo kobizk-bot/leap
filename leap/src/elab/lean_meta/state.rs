@@ -370,6 +370,8 @@ pub struct Sync<C: Core> {
     inputs: LevelInputs,
     /// During synchronization, conversions read the incoming declarations.
     importing: Option<IdSet>,
+    /// The last two-argument application of three plain, monomorphic constants. Its nodes own the key objects.
+    pub(super) application: Option<([usize; 3], Obj<lean::Expr>)>,
     pub(super) postponed_cache: Option<(Obj, Vec<crate::meta::Postponed>)>,
     /// The contexts from the frame's base to the current one, in the order they were synchronized.
     /// Mutations must go through the version-index helpers (`push_version`, `remove_version`,
@@ -757,6 +759,7 @@ impl<C: Core> Sync<C> {
             callbacks: Chain::default(),
             inputs: LevelInputs::default(),
             importing: None,
+            application: None,
             postponed_cache: None,
             level_extensions: FxHashMap::default(),
             base_floor: 0,
@@ -819,6 +822,7 @@ impl<C: Core> Sync<C> {
 
     pub(super) fn suspend(&mut self) -> FrameVersions<C::Point> {
         self.scanned_revision = None;
+        self.application = None;
         self.postponed_cache = None;
         FrameVersions {
             inputs: std::mem::take(&mut self.inputs),
@@ -885,6 +889,7 @@ impl<C: Core> Sync<C> {
     pub(super) fn clear(&mut self) {
         self.inputs.clear();
         self.importing = None;
+        self.application = None;
         self.postponed_cache = None;
         self.versions.clear();
         self.version_by_addr.clear();

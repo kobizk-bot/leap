@@ -30,6 +30,8 @@ Lean.Meta.isExprDefEqAux as MetaIsExprDefEqAux
 Lean.Meta.isLevelDefEqAux as MetaIsLevelDefEqAux
 Lean.Meta.synthPending as MetaSynthPending
 Lean.instantiateExprMVarsImp as InstantiateExprMVarsImp
+Lean.instantiateMVarsCore as InstantiateMVarsCore
+Lean.instantiateMVarsCore._lam_0 as InstantiateMVarsCoreST
 Lean.instantiateLevelMVarsImp as InstantiateLevelMVarsImp
 Lean.Expr.findImpl? as ExprFindImpl
 Lean.Expr.findExtImpl? as ExprFindExtImpl
@@ -407,3 +409,4 @@ Lean.Elab.Tactic.GuardMsgs.removeTrailingWhitespaceMarker as GuardRemove
 Lean.Elab.Tactic.GuardMsgs.WhitespaceMode.apply as GuardWhitespace
 Lean.Syntax.hasMissing as SyntaxHasMissing
 _private.Lean.Linter.GlobalAttributeIn.0.Lean.Linter.globalAttributeIn._lam_0 as GlobalAttributeIn
+Lean.mkAppB as MkAppB

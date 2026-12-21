@@ -2544,10 +2544,10 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let b_l_e = lean_rt::calls::level_mvar(rt, b_lname).unwrap();
         let b_sort_e = lean_rt::calls::expr_sort(rt, b_l_e.clone()).unwrap();
         let pair_e = lean_rt::calls::expr_app(rt, b_mvar_e, b_sort_e).unwrap();
-        let out1 = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), pair_e.borrow()).unwrap();
-        assert!(out1.borrow().fst().same(ctx_b.borrow()), "unsynced path preserves mctx identity");
+        let (out1_mctx, out1_expr) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), pair_e.borrow()).unwrap();
+        assert!(out1_mctx.borrow().same(ctx_b.borrow()), "unsynced path preserves mctx identity");
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before, "must not sync versions");
-        let out1_snd = out1.borrow().snd();
+        let out1_snd = out1_expr.borrow();
         let lean::ExprView::App(app) = out1_snd.view(rt).unwrap() else { panic!("expected App") };
         let lean::ExprView::Sort(s0) = app.fn_(rt).unwrap().view(rt).unwrap() else { panic!("expected Prop") };
         assert!(matches!(s0.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
@@ -2555,17 +2555,17 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         assert!(matches!(s1.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Succ(_)));
 
         // Repeat query hits `DirectInstCache` and returns pointer-identical result without syncing.
-        let out1_repeat = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), pair_e.borrow()).unwrap();
-        assert!(out1_repeat.borrow().snd().same(out1_snd));
+        let (_, out1_repeat_expr) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), pair_e.borrow()).unwrap();
+        assert!(out1_repeat_expr.borrow().same(out1_snd));
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
 
         // 2. Delayed assignment in disjoint `ctx_b` resolves without syncing.
         let b_del_e = lean_rt::calls::expr_mvar(rt, b_del_name).unwrap();
         let prop_lean = lean_rt::calls::expr_sort(rt, Obj::<lean::Level>::zero_impl()).unwrap();
         let del_app = lean_rt::calls::expr_app(rt, b_del_e, prop_lean.clone()).unwrap();
-        let out_del = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), del_app.borrow()).unwrap();
+        let (_, out_del_expr) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), del_app.borrow()).unwrap();
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before);
-        assert!(out_del.borrow().snd().same(prop_lean.borrow()));
+        assert!(out_del_expr.borrow().same(prop_lean.borrow()));
         let _ = fv_lean;
 
         // 3. Level mvar instantiation against disjoint `ctx_b` avoids `state::sync`.
@@ -2581,15 +2581,15 @@ fn unsynced_instantiate_mvars_avoids_sync_and_falls_back_on_undeclared() {
         let ctx_b_untracked = assign_expr(ctx_b.borrow().copy_ctor(), b_chain_name.borrow(), b_assn_ref);
         assert!(!rt.host.sync.tracks_addr(ctx_b_untracked.borrow().addr()));
         let b_chain_e = lean_rt::calls::expr_mvar(rt, b_chain_name.clone()).unwrap();
-        let out_comp = boundary::instantiate_mvars_of(rt, ctx_b_untracked.borrow(), b_chain_e.borrow()).unwrap();
+        let (out_comp_mctx, _) = boundary::instantiate_mvars_of(rt, ctx_b_untracked.borrow(), b_chain_e.borrow()).unwrap();
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), top_addr_before, "untracked compression must not sync");
-        let comp_val = phm::id_value(out_comp.borrow().fst().e_assignment(), b_chain_name.borrow()).unwrap();
+        let comp_val = phm::id_value(out_comp_mctx.borrow().e_assignment(), b_chain_name.borrow()).unwrap();
         let lean::ExprView::Sort(sc) = comp_val.view(rt).unwrap() else { panic!("expected compressed Prop in e_assignment") };
         assert!(matches!(sc.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
 
         // 4. Unexported outer native expr mvar triggers `needs_sync` fallback and resolves to `Prop`.
-        let out_outer = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), outer_lean.borrow()).unwrap();
-        let lean::ExprView::Sort(so) = out_outer.borrow().snd().view(rt).unwrap() else { panic!("expected Prop for outer mvar") };
+        let (_, out_outer_expr) = boundary::instantiate_mvars_of(rt, ctx_b.borrow(), outer_lean.borrow()).unwrap();
+        let lean::ExprView::Sort(so) = out_outer_expr.borrow().view(rt).unwrap() else { panic!("expected Prop for outer mvar") };
         assert!(matches!(so.u(rt).unwrap().view(rt).unwrap(), lean::LevelView::Zero));
         assert_eq!(rt.host.sync.versions.last().unwrap().addr(), ctx_b.borrow().addr(), "outer mvar must fall back to sync");
 
