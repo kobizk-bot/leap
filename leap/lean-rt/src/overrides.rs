@@ -6411,3 +6411,16 @@ impl Signature for MkAppB {
     fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), args.get(1), args.get(2), ) }
 }
 
+/// `Lean.Syntax.Traverser.left : Lean.Syntax.Traverser → Lean.Syntax.Traverser`
+pub enum SyntaxLeft {}
+
+impl ParamAt<0> for SyntaxLeft { type T = SyntaxTraverser; }
+impl Signature for SyntaxLeft {
+    const NAME: &'static str = "Lean.Syntax.Traverser.left";
+    const SIG: &'static Sig = &Sig { params: &[<Obj<SyntaxTraverser> as Param>::PASS], result: <Obj<SyntaxTraverser> as Give>::PASS };
+    type Params<'a> = (Obj<SyntaxTraverser>, );
+    type Result = Obj<SyntaxTraverser>;
+    #[inline(always)]
+    fn unpack(args: PrimArgs<'_>) -> Self::Params<'_> { (args.get(0), ) }
+}
+

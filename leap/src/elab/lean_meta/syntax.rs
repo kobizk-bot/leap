@@ -42,6 +42,52 @@ impl<'a> crate::pretty::format::Document<'a> for Ref<'a, lean::Format> {
 }
 
 lean_rt::prim! {
+    /// `Syntax.Traverser.left` is `t.up.down (i - 1)`. The formatter and
+    /// parenthesizer visit siblings right to left, leaving a hole at the focus.
+    fn syntax_left[C: Core](rt: MetaHost<C>) for lean_rt::overrides::SyntaxLeft => (t) -> Obj<lean::SyntaxTraverser> {
+        let Some(parent) = t.borrow().parents().as_slice().last() else { return Ok(t) };
+        let Some(i) = t.borrow().idxs().as_slice().last().and_then(|n| n.small()) else {
+            // An empty index stack panics in back!, and indices are unbounded Nats.
+            return rt.fallback_fn((t,));
+        };
+        let SyntaxView::Node(node) = parent.view() else { return rt.fallback_fn((t,)) };
+        // Preserve Array.markLinear diagnostics when Lean copies any of the arrays.
+        if i >= node.args().len() || node.args().is_marked_linear()
+            || t.borrow().parents().is_marked_linear() || t.borrow().idxs().is_marked_linear()
+        {
+            return rt.fallback_fn((t,));
+        }
+        // Nat subtraction saturates. Restoring and then taking the same
+        // child leaves the traverser unchanged if that slot is already missing.
+        if i == 0 && matches!(node.args().as_slice()[0].view(), SyntaxView::Missing) {
+            return Ok(t);
+        }
+        let j = i.saturating_sub(1);
+        let mut t = t.into_mut();
+        let mut cur = t.replace_cur(Obj::<lean::Syntax>::missing());
+        t.update_parents(|mut parents| {
+            let slot = parents.make_mut().last_mut().expect("nonempty parent stack");
+            let parent = std::mem::replace(slot, Obj::<lean::Syntax>::missing());
+            let lean::SyntaxMut::Node(mut node) = parent.into_mut() else { unreachable!() };
+            node.update_args(|mut args| {
+                let children = args.make_mut();
+                std::mem::swap(&mut children[i], &mut cur);
+                cur = std::mem::replace(&mut children[j], Obj::<lean::Syntax>::missing());
+                args
+            });
+            *slot = node.into_obj();
+            parents
+        });
+        t.set_cur(cur);
+        t.update_idxs(|mut idxs| {
+            *idxs.make_mut().last_mut().expect("nonempty index stack") = Obj::small(j);
+            idxs
+        });
+        Ok(t.into_obj())
+    }
+}
+
+lean_rt::prim! {
     /// `Std.Format.pretty` borrows the document until layout is complete.
     fn format_pretty[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatPretty => (f, width, indent, column) -> Obj<Str> {
         if let (Some(w), Some(i), Some(c)) = (width.to_machine(), indent.borrow().to_machine(), column.borrow().to_machine())
@@ -68,6 +114,7 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over_sig(syntax_left::<C>());
     rt.over_sig(find::has_missing::<C>());
     rt.over_sig(find::global_attribute_in::<C>());
     rt.over_sig(find::find::<C>());

@@ -694,3 +694,8 @@ fn task_thunk_sharing() {
         ("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean")),
     ]);
 }
+
+#[test]
+fn syntax_left_preserves_edits_and_shared_parents() {
+    check_project(&[("Aeneas", include_str!("../fixtures/syntax_left.lean"))]);
+}
