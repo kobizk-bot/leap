@@ -132,7 +132,9 @@ run() {
       (
         until [ -s "$HOME/.ci/inputs" ]; do sleep 5; done
         [ "$(cat "$HOME/.ci/inputs")" = ready ] || exit 0
-        [ ! -s "$HOME/.ci/baseline" ] || { bash bench/ci/baseline.sh take $(cat "$HOME/.ci/baseline") && touch "$HOME/.ci/baseline-taken"; }
+        # Bounded: a stalled download ends the take (an error) rather than the job's whole time.
+        [ ! -s "$HOME/.ci/baseline" ] ||
+          { timeout 900 bash bench/ci/baseline.sh take $(cat "$HOME/.ci/baseline") && touch "$HOME/.ci/baseline-taken"; }
       ) > "$out/baseline.log" 2>&1 &
       taking=$!
       build
