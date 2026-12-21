@@ -79,7 +79,6 @@ pub(crate) struct BranchContext {
     lmvars: Vec<(u32, u32, u32)>,
     lassign: Vec<Option<u32>>,
     fvar_alias: FxHashMap<u32, u32>,
-    aliased_roots: FxHashMap<u32, u32>,
 }
 
 impl BranchContext {
@@ -190,7 +189,6 @@ impl BranchContext {
             lmvars,
             lassign,
             fvar_alias: m.st.fvar_alias.clone(),
-            aliased_roots: m.st.aliased_roots.clone(),
         }
     }
 
@@ -203,6 +201,11 @@ impl BranchContext {
             "branch context needs a fresh Meta"
         );
         let roots = self.terms.replay(&mut m.st);
+        // FVar IDs survive replay, but their expression nodes have indices in the receiving store.
+        m.st.clear_fvar_aliases();
+        for (alias, root) in self.fvar_alias {
+            m.st.add_fvar_alias(alias, root);
+        }
         let names = &roots.names;
         let exprs = &roots.exprs;
         let levels = &roots.levels;
@@ -312,11 +315,6 @@ impl BranchContext {
             .map(|i| if m.massign[i].is_some() || m.dassign.contains_key(&(i as u32)) { ep } else { 0 })
             .collect();
         m.lassign_epoch = m.lassign.iter().map(|l| if l.is_some() { ep } else { 0 }).collect();
-        if m.st.fvar_alias != self.fvar_alias {
-            m.st.fvar_alias_ver = m.st.fvar_alias_ver.wrapping_add(1);
-        }
-        m.st.fvar_alias = self.fvar_alias;
-        m.st.aliased_roots = self.aliased_roots;
         m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
@@ -336,6 +334,40 @@ mod tests {
 
     fn meta() -> Meta {
         Meta::new(Store::empty(), Env::new(Vec::new()), Info::default())
+    }
+
+    #[test]
+    fn replay_uses_the_receiving_stores_free_variable_indices() {
+        let mut source = meta();
+        let name = source.n("x");
+        let ty = source.st.sort(Level(0));
+        // The packet omits open terms from an unrelated context.
+        let other = source.n("other");
+        for _ in 0..16 {
+            source.push_local(other, ty, None, BI::Default, false);
+        }
+        source.lctx = Ctx(0);
+        let root = source.push_local(name, ty, None, BI::Default, false);
+        let id = source.fvar_id(root);
+        let original = source.lctx;
+        source.lctx = Ctx(0);
+        let alias = source.push_local_alias(original, id, ty, None, false);
+        let changed = source.lctx;
+        let body = TermRoots {
+            names: vec![],
+            levels: vec![],
+            exprs: vec![alias, root],
+        };
+        let packet = BranchContext::capture(&source, body);
+        let mut target = meta();
+        let roots = packet.replay(&mut target);
+        assert!(roots.exprs[1].0 < root.0);
+        let (alias, root) = (roots.exprs[0], roots.exprs[1]);
+
+        assert_eq!(target.fvars_in_context(original, alias), root);
+        assert_eq!(target.fvars_in_context(changed, root), alias);
+        let abstracted = target.abstract_fvars_newer(alias, &[id]);
+        assert_eq!(target.st.get(abstracted), E::BVar(0));
     }
 
     #[test]
