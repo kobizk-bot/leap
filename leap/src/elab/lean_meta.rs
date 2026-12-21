@@ -66,7 +66,9 @@ mod phm;
 mod command_runtime;
 mod proof_graph;
 pub(crate) mod lint_worker;
+pub(crate) mod proof_worker;
 pub(super) use command_runtime::CommandRuntime;
+pub(crate) use command_runtime::Lane;
 mod postponed;
 pub mod precompiled;
 mod records;
@@ -109,6 +111,7 @@ pub struct HostFns {
     deriving_command: u32,
     def_deriving_command: u32,
     aux_lemma_cache: [u32; 2],
+    pending_theorem_info: u32,
     realization_helpers: [u32; 6],
     find_ir_decl: u32,
     ir_uses: u32,
@@ -167,6 +170,7 @@ pub struct MetaHost<C: Core> {
     pkg_root: Option<std::path::PathBuf>,
     /// What the current module's elaboration did with its `fileName` so far.
     file_name_log: FileNameLog,
+    proofs: proof_worker::Owners,
     /// While the reference cells Lean code sets are recorded to be set back ([`begin_prefix_refs`]), the cell invocation
     /// before.
     prefix_refs: Option<usize>,
@@ -612,6 +616,9 @@ impl<C: Core> TaskContext<C> {
 }
 
 impl<C: Core> Host for MetaHost<C> {
+    fn readers_interrupted(rt: &mut Rt<Self>) -> lean_rt::interp::R<()> {
+        proof_worker::Owners::resume(rt)
+    }
     fn can_hold_local_handles(&self) -> bool { self.has_elab() }
     fn cell_context(rt: &Rt<Self>) -> &usize { env::cell_context(rt) }
     /// Printed output goes into the message lines of the module elaborating.
@@ -623,6 +630,10 @@ impl<C: Core> Host for MetaHost<C> {
         Ok(())
     }
     fn retain_cell_value(rt: &mut Rt<Self>, value: Ref<'_>, previous: usize) -> lean_rt::interp::R<Obj> { env::retain_cell_value(rt, value, previous) }
+
+    fn share_cell_value(rt: &mut Rt<Self>, value: Ref<'_>) -> lean_rt::interp::R<Obj> {
+        handles::Objects::share_cell(rt, value)
+    }
     fn check_global_constant(rt: &mut Rt<Self>, value: Ref<'_>) -> bool { env::check_global_constant(rt, value) }
     /// A runtime exception the override's native code swallowed ends it, as Lean's would have.
     #[inline(always)]
@@ -702,8 +713,8 @@ impl<C: Core> Host for MetaHost<C> {
         let made: Vec<crate::name::Name> = {
             let e = rt.elab();
             let decls = e.aux_decls[decls..].iter().map(|d| d.name);
-            let lemmas = e.module_aux_lemmas[lemmas..].iter().map(|l| l.name);
-            decls.chain(lemmas).chain(e.module_matchers[matchers..].iter().map(|m| m.name)).collect()
+            let lemmas = e.module_aux_lemmas.iter().skip(lemmas).map(|l| l.name);
+            decls.chain(lemmas).chain(e.module_matchers.iter().skip(matchers).map(|m| m.name)).collect()
         };
         let lean: rustc_hash::FxHashSet<crate::name::Name> = made.into_iter().filter(|&n| env::bound(rt, n)).collect();
         let e = rt.elab();
@@ -2428,6 +2439,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         file_name_obj: None,
         pkg_root: None,
         file_name_log: FileNameLog::default(),
+        proofs: proof_worker::Owners::default(),
         prefix_refs: None,
         diagnostic_file: None,
         term_fns: None,
@@ -2585,6 +2597,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
     }
 }
 
+#[derive(Clone)]
 pub(super) struct ReplayImports {
     shared_refs: std::sync::Arc<lean_rt::interp::SharedRefState>,
     private: Vec<u32>,
@@ -2811,6 +2824,7 @@ impl<C: Core> Meta<C> {
         };
         rt.host.term_fns = Some(terms::Fns::resolve(&mut rt));
         rt.host.fns = HostFns { deriving_command: fun(&mut rt, "Leap.derivingCommand._boxed"), def_deriving_command: fun(&mut rt, "Leap.defDerivingCommand._boxed"), compile_command: fun(&mut rt, "Leap.compileCommand._boxed"), aux_lemma_cache: ["Lean.Meta.auxLemmasExt", "Leap.cachedAuxLemma"].map(|n| fun(&mut rt, n)), find_ir_decl: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.findInterpDecl"), ir_uses: fun(&mut rt, "Leap.irUses"), export_ir_entries: fun(&mut rt, "_private.Lean.Compiler.IR.CompilerM.0.Lean.IR.exportIREntries"), decoded_extensions: fun(&mut rt, "Leap.decodedExtensions"), options_empty: fun(&mut rt, "Lean.Options.empty"), changed_native_options: fun(&mut rt, "Leap.changedNativeOptions"), core_options: fun(&mut rt, "Leap.coreOptions"), phm_empty: fun(&mut rt, "Lean.PersistentHashMap.empty"), pexts_ref: fun(&mut rt, "Lean.persistentEnvExtensionsRef"), run_module_inits: fun(&mut rt, "Leap.runModuleInits"), scope_ops: fun(&mut rt, "Leap.scopeOps"), scoped_exts_ref: fun(&mut rt, "Lean.scopedEnvExtensionsRef"), parser_entries_command: fun(&mut rt, "Leap.parserEntriesCommand._boxed"), original_kind: fun(&mut rt, "Lean.getOriginalConstKind?"), io_error_to_string: fun(&mut rt, "IO.Error.toString"), compile_decls_in_place: fun(&mut rt, "Leap.compileDeclsInPlace"), realization_state: ["Leap.realizationState", "Leap.endRealizationState", "Leap.realizationSnapshot?", "Leap.replayRealizationSnapshot"].map(|n| fun(&mut rt, n)),
+            pending_theorem_info: fun(&mut rt, "Leap.pendingTheoremInfo"),
             realization_helpers: ["Leap.realizationContext?", "Leap.emptyRealizationContexts", "Lean.Environment.enableRealizationsForConst", "Leap.insertRealizationContext", "Leap.realizeValueIsolated", "Leap.realizationNativeOptions"].map(|n| fun(&mut rt, n)),
             never_extract_attr: fun(&mut rt, "Lean.neverExtractAttr"),
            
@@ -5112,13 +5126,13 @@ fn ir_summary(ir_root: Ref<'_>) -> (Vec<String>, Vec<String>) {
 /// per olean level (`Section::Entries`), and one with IR entries (`Section::Ir`); the engine's terms in them become
 /// Lean's own `Expr`s. The module's artifact holds both regions, and its importers map them from there
 /// ([`install_module_entries`]).
-pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Name]) -> Result<Option<ExportedRegions>, String> {
+pub fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::name::Name], use_order: &[usize]) -> Result<Option<ExportedRegions>, String> {
     let module = e.m.st_ref().names.display(e.module).to_string();
     let is_module = e.module_file;
     let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
-    let (entries_raw, cold_raw, cold_entries_exts, ir_raw) = env::module_export(rt, is_module, consts).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
+    let (entries_raw, cold_raw, cold_entries_exts, ir_raw) = env::module_export(rt, is_module, consts, use_order).map_err(|Trap(t)| format!("meta layer: exporting entries: {t}"))?;
     let entries_root = env::State::adopt(entries_raw);
     let cold_root = cold_raw.map(env::State::adopt);
     let ir_root = env::State::adopt(ir_raw);
@@ -7049,6 +7063,7 @@ pub(crate) struct PendingCommandLint {
 #[derive(Clone)]
 pub(crate) struct LintFrame {
     pub(crate) top_ref: crate::syntax::Syntax,
+    goals_accomplished: Option<crate::syntax::Syntax>,
     command_pos: u32,
     command_scope: u64,
     quot: super::hygiene::SavedQuotScope,
@@ -7400,6 +7415,7 @@ impl<C: Core> Elab<C> {
         self.info.trees.clear();
         self.info.assignment.clear();
         self.info.lazy.clear();
+        self.info.proof_epoch = None;
         if let Some(mut m) = Meta::<C>::enter_alone() {
             let host = &mut m.rt.host;
             host.exts.forget_tactics(&mut host.frozen_mctxs);
@@ -7533,6 +7549,7 @@ impl<C: Core> Elab<C> {
             },
             frame: LintFrame {
                 top_ref: top_ref.clone(),
+                goals_accomplished: None,
                 command_pos: self.command_pos,
                 command_scope: self.command_scope,
                 quot: super::hygiene::save_quot_scope(),
@@ -7560,7 +7577,7 @@ impl<C: Core> Elab<C> {
         let PendingCommandLint {
             command, frozen_env, info, saved_options, messages, task_logs, decl_kernel,
             frame: LintFrame {
-                top_ref, command_pos, command_scope, quot, suppress_elab_errors, output, refused_exponents,
+                top_ref, goals_accomplished, command_pos, command_scope, quot, suppress_elab_errors, output, refused_exponents,
                 linter_realized, branch_realized, command_aux_name_idx, all: _, parser_view,
             },
         } = pending;
@@ -7571,7 +7588,7 @@ impl<C: Core> Elab<C> {
             };
             let rt = &mut meta.rt;
             let setup_ref = top_ref.clone();
-            let inner = env::with_lint_scope(
+            let inner = env::with_command_context(
                 rt,
                 frozen_env.borrow(),
                 move |elab, outer| {
@@ -7595,9 +7612,14 @@ impl<C: Core> Elab<C> {
                     elab.parser_view = parser_view;
                     elab.replace_ref(setup_ref);
                 },
-                move |elab| {
-                    super::hygiene::with_quot_scope(quot, || {
+                move |rt| {
+                    drop(state::initial(rt, &[])?);
+                    let elab = rt.elab();
+                    Ok(super::hygiene::with_quot_scope(quot, || {
                         saved_options.with(|| -> R<(super::log::MessageLog, Vec<String>)> {
+                            if refusals.is_empty() && let Some(reference) = goals_accomplished {
+                                elab.log_goals_accomplished(&reference);
+                            }
                             elab.prepare_async_linter_tasks(refusals)?;
                             let lint_res = elab.with_command_aux_names(|me| {
                                 me.run_frontend_linters(&info, LintContext::Deferred)
@@ -7616,7 +7638,7 @@ impl<C: Core> Elab<C> {
                             }
                             Ok((msgs, extra_errors))
                         })
-                    })
+                    }))
                 },
                 |elab, outer| {
                     std::mem::swap(&mut elab.file_lines, &mut outer.file_lines);
@@ -8182,6 +8204,9 @@ impl<C: Core> Elab<C> {
     pub(in crate::elab::lean_meta) fn take_lean_record(&mut self, r: crate::record::Record, entries: &Obj<lean_rt::view::Array<Any>>) -> Option<std::sync::Arc<Logged>> {
         let logged = (file_build() && !entries.borrow().is_empty())
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
+        if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
+            self.command.mod_uses.record((module, exported, meta), self.async_proof);
+        }
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
         if !self.in_example {
@@ -9253,13 +9278,7 @@ impl<C: Core> Elab<C> {
     /// The entry added to the module's `extraModUses` (Lean's `modifyEnv`).
     fn add_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, meta: bool) {
         if !self.realizing.is_empty() { return; }
-        // An asynchronous proof's entry stays in its branch's local state; the main branch's is everyone's.
-        if self.async_proof {
-            let branches = self.command.proof_mod_uses.entry((module, exported, meta)).or_default();
-            if !branches.contains(&self.decl_name) { branches.push(self.decl_name); }
-        } else {
-            self.command.proof_mod_uses.remove(&(module, exported, meta));
-        }
+        self.command.mod_uses.record((module, exported, meta), self.async_proof);
         let rec = crate::record::Record::ExtraModUse { module, exported, meta };
         if file_build() {
             self.m.log_entry(&rec);
@@ -9273,9 +9292,7 @@ impl<C: Core> Elab<C> {
     /// Whether the module's `extraModUses` has the entry in the local state of the current branch
     /// (`getState (asyncMode := .local)`): not when only other branches' asynchronous proofs recorded it.
     fn has_extra_mod_use(&mut self, module: crate::name::Name, exported: bool, is_meta: bool) -> R<bool> {
-        if let Some(branches) = self.command.proof_mod_uses.get(&(module, exported, is_meta))
-            && !(self.async_proof && branches.contains(&self.decl_name))
-        {
+        if self.command.mod_uses.hidden((module, exported, is_meta), self.async_proof) {
             return Ok(false);
         }
         // Corpus builds keep their native records in Info without journaling them into Lean extension states.
@@ -9291,14 +9308,31 @@ impl<C: Core> Elab<C> {
         result.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
+    /// `copyExtraModUses` reads the source's local entries. Earlier proof
+    /// branches may already be in the checked log when this task runs.
     pub(crate) fn extra_mod_uses_in_scope(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
-        if !file_build() {
-            return Ok(self.m.extra_mod_uses());
-        }
-        let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
-        let rt = &mut meta.rt;
-        extra_mod_uses_environment(rt).and_then(|env| extra_mod_uses_in(rt, env))
-            .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
+        let mut entries = if file_build() {
+            let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
+            let rt = &mut meta.rt;
+            extra_mod_uses_environment(rt).and_then(|env| extra_mod_uses_in(rt, env))
+                .map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?
+        } else {
+            self.m.extra_mod_uses()
+        };
+        entries.retain(|&key| !self.command.mod_uses.hidden(key, self.async_proof));
+        Ok(entries)
+    }
+
+    /// Whether the checked extension is exactly the sequence the native
+    /// journal appended. A Lean command may have replaced it, even with
+    /// another ordering of the same entries.
+    pub(crate) fn has_logged_module_uses(&self, physical: &[(crate::name::Name, bool, bool)]) -> bool {
+        let module = self.m.st_ref().names.display(self.module).to_string();
+        let log = records_of(&module, 0);
+        log.iter().filter_map(|r| match r.record {
+            crate::record::Record::ExtraModUse { module, exported, meta } => Some((module, exported, meta)),
+            _ => None,
+        }).eq(physical.iter().copied())
     }
 
     /// The module's dependencies from its checked environment, including committed async branches.

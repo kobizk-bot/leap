@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 use super::*;
+mod returned;
+pub(in crate::elab::lean_meta) use returned::Returned;
 use crate::elab::lean_meta::{self as lean_meta, handles};
 use lean_rt::containers::transfer::{Access, Heap};
 use crate::expr::Expr;
@@ -22,6 +24,7 @@ enum Handle {
     Constants { scope: usize, epoch: usize, bindings: Bindings, extra: Vec<(u32, bool)> },
     Modules(usize),
     Declaration(Arc<Declaration>, usize),
+    Saved(Arc<Declaration>),
     Subtree(Arc<Extension>, usize),
     Attribute(lean_rt::containers::SendObjs),
     InteractiveDiagnostics,
@@ -47,7 +50,7 @@ pub(in crate::elab::lean_meta) struct Attributes {
 }
 
 impl Attributes {
-    fn refresh(rt: &mut Runtime) -> Result<()> {
+    fn refresh<C: Core>(rt: &mut Rt<H<C>>) -> Result<()> {
         let f = rt.find_str("Lean.attributeMapRef").ok_or("missing attribute registry")?;
         let reference = rt.call_objs(f, Vec::new()).map_err(|Trap(t)| t)?;
         let map = reference.borrow().as_any_ref().ok_or("attribute registry")?.get_owned();
@@ -74,7 +77,7 @@ struct Extension(std::sync::Mutex<Heap<Handle>>);
 #[derive(Default)]
 pub(in crate::elab::lean_meta) struct ExtensionCache {
     published: FxHashMap<usize, (State, Arc<Extension>)>,
-    parts: FxHashMap<usize, (State, std::sync::Weak<Extension>, usize)>,
+    parts: FxHashMap<usize, (std::sync::Weak<Extension>, usize)>,
     live: usize,
     installed: RuntimeValues<Extension, Vec<State>>,
 }
@@ -82,14 +85,28 @@ pub(in crate::elab::lean_meta) struct ExtensionCache {
 impl ExtensionCache {
     fn retain(&mut self, seen: &FxHashSet<usize>) {
         self.published.retain(|a, _| seen.contains(a));
+        self.sweep();
+    }
+
+    /// A slot retains the local node until the last version that can
+    /// address it is gone. Both ends of a job can reference the slot.
+    fn keep(&mut self, version: &Arc<Extension>, values: Vec<State>) {
+        for (index, node) in values.iter().enumerate().skip(1) {
+            self.parts.insert(node.addr(), (Arc::downgrade(version), index));
+        }
+        self.installed.keep(version, values);
+    }
+
+    fn sweep(&mut self) {
+        self.installed.sweep();
         if self.parts.len() > self.live + self.live / 2 {
-            self.parts.retain(|_, (_, version, _)| version.strong_count() != 0);
+            self.parts.retain(|_, (version, _)| version.strong_count() != 0);
             self.live = self.parts.len();
         }
     }
 
     fn subtree(&self, o: Ref<'_>) -> Option<Handle> {
-        let (_, version, index) = self.parts.get(&o.addr())?;
+        let (version, index) = self.parts.get(&o.addr())?;
         Some(Handle::Subtree(version.upgrade()?, *index))
     }
 }
@@ -105,7 +122,47 @@ enum ExtensionRoot {
 /// in Lean's localRealizationCtxMap, publish only the changed path through
 /// the tree and the new entry. Unchanged subtrees point at earlier slots.
 /// The reader can open a version even if intervening commands ran locally.
-struct Declaration(std::sync::Mutex<Fragment>);
+struct Declaration {
+    fragment: std::sync::Mutex<Fragment>,
+    saved: bool,
+}
+
+/// An entry in Lean's private localRealizationCtxMap is a three-field
+/// RealizationContext. A name lookup needs only the map's spine. Project
+/// the saved environment and its private memo the first time Lean reads
+/// the context, keeping the projection alive as long as its handle.
+pub(in crate::elab::lean_meta) const K_SAVED_REALIZATION: usize = 22;
+
+struct SavedRealization {
+    version: Arc<Declaration>,
+    value: std::cell::OnceCell<State>,
+    retired: Rc<std::cell::RefCell<Vec<State>>>,
+}
+
+impl lean_rt::containers::ExternalKind for SavedRealization {
+    const KIND: usize = K_SAVED_REALIZATION;
+}
+
+impl Drop for SavedRealization {
+    fn drop(&mut self) {
+        if let Some(value) = self.value.take() { self.retired.borrow_mut().push(value); }
+    }
+}
+
+pub(in crate::elab::lean_meta) fn realization_field<'a, C: Core>(
+    rt: &mut Rt<H<C>>, object: Ref<'a>, index: usize,
+) -> lean_rt::interp::R<Ref<'a>> {
+    let saved = object.external::<SavedRealization>().expect("a saved realization").get();
+    if saved.value.get().is_none() {
+        let rt = (rt as &mut dyn std::any::Any).downcast_mut::<Runtime>().expect("a command reader");
+        let mut reader = Reader { rt, contexts: Default::default(), versions: Default::default() };
+        reader.declaration(&saved.version).map_err(Trap)?;
+        let installed = reader.rt.host.exts.published_declarations.installed.get(&saved.version)
+            .expect("projected realization");
+        saved.value.get_or_init(|| installed[0].clone());
+    }
+    Ok(saved.value.get().expect("projected realization").ref_handle().field(index))
+}
 
 struct Fragment {
     resources: Vec<Resource>,
@@ -212,6 +269,8 @@ impl Roots {
         Ok(self.add(tasks.erase()))
     }
     fn state(&mut self, s: &State) -> usize { self.add(s.ref_handle()) }
+
+    pub(in crate::elab::lean_meta) fn into_values(self) -> Vec<State> { self.values }
 }
 
 /// Each dependency precedes its users. Equal roots in different contexts
@@ -248,8 +307,8 @@ struct SideTables {
     values: Heap<Handle>,
 }
 
-struct Writer<'a> {
-    rt: &'a mut Runtime,
+struct Writer<'a, C: Core> {
+    rt: &'a mut Rt<H<C>>,
     header: Option<(usize, Name)>,
     refused: FxHashSet<u32>,
     interactive: &'a FxHashSet<usize>,
@@ -259,7 +318,7 @@ struct Writer<'a> {
     resources: Vec<Resource>,
 }
 
-impl Writer<'_> {
+impl<C: Core> Writer<'_, C> {
     fn extension(&mut self, state: &State, roots: &mut Roots) -> Result<ExtensionRoot> {
         let o = state.ref_handle();
         let addr = o.addr();
@@ -280,9 +339,8 @@ impl Writer<'_> {
             {
                 let graph = Arc::new(Extension(std::sync::Mutex::new(graph)));
                 let cache = &mut self.rt.host.exts.published_extensions;
-                for (i, anchor) in anchors.into_iter().enumerate() {
-                    cache.parts.insert(anchor.borrow().addr(), (State::from(anchor), Arc::downgrade(&graph), i + 1));
-                }
+                let values = std::iter::once(state.clone()).chain(anchors.into_iter().map(State::from)).collect();
+                cache.keep(&graph, values);
                 cache.published.insert(addr, (state.clone(), graph.clone()));
                 return Ok(ExtensionRoot::Shared(graph));
             }
@@ -339,25 +397,35 @@ impl Writer<'_> {
         }
         let mut roots = Roots::default();
         let mut todo = vec![map.ref_handle().downcast::<lean::TreeImpl<lean::Name, Any>>()?];
+        let mut entries = Vec::new();
         let known = &self.rt.host.exts.published_declarations.published;
         while let Some(node) = todo.pop() {
             if known.contains_key(&node.addr()) { continue; }
             if let lean::TreeImplView::Inner(item) = node.view() {
                 roots.add(node.erase());
-                if !known.contains_key(&item.v().addr()) { roots.add(item.v()); }
+                if !known.contains_key(&item.v().addr()) { entries.push(item.v()); }
                 todo.extend([item.l(), item.r()]);
             }
         }
-        self.fragment(&roots)
+        for entry in entries {
+            if self.rt.host.exts.published_declarations.published.contains_key(&entry.addr()) { continue; }
+            let mut context = Roots::default();
+            context.add(entry);
+            self.fragment(&context, true)?;
+        }
+        self.fragment(&roots, false)
     }
 
-    fn fragment(&mut self, roots: &Roots) -> Result<()> {
+    fn fragment(&mut self, roots: &Roots, saved: bool) -> Result<()> {
         let captured = std::mem::take(&mut self.captured);
         let resources = std::mem::take(&mut self.resources);
         let values = self.graph(roots)?;
         let resources = std::mem::replace(&mut self.resources, resources);
         self.captured = captured;
-        let version = Arc::new(Declaration(std::sync::Mutex::new(Fragment { resources, values })));
+        let version = Arc::new(Declaration {
+            fragment: std::sync::Mutex::new(Fragment { resources, values }),
+            saved,
+        });
         let published = &mut self.rt.host.exts.published_declarations.published;
         for (i, root) in roots.values.iter().enumerate() {
             published.entry(root.addr()).or_insert_with(|| (root.clone(), version.clone(), i));
@@ -444,6 +512,10 @@ impl Writer<'_> {
             return Ok(Access::Shared);
         }
         if matches!(kind, ObjKind::Ctor(_)) && let Some((_, version, index)) = rt.host.exts.published_declarations.published.get(&o.addr()) {
+            if version.saved {
+                debug_assert_eq!(*index, 0);
+                return Ok(Access::Handle(Handle::Saved(version.clone())));
+            }
             if self.captured.insert(Key::Declaration(Arc::as_ptr(version).addr())) {
                 self.resources.push(Resource::Declaration(version.clone()));
             }
@@ -567,6 +639,9 @@ impl Reader<'_> {
                 }
                 Handle::Subtree(version, index) => self.rt.host.exts.published_extensions.installed.get(version)
                     .expect("extension dependency")[*index].clone().into_obj(),
+                Handle::Saved(version) => Obj::<lean_rt::containers::External<SavedRealization>>::new(SavedRealization {
+                    version: version.clone(), value: Default::default(), retired: self.rt.host.exts.retired_objects.clone(),
+                }).erase(),
                 Handle::Declaration(version, index) => self.rt.host.exts.published_declarations.installed.get(version)
                     .expect("declaration dependency")[*index].clone().into_obj(),
                 Handle::Attribute(name) => {
@@ -622,7 +697,7 @@ impl Reader<'_> {
                 if todo.len() > start { continue; }
             }
             let values = self.graph(&graph)?.into_iter().map(State::from).collect();
-            self.rt.host.exts.published_extensions.installed.keep(&v, values);
+            self.rt.host.exts.published_extensions.keep(&v, values);
         }
         Ok(self.rt.host.exts.published_extensions.installed.get(version).expect("installed root")[0].clone())
     }
@@ -684,7 +759,7 @@ impl Reader<'_> {
         while let Some((v, ready)) = todo.pop() {
             let installed = &self.rt.host.exts.published_declarations.installed;
             if installed.get(&v).is_some() { continue; }
-            let part = v.0.lock().expect("published declaration");
+            let part = v.fragment.lock().expect("published declaration");
             if !ready {
                 let start = todo.len();
                 for dep in &part.resources {
@@ -761,7 +836,7 @@ impl Reader<'_> {
 }
 
 impl Image {
-    pub(in crate::elab::lean_meta) fn capture(rt: &mut Runtime, roots: &Roots) -> Result<Self> {
+    pub(in crate::elab::lean_meta) fn capture<C: Core>(rt: &mut Rt<H<C>>, roots: &mut Roots) -> Result<Self> {
         let imports = rt.imported_function_count();
         let declarations = rt.local_decls();
         let refused = declarations.refused().iter().map(|&(id, _)| id).collect();
@@ -774,13 +849,30 @@ impl Image {
         {
             let mut initial = Roots::default();
             initial.state(imported);
-            writer.fragment(&initial)?;
+            writer.fragment(&initial, false)?;
         }
         let side = writer.side_tables()?;
         let refs: Vec<_> = roots.values.iter().map(State::ref_handle).collect();
-        let (values, frozen) = Heap::publish_indexed(
-            &refs, &mut writer, Writer::access, |writer, o| writer.rt.host.frozen_mctxs.mark(o),
+        // An input message can retain an environment older than the
+        // signature. If a proof reports the message, return that exact
+        // environment. Every extra root must have the same slot number
+        // in the owner and reader, including indexed frozen contexts.
+        let (values, indexed) = Heap::publish_indexed(
+            &refs, &mut writer, Writer::access, |writer, o| {
+                let mark = writer.rt.host.frozen_mctxs.mark(o);
+                if mark.is_some() || matches!(o.object_kind(), lean_rt::obj::ObjKind::Ctor(0))
+                    && o.num_objs() == 13 && Env::of(o).is_ok_and(|env| env.engine())
+                {
+                    Some((State::of(o), mark))
+                } else { None }
+            },
         )?;
+        let mut frozen = Vec::new();
+        for ((root, mark), i) in indexed {
+            debug_assert_eq!(i, roots.values.len());
+            roots.values.push(root);
+            if let Some(kind) = mark { frozen.push((kind, i)); }
+        }
         let exts = &mut writer.rt.host.exts;
         exts.published_extensions.retain(&writer.seen_extensions);
         exts.published_declarations.trim();
@@ -791,7 +883,7 @@ impl Image {
         })
     }
 
-    pub(in crate::elab::lean_meta) fn register_local_initialized(&self, rt: &mut Runtime) -> Result<()> {
+    pub(in crate::elab::lean_meta) fn register_local_initialized<C: crate::core::Core>(&self, rt: &mut lean_rt::interp::Rt<MetaHost<C>>) -> Result<()> {
         rt.register_local_initialized(&self.declarations)
     }
 
@@ -814,6 +906,7 @@ impl Image {
         reader.install_side(self.side)?;
         let values = reader.graph(&self.values)?;
         reader.rt.host.frozen_mctxs.install(self.frozen, &values)?;
+        reader.rt.host.exts.reader_live_epochs = Some(Default::default());
         Ok(values)
     }
 }
@@ -821,6 +914,12 @@ impl Image {
 /// Jobs reuse immutable projections and the imported program. Scratch
 /// lookup keys, cached extension answers and realized values are local to
 /// the version just read, including when Lean raised an exception.
+pub(in crate::elab::lean_meta) fn cache_sizes(x: &super::super::Exts) -> [usize; 11] {
+    let a = &x.published_declarations;
+    let b = &x.published_extensions;
+    [a.published.len(),a.installed.values.len(),a.contexts.values.len(),a.memos.values.len(),b.published.len(),b.parts.len(),b.installed.values.len(),x.realizations.memo_cells.len(),x.retired_bindings.values.len(),x.journal_payloads.values.len(),x.realizations.contexts.len()]
+}
+
 pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     rt.host.frozen_mctxs.clear();
     rt.host.info_elaborators.clear();
@@ -828,6 +927,7 @@ pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     rt.host.core_macro_kinds.clear();
     lean_meta::TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
     let exts = &mut rt.host.exts;
+    exts.reader_live_epochs = None;
     exts.published_declarations.finish();
     exts.module_idx_memo = None;
     exts.public_axioms.clear();
@@ -839,10 +939,14 @@ pub(in crate::elab::lean_meta) fn finish(rt: &mut Runtime) {
     exts.realizations.lookups.clear();
     exts.realizations.queries.clear();
     exts.record_entries.clear();
-    for context in exts.realizations.contexts.iter().filter_map(Weak::upgrade) {
-        context.built.borrow_mut().clear();
-        context.query_view.borrow_mut().take();
+    for id in exts.realizations.reader_answers.drain() {
+        if let Some(context) = exts.realizations.contexts[id - 1].upgrade() {
+            context.built.borrow_mut().clear();
+            context.query_view.borrow_mut().take();
+        }
     }
+    // syntax::lean_name_ref and native_name_ref only cache IDs in
+    // the shared prefix. Its length never decreases during the module.
 }
 
 pub(in crate::elab::lean_meta) fn verify(rt: &Runtime) {
@@ -853,20 +957,23 @@ pub(in crate::elab::lean_meta) fn verify(rt: &Runtime) {
     assert!(host.native_names.keys().all(|k| st.names.is_stable(*host.native_names.get(k).unwrap())));
     assert!(host.persistent_name_memo.iter().all(|&(_, n)| st.names.is_stable(n))
         && host.name_memo.iter().all(|&(_, n)| st.names.is_stable(n)));
+    assert!(host.ident_raws.iter().all(|(id, raw)| raw.is_none() || st.names.is_stable(Name(*id))));
     assert!(host.info_elaborators.is_empty() && host.deprecated_args.is_empty() && host.core_macro_kinds.is_empty());
     assert!(host.exts.module_idx_memo.is_none() && host.exts.public_axioms.is_empty());
     assert!(host.exts.realizations.imported.is_empty() && host.exts.realizations.memo_cells.is_empty());
     assert!(host.exts.realizations.lookups.is_empty() && host.exts.realizations.queries.is_empty());
+    assert!(host.exts.realizations.contexts.iter().filter_map(Weak::upgrade)
+        .all(|ctx| ctx.built.borrow().is_empty() && ctx.query_view.borrow().is_none()));
     assert!(host.exts.published_declarations.memos.values.values()
         .all(|(_, cell)| cell.ref_handle().as_any_ref().unwrap().get_owned().borrow()
             .same(Obj::<RealizationMap>::leaf().borrow().erase())));
 }
 
-pub(in crate::elab::lean_meta) fn publish_environment(rt: &mut Runtime, frozen: Ref<'_>) -> Result<crate::meta::realize::PublishedEnvironment> {
+pub(in crate::elab::lean_meta) fn publish_environment<C: Core>(rt: &mut Rt<H<C>>, frozen: Ref<'_>) -> Result<crate::meta::realize::PublishedEnvironment> {
     let scope = super::super::Env::of(frozen).map_err(|Trap(t)| t)?.scope();
     let context = rt.host.exts.realizations.context(scope);
     let native = context.body().native.clone();
-    rt.elab().m.publish_environment(native)
+    rt.elab().m.engine().publish_environment(native)
 }
 
 #[cfg(test)]
@@ -927,7 +1034,7 @@ mod tests {
                 let term = lean_meta::info::frozen_term(rt, handle.clone()).unwrap();
                 assert!(term.borrow().same(handle.borrow()));
                 roots.add(term.borrow().erase());
-                let image = Image::capture(rt, &roots).unwrap();
+                let image = Image::capture(rt, &mut roots).unwrap();
                 (image, publish_environment(rt, frozen.borrow()).unwrap())
             };
             let worker = CommandWorker::start_native(runtime, fresh).unwrap();
@@ -943,13 +1050,15 @@ mod tests {
                 assert!(values[1].borrow().same(local.borrow().erase()));
                 assert_eq!(handles::to_expr(&mut rt.host, values[1].borrow()).unwrap(), ty);
                 assert_eq!(handles::case_tag(rt, values[1].borrow()).unwrap(), handles::tags::SORT);
-                with_lint_scope(rt, values[0].borrow(), |_, _| {}, |e| {
+                with_command_context(rt, values[0].borrow(), |_, _| {}, |rt| {
+                    let e = rt.elab();
                     assert_eq!(e.module, module);
                     assert!(e.m.find(name).is_some());
                     assert!(e.m.find(next).is_none());
                     let mut layer = Layer::<Meta>::enter(e).unwrap();
                     let env = super::super::super::environment(&mut layer.rt, module).unwrap();
                     assert!(super::super::super::Env::of(env.ref_handle()).unwrap().full());
+                    Ok(())
                 }, |_, _| {}).unwrap();
                 drop(layer);
                 reader.release(e.m);

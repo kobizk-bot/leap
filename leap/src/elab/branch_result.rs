@@ -161,7 +161,7 @@ enum BranchMatcherKind {
 }
 
 impl BranchNativeLists {
-    fn capture(st: &Store, matchers: &[super::matcher::ModuleMatcher], aux: &[super::AuxLemma],
+    fn capture(st: &Store, matchers: &im::Vector<super::matcher::ModuleMatcher>, aux: &im::Vector<super::AuxLemma>,
         eqn_thm_owner: &super::PersistentMap<Name, Name>) -> Self {
         use super::matcher::ModuleMatcherKind;
         let roots = TermRoots {
@@ -274,7 +274,7 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
     ) -> Self {
-        Self::capture_with_aux(st, constants, &[], records, &[], &[], &Default::default())
+        Self::capture_with_aux(st, constants, &[], records, &im::Vector::new(), &im::Vector::new(), &Default::default())
     }
 
     fn capture_with_aux(
@@ -282,8 +282,8 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         aux: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
-        matchers: &[super::matcher::ModuleMatcher],
-        aux_lemmas: &[super::AuxLemma],
+        matchers: &im::Vector<super::matcher::ModuleMatcher>,
+        aux_lemmas: &im::Vector<super::AuxLemma>,
         eqn_thm_owner: &super::PersistentMap<Name, Name>,
     ) -> Self {
         let wire = crate::build::write::Writer::transport(

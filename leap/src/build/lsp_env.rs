@@ -1989,7 +1989,7 @@ impl LspSession {
                     break;
                 }
                 let r = if todo.is_empty() && self.cx.e.effects.commands.is_empty() {
-                    let uses = self.cx.e.record_used_syntax_kinds(&stx, &self.cx.ps.builtin.kinds);
+                    let uses = self.cx.e.record_used_syntax_kinds(&top_ref, &self.cx.ps.builtin.kinds);
                     r.and(uses)
                 } else {
                     r

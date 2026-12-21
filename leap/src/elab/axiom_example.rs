@@ -147,7 +147,7 @@ impl<C: Core> Elab<C> {
             me.set_exporting(public);
             let vars = me.command.scope.vars.clone();
             let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r)
+            me.file_single_declaration_add(&c, name, true, r)
                 .map(|()| me.log_goals_accomplished_fork(std::slice::from_ref(&c), &[name], &[true]))
         })
     }

@@ -220,6 +220,7 @@ kinds! {
     structure = "Lean.Parser.Command.structure",
     instance = "Lean.Parser.Command.instance",
     decl_val_simple = "Lean.Parser.Command.declValSimple",
+    verso_comment_body = "Lean.Parser.Command.versoCommentBody",
     decl_val_eqns = "Lean.Parser.Command.declValEqns",
     match_alts = "Lean.Parser.Term.matchAlts",
     match_alt = "Lean.Parser.Term.matchAlt",
