@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lane-run bench/gate/shard-mathlib.sh OUT MODULES [WORKSPACE]: one of the CI's Mathlib shards, on a gate VM in the candidate's
-# checkout: a cold `leap build` of the modules MODULES lists (select.py's) with their import closures, at the Mathlib
+# checkout: a cold `leap build` of the modules MODULES lists (select-contents.py's) with their import closures, at the Mathlib
 # pin of its workspace (ml-check's, which the projects share, or the workspace's own; none for a workspace without
 # Mathlib), from an empty cache, compared module by module with stock
 # (bench/file-build/mathlib-cold/mathlib-build-and-compare.sh): OUT/build and OUT/comparison. The build's artifact set

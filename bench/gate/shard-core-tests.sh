@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # lane-run bench/gate/shard-core-tests.sh OUT: the CI's Lean core and Lean test parts, on one gate VM in the
 # candidate's checkout, one after the other.
-# OUT/core: select.py's core slice: core-roots.txt's Init and Std modules from source over none (dependencies.py core,
+# OUT/core: select-contents.py's core slice: core-roots.txt's Init and Std modules from source over none (dependencies.py core,
 #   which compares each module's declarations, records and IR with stock's), then lean-roots.txt's Lean and Lake modules
 #   over that set (dependencies.py lean), into OUT/core/{core,lean} (summary.json, status.jsonl).
-# OUT/tests: select.py's tests (tests.txt), each a build of its own (bench/lean-tests/run.py build, its two shards at
+# OUT/tests: select-contents.py's tests (tests.txt), each a build of its own (bench/lean-tests/run.py build, its two shards at
 #   once), into OUT/tests/ours-K.jsonl.
 # The unit tests (unit-tests.sh) are a shard of their own, on a VM of their own; the checks of stock .olean reuse, the
 # checkpoints and the language server another's (shard-checks.sh).
