@@ -3155,7 +3155,7 @@ fn base_of<'m, C: Core>(
     // Check `versions[top]` first, then probe live compressed aliases before walking any older
     // version `i < top`, so a Lean-side extension of a compressed alias never rolls back past it
     // even when `versions[top]` has no object or is empty.
-    if top >= floor && !(top == floor && floor_maps_empty && top > floor) {
+    if top >= floor {
         if let Some(base) = rt.host.sync.versions[top].obj.as_ref()
             && !(top > floor && is_empty(base.borrow()))
         {
