@@ -1047,7 +1047,7 @@ fn build_with(
     }
     let top_out = out;
     let lane_out;
-    let mut save_lane_learning = false;
+    let mut learned_prefix = None;
     let mut in_process_single = false;
     let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
@@ -1212,7 +1212,7 @@ fn build_with(
         std::mem::forget(deferred_dep_write.take());
         // Before anything maps an image of the lane's own.
         crate::elab::lean_meta::note_inherited_images();
-        save_lane_learning = zygote.remaining_unpublished() > 1;
+        let learn = zygote.remaining_unpublished() > 1;
         zygote.forget_in_lane();
         // The lane: its own counters, persisted terms, recovery state, sampler and kernel worker, and its plan.
         crate::instr::after_fork();
@@ -1227,7 +1227,8 @@ fn build_with(
         if let Some(m) = cx.e.m.modules.as_mut() { m.layer_for_lane(); }
         cx.ps.layer_for_lane();
         crate::elab::lean_meta::layer_for_lane(&mut cx.e);
-        if save_lane_learning {
+        if learn {
+            learned_prefix = Some(cx.e.m.env.mapped_len());
             crate::elab::lean_meta::begin_learning();
         }
         startup = crate::instr::count_with_workers();
@@ -1775,9 +1776,9 @@ fn build_with(
     status.flush().required("write", || out.join("status.jsonl"));
     drop(status);
     if capture { super::startup_files::record(inputs, &mut started_list); }
-    if save_lane_learning && !output::skip_cache_writes() && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
+    if let Some(inherited) = learned_prefix && !output::skip_cache_writes() && recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         let dir = stripe.learned_dir();
-        if let Err(e) = crate::elab::lean_meta::save_learned(&dir, m) {
+        if let Err(e) = crate::elab::lean_meta::save_learned(&dir, m, cx.e.m.env.lane_constant_misses(inherited)) {
             output::cache_failure(&dir.join(format!("{m}.bin")), e);
         } else {
             super::checkpoint::save_parser_report(&dir, m, &cx.ps.report(&cx.e.m.st.names));
