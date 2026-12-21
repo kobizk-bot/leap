@@ -694,3 +694,8 @@ fn task_thunk_sharing() {
         ("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean")),
     ]);
 }
+
+#[test]
+fn formatter_concat_preserves_structure_and_state() {
+    check_project(&[("Aeneas", include_str!("../fixtures/formatter_concat.lean"))]);
+}

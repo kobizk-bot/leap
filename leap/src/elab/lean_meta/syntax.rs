@@ -41,6 +41,57 @@ impl<'a> crate::pretty::format::Document<'a> for Ref<'a, lean::Format> {
     }
 }
 
+/// `Formatter.concat` folds the documents pushed after `start` in stack order,
+/// prepending each to the accumulated document. Even an empty suffix produces
+/// one document. A formatter can replace the stack with a shorter one.
+fn concat_stack(mut stack: Obj<Array<lean::Format>>, start: usize) -> Obj<Array<lean::Format>> {
+    let len = stack.borrow().len();
+    if len == start + 1 && !stack.borrow().is_marked_linear() {
+        return stack;
+    }
+    let mut doc = Obj::<lean::Format>::nil();
+    for piece in stack.borrow().as_slice().iter().skip(start) {
+        doc = if matches!(doc.borrow().view(), lean::FormatView::Nil) {
+            (*piece).to_owned()
+        } else {
+            Obj::<lean::Format>::append((*piece).to_owned(), doc)
+        };
+    }
+    for _ in start..len {
+        stack = stack.pop();
+    }
+    stack.push(doc)
+}
+
+lean_rt::prim! {
+    /// Fold directly over the formatter stack, without extracting a temporary array.
+    fn formatter_concat[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatterConcat => (x, ctx, state, core, cs, _w) -> Obj<lean::EstOut<Any, Any, Any>> {
+        let start = state.with_value(rt, |s| s.stack().len());
+        let out: Obj<lean::EstOut<Any, Any, Any>> = rt.apply_obj(x, [
+            ctx.to_owned(), state.erase().to_owned(), core.erase().to_owned(), cs.erase().to_owned(), Obj::scalar(0),
+        ])?;
+        if out.borrow().error().is_some() {
+            return Ok(out);
+        }
+        // Keep getStack and setStack separate for concurrent readers and preserve
+        // Array.markLinear diagnostics when the stack has a linearity mark.
+        let prepared = state.with_value(rt, |s| {
+            let stack = s.stack();
+            (state.erase().is_shared_cell() || stack.is_marked_linear()).then(|| concat_stack(stack.to_owned(), start))
+        });
+        state.modify(rt, |s| {
+            let mut s = s.into_mut();
+            if let Some(stack) = prepared {
+                s.set_stack(stack);
+            } else {
+                s.update_stack(|stack| concat_stack(stack, start));
+            }
+            (s.into_obj(), ())
+        })?;
+        Ok(out)
+    }
+}
+
 lean_rt::prim! {
     /// `Std.Format.pretty` borrows the document until layout is complete.
     fn format_pretty[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatPretty => (f, width, indent, column) -> Obj<Str> {
@@ -68,6 +119,7 @@ lean_rt::prim! {
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over_sig(formatter_concat::<C>());
     rt.over_sig(find::has_missing::<C>());
     rt.over_sig(find::global_attribute_in::<C>());
     rt.over_sig(find::find::<C>());
