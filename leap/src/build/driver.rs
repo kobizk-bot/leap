@@ -4283,7 +4283,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if stop_after.is_some() {
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }
-    let completed_proofs = pipeline.proofs.completed;
     let mut order = std::mem::take(&mut pipeline.proofs.order);
     drop(pipeline);
     let meta0 = meta_instructions();
@@ -4322,13 +4321,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let mut entries = std::mem::take(&mut e.module_records);
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     // Extra dependencies come from the final environment: Lean commands may replace their extension state.
-    let uses = match e.extra_mod_uses_for_export() {
+    let uses = match e.extra_mod_uses_for_export(&mut order) {
         Ok(uses) => uses,
         Err(error) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason: message(e, error) },
     };
-    order.uses = export_module_uses(&mut entries, uses, completed_proofs != 0, |physical| {
-        e.has_logged_module_uses(physical)
-    });
+    entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
+    entries.extend(uses.into_iter().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta }));
     let entries = module_records(e, entries, &own);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
@@ -4402,38 +4400,6 @@ fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Ve
     let Some(kernel) = &mut e.m.kernel else { return Ok(Vec::new()) };
     let refusals = kernel.take_refusals();
     e.report_kernel_refusals(refusals, consts).map_err(|x| message(e, x))
-}
-
-/// The checked extension lists its entries newest first. If the owner
-/// committed an attribute before an earlier proof, put both exports in
-/// command order. Replacing the extension from Lean takes precedence.
-fn export_module_uses(
-    entries: &mut Vec<crate::record::Record>,
-    mut uses: Vec<(crate::name::Name, bool, bool)>,
-    parallel: bool, matches_log: impl FnOnce(&[(crate::name::Name, bool, bool)]) -> bool,
-) -> Vec<usize> {
-    use crate::record::Record;
-    uses.reverse();
-    let mut order = Vec::new();
-    let ordered = entries.iter().filter_map(|r| match *r {
-        Record::ExtraModUse { module, exported, meta } => Some((module, exported, meta)),
-        _ => None,
-    });
-    if parallel && !ordered.clone().eq(uses.iter().copied()) && matches_log(&uses) {
-        let mut indices = rustc_hash::FxHashMap::default();
-        for (i, &key) in uses.iter().enumerate().rev() {
-            indices.entry(key).or_insert_with(Vec::new).push(i);
-        }
-        if let Some(permutation) = ordered.map(|key| indices.get_mut(&key)?.pop()).collect::<Option<Vec<_>>>()
-            && permutation.len() == uses.len()
-        {
-            order = permutation;
-            uses = order.iter().map(|&i| uses[i]).collect();
-        }
-    }
-    entries.retain(|r| !matches!(r, Record::ExtraModUse { .. }));
-    entries.extend(uses.into_iter().map(|(module, exported, meta)| Record::ExtraModUse { module, exported, meta }));
-    order
 }
 
 /// Serialize extension entries in registration order. Environment queries used by the stock exporter
@@ -6489,31 +6455,6 @@ mod tests {
     use crate::expr::{BI, Base, E, Expr, Exprs, KVal};
     use crate::level::LevelStore;
     use crate::name::{Name, Names};
-
-    #[test]
-    fn proof_dependencies_follow_the_journal_unless_lean_replaced_the_extension() {
-        use crate::record::Record;
-        let key = |n| (crate::name::Name(n), false, false);
-        let rec = |n| Record::ExtraModUse { module: crate::name::Name(n), exported: false, meta: false };
-        let entries = || vec![rec(1), rec(2), rec(1)];
-        let uses = || vec![key(2), key(1), key(1)];
-        let ids = |records: &[Record]| records.iter().map(|r| match r {
-            Record::ExtraModUse { module, .. } => module.0,
-            _ => unreachable!(),
-        }).collect::<Vec<_>>();
-        let mut normal = entries();
-        let order = super::export_module_uses(&mut normal, uses(), true, |_| true);
-        assert_eq!(order, [0, 2, 1]);
-        assert_eq!(ids(&normal), [1, 2, 1]);
-        let mut replaced = entries();
-        assert!(super::export_module_uses(&mut replaced, uses(), true, |_| false).is_empty());
-        assert_eq!(ids(&replaced), [1, 1, 2]);
-        let mut removed = entries();
-        assert!(super::export_module_uses(&mut removed, vec![key(2)], true, |_| true).is_empty());
-        assert_eq!(ids(&removed), [2]);
-        assert!(super::export_module_uses(&mut normal, uses(), false, |_| unreachable!()).is_empty());
-        assert_eq!(ids(&normal), [1, 1, 2]);
-    }
 
     #[test]
     fn rolling_back_a_sibling_preserves_imported_realizations() {

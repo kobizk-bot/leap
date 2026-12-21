@@ -1237,7 +1237,17 @@ fn extra_mod_uses_environment<C: Core>(rt: &mut Rt<MetaHost<C>>) -> lean_rt::int
 
 fn extra_mod_uses_in<C: Core>(rt: &mut Rt<MetaHost<C>>, env: env::State) -> lean_rt::interp::R<Vec<(crate::name::Name, bool, bool)>> {
     let out = lean_rt::calls::extra_mod_uses_in(rt, env.into_obj())?;
-    Ok(extra_mod_use_triples(rt, out.borrow()))
+    Ok(module_uses(rt, out.borrow(), usize::MAX))
+}
+
+/// The checked list is newest first. A proof only needs its own
+/// additions, without walking the shared tail from the command prefix.
+fn module_uses<C: Core>(
+    rt: &mut Rt<MetaHost<C>>, entries: Ref<'_, lean_rt::view::List<lean_rt::views::ExtraModUse>>, limit: usize,
+) -> Vec<super::command_state::ModUse> {
+    entries.iter().take(limit).map(|e| {
+        (syntax::native_name_ref(&mut rt.host, e.module()), e.is_exported(), e.is_meta())
+    }).collect()
 }
 
 /// The extra module uses `out` lists: each module with its `isExported` and `isMeta` flags.
@@ -5149,7 +5159,7 @@ fn ir_summary(ir_root: Ref<'_>) -> (Vec<String>, Vec<String>) {
 #[derive(Default)]
 pub(crate) struct ExportOrder {
     proofs: Vec<(usize, usize, usize)>,
-    pub(crate) uses: Vec<usize>,
+    uses: Vec<usize>,
 }
 
 impl ExportOrder {
@@ -5157,6 +5167,26 @@ impl ExportOrder {
         if header < before && before < after {
             self.proofs.push((header, before, after));
         }
+    }
+
+    /// Only whole journal ranges move. Inside each one Lean's checked
+    /// list gives the insertion order, even when nested callbacks reported
+    /// their entries in another order. If a Lean command replaced the
+    /// extension across those boundaries the checked list stands as is.
+    fn order_uses(&mut self, checked: &mut Vec<super::command_state::ModUse>,
+        log: impl Iterator<Item = (usize, super::command_state::ModUse)>,
+    ) {
+        let (revisions, logged): (Vec<_>, Vec<_>) = log.unzip();
+        if logged.len() != checked.len() { return; }
+        let indices = self.ordered((0..logged.len()).collect(), |i| revisions[*i]);
+        if indices.iter().copied().eq(0..logged.len()) { return; }
+        let order: Vec<_> = indices.into_iter().collect();
+        for run in order.chunk_by(|&a, &b| a + 1 == b) {
+            let range = run[0]..run[0] + run.len();
+            if !same_module_uses(&logged[range.clone()], &checked[range]) { return; }
+        }
+        *checked = order.iter().map(|&i| checked[i]).collect();
+        self.uses = order;
     }
 
     fn ordered<T: Clone>(&self, mut pending: im::Vector<T>, revision: impl Fn(&T) -> usize) -> im::Vector<T> {
@@ -5174,6 +5204,41 @@ impl ExportOrder {
         }
         ordered.append(pending);
         ordered
+    }
+}
+
+fn same_module_uses(a: &[super::command_state::ModUse], b: &[super::command_state::ModUse]) -> bool {
+    if a == b { return true; }
+    if a.len() != b.len() { return false; }
+    let (mut a, mut b) = (a.to_vec(), b.to_vec());
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
+}
+
+#[test]
+fn proof_dependencies_keep_callback_order_within_each_command() {
+    let key = |n| (crate::name::Name(n), false, false);
+    // A native callback logged 3 before Lean reported 2. The earlier
+    // proof at revisions 6 and 7 belongs immediately after the header.
+    let log = || [(1, key(1)), (3, key(3)), (4, key(2)), (6, key(2)), (7, key(4))].into_iter();
+    let mut order = ExportOrder::default();
+    order.proof(1, 5, 7);
+    let mut uses = vec![key(1), key(2), key(3), key(2), key(4)];
+    order.order_uses(&mut uses, log());
+    assert_eq!(uses, [key(1), key(2), key(4), key(2), key(3)]);
+    assert_eq!(order.uses, [0, 3, 4, 1, 2]);
+    for replaced in [
+        vec![key(1), key(4), key(2), key(3), key(2)],
+        vec![key(1), key(3), key(2), key(4)],
+        vec![key(1), key(3), key(3), key(2), key(4)],
+    ] {
+        let mut order = ExportOrder::default();
+        order.proof(1, 5, 7);
+        let mut checked = replaced.clone();
+        order.order_uses(&mut checked, log());
+        assert_eq!(checked, replaced);
+        assert!(order.uses.is_empty());
     }
 }
 
@@ -9465,28 +9530,25 @@ impl<C: Core> Elab<C> {
         Ok(entries)
     }
 
-    /// Whether the checked extension is exactly the sequence the native
-    /// journal appended. A Lean command may have replaced it, even with
-    /// another ordering of the same entries.
-    pub(crate) fn has_logged_module_uses(&self, physical: &[(crate::name::Name, bool, bool)]) -> bool {
-        let module = self.m.st_ref().names.display(self.module).to_string();
-        let log = records_of(&module, 0);
-        log.iter().filter_map(|r| match r.record {
-            crate::record::Record::ExtraModUse { module, exported, meta } => Some((module, exported, meta)),
-            _ => None,
-        }).eq(physical.iter().copied())
+    /// The checked extension is newest first. Export its entries in
+    /// source order, moving delayed proofs beside their signatures.
+    pub(crate) fn extra_mod_uses_for_export(&mut self, order: &mut ExportOrder) -> R<Vec<super::command_state::ModUse>> {
+        let mut uses = if file_build() { self.checked_module_uses(usize::MAX)? } else { self.m.extra_mod_uses() };
+        uses.reverse();
+        if !order.proofs.is_empty() && uses.len() > 1 {
+            let module = self.m.st_ref().names.display(self.module).to_string();
+            let log = records_of(&module, 0);
+            order.order_uses(&mut uses, log.iter().filter_map(|r| Some((r.id as usize, r.record.module_use()?))));
+        }
+        Ok(uses)
     }
 
-    /// The module's dependencies from its checked environment, including committed async branches.
-    pub(crate) fn extra_mod_uses_for_export(&mut self) -> R<Vec<(crate::name::Name, bool, bool)>> {
-        if !file_build() {
-            return Ok(self.m.extra_mod_uses());
-        }
+    fn checked_module_uses(&mut self, limit: usize) -> R<Vec<super::command_state::ModUse>> {
         let mut meta = Meta::enter(self).expect("a file's extra module uses have a Lean extension state");
         let rt = &mut meta.rt;
         extra_mod_uses_environment(rt).and_then(|env| {
             let out = lean_rt::calls::extra_mod_uses_in_sync(rt, env.into_obj())?;
-            Ok(extra_mod_use_triples(rt, out.borrow()))
+            Ok(module_uses(rt, out.borrow(), limit))
         }).map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))
     }
 
