@@ -113,7 +113,8 @@ impl<C: Core> Elab<C> {
     /// An `example`: elaborated as the definition `_example` Lean's `mkDefViewOfExample` makes of it, and nothing
     /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
     pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
-        let c = self.example_as_def(c);
+        let source = c;
+        let c = self.example_as_def(source);
         // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
         let name = self.file_decl_name_ex(&c, true)?;
         // `runTermElabM` elaborates the section variables before `elabMutualDef`'s `withoutModifyingEnv`, under
@@ -145,8 +146,8 @@ impl<C: Core> Elab<C> {
         self.with_example_env(|me| {
             me.set_exporting(public);
             let vars = me.command.scope.vars.clone();
-            let r = me.elab_declaration(&c, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], &[true], r)
+            let r = me.elab_declaration(&c, source, &vars);
+            me.file_declaration_add(std::slice::from_ref(&c), &[name], std::slice::from_ref(source), r)
                 .map(|()| me.log_goals_accomplished_fork(std::slice::from_ref(&c), &[name], &[true]))
         })
     }
@@ -157,7 +158,9 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         let (null, decl_id, def) = (self.k.null, self.m.n("Lean.Parser.Command.declId"), self.k.definition);
         let mut ident = Syntax::ident(self.m.n("_example"));
-        ident.1 = d.arg(0).1;
+        if let crate::syntax::Info::Synth { pos, end, .. } = d.arg(0).synth_info() {
+            ident.1 = crate::syntax::Info::Synth { pos, end, canonical: true };
+        }
         let id = Syntax::node(decl_id, vec![ident, Syntax::node(null, Vec::new())]);
         let mut keyword = Syntax::atom("def");
         keyword.1 = d.arg(0).1;
