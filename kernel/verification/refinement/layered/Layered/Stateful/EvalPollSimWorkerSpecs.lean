@@ -6548,15 +6548,15 @@ start_proof Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Ter
     cases Result.ok_injective ret
     exact ((ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready).2
   obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok ((evalWith_dite_neg equal).symm.trans step)
-  have child := ih _ _ _ _ _ call
-  have post := child.2 legal ⟨ready.2.1, trivial, trivial⟩
-  obtain ⟨_, cut⟩ := child.1
-  have legal := allReplies_suffix (cut ▸ legal)
   obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok step
   simp only [core.mem.take, core.default.DefaultBool.default, bind_ok, Aeneas.Std.uncurry_apply_pair] at finish
 
 open scoped Model.ProofParts in
 finish_proof Worker.Engine.probe_spines_loop := by
+  have child := ih _ _ _ _ _ call
+  have post := child.2 legal ⟨ready.2.1, trivial, trivial⟩
+  obtain ⟨_, cut⟩ := child.1
+  have legal := allReplies_suffix (cut ▸ legal)
   have kept : WorkerKept x.2.1 first :=
     ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
       (post.2.2.2 _ rfl).2⟩
