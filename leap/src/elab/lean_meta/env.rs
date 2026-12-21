@@ -1392,6 +1392,9 @@ pub struct Exts {
     /// Decoded `Lean.Parser.parserExtension` `OLeanEntry.parser` results pre-computed once in the zygote,
     /// keyed by immutable `OLeanEntry` address and marked persistent/published so lanes share them without CoW.
     cached_parser_decodes: FxHashMap<usize, State>,
+    /// On-demand compiled `Lean.Parser.Parser` cache for lazy imported parser closures,
+    /// keyed by `(parserAliasesRef address, constant name)` and cleared on `begin_module`.
+    pub(super) lazy_compiled_parsers: (usize, lean_rt::name::NameMap<State>),
     /// Zygote's running `ParserExtension.State` (tracking syntax categories) and `(ext_idx, decode, add)` for
     /// pre-decoding built modules' `OLeanEntry.parser` entries.
     zygote_parser_decode: Option<(usize, State, State, State)>,
@@ -8444,7 +8447,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     )?
                 {
                     if pure {
-                        if !dec.aliases_pure() || decoded.used_eval_const {
+                        if decoded.used_eval_const {
                             if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
                                 pure = false;
                             }
@@ -8460,6 +8463,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         cat_name,
                         decl_name,
                         decoded.leading,
+                        decoded.first_tokens.as_ref(),
                         decoded.parser,
                         prio,
                     )?;
@@ -8517,7 +8521,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 )?
             {
                 if pure {
-                    if !dec.aliases_pure() || decoded.used_eval_const {
+                    if decoded.used_eval_const {
                         if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
                             pure = false;
                         }
@@ -12563,9 +12567,23 @@ fn is_regular_init_cached<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, f: u32, n: R
     regular_init_fn(rt, env, n)
 }
 
-/// Whether `value` is immutable in the current realization store (exposed for `parser_ext`).
-pub(super) fn is_immutable_for_parser<C: Core>(rt: &mut Rt<H<C>>, value: Ref<'_>) -> bool {
-    realize::is_immutable_graph(rt, value)
+/// Read `Lean.Parser.parserExtension`'s `categories` (`ParserCategories`) from `env_obj` for lazy parser
+/// compilation when a lazy imported `Parser` closure is forced.
+pub(super) fn get_parser_categories<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>) -> R<Obj> {
+    let pext_fn = rt
+        .find_str("Lean.Parser.parserExtension")
+        .ok_or_else(|| Trap("missing Lean.Parser.parserExtension".into()))?;
+    let pext = rt.call_objs(pext_fn, Vec::new())?;
+    let pext_ref = pext.borrow();
+    let persistent_ext = pext_ref.field(1);
+    let env = Env::resolve(rt, env_obj)?;
+    let scoped_state = persistent_state_default_in(rt, persistent_ext, env)?;
+    let parser_state = scoped_state.borrow().field(0).field(0).field(0);
+    Ok(parser_state.field(1).to_owned())
+}
+
+pub(super) fn est_value_obj_pub<C: Core>(rt: &mut Rt<H<C>>, out: Obj, what: &str) -> R<Obj> {
+    est_value_obj(rt, out, what)
 }
 
 /// Inspect a visible imported constant in `env_obj` directly from the engine store for fast

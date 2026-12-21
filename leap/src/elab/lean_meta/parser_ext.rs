@@ -1,7 +1,7 @@
 //! Fast Rust implementation of `Lean.Parser.ParserExtension.addEntryImpl`, `SyntaxNodeKindSet.insert`,
 //! and `TokenMap.insert`, matching Lean 4.35 bit-for-bit with in-place FBIP updates when exclusive.
 #![forbid(unsafe_code)]
-use super::{Lend, MetaHost};
+use super::{Lend, MetaHost, State};
 use super::phm::{self, Keys};
 use super::terms::queries::{name_tree_prepend, name_tree_prepend_any};
 use crate::core::Core;
@@ -12,10 +12,10 @@ use lean_rt::containers::ByteArray;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::name::{NameKey, NameMap, NameRef, NameSet};
 use lean_rt::obj::{Any, Obj, Ref};
-use lean_rt::typed::{Erased, Value};
+use lean_rt::typed::Erased;
 use lean_rt::view::{List, Nat, Opt, Prod, Str};
 use lean_rt::views::{
-    self as lean, DataTrie, DataTrieMut, DataTrieView, FirstTokensView, Name,
+    self as lean, DataTrie, DataTrieMut, DataTrieView, FirstTokens, FirstTokensView, Name,
     ParserCategory, ParserExtensionEntry, ParserExtensionEntryView, ParserExtensionState, PhmEntry,
     PhmEntryMut, PhmNode, PhmNodeMut, PrattParsingTables, TreeImpl, TreeImplView,
 };
@@ -373,10 +373,12 @@ pub(super) fn add_decoded_parser_direct<C: Core>(
     cat_name: Ref<'_, Name>,
     decl_name: Ref<'_, Name>,
     leading: bool,
+    first_tokens: Option<&Ft>,
     parser: Obj,
     prio: Ref<'_, Nat>,
 ) -> R<Obj> {
     let typed_state = state.downcast::<ParserExtensionState>().map_err(Trap)?;
+    let _ = first_tokens;
     match add_parser_parts(typed_state, cat_name, decl_name, leading, parser.borrow(), prio)? {
         Ok(next) => Ok(next.erase()),
         Err(state) => {
@@ -392,36 +394,185 @@ pub(super) fn add_decoded_parser_direct<C: Core>(
     }
 }
 
+/// Rust mirror of `Lean.Parser.FirstTokens` (`Lean/Parser/Types.lean`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Ft {
+    Epsilon,
+    Unknown,
+    Tokens(SmallVec<[String; 4]>),
+    OptTokens(SmallVec<[String; 4]>),
+}
+
+/// `String.trimAscii` in Lean 4.36 (`dropWhile Char.isWhitespace`, i.e., ASCII space/tab/CR/LF).
+#[inline]
+fn trim_lean_whitespace(s: &str) -> &str {
+    s.trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n'))
+}
+
+impl Ft {
+    #[inline]
+    fn single(tk: &str) -> Self {
+        let mut v = SmallVec::new();
+        v.push(tk.to_owned());
+        Self::Tokens(v)
+    }
+
+    #[inline]
+    fn pair(a: &str, b: &str) -> Self {
+        let mut v = SmallVec::new();
+        v.push(a.to_owned());
+        v.push(b.to_owned());
+        Self::Tokens(v)
+    }
+
+    /// `Lean.Parser.FirstTokens.seq` (`Types.lean`).
+    fn seq(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Epsilon, tks) => tks,
+            (Self::OptTokens(mut s1), Self::OptTokens(s2)) => {
+                s1.extend(s2);
+                Self::OptTokens(s1)
+            }
+            (Self::OptTokens(mut s1), Self::Tokens(s2)) => {
+                s1.extend(s2);
+                Self::Tokens(s1)
+            }
+            (Self::OptTokens(_), Self::Unknown) => Self::Unknown,
+            (tks, _) => tks,
+        }
+    }
+
+    /// `Lean.Parser.FirstTokens.toOptional` (`Types.lean`).
+    fn to_optional(self) -> Self {
+        match self {
+            Self::Tokens(tks) => Self::OptTokens(tks),
+            tks => tks,
+        }
+    }
+
+    /// `Lean.Parser.FirstTokens.merge` (`Types.lean`).
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Epsilon, tks) | (tks, Self::Epsilon) => tks.to_optional(),
+            (Self::Tokens(mut s1), Self::Tokens(s2)) => {
+                s1.extend(s2);
+                Self::Tokens(s1)
+            }
+            (Self::OptTokens(mut s1), Self::OptTokens(s2))
+            | (Self::Tokens(mut s1), Self::OptTokens(s2))
+            | (Self::OptTokens(mut s1), Self::Tokens(s2)) => {
+                s1.extend(s2);
+                Self::OptTokens(s1)
+            }
+            _ => Self::Unknown,
+        }
+    }
+
+    /// `withAntiquotSpliceAndSuffix _ p (symbol suffix)`:
+    /// `merge (tokens ["$"]) (seq p.firstTokens (tokens [suffix]))`.
+    fn with_antiquot_splice(self, suffix: &str) -> Self {
+        Self::single("$").merge(self.seq(Self::single(suffix)))
+    }
+
+    fn from_lean(ft: Ref<'_, FirstTokens>) -> Option<Self> {
+        Some(match ft.view() {
+            FirstTokensView::Epsilon => Self::Epsilon,
+            FirstTokensView::Unknown => Self::Unknown,
+            FirstTokensView::Tokens(tks) => {
+                let mut v = SmallVec::new();
+                for s in tks.field0().iter() {
+                    v.push(std::str::from_utf8(s.bytes()).ok()?.to_owned());
+                }
+                Self::Tokens(v)
+            }
+            FirstTokensView::OptTokens(tks) => {
+                let mut v = SmallVec::new();
+                for s in tks.field0().iter() {
+                    v.push(std::str::from_utf8(s.bytes()).ok()?.to_owned());
+                }
+                Self::OptTokens(v)
+            }
+        })
+    }
+
+    fn to_lean(&self) -> Obj<FirstTokens> {
+        match self {
+            Self::Epsilon => Obj::<FirstTokens>::epsilon(),
+            Self::Unknown => Obj::<FirstTokens>::unknown(),
+            Self::Tokens(tks) => {
+                Obj::<FirstTokens>::tokens(Obj::list_of(tks.iter().map(|s| Obj::<Str>::string_of(s))))
+            }
+            Self::OptTokens(tks) => {
+                Obj::<FirstTokens>::opt_tokens(Obj::list_of(tks.iter().map(|s| Obj::<Str>::string_of(s))))
+            }
+        }
+    }
+}
+
+/// Verified `FirstTokens` transformation rule for a unary parser alias (`Parser -> Parser`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnaryFt {
+    Identity,
+    AlwaysUnknown,
+    ToOptional,
+    Optional,
+    Many1,
+    SepBy1Indent,
+}
+
+impl UnaryFt {
+    fn apply(self, ft: Ft) -> Ft {
+        match self {
+            Self::Identity => ft,
+            Self::AlwaysUnknown => Ft::Unknown,
+            Self::ToOptional => ft.to_optional(),
+            Self::Optional => ft.with_antiquot_splice("?").to_optional(),
+            Self::Many1 => ft.with_antiquot_splice("*"),
+            Self::SepBy1Indent => {
+                let inner = ft.with_antiquot_splice("*");
+                inner.with_antiquot_splice(";*")
+            }
+        }
+    }
+}
+
+/// Verified `FirstTokens` transformation rule for a binary parser alias (`Parser -> Parser -> Parser`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BinaryFt {
+    Seq,
+    Merge,
+}
+
+impl BinaryFt {
+    fn apply(self, a: Ft, b: Ft) -> Ft {
+        match self {
+            Self::Seq => a.seq(b),
+            Self::Merge => a.merge(b),
+        }
+    }
+}
+
 /// Direct Rust decoder for imported `Lean.Parser.ParserExtension.OLeanEntry.parser` entries whose
 /// target constant is a safe literal `Lean.ParserDescr` / `Lean.TrailingParserDescr` definition in
 /// the current module's engine environment.
 ///
 /// Mirrors `Lean.Parser.mkParserOfConstantUnsafe` and `Lean.Parser.compileParserDescr` in
-/// `Lean/Parser/Extension.lean`, falling back to Lean's `decode` on any non-literal definition,
-/// `@[implemented_by]`/`@[extern]`/`[init]` override, or error condition (such as unknown category
-/// or alias) so observable behaviour and error messages match stock Lean identically.
+/// `Lean/Parser/Extension.lean`, computing the exact `FirstTokens` in Rust and constructing a lazy
+/// `Lean.Parser.Parser` whose `fn`, `collectTokens`, and `collectKinds` closures compile the real
+/// parser on first invocation via `Lean.Parser.mkParserOfConstant` (matching Lean 4.37's
+/// `mkLazyImportedParser`). Falls back to Lean's `decode` on any non-literal definition,
+/// `@[implemented_by]`/`@[extern]`/`[init]`/sorry override, unrecognized alias, or error condition
+/// so observable behaviour and error messages match stock Lean identically.
 pub(super) struct FastParserDecoder {
-    aliases_const: NameMap<Obj>,
-    aliases_unary: NameMap<Obj>,
-    aliases_binary: NameMap<Obj>,
-    aliases_pure: bool,
+    const_first: NameMap<Ft>,
+    unary_rules: NameMap<UnaryFt>,
+    binary_rules: NameMap<BinaryFt>,
     implemented_by: NameSet,
-    decoded_cache: NameMap<(bool, Obj, bool)>,
-    fns: CombinatorFns,
+    decoded_cache: NameMap<(bool, Option<Ft>, Obj, bool)>,
+    lazy_parser_fn: u32,
+    lazy_collect_tokens_fn: u32,
+    lazy_collect_kinds_fn: u32,
     ids: DescrIds,
-}
-
-struct CombinatorFns {
-    leading_node: u32,
-    trailing_node: u32,
-    node_with_antiquot: u32,
-    with_cache: u32,
-    sep_by: u32,
-    sep_by1: u32,
-    symbol: u32,
-    non_reserved_symbol: u32,
-    unicode_symbol: u32,
-    category_parser: u32,
 }
 
 struct DescrIds {
@@ -787,8 +938,101 @@ fn collect_alias_tree(
 
 pub(super) struct DecodedParser {
     pub(super) leading: bool,
+    pub(super) first_tokens: Option<Ft>,
     pub(super) parser: Obj,
     pub(super) used_eval_const: bool,
+}
+
+fn make_probe_parser(
+    ft: &Ft,
+    lazy_parser_fn: u32,
+    lazy_collect_tokens_fn: u32,
+    lazy_collect_kinds_fn: u32,
+) -> Obj {
+    let anon = Obj::<Name>::anonymous_impl().erase();
+    let ct = Obj::closure_of(lazy_collect_tokens_fn, 2, vec![anon.clone()]);
+    let ck = Obj::closure_of(lazy_collect_kinds_fn, 2, vec![anon.clone()]);
+    let info = Obj::ctor(0, [ct, ck, ft.to_lean().erase()], 0);
+    let fn_obj = Obj::closure_of(lazy_parser_fn, 3, vec![anon]);
+    Obj::ctor(0, [info, fn_obj], 0)
+}
+
+fn classify_unary_alias<C: Core>(
+    rt: &mut Rt<H<C>>,
+    f: &Obj,
+    probes: &[Obj; 4],
+) -> Option<UnaryFt> {
+    let mut outs = Vec::with_capacity(4);
+    for p in probes {
+        let out = rt.apply_obj(f.clone(), [p.clone()]).ok()?;
+        let ft = out.borrow().field(0).field(2).downcast::<FirstTokens>().ok()?;
+        outs.push(Ft::from_lean(ft)?);
+    }
+    let inputs = [
+        Ft::Epsilon,
+        Ft::single("__p"),
+        Ft::OptTokens(SmallVec::from_slice(&["__p".to_owned()])),
+        Ft::Unknown,
+    ];
+    for rule in [
+        UnaryFt::Identity,
+        UnaryFt::AlwaysUnknown,
+        UnaryFt::ToOptional,
+        UnaryFt::Optional,
+        UnaryFt::Many1,
+        UnaryFt::SepBy1Indent,
+    ] {
+        if inputs.iter().zip(&outs).all(|(inp, got)| rule.apply(inp.clone()) == *got) {
+            return Some(rule);
+        }
+    }
+    None
+}
+
+fn classify_binary_alias<C: Core>(
+    rt: &mut Rt<H<C>>,
+    f: &Obj,
+    probes_p: &[Obj; 4],
+    probes_q: &[Obj; 4],
+) -> Option<BinaryFt> {
+    let pairs = [
+        (0usize, 1usize), // (Eps, Tok q)
+        (1, 0),           // (Tok p, Eps)
+        (1, 1),           // (Tok p, Tok q)
+        (2, 1),           // (Opt p, Tok q)
+        (2, 2),           // (Opt p, Opt q)
+        (2, 3),           // (Opt p, Unk)
+        (1, 3),           // (Tok p, Unk)
+        (3, 1),           // (Unk, Tok q)
+    ];
+    let inputs_p = [
+        Ft::Epsilon,
+        Ft::single("__p"),
+        Ft::OptTokens(SmallVec::from_slice(&["__p".to_owned()])),
+        Ft::Unknown,
+    ];
+    let inputs_q = [
+        Ft::Epsilon,
+        Ft::single("__q"),
+        Ft::OptTokens(SmallVec::from_slice(&["__q".to_owned()])),
+        Ft::Unknown,
+    ];
+    let mut outs = Vec::with_capacity(pairs.len());
+    for &(i, j) in &pairs {
+        let out = rt.apply_obj(f.clone(), [probes_p[i].clone(), probes_q[j].clone()]).ok()?;
+        let ft = out.borrow().field(0).field(2).downcast::<FirstTokens>().ok()?;
+        outs.push(Ft::from_lean(ft)?);
+    }
+    for rule in [BinaryFt::Seq, BinaryFt::Merge] {
+        if pairs
+            .iter()
+            .zip(&outs)
+            .all(|(&(i, j), got)| rule.apply(inputs_p[i].clone(), inputs_q[j].clone()) == *got)
+        {
+            return Some(rule);
+        }
+    }
+    None
 }
 
 impl FastParserDecoder {
@@ -799,16 +1043,13 @@ impl FastParserDecoder {
         if !rt.host.has_elab() {
             return Ok(None);
         }
-        let Some(leading_node) = rt.find_str("Lean.Parser.leadingNode") else { return Ok(None) };
-        let Some(trailing_node) = rt.find_str("Lean.Parser.trailingNode") else { return Ok(None) };
-        let Some(node_with_antiquot) = rt.find_str("Lean.Parser.nodeWithAntiquot") else { return Ok(None) };
-        let Some(with_cache) = rt.find_str("Lean.Parser.withCache") else { return Ok(None) };
-        let Some(sep_by) = rt.find_str("Lean.Parser.sepBy") else { return Ok(None) };
-        let Some(sep_by1) = rt.find_str("Lean.Parser.sepBy1") else { return Ok(None) };
-        let Some(symbol) = rt.find_str("Lean.Parser.symbol") else { return Ok(None) };
-        let Some(non_reserved_symbol) = rt.find_str("Lean.Parser.nonReservedSymbol") else { return Ok(None) };
-        let Some(unicode_symbol) = rt.find_str("Lean.Parser.unicodeSymbol") else { return Ok(None) };
-        let Some(category_parser) = rt.find_str("Lean.Parser.categoryParser") else { return Ok(None) };
+        let ids = DescrIds::from_names(&rt.elab().m.st_ref().names);
+        if ids.parser_descr.is_none() || ids.trailing_parser_descr.is_none() {
+            return Ok(None);
+        }
+        let lazy_parser_fn = rt.fun_id_of(Obj::<Name>::of_str("leap.parser.lazyFn").borrow());
+        let lazy_collect_tokens_fn = rt.fun_id_of(Obj::<Name>::of_str("leap.parser.lazyCollectTokens").borrow());
+        let lazy_collect_kinds_fn = rt.fun_id_of(Obj::<Name>::of_str("leap.parser.lazyCollectKinds").borrow());
 
         let cell = lean_rt::calls::parser_aliases_ref(rt)?;
         let map_obj = cell.borrow().get_owned();
@@ -816,36 +1057,72 @@ impl FastParserDecoder {
         let mut aliases_unary = NameMap::default();
         let mut aliases_binary = NameMap::default();
         collect_alias_tree(map_obj.borrow(), &mut aliases_const, &mut aliases_unary, &mut aliases_binary);
-        let aliases_pure = super::env::is_immutable_for_parser(rt, map_obj.borrow().erase());
-        let ids = DescrIds::from_names(&rt.elab().m.st_ref().names);
-        if ids.parser_descr.is_none() || ids.trailing_parser_descr.is_none() {
-            return Ok(None);
+
+        let mut const_first = NameMap::default();
+        for (k, p) in aliases_const {
+            if let Ok(ft_ref) = p.borrow().field(0).field(2).downcast::<FirstTokens>()
+                && let Some(ft) = Ft::from_lean(ft_ref)
+            {
+                const_first.insert(k, ft);
+            }
         }
+
+        let probes_p = [
+            make_probe_parser(&Ft::Epsilon, lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
+            make_probe_parser(&Ft::single("__p"), lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
+            make_probe_parser(
+                &Ft::OptTokens(SmallVec::from_slice(&["__p".to_owned()])),
+                lazy_parser_fn,
+                lazy_collect_tokens_fn,
+                lazy_collect_kinds_fn,
+            ),
+            make_probe_parser(&Ft::Unknown, lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
+        ];
+        let probes_q = [
+            make_probe_parser(&Ft::Epsilon, lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
+            make_probe_parser(&Ft::single("__q"), lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
+            make_probe_parser(
+                &Ft::OptTokens(SmallVec::from_slice(&["__q".to_owned()])),
+                lazy_parser_fn,
+                lazy_collect_tokens_fn,
+                lazy_collect_kinds_fn,
+            ),
+            make_probe_parser(&Ft::Unknown, lazy_parser_fn, lazy_collect_tokens_fn, lazy_collect_kinds_fn),
+        ];
+
+        let mut unary_rules = NameMap::default();
+        for (k, f) in aliases_unary {
+            if let Some(rule) = classify_unary_alias(rt, &f, &probes_p) {
+                unary_rules.insert(k, rule);
+            }
+        }
+        let mut binary_rules = NameMap::default();
+        for (k, f) in aliases_binary {
+            if let Some(rule) = classify_binary_alias(rt, &f, &probes_p, &probes_q) {
+                binary_rules.insert(k, rule);
+            }
+        }
+
         Ok(Some(Self {
-            aliases_const,
-            aliases_unary,
-            aliases_binary,
-            aliases_pure,
+            const_first,
+            unary_rules,
+            binary_rules,
             implemented_by,
             decoded_cache: NameMap::default(),
-            fns: CombinatorFns {
-                leading_node,
-                trailing_node,
-                node_with_antiquot,
-                with_cache,
-                sep_by,
-                sep_by1,
-                symbol,
-                non_reserved_symbol,
-                unicode_symbol,
-                category_parser,
-            },
+            lazy_parser_fn,
+            lazy_collect_tokens_fn,
+            lazy_collect_kinds_fn,
             ids,
         }))
     }
 
-    pub(super) fn aliases_pure(&self) -> bool {
-        self.aliases_pure
+    fn build_lazy_parser(&self, decl_name: Ref<'_, Name>, ft: &Ft) -> Obj {
+        let name_obj = decl_name.to_owned().erase();
+        let collect_tokens = Obj::closure_of(self.lazy_collect_tokens_fn, 2, vec![name_obj.clone()]);
+        let collect_kinds = Obj::closure_of(self.lazy_collect_kinds_fn, 2, vec![name_obj.clone()]);
+        let info = Obj::ctor(0, [collect_tokens, collect_kinds, ft.to_lean().erase()], 0);
+        let fn_obj = Obj::closure_of(self.lazy_parser_fn, 3, vec![name_obj]);
+        Obj::ctor(0, [info, fn_obj], 0)
     }
 
     /// Try to decode an `OLeanEntry.parser` constant `decl_name` directly from the engine environment.
@@ -862,9 +1139,10 @@ impl FastParserDecoder {
         if rec_depth == 0 {
             return Ok(None);
         }
-        if let Some((leading, parser, used_eval_const)) = self.decoded_cache.get(&NameRef(decl_name)) {
+        if let Some((leading, ft, parser, used_eval_const)) = self.decoded_cache.get(&NameRef(decl_name)) {
             return Ok(Some(DecodedParser {
                 leading: *leading,
+                first_tokens: ft.clone(),
                 parser: parser.clone(),
                 used_eval_const: *used_eval_const,
             }));
@@ -874,6 +1152,7 @@ impl FastParserDecoder {
         }
         if let Some(f) = rt.find_name(decl_name) {
             if rt.fns.is_extern(f)
+                || rt.fns.quick_sorry_dep(f as usize).is_some()
                 || rt.inits.contains_key(&f)
                 || rt.uninitialized.contains_key(&f)
                 || rt.host.imported_regular_inits.contains(&f)
@@ -910,20 +1189,36 @@ impl FastParserDecoder {
         };
         let decoded = match kind {
             ConstKind::Descr { leading, descr } => {
-                let mut used_eval_const = false;
-                let Some(parser) = self.compile_descr(rt, env_obj, categories, descr, rec_depth, &mut used_eval_const)? else {
+                let Some(ft) = self.eval_first_tokens(rt, env_obj, categories, descr, rec_depth)? else {
                     return Ok(None);
                 };
-                DecodedParser { leading, parser, used_eval_const }
+                let parser = self.build_lazy_parser(decl_name, &ft);
+                // The lazy `Parser` object only captures `decl_name` and pure `FirstTokens`, so it is
+                // always immutable regardless of whether a nested `ParserDescr.parser` touched `eval_const_at`.
+                DecodedParser {
+                    leading,
+                    first_tokens: Some(ft),
+                    parser,
+                    used_eval_const: false,
+                }
             }
             ConstKind::Parser { leading } => {
                 let out = super::env::eval_const_at(rt, env_obj, decl_name)?;
                 if out.borrow().obj_tag() != 1 {
                     return Ok(None);
                 }
+                let parser = out.borrow().field(0).to_owned();
+                let ft = parser
+                    .borrow()
+                    .field(0)
+                    .field(2)
+                    .downcast::<FirstTokens>()
+                    .ok()
+                    .and_then(Ft::from_lean);
                 DecodedParser {
                     leading,
-                    parser: out.borrow().field(0).to_owned(),
+                    first_tokens: ft,
+                    parser,
                     used_eval_const: true,
                 }
             }
@@ -932,83 +1227,80 @@ impl FastParserDecoder {
         // remains valid for any later `ParserDescr.parser` reference to the same constant.
         self.decoded_cache.insert(
             NameKey::of(decl_name),
-            (decoded.leading, decoded.parser.clone(), decoded.used_eval_const),
+            (decoded.leading, decoded.first_tokens.clone(), decoded.parser.clone(), decoded.used_eval_const),
         );
         Ok(Some(decoded))
     }
 
-    fn compile_descr<C: Core>(
+    fn eval_first_tokens<C: Core>(
         &mut self,
         rt: &mut Rt<H<C>>,
         env_obj: Ref<'_>,
         categories: Ref<'_, PhmNode<Name, ParserCategory>>,
         descr: DescrExpr,
         rec_depth: u8,
-        used_eval_const: &mut bool,
-    ) -> R<Option<Obj>> {
-        let p = match descr {
+    ) -> R<Option<Ft>> {
+        let ft = match descr {
             DescrExpr::Const(n) => {
-                let Some(p) = self.aliases_const.get(&NameRef(n.borrow())) else { return Ok(None) };
-                p.clone()
+                let Some(ft) = self.const_first.get(&NameRef(n.borrow())) else { return Ok(None) };
+                ft.clone()
             }
             DescrExpr::Unary(n, d) => {
-                let Some(f) = self.aliases_unary.get(&NameRef(n.borrow())).cloned() else { return Ok(None) };
-                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
-                rt.apply_obj(f, [p])?
+                let Some(&rule) = self.unary_rules.get(&NameRef(n.borrow())) else { return Ok(None) };
+                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth)? else { return Ok(None) };
+                rule.apply(inner)
             }
             DescrExpr::Binary(n, d1, d2) => {
-                let Some(f) = self.aliases_binary.get(&NameRef(n.borrow())).cloned() else { return Ok(None) };
-                let Some(p1) = self.compile_descr(rt, env_obj, categories, *d1, rec_depth, used_eval_const)? else { return Ok(None) };
-                let Some(p2) = self.compile_descr(rt, env_obj, categories, *d2, rec_depth, used_eval_const)? else { return Ok(None) };
-                rt.apply_obj(f, [p1, p2])?
+                let Some(&rule) = self.binary_rules.get(&NameRef(n.borrow())) else { return Ok(None) };
+                let Some(ft1) = self.eval_first_tokens(rt, env_obj, categories, *d1, rec_depth)? else { return Ok(None) };
+                let Some(ft2) = self.eval_first_tokens(rt, env_obj, categories, *d2, rec_depth)? else { return Ok(None) };
+                rule.apply(ft1, ft2)
             }
-            DescrExpr::Node(k, prec, d) => {
-                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
-                rt.call_values_iter(self.fns.leading_node, [Value::Obj(k.erase()), Value::Obj(prec.erase()), Value::Obj(p)].into_iter())?
+            DescrExpr::Node(_, _, d) | DescrExpr::TrailingNode(_, _, _, d) => {
+                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth)? else { return Ok(None) };
+                inner
             }
-            DescrExpr::NodeWithAntiquot(name, k, d) => {
-                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
-                let q = rt.call_values_iter(
-                    self.fns.node_with_antiquot,
-                    [Value::Obj(name.erase()), Value::Obj(k.clone().erase()), Value::Obj(p), Value::Scalar(1)].into_iter(),
-                )?;
-                rt.call_values_iter(self.fns.with_cache, [Value::Obj(k.erase()), Value::Obj(q)].into_iter())?
+            DescrExpr::NodeWithAntiquot(_, _, d) => {
+                let Some(inner) = self.eval_first_tokens(rt, env_obj, categories, *d, rec_depth)? else { return Ok(None) };
+                Ft::single("$").merge(inner)
             }
-            DescrExpr::SepBy { one, p, sep, psep, trail } => {
-                let Some(p) = self.compile_descr(rt, env_obj, categories, *p, rec_depth, used_eval_const)? else { return Ok(None) };
-                let Some(psep) = self.compile_descr(rt, env_obj, categories, *psep, rec_depth, used_eval_const)? else { return Ok(None) };
-                let f = if one { self.fns.sep_by1 } else { self.fns.sep_by };
-                rt.call_values_iter(f, [Value::Obj(p), Value::Obj(sep.erase()), Value::Obj(psep), Value::Scalar(u64::from(trail))].into_iter())?
-            }
-            DescrExpr::TrailingNode(k, prec, lhs_prec, d) => {
-                let Some(p) = self.compile_descr(rt, env_obj, categories, *d, rec_depth, used_eval_const)? else { return Ok(None) };
-                rt.call_values_iter(
-                    self.fns.trailing_node,
-                    [Value::Obj(k.erase()), Value::Obj(prec.erase()), Value::Obj(lhs_prec.erase()), Value::Obj(p)].into_iter(),
-                )?
+            DescrExpr::SepBy { one, p, sep, psep, .. } => {
+                let Some(ftp) = self.eval_first_tokens(rt, env_obj, categories, *p, rec_depth)? else { return Ok(None) };
+                let Some(_) = self.eval_first_tokens(rt, env_obj, categories, *psep, rec_depth)? else { return Ok(None) };
+                if one {
+                    let Ok(sep_str) = std::str::from_utf8(sep.borrow().bytes()) else { return Ok(None) };
+                    let suffix = format!("{}*", trim_lean_whitespace(sep_str));
+                    ftp.with_antiquot_splice(&suffix)
+                } else {
+                    Ft::Unknown
+                }
             }
             DescrExpr::Symbol(tk) => {
-                rt.call_values_iter(self.fns.symbol, [Value::Obj(tk.erase())].into_iter())?
+                let Ok(s) = std::str::from_utf8(tk.borrow().bytes()) else { return Ok(None) };
+                Ft::single(trim_lean_whitespace(s))
             }
             DescrExpr::NonReservedSymbol(tk, inc) => {
-                rt.call_values_iter(self.fns.non_reserved_symbol, [Value::Obj(tk.erase()), Value::Scalar(u64::from(inc))].into_iter())?
+                let Ok(s) = std::str::from_utf8(tk.borrow().bytes()) else { return Ok(None) };
+                let trimmed = trim_lean_whitespace(s);
+                if inc {
+                    Ft::pair(trimmed, "ident")
+                } else {
+                    Ft::single(trimmed)
+                }
             }
-            DescrExpr::UnicodeSymbol(tk, ascii, preserve) => {
-                rt.call_values_iter(
-                    self.fns.unicode_symbol,
-                    [Value::Obj(tk.erase()), Value::Obj(ascii.erase()), Value::Scalar(u64::from(preserve))].into_iter(),
-                )?
+            DescrExpr::UnicodeSymbol(tk, ascii, _) => {
+                let Ok(s1) = std::str::from_utf8(tk.borrow().bytes()) else { return Ok(None) };
+                let Ok(s2) = std::str::from_utf8(ascii.borrow().bytes()) else { return Ok(None) };
+                Ft::pair(trim_lean_whitespace(s1), trim_lean_whitespace(s2))
             }
             DescrExpr::Parser(sub_name) => {
                 let Some(sub) = self.try_decode_const(rt, env_obj, categories, sub_name.borrow(), rec_depth - 1)? else {
                     return Ok(None);
                 };
-                if sub.used_eval_const {
-                    *used_eval_const = true;
-                }
-                sub.parser
+                let Some(ft) = sub.first_tokens else { return Ok(None) };
+                ft
             }
-            DescrExpr::Cat(cat_name, prec) => {
+            DescrExpr::Cat(cat_name, _) => {
                 let h = lean_rt::name::hash(cat_name.borrow());
                 let exists = phm::phm_find(categories, h, |k| {
                     Ok::<_, Infallible>(lean_rt::name::eq(cat_name.borrow(), k))
@@ -1018,10 +1310,83 @@ impl FastParserDecoder {
                 if !exists {
                     return Ok(None);
                 }
-                rt.call_values_iter(self.fns.category_parser, [Value::Obj(cat_name.erase()), Value::Obj(prec.erase())].into_iter())?
+                Ft::Unknown
             }
         };
-        Ok(Some(p))
+        Ok(Some(ft))
+    }
+}
+
+fn force_lazy_parser<C: Core>(
+    rt: &mut Rt<H<C>>,
+    decl_name: Ref<'_, Name>,
+    env_opts: Option<(Ref<'_>, Ref<'_>)>,
+) -> R<Obj> {
+    let aliases_ref = lean_rt::calls::parser_aliases_ref(rt)?;
+    let aliases_addr = aliases_ref.borrow().get_owned().borrow().addr();
+    if rt.host.exts.lazy_compiled_parsers.0 == aliases_addr {
+        if let Some(cached) = rt.host.exts.lazy_compiled_parsers.1.get(&NameRef(decl_name)) {
+            return Ok(cached.clone().into_obj());
+        }
+    } else {
+        rt.host.exts.lazy_compiled_parsers.0 = aliases_addr;
+        rt.host.exts.lazy_compiled_parsers.1.clear();
+    }
+    let (env, opts) = match env_opts {
+        Some((e, o)) => (e.to_owned(), o.to_owned()),
+        None => {
+            let module = rt.elab().module;
+            (
+                super::env::environment(rt, module)?.into_obj(),
+                super::options::header(rt)?.erase(),
+            )
+        }
+    };
+    let categories = super::env::get_parser_categories(rt, env.borrow())?;
+    let mk_parser = rt
+        .find_str("Lean.Parser.mkParserOfConstant")
+        .ok_or_else(|| Trap("missing Lean.Parser.mkParserOfConstant".into()))?;
+    let import_ctx = Obj::ctor(0, [env, opts], 0);
+    let out = rt.call_objs(
+        mk_parser,
+        vec![categories, decl_name.to_owned().erase(), import_ctx, Obj::scalar(0)],
+    )?;
+    let pair = super::env::est_value_obj_pub(rt, out, "lazy parser compilation")?;
+    let real_parser = pair.borrow().field(1).to_owned();
+    rt.host.exts.lazy_compiled_parsers.1.insert(NameKey::of(decl_name), State::from(real_parser.clone()));
+    Ok(real_parser)
+}
+
+lean_rt::prim! {
+    /// `leap.parser.lazyFn`: force an on-demand imported `ParserDescr` and run its `ParserFn`.
+    fn lazy_parser_fn[C: Core](rt: H<C>, decl_name: Obj, ctx: Obj, st: Obj) -> Obj {
+        let decl_name_ref = decl_name.borrow().downcast::<Name>().map_err(Trap)?;
+        // `ParserContext` is a 1-field newtype over `ParserContextCore`, whose field 1 is
+        // `ParserModuleContext` (`field(0) = env`, `field(1) = options`).
+        let mod_ctx = ctx.borrow().field(1);
+        let real_parser = force_lazy_parser(rt, decl_name_ref, Some((mod_ctx.field(0), mod_ctx.field(1))))?;
+        let real_fn = real_parser.borrow().field(1).to_owned();
+        rt.apply_obj(real_fn, [ctx, st])
+    }
+}
+
+lean_rt::prim! {
+    /// `leap.parser.lazyCollectTokens`: force an on-demand imported `ParserDescr` and run `info.collectTokens`.
+    fn lazy_collect_tokens[C: Core](rt: H<C>, decl_name: Obj, tks: Obj) -> Obj {
+        let decl_name_ref = decl_name.borrow().downcast::<Name>().map_err(Trap)?;
+        let real_parser = force_lazy_parser(rt, decl_name_ref, None)?;
+        let collect = real_parser.borrow().field(0).field(0).to_owned();
+        rt.apply_obj(collect, [tks])
+    }
+}
+
+lean_rt::prim! {
+    /// `leap.parser.lazyCollectKinds`: force an on-demand imported `ParserDescr` and run `info.collectKinds`.
+    fn lazy_collect_kinds[C: Core](rt: H<C>, decl_name: Obj, ks: Obj) -> Obj {
+        let decl_name_ref = decl_name.borrow().downcast::<Name>().map_err(Trap)?;
+        let real_parser = force_lazy_parser(rt, decl_name_ref, None)?;
+        let collect = real_parser.borrow().field(0).field(1).to_owned();
+        rt.apply_obj(collect, [ks])
     }
 }
 
@@ -1081,6 +1446,9 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(syntax_node_kind_set_insert::<C>());
     rt.over_sig(token_map_insert::<C>());
     rt.over_sig(token_map_insert_red_arg::<C>());
+    rt.over_typed("leap.parser.lazyFn", lazy_parser_fn::<C>());
+    rt.over_typed("leap.parser.lazyCollectTokens", lazy_collect_tokens::<C>());
+    rt.over_typed("leap.parser.lazyCollectKinds", lazy_collect_kinds::<C>());
 }
 
 
@@ -1505,5 +1873,40 @@ mod tests {
         // Non-literal expression (unknown function call) must return None for safe fallback.
         let unknown_fn = c(&mut st, "MyUser.dynamicParserDescr");
         assert!(ids.extract_descr(&st, &env, unknown_fn, 64).is_none());
+    }
+
+    #[test]
+    fn first_tokens_rules_match_lean_combinators() {
+        assert_eq!(trim_lean_whitespace("  + \t\n"), "+");
+        assert_eq!(Ft::Epsilon.seq(Ft::single("a")), Ft::single("a"));
+        assert_eq!(Ft::single("a").seq(Ft::single("b")), Ft::single("a"));
+        assert_eq!(Ft::single("a").seq(Ft::Unknown), Ft::single("a"));
+        assert_eq!(
+            Ft::single("a").to_optional().seq(Ft::single("b")),
+            Ft::pair("a", "b")
+        );
+        assert_eq!(Ft::single("a").to_optional().seq(Ft::Unknown), Ft::Unknown);
+        assert_eq!(
+            UnaryFt::Optional.apply(Ft::single("foo")),
+            Ft::OptTokens(SmallVec::from_slice(&["$".to_owned(), "foo".to_owned()]))
+        );
+        assert_eq!(
+            UnaryFt::Optional.apply(Ft::Epsilon),
+            Ft::OptTokens(SmallVec::from_slice(&["$".to_owned(), "?".to_owned()]))
+        );
+        assert_eq!(UnaryFt::Optional.apply(Ft::Unknown), Ft::Unknown);
+        assert_eq!(UnaryFt::Many1.apply(Ft::single("foo")), Ft::pair("$", "foo"));
+        assert_eq!(UnaryFt::Many1.apply(Ft::Epsilon), Ft::pair("$", "*"));
+        assert_eq!(UnaryFt::AlwaysUnknown.apply(Ft::single("foo")), Ft::Unknown);
+        // Round-trip every FirstTokens constructor through Lean's Obj<FirstTokens>.
+        for ft in [
+            Ft::Epsilon,
+            Ft::Unknown,
+            Ft::single("foo"),
+            Ft::OptTokens(SmallVec::from_slice(&["$".to_owned(), "bar".to_owned()])),
+        ] {
+            let lean_ft = ft.to_lean();
+            assert_eq!(Ft::from_lean(lean_ft.borrow()), Some(ft));
+        }
     }
 }
