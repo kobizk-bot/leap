@@ -729,3 +729,10 @@ fn simp_local_proof_arguments_are_wildcards() {
 fn simp_congr_fun_unfolds_let_abbreviated_function_type() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_fun_let_type.lean"))]);
 }
+
+/// Repeated library searches preserve candidate order and append the local star lemmas once per query.
+/// Later batches use the first query’s environment across rollbacks and realizations.
+#[test]
+fn library_search_reuses_the_imported_tree_across_queries() {
+    check_project(&[("CompPoly", include_str!("../fixtures/library_search_queries.lean"))]);
+}

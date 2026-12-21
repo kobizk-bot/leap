@@ -16,7 +16,7 @@ use super::sym::{SymConfig, SymState};
 use super::tactic::Goals;
 use crate::core::Core;
 use crate::expr::{BI, E, Expr};
-use crate::meta::discr::{Key, Trie};
+use crate::meta::discr::Trie;
 use crate::meta::{R, Transparency as T, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
@@ -93,41 +93,8 @@ macro_rules! or_else {
 }
 
 impl<C: Core> Elab<C> {
-    /// `Leap.cbvData`'s JSON decoded.
-    fn cbv_data(&mut self) -> R<CbvData> {
-        let json = self.lean_meta_cbv_data()?;
-        let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| crate::meta::Ex::error(format!("cbvData: {e}")))?;
-        let mut d = CbvData::default();
-        let names = |me: &mut Self, v: &serde_json::Value| crate::syntax::name_of_json(&mut me.m.st().names, v);
-        for n in v["opaque"].as_array().into_iter().flatten() {
-            let n = names(self, n);
-            d.opaque.insert(n);
-        }
-        for e in v["eval"].as_array().into_iter().flatten() {
-            let f = names(self, &e[0]);
-            let thms: Vec<Name> = e[1].as_array().into_iter().flatten().map(|t| names(self, t)).collect();
-            d.eval.insert(f, thms);
-        }
-        for p in v["simprocs"].as_array().into_iter().flatten() {
-            let n = names(self, &p[0]);
-            let phase = p[1].as_u64().unwrap_or(2) as usize;
-            let mut keys: Vec<Key> = Vec::new();
-            for k in p[2].as_array().into_iter().flatten() {
-                let s = k.as_str().unwrap_or("other");
-                let mut big = std::mem::take(&mut *self.m.info_mut().big_lits);
-                let key = crate::meta::discr::parse_key(&mut self.m.st().names, &mut big, s);
-                *self.m.info_mut().big_lits = big;
-                keys.push(key);
-            }
-            let i = d.procs.len() as u32;
-            d.procs.push(n);
-            d.trees[phase.min(2)].insert(&keys, i);
-        }
-        Ok(d)
-    }
-
     fn cbv_new(&mut self) -> R<Cbv> {
-        let data = self.cbv_data()?;
+        let data = self.lean_meta_cbv_data()?;
         let opaque = Rc::new(data.opaque.clone());
         let builtins = self.cbv_builtins();
         Ok(Cbv { data, opaque, builtins, eqns: Default::default(), unfolds: Default::default(), matches: Default::default(), evals: Default::default(), guards: Default::default() })
@@ -419,7 +386,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getEqnTheorems`.
-    fn cbv_eqn_theorems(&mut self, cbv: &Cbv, s: &SymState, f: Name) -> R<Rc<Theorems>> {
+    fn cbv_eqn_theorems(&mut self, cbv: &Cbv, s: &mut SymState, f: Name) -> R<Rc<Theorems>> {
         if let Some(t) = cbv.eqns.borrow().get(&f) {
             return Ok(t.clone());
         }
@@ -433,7 +400,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getUnfoldTheorem` (as a one-theorem set).
-    fn cbv_unfold_theorem(&mut self, cbv: &Cbv, s: &SymState, f: Name) -> R<Option<Rc<Theorems>>> {
+    fn cbv_unfold_theorem(&mut self, cbv: &Cbv, s: &mut SymState, f: Name) -> R<Option<Rc<Theorems>>> {
         if let Some(t) = cbv.unfolds.borrow().get(&f) {
             return Ok(t.clone());
         }
@@ -446,7 +413,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getMatchTheorems`.
-    fn cbv_match_theorems(&mut self, cbv: &Cbv, s: &SymState, m: Name) -> R<Rc<Theorems>> {
+    fn cbv_match_theorems(&mut self, cbv: &Cbv, s: &mut SymState, m: Name) -> R<Rc<Theorems>> {
         if let Some(t) = cbv.matches.borrow().get(&m) {
             return Ok(t.clone());
         }

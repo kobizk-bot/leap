@@ -124,7 +124,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkProofInstInfoMapFor`: the proof and instance information of the constants `pattern` uses.
-    fn proof_inst_info_map(&mut self, s: &SymState, pattern: Expr) -> R<Vec<(Name, ProofInstInfo)>> {
+    fn proof_inst_info_map(&mut self, s: &mut SymState, pattern: Expr) -> R<Vec<(Name, ProofInstInfo)>> {
         let mut cs: Vec<Name> = Vec::new();
         let mut seen = FxHashSet::default();
         let mut todo = vec![pattern];
@@ -148,7 +148,7 @@ impl<C: Core> Elab<C> {
         }
         let mut out = Vec::new();
         for c in cs {
-            if let Some(info) = self.mk_proof_inst_info(s, c)? {
+            if let Some(info) = self.sym_proof_inst_info(s, c)? {
                 out.push((c, info));
             }
         }
@@ -156,41 +156,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `mkPatternCore`.
-    fn mk_pattern_core(&mut self, s: &SymState, ty: Expr, level_params: Vec<Name>, var_types: Vec<Expr>, pattern: Expr) -> R<Pattern> {
+    fn mk_pattern_core(&mut self, s: &mut SymState, ty: Expr, level_params: Vec<Name>, var_types: Vec<Expr>, pattern: Expr) -> R<Pattern> {
         let fn_infos = self.proof_inst_info_map(s, pattern)?;
         let mask = self.mk_check_type_mask(pattern, var_types.len());
         let check_type_mask = mask.iter().any(|&b| b).then_some(mask);
-        let saved = self.m.lctx();
-        let (xs, _) = self.sym_forall_bounded(ty, var_types.len())?;
-        let var_infos = self.proof_inst_arg_info(&xs)?;
-        self.m.set_lctx(saved);
+        let var_infos = self.with_bounded_locals(ty, var_types.len(), Self::proof_inst_arg_info)?;
         Ok(Pattern { level_params, var_types, var_infos, pattern, fn_infos: Rc::new(fn_infos), check_type_mask })
-    }
-
-    /// Lean's `forallBoundedTelescope` (with `whnf` when the type is not a binder): up to `n` binders opened.
-    pub(in crate::elab) fn sym_forall_bounded(&mut self, ty: Expr, n: usize) -> R<(Vec<Expr>, Expr)> {
-        let mut xs = Vec::new();
-        let mut t = ty;
-        while xs.len() < n {
-            if !matches!(self.m.st_ref().get(t), E::Pi(..)) {
-                let w = self.m.whnf(t)?;
-                if !matches!(self.m.st_ref().get(w), E::Pi(..)) {
-                    break;
-                }
-                t = w;
-            }
-            let E::Pi(x, bi, d, body) = self.m.st_ref().get(t) else { break };
-            let v = self.m.push_local(x, d, None, bi, false);
-            xs.push(v);
-            t = self.m.st().instantiate1(body, v);
-        }
-        Ok((xs, t))
     }
 
     /// Lean's `mkPatternFromDeclWithKey` with the key of `mkTheoremFromDecl` (`selectEqKey`): the pattern of the
     /// statement's left-hand side over all its leading binders, the right-hand side, and how the statement was adapted
     /// to an equation (0 `=`, 1 `¬ p` as `p = False`, 2 `↔`, 3 `p` as `p = True`).
-    pub(in crate::elab) fn mk_eq_key_pattern_from_decl(&mut self, s: &SymState, c: Name) -> R<(Pattern, Expr, u8)> {
+    pub(in crate::elab) fn mk_eq_key_pattern_from_decl(&mut self, s: &mut SymState, c: Name) -> R<(Pattern, Expr, u8)> {
         let (ps, ty) = self.preprocess_decl_pattern(s, c, true)?;
         let mut var_types = Vec::new();
         let mut t = ty;
