@@ -8446,6 +8446,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                         super::parser_ext::MAX_PARSER_REC,
                     )?
                 {
+                    dec.verify_against_lean(rt, ctx, typed_state.categories(), decl_name, &decoded)?;
                     if pure {
                         if decoded.used_eval_const {
                             if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
@@ -8520,6 +8521,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                     super::parser_ext::MAX_PARSER_REC,
                 )?
             {
+                dec.verify_against_lean(rt, ctx, typed_state.categories(), decl_name, &decoded)?;
                 if pure {
                     if decoded.used_eval_const {
                         if !realize::is_immutable_graph(rt, decoded.parser.borrow()) {
@@ -8637,6 +8639,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: Ref<'_>, descr: Ref<'_>, ctx: Ref
                 imports.simp_inv1.insert(next, set.clone());
             }
         }
+    }
+    if let Some(dec) = fast_decoder.as_ref() {
+        dec.report_verify();
     }
     if !do_finalize {
         return Ok((State::from(Obj::scalar(0)), pure));

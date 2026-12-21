@@ -848,3 +848,10 @@ fn result_out_param_support_requires_coe_m() {
 fn native_simprocs_match_mdata_like_stock() {
     check_project(&[("Aeneas", include_str!("../fixtures/simproc_mdata.lean"))]);
 }
+
+/// Lazily compiled imported `Lean.ParserDescr` parsers match stock Lean when forced via
+/// `runParserCategory`, `collectTokens`, and `collectKinds`.
+#[test]
+fn lazy_imported_parsers_match_stock_when_forced() {
+    check_project(&[("CompPoly", include_str!("../fixtures/lazy_imported_parser.lean"))]);
+}

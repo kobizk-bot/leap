@@ -622,6 +622,20 @@ impl BinaryFt {
 /// `mkLazyImportedParser`). Falls back to Lean's `decode` on any non-literal definition,
 /// `@[implemented_by]`/`@[extern]`/`[init]`/sorry override, unrecognized alias, or error condition
 /// so observable behaviour and error messages match stock Lean identically.
+#[derive(Default)]
+struct VerifyStats {
+    accepted_descr: usize,
+    accepted_parser: usize,
+    mismatches: usize,
+    fb_rec_depth: usize,
+    fb_implemented_by: usize,
+    fb_extern_sorry_init: usize,
+    fb_visibility_or_type: usize,
+    fb_non_literal_descr: usize,
+    fb_eval_ft_none: usize,
+    fb_eval_const_err: usize,
+}
+
 pub(super) struct FastParserDecoder {
     const_first: NameMap<Ft>,
     unary_rules: NameMap<UnaryFt>,
@@ -633,6 +647,8 @@ pub(super) struct FastParserDecoder {
     lazy_collect_tokens_fn: u32,
     lazy_collect_kinds_fn: u32,
     ids: DescrIds,
+    verify: bool,
+    stats: VerifyStats,
 }
 
 struct DescrIds {
@@ -1114,6 +1130,9 @@ fn classify_binary_alias<C: Core>(
 }
 
 impl FastParserDecoder {
+    /// Build a decoder over the current `parserAliasesRef` and `@[implemented_by]` set.
+    /// In single-module incremental builds `scoped_state` constructs this once per build; in multi-lane
+    /// builds `cached_parser_decodes` handles pre-decoded entries before the fast decoder is consulted.
     pub(super) fn new<C: Core>(
         rt: &mut Rt<H<C>>,
         implemented_by: NameSet,
@@ -1192,7 +1211,90 @@ impl FastParserDecoder {
             lazy_collect_tokens_fn,
             lazy_collect_kinds_fn,
             ids,
+            verify: std::env::var_os("LEAP_VERIFY_FAST_PARSER").is_some(),
+            stats: VerifyStats::default(),
         }))
+    }
+
+    pub(super) fn report_verify(&self) {
+        if !self.verify {
+            return;
+        }
+        let s = &self.stats;
+        let compared = s.accepted_descr + s.accepted_parser;
+        let fb_total = s.fb_rec_depth
+            + s.fb_implemented_by
+            + s.fb_extern_sorry_init
+            + s.fb_visibility_or_type
+            + s.fb_non_literal_descr
+            + s.fb_eval_ft_none
+            + s.fb_eval_const_err;
+        eprintln!(
+            "[verify-fast-parser] compared={compared} (descr={}, parser={}) mismatches={} | fallbacks={fb_total} (implemented_by={}, extern_sorry_init={}, visibility_or_type={}, non_literal_descr={}, eval_ft_none={}, eval_const_err={}, rec_depth={})",
+            s.accepted_descr,
+            s.accepted_parser,
+            s.mismatches,
+            s.fb_implemented_by,
+            s.fb_extern_sorry_init,
+            s.fb_visibility_or_type,
+            s.fb_non_literal_descr,
+            s.fb_eval_ft_none,
+            s.fb_eval_const_err,
+            s.fb_rec_depth,
+        );
+    }
+
+    /// When `LEAP_VERIFY_FAST_PARSER=1`, compare an accepted fast-decoded entry's `(leading, first_tokens)`
+    /// against Lean's `Lean.Parser.mkParserOfConstant` and panic on any disagreement.
+    pub(super) fn verify_against_lean<C: Core>(
+        &mut self,
+        rt: &mut Rt<H<C>>,
+        import_ctx: Ref<'_>,
+        categories: Ref<'_, PhmNode<Name, ParserCategory>>,
+        decl_name: Ref<'_, Name>,
+        decoded: &DecodedParser,
+    ) -> R<()> {
+        if !self.verify {
+            return Ok(());
+        }
+        if decoded.used_eval_const {
+            self.stats.accepted_parser += 1;
+        } else {
+            self.stats.accepted_descr += 1;
+        }
+        let mk_parser = rt
+            .find_str("Lean.Parser.mkParserOfConstant")
+            .ok_or_else(|| Trap("missing Lean.Parser.mkParserOfConstant".into()))?;
+        let out = rt.call_objs(
+            mk_parser,
+            vec![
+                categories.to_owned().erase(),
+                decl_name.to_owned().erase(),
+                import_ctx.to_owned(),
+                Obj::scalar(0),
+            ],
+        )?;
+        let pair = super::env::est_value_obj_pub(rt, out, "LEAP_VERIFY_FAST_PARSER")?;
+        let lean_leading = pair.borrow().field(0).unbox() != 0;
+        let lean_parser = pair.borrow().field(1);
+        let lean_ft = lean_parser
+            .field(0)
+            .field(2)
+            .downcast::<FirstTokens>()
+            .ok()
+            .and_then(Ft::from_lean);
+        if decoded.leading != lean_leading || decoded.first_tokens != lean_ft {
+            self.stats.mismatches += 1;
+            panic!(
+                "LEAP_VERIFY_FAST_PARSER mismatch for {}: fast=(leading={}, ft={:?}) vs lean=(leading={}, ft={:?})",
+                lean_rt::name::to_string(decl_name),
+                decoded.leading,
+                decoded.first_tokens,
+                lean_leading,
+                lean_ft,
+            );
+        }
+        Ok(())
     }
 
     fn build_lazy_parser(&self, decl_name: Ref<'_, Name>, ft: &Ft) -> Obj {
@@ -1215,7 +1317,9 @@ impl FastParserDecoder {
         decl_name: Ref<'_, Name>,
         rec_depth: u8,
     ) -> R<Option<DecodedParser>> {
+        let top = self.verify && rec_depth == MAX_PARSER_REC;
         if rec_depth == 0 {
+            if top { self.stats.fb_rec_depth += 1; }
             return Ok(None);
         }
         if let Some((leading, ft, parser, used_eval_const)) = self.decoded_cache.get(&NameRef(decl_name)) {
@@ -1227,6 +1331,7 @@ impl FastParserDecoder {
             }));
         }
         if self.implemented_by.contains(&NameRef(decl_name)) {
+            if top { self.stats.fb_implemented_by += 1; }
             return Ok(None);
         }
         if let Some(f) = rt.find_name(decl_name) {
@@ -1236,12 +1341,14 @@ impl FastParserDecoder {
                 || rt.uninitialized.contains_key(&f)
                 || rt.host.imported_regular_inits.contains(&f)
             {
+                if top { self.stats.fb_extern_sorry_init += 1; }
                 return Ok(None);
             }
         }
         enum ConstKind {
             Descr { leading: bool, descr: DescrExpr },
             Parser { leading: bool },
+            NonLiteralDescr,
         }
         let Some(kind) = super::env::with_visible_parser_const(rt, env_obj, decl_name, |st, env, ci| {
             if !ci.lparams.is_empty() || ci.unsafe_ {
@@ -1255,20 +1362,28 @@ impl FastParserDecoder {
             }
             if Some(ty_c) == self.ids.parser_descr || Some(ty_c) == self.ids.trailing_parser_descr {
                 let leading = Some(ty_c) == self.ids.parser_descr;
-                let Kind::Def { value, partial: false, .. } = &ci.kind else { return None };
-                let descr = self.ids.extract_descr(st, env, *value, 256)?;
-                Some(ConstKind::Descr { leading, descr })
+                let Kind::Def { value, partial: false, .. } = &ci.kind else { return Some(ConstKind::NonLiteralDescr) };
+                match self.ids.extract_descr(st, env, *value, 256) {
+                    Some(descr) => Some(ConstKind::Descr { leading, descr }),
+                    None => Some(ConstKind::NonLiteralDescr),
+                }
             } else if Some(ty_c) == self.ids.parser_ty || Some(ty_c) == self.ids.trailing_parser_ty {
                 Some(ConstKind::Parser { leading: Some(ty_c) == self.ids.parser_ty })
             } else {
                 None
             }
         })? else {
+            if top { self.stats.fb_visibility_or_type += 1; }
             return Ok(None);
         };
         let decoded = match kind {
+            ConstKind::NonLiteralDescr => {
+                if top { self.stats.fb_non_literal_descr += 1; }
+                return Ok(None);
+            }
             ConstKind::Descr { leading, descr } => {
                 let Some(ft) = self.eval_first_tokens(rt, env_obj, categories, descr, rec_depth)? else {
+                    if top { self.stats.fb_eval_ft_none += 1; }
                     return Ok(None);
                 };
                 let parser = self.build_lazy_parser(decl_name, &ft);
@@ -1284,6 +1399,7 @@ impl FastParserDecoder {
             ConstKind::Parser { leading } => {
                 let out = super::env::eval_const_at(rt, env_obj, decl_name)?;
                 if out.borrow().obj_tag() != 1 {
+                    if top { self.stats.fb_eval_const_err += 1; }
                     return Ok(None);
                 }
                 let parser = out.borrow().field(0).to_owned();
@@ -1886,17 +2002,7 @@ mod tests {
         };
         let lit_nat = |st: &mut Store, n: u64| st.mk(E::Nat(n));
 
-        // Seed Lean.Parser.maxPrec = 1024.
         let nat_ty = c(&mut st, "Nat");
-        let max_prec_name = st.names.of("Lean.Parser.maxPrec");
-        let max_prec_val = lit_nat(&mut st, 1024);
-        env.push(Const {
-            name: max_prec_name,
-            lparams: Vec::new(),
-            ty: nat_ty,
-            kind: Kind::Def { value: max_prec_val, hints: Hints::Opaque, all: Block::Alone, partial: false },
-            unsafe_: false,
-        });
 
         // Build names using anonymous, mkStr1, mkStr2, mkStr, str, and num.
         let mk_str1 = c(&mut st, "Lean.Name.mkStr1");
@@ -1918,7 +2024,7 @@ mod tests {
         let dummy_inst = c(&mut st, "instOfNatNat");
         let lit_65 = lit_nat(&mut st, 65);
         let nat_65 = app(&mut st, of_nat, &[nat_ty, lit_65, dummy_inst]);
-        let max_prec_ref = c(&mut st, "Lean.Parser.maxPrec");
+        let prec_expr = lit_nat(&mut st, 1024);
         let b_true = c(&mut st, "Bool.true");
         let b_false = c(&mut st, "Bool.false");
 
@@ -1976,7 +2082,7 @@ mod tests {
         };
         let d_trailing = {
             let f = c(&mut st, "Lean.ParserDescr.trailingNode");
-            app(&mut st, f, &[n_abc, max_prec_ref, nat_65, d_parser])
+            app(&mut st, f, &[n_abc, prec_expr, nat_65, d_parser])
         };
         let d_node = {
             let f = c(&mut st, "Lean.ParserDescr.node");
@@ -1992,7 +2098,7 @@ mod tests {
                 };
                 app(&mut st, b, &[n_andthen, pair, rhs])
             };
-            app(&mut st, f, &[n_ab, max_prec_ref, triple])
+            app(&mut st, f, &[n_ab, prec_expr, triple])
         };
 
         // Ensure DescrIds picks up all names seeded above.
@@ -2011,7 +2117,7 @@ mod tests {
     }
 
     #[test]
-    fn first_tokens_rules_match_lean_combinators() {
+    fn first_tokens_combinator_rules_and_roundtrip() {
         assert_eq!(trim_lean_whitespace("  + \t\n"), "+");
         assert_eq!(Ft::Epsilon.seq(Ft::single("a")), Ft::single("a"));
         assert_eq!(Ft::single("a").seq(Ft::single("b")), Ft::single("a"));
