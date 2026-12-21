@@ -324,7 +324,7 @@ fn id_set_ranges_share_words_and_restore_membership() {
     let mut bitmap = IdSet::default();
     let mut expected = FxHashSet::default();
     for (start, end) in [(0, 0), (0, 63), (63, 64), (64, 65), (127, 257), (1023, 5000)] {
-        bitmap.insert_range(start, end);
+        for i in start..end { bitmap.insert(i); }
         expected.extend(start..end);
         assert_eq!(bitmap.len(), expected.len());
         let saved = bitmap.clone();
@@ -339,7 +339,7 @@ fn id_set_ranges_share_words_and_restore_membership() {
         bitmap = saved;
     }
     let saved = bitmap.clone();
-    bitmap.insert_range(0, 65537);
+    for i in 0..65537 { bitmap.insert(i); }
     for id in [0, 63, 64, 4095, 4096, 65535, 65536] {
         assert!(bitmap.contains(&id));
         assert_eq!(saved.contains(&id), expected.contains(&id));
@@ -357,7 +357,7 @@ fn id_set_starts_at_its_lowest_word() {
     assert!(set.insert(1_000_000));
     assert_eq!(set.words.len(), 1);
     assert!(set.insert(999_000) && !set.insert(999_000));
-    set.insert_range(998_990, 999_010);
+    for i in 998_990..999_010 { set.insert(i); }
     assert!(set.insert(1_000_200));
     assert!(set.remove(&999_005) && !set.remove(&5) && !set.contains(&5));
     let mut want: Vec<u32> = (998_990..999_010).filter(|&i| i != 999_005).collect();
@@ -811,7 +811,7 @@ fn declared_metavariables_stand_for_the_skipped_ones() {
                     skipped_ids.remove(&j);
                 }
             }
-            // `sync`: Lean's declarations below the count, and the metavariables it makes.
+            // `sync`: imports declarations and may allocate placeholders for names in terms.
             _ => {
                 skipped_ids.extend(mvars as u32..n as u32);
                 for _ in 0..next(20) {
@@ -820,7 +820,9 @@ fn declared_metavariables_stand_for_the_skipped_ones() {
                     skipped_ids.remove(&j);
                 }
                 let made = n + next(30) as usize;
-                declared.insert_range(n as u32, made as u32);
+                for j in n as u32..made as u32 {
+                    if next(2) == 0 { declared.insert(j); } else { skipped_ids.insert(j); }
+                }
                 mvars = made;
                 assert!((0..mvars as u32 + 64).all(|j| skipped(mvars, &declared, j) == skipped_ids.contains(&j)), "step {step}");
                 continue;
@@ -2613,8 +2615,17 @@ fn declarations_can_be_reinserted_with_direct_delayed_and_level_assignments() {
         assert!(!rt.elab().m.mdecl(b).declared());
         assert_eq!(rt.elab().m.lmvar_depth(i), u32::MAX);
         let reader = crate::meta::projection::DiagnosticReader::capture(&mut rt.elab().m);
-        let snapshot = reader.project(&mut rt.elab().m, &[sort]);
+        let snapshot = reader.project(&mut rt.elab().m, &[y, sort]);
         let projected = extend_captured_context(rt, base.clone(), &snapshot).unwrap();
+        assert!(phm::id_value(projected.borrow().decls(), ax.borrow()).is_none());
+        assert!(phm::id_value(projected.borrow().decls(), by.borrow()).is_none());
+        let empty = rt.host.sync.f.empty_mctx();
+        let projected = extend_captured_context(rt, empty, &snapshot).unwrap();
+        assert_eq!(projected.borrow().mvar_counter().small(), Some(0));
+        assert_eq!(projected.borrow().lmvar_counter().small(), Some(0));
+        assert!(phm::id_value(projected.borrow().e_assignment(), ax.borrow()).is_some());
+        let delay = phm::id_value(projected.borrow().d_assignment(), by.borrow()).unwrap();
+        assert!(delay.mvar_id_pending().eq(ax.borrow()));
         assert!(phm::id_value(projected.borrow().l_decls(), ui.borrow()).is_none());
         assert!(phm::id_value(projected.borrow().l_assignment(), ui.borrow()).is_some());
         let restored = add_expr_decl(erased.clone(), ax.borrow(), dx);
@@ -2652,5 +2663,53 @@ fn disjoint_contexts_reset_both_counters() {
         assert!(starts_before(levels.borrow(), exprs.borrow()));
         assert!(!starts_before(exprs.borrow(), base.borrow()));
         assert!(!starts_before(levels.borrow(), base.borrow()));
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn assignments_and_delayed_dependencies_do_not_declare_their_names() {
+    level_input_fixture(|rt| {
+        let base = initial(rt, &[]).unwrap();
+        let prop = rt.elab().m.st.prop();
+        let d = Obj::<lean::Name>::of_str("delayed");
+        let p = Obj::<lean::Name>::of_str("pending");
+        let x = Obj::<lean::Name>::of_str("direct");
+        let delay = Obj::<lean::DelayedMetavarAssignment>::new(Obj::array_of(std::iter::empty()), p.clone());
+        let next = assign_delayed(base.clone(), d.borrow(), delay);
+        let next = assign_expr(next, x.borrow(), super::super::boundary::lean_expr(&mut rt.host, prop));
+        sync(rt, next.borrow()).unwrap();
+        let [delayed, pending, direct] = [&d, &p, &x].map(|id| rt.host.hs.known_mvar(id.borrow(), false).unwrap());
+        assert_eq!(rt.elab().m.delayed(delayed).unwrap().pending, pending);
+        assert_eq!(rt.elab().m.assignment(direct), Some(prop));
+        for i in [delayed, pending, direct] {
+            assert!(!rt.elab().m.mdecl(i).declared());
+            let version = rt.host.sync.versions.last().unwrap();
+            assert!(version.skipped(i));
+            assert!(!version.open.contains(&i));
+        }
+        let root = rt.elab().m.st.mvar(delayed);
+        let out = write_back(rt, next, &[root]).unwrap();
+        for name in [&d, &p, &x] {
+            assert!(super::super::phm::id_value(out.borrow().decls(), name.borrow()).is_none());
+        }
+    });
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn changing_a_level_index_preserves_a_hidden_native_assignment() {
+    level_input_fixture(|rt| {
+        let u = rt.elab().m.new_lmvar();
+        let crate::level::LNode::MVar(i) = rt.elab().m.st.lv.get(u) else { unreachable!() };
+        let sort = rt.elab().m.st.sort(u);
+        let entry = initial(rt, &[sort]).unwrap();
+        let name = super::super::handles::level_name(&mut rt.host, i);
+        let changed = with_counters(add_level_decl(entry, name.borrow(), 0, 3), 0, 4);
+        rt.elab().m.lassign_set(i, crate::level::Level(0));
+        sync(rt, changed.borrow()).unwrap();
+        assert_eq!(rt.elab().m.lassignment(i), Some(crate::level::Level(0)));
+        let written = write_back(rt, changed, &[sort]).unwrap();
+        assert!(super::super::phm::id_value(written.borrow().l_assignment(), name.borrow()).is_some());
     });
 }

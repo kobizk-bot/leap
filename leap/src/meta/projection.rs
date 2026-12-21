@@ -37,14 +37,16 @@ fn reachable_at<C: Core>(
         }
         match m.st_ref().get(e) {
             E::MVar(j) => {
-                // An undeclared metavariable is Lean's own, declared in Lean's context.
                 let variable = Variable::Expr(j);
                 if !include(variable) { continue; }
                 let decl = bindings.and_then(|b| b.decls.get(&j)).unwrap_or_else(|| m.mdecl(j));
-                if decl.declared() && out.insert(j) {
-                    let (ty, c) = (decl.ty, decl.lctx);
-                    stack.push(ty);
-                    context_roots(m, c, &mut ctxs, &mut stack);
+                // Write-back exports declarations. A frozen reader also needs
+                // assignments of names with no declaration in its snapshot.
+                if (decl.declared() || bindings.is_some()) && out.insert(j) {
+                    if decl.declared() {
+                        stack.push(decl.ty);
+                        context_roots(m, decl.lctx, &mut ctxs, &mut stack);
+                    }
                     if let Some(v) = bindings.and_then(|b| b.assignments.get(&j)).copied().unwrap_or_else(|| m.assignment(j)) {
                         stack.push(v);
                     }
@@ -133,9 +135,10 @@ impl TacticVersion {
                 match v {
                     Variable::Expr(i) if i < self.exprs => {
                         let (decl, value, delayed) = indexed.expr(m, i);
-                        if !decl.declared() { continue; }
-                        walk.term(dependencies, m, decl.ty);
-                        walk.local(dependencies, m, decl.lctx);
+                        if decl.declared() {
+                            walk.term(dependencies, m, decl.ty);
+                            walk.local(dependencies, m, decl.lctx);
+                        }
                         if let Some(e) = value {
                             walk.term(dependencies, m, e);
                         }

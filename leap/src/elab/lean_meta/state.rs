@@ -105,34 +105,6 @@ impl IdSet {
         true
     }
 
-    /// Add the IDs from `start` up to `end`.
-    fn insert_range(&mut self, start: u32, end: u32) {
-        if start >= end { return }
-        let first_w = start as usize / 64;
-        let last_w = (end as usize - 1) / 64;
-        let first_p = first_w / IDSET_PAGE_WORDS;
-        let last_p = last_w / IDSET_PAGE_WORDS;
-        let _ = self.cover(first_p);
-        let _ = self.cover(last_p);
-        let pages = Rc::make_mut(&mut self.words);
-        for p in first_p..=last_p {
-            let page_first_w = first_w.max(p * IDSET_PAGE_WORDS);
-            let page_last_w = last_w.min((p + 1) * IDSET_PAGE_WORDS - 1);
-            let page = Rc::make_mut(&mut pages[p - self.base]);
-            for gw in page_first_w..=page_last_w {
-                let low = if gw == first_w { start % 64 } else { 0 };
-                let high = if gw == last_w { (end - 1) % 64 + 1 } else { 64 };
-                let mask = (u64::MAX << low) & (u64::MAX >> (64 - high));
-                let lw = gw & (IDSET_PAGE_WORDS - 1);
-                let word = page[lw];
-                if word | mask != word {
-                    self.len += (mask & !word).count_ones() as usize;
-                    page[lw] = word | mask;
-                }
-            }
-        }
-    }
-
     /// Remove `id`; whether the set had it.
     pub fn remove(&mut self, id: &u32) -> bool {
         let p = *id as usize / IDSET_PAGE_BITS;
@@ -1865,10 +1837,15 @@ pub(super) fn extend_captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<
         }
     }
     for (i, decl, value, delayed) in &ctx.exprs {
-        let index = rt.host.sync.expr_indices.declare(*i, &mut counter);
-        m = add_captured_decl(rt, m, *i, decl, index)?;
+        if decl.declared() {
+            let index = rt.host.sync.expr_indices.declare(*i, &mut counter);
+            m = add_captured_decl(rt, m, *i, decl, index)?;
+        } else {
+            let id = mvar_name(&mut rt.host, *i);
+            m = erase_captured_decl(m, id.borrow());
+        }
         if let Some(d) = delayed {
-                m = add_delayed_value(rt, m, *i, d)?;
+            m = add_delayed_value(rt, m, *i, d)?;
         }
         if let Some(v) = value {
             let id = mvar_name(&mut rt.host, *i);
@@ -2384,6 +2361,21 @@ pub(super) fn erase_field(m: Obj<lean::MetavarContext>, field: usize, id: Ref<'_
     m.into_obj()
 }
 
+/// Remove a projected declaration without disturbing a different goal that
+/// has taken its user name, or either of its independent assignment maps.
+fn erase_captured_decl(m: Obj<lean::MetavarContext>, id: Ref<'_, lean::Name>) -> Obj<lean::MetavarContext> {
+    let Some(decl) = super::phm::id_value(m.borrow().decls(), id) else { return m };
+    let name = decl.user_name();
+    let m = if !name.is_scalar() && super::phm::name_value(m.borrow().user_names(), name).is_some_and(|v| v.eq(id)) {
+        let name = name.to_owned();
+        let hash = NameKeys.hash(name.borrow()).unwrap();
+        let mut m = m.into_mut();
+        m.update_user_names(|map| super::phm::phm_erase(&mut NameKeys, map, hash, name.borrow()).unwrap());
+        m.into_obj()
+    } else { m };
+    erase_field(m, mctx::DECLS, id)
+}
+
 pub(super) fn add_user_name(m: Obj<lean::MetavarContext>, user_name: Obj<lean::Name>, id: Ref<'_, lean::Name>) -> Obj<lean::MetavarContext> {
     let mut m = m.into_mut();
     m.update_user_names(|map| insert_map(map, NameKeys, user_name, id.to_owned()));
@@ -2743,6 +2735,17 @@ fn starts_before(m: Ref<'_, lean::MetavarContext>, base: Ref<'_, lean::MetavarCo
         }))
 }
 
+/// With no names at the floor, distinguish a new run from a caller that erased
+/// all its declarations. For each kind, a new run either has a zero counter or
+/// declares index zero. A sibling's counters say nothing about this branch.
+fn starts_at_zero(m: Ref<'_, lean::MetavarContext>) -> bool {
+    use super::phm::phm_visit;
+    (m.mvar_counter().small() == Some(0) || !phm_visit(m.decls(), &mut |_, d| d.index_().small() != Some(0)))
+        && (m.lmvar_counter().small() == Some(0) || !phm_visit(m.l_decls(), &mut |_, d| {
+            nat_field(d, 1).ok().and_then(|n| n.small()) != Some(0)
+        }))
+}
+
 /// What `m` adds to the version context `base`, when `m` extends it: it has every entry `base` has.
 fn extension<'m>(base: Ref<'_, lean::MetavarContext>, m: Ref<'m, lean::MetavarContext>) -> Option<Added<'m>> {
     let mut a = Added { decls: Vec::new(), assigns: Vec::new(), delayed: Vec::new(), ldecls: Vec::new(), lassigns: Vec::new() };
@@ -2946,10 +2949,7 @@ fn base_of<'m, C: Core>(
         let detached = if maps_empty(m) {
             is_empty(m)
         } else if floor_maps_empty {
-            // With no names at entry, the latest version distinguishes a fresh run from a
-            // caller that erased every declaration and then allocated at its next index.
-            let previous = rt.host.sync.versions[top].context();
-            is_empty(previous) || starts_before(m, previous)
+            starts_at_zero(m)
         } else {
             starts_before(m, rt.host.sync.versions[floor].context())
         };
@@ -3045,7 +3045,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     let mut expr_decls = decls.iter().map(|(k, d, old)| Ok((*k, *d, old.as_ref().map(Obj::borrow), meta_index(d.index_())?, meta_depth(d.depth())?)))
         .collect::<R<Vec<_>>>()?;
     expr_decls.sort_by_key(|&(_, _, _, index, _)| index);
-    let level_decls = ldecls.iter().map(|&(k, d, _)| Ok((k, meta_index(nat_field(d, 1)?)?, meta_depth(nat_field(d, 0)?)?)))
+    let level_decls = ldecls.iter().map(|(k, d, old)| Ok((*k, meta_index(nat_field(*d, 1)?)?, meta_depth(nat_field(*d, 0)?)?, old.is_some())))
         .collect::<R<Vec<_>>>()?;
     let top = rt.host.sync.versions.len() - 1;
     if !independent && i < top {
@@ -3058,7 +3058,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
         let v = &rt.host.sync.versions[i];
         (v.open.clone(), v.declared.clone(), v.lmvars.clone(), v.lopen.clone())
     };
-    let made_from = rt.elab().m.num_mvars();
     set_depth(rt, depth);
     if rt.trace_frames {
         eprintln!("[sync] base {i} of {top}: {} decls, {} assignments, {} universe decls, {} universe assignments, depth {depth}", expr_decls.len(), assigns.len(), level_decls.len(), lassigns.len());
@@ -3088,7 +3087,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     }
     // Resolve assignment values after the complete level declaration map.
     let mut existing = Vec::new();
-    for (key, index, lean_depth) in level_decls {
+    for (key, index, lean_depth, was_declared) in level_decls {
         if let Some(&j) = rt.host.hs.lmvar_bindings().get(&NameRef(key)) {
             let engine = &rt.host.elab_ref().m;
             // A depth change or a reinserted declaration need not change the assignment map.
@@ -3099,8 +3098,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
                 if engine.lmvar_depth(j) != lean_depth {
                     rt.elab().m.redeclare_lmvar(j, lean_depth);
                 }
-                // The native caller may have assigned this universe since Lean captured the declaration.
-                existing.push((j, key));
+                // A changed declaration does not replace a hidden native write. Its
+                // assignment changes only through the assignment map diff.
+                if !was_declared { existing.push((j, key)); }
                 rt.host.sync.level_indices.set(j, index);
                 lmvars.insert(j);
                 continue;
@@ -3259,6 +3259,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
             let (a, b) = (rt.elab().m.st().mvar(prev), rt.elab().m.st().mvar(idx));
             moved.insert(a, b);
         }
+        // Importing types or assignments can also allocate undeclared placeholders.
+        // Only an entry in Lean's declaration map contributes to this set.
+        declared.insert(idx);
         open.insert(idx);
     }
     if !moved.is_empty() {
@@ -3329,7 +3332,6 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, mc: Ref<'_, lean::MetavarContext>)
     }
     let point = rt.elab().m.point();
     let mvars = rt.elab().m.num_mvars();
-    declared.insert_range(made_from as u32, mvars as u32);
     let renamed = rt.host.hs.renames();
     rt.host.sync.record(Version { obj: Some(mc.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, depth, declared, renamed, clamped });
     rt.host.sync.scanned_revision = None;
