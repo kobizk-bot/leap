@@ -2107,10 +2107,18 @@ impl Info {
     /// Write the data to `elab.bin`, `simp.bin`, and `inst.bin` in `dir`, after the stamp of the snapshot whose name
     /// table holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+        self.save_inner(dir, stamp, false)
+    }
+    /// Write a dependency snapshot whose reducibility view matches `self.added` in source order (as prepared by
+    /// [`Info::prepare_snapshot_view`]), avoiding building and diffing a temporary `red.entries` HAMT map.
+    pub fn save_snapshot(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
+        self.save_inner(dir, stamp, true)
+    }
+    fn save_inner(&self, dir: &std::path::Path, stamp: u64, full_red_from_added: bool) -> std::io::Result<()> {
         let base = self.simp_sets.backing.is_some().then_some(&*self.simp_sets);
         SimpSets::save_merged(base, &self.simp_data, &dir.join("simp.bin"), stamp)?;
         self.inst_trie.save(&dir.join("inst.bin"), stamp, SCHEMA)?;
-        flat::save_elab(self, &dir.join("elab.bin"), stamp, SCHEMA)
+        flat::save_elab(self, &dir.join("elab.bin"), stamp, SCHEMA, full_red_from_added)
     }
     /// The data `save` wrote to `dir`, for the snapshot with `stamp`.
     pub fn read(dir: &std::path::Path, stamp: u64) -> Info {

@@ -1387,12 +1387,15 @@ fn validate_settled_with_bg<T: Send>(
         {
             let (mut ri, mut rj) = (0usize, 0usize);
             while ri < obs.read.len() && rj < obs.real.len() {
+                if obs.read[ri].as_os_str() == obs.real[rj].as_os_str() {
+                    real_for_read[ri] = Some(rj);
+                    real_handled[rj] = true;
+                    ri += 1;
+                    rj += 1;
+                    continue;
+                }
                 match obs.read[ri].cmp(&obs.real[rj]) {
                     std::cmp::Ordering::Equal => {
-                        if obs.read[ri].as_os_str() == obs.real[rj].as_os_str() {
-                            real_for_read[ri] = Some(rj);
-                            real_handled[rj] = true;
-                        }
                         ri += 1;
                         rj += 1;
                     }
