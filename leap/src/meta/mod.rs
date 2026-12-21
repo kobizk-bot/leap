@@ -4005,7 +4005,7 @@ impl Meta {
     fn redeclare_mvar_decl(&mut self, m: u32, d: MVarDecl) {
         let (lctx, user_name) = (d.lctx, d.user_name);
         let old = std::mem::replace(&mut self.mvars[m as usize], d);
-        if old.user_name != user_name || !old.declared() {
+        if old.user_name != user_name || old.declared() != (lctx != UNDECLARED) {
             if old.declared() && !old.user_name.is_anon() {
                 self.user_names.remove(&old.user_name);
             }
@@ -4262,6 +4262,12 @@ impl Meta {
             self.freeze_points_undone_l(span.lo);
             self.undone.1.set_span(span);
         }
+    }
+    /// The trail still contains `p` and no assignment has been added or removed since.
+    /// Path compression rewrites existing assignments without changing the state ID.
+    pub(crate) fn assignments_unchanged(&self, p: &Point) -> bool {
+        let s = &p.saved;
+        p.branch.get().is_none() && self.floor_since(s) == s.trail && self.state_ids[s.trail] == self.state_id()
     }
     /// Whether the current metavariable state is still at `p` (`goto_point(p)` would be a no-op).
     pub fn at_point(&self, p: &Point) -> bool {
