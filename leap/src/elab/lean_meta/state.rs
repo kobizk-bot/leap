@@ -208,7 +208,7 @@ fn pending_writes<C: Core>(rt: &Rt<MetaHost<C>>, v: &Version<C::Point>) -> bool 
     let m = &rt.host.elab_ref().m;
     (v.open.len() != 0 || v.lopen.len() != 0)
         && rt.host.sync.scanned_revision != Some(m.assignment_revision())
-        && !v.write_point().is_some_and(|p| m.at_point(p))
+        && !v.write_point().is_some_and(|p| m.assignments_unchanged(p))
 }
 
 /// Whether a version with `mvars` and `declared` skips the engine's metavariable `j`: one below `mvars` that its
