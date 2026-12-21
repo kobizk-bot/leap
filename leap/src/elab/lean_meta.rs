@@ -1254,7 +1254,7 @@ pub(super) fn new_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env0_root: &env::St
     let (recent, held) = env::recent_entries(rt, since, env0_root, env::Env::of(env1)?)?;
     let recent = recent.into_obj().downcast().map_err(Trap)?;
     let held = held.into_obj().downcast().map_err(Trap)?;
-    let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names.borrow(), recent, held, lean_rt::typed::Erased)?;
+    let out = lean_rt::calls::new_records(rt, env0_root.clone().into_obj(), env1.to_owned(), names, recent, held, lean_rt::typed::Erased)?;
     io_value(rt, out, "the records of Lean code's changes")
 }
 
@@ -7373,14 +7373,24 @@ impl<C: Core> Elab<C> {
         let stx = &info.stx;
         let in_place = self.lints_in_place();
         let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
+        let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
         let result = (|| {
-            let prof_linters = meta.rt.profile.is_some() || meta.rt.categories.is_some();
-            let timing = prof_linters.then(|| (crate::instr::count(), std::time::Instant::now()));
+            let guarded = lean_rt::calls::guarded_command(&mut meta.rt, stx.clone()).map_err(|Trap(t)| t)?;
+            if guarded {
+                let rt = &mut meta.rt;
+                let opts = options::caller(rt).map_err(|Trap(t)| t)?;
+                let collected = lean_rt::calls::collect_guarded_command(rt, stx.clone(), opts, trace_classes(), lean_rt::typed::Erased)
+                    .and_then(|r| io_value(rt, r, "the guarded command's syntax")).map_err(|Trap(t)| t)?;
+                if collected.borrow().unbox() != 0 {
+                    return Ok(Some(Vec::new()));
+                }
+            }
             let outer = (context != LintContext::Deferred).then(|| meta.rt.elab().begin_lint_realized());
             meta.rt.host.in_diagnostic_run += 1;
             let r = meta.run_lean_command_impl(crate::meta::Ctx(0), stx.clone(), |rt, spec| {
                 let (trees, lazy) = info.linter_input(in_place);
-                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), trees, lazy, lean_rt::typed::Erased)
+                lean_rt::calls::run_frontend_linters(rt, spec, stx.clone(), guarded, trees, lazy, lean_rt::typed::Erased)
             });
             meta.rt.host.in_diagnostic_run -= 1;
             if !matches!(r, Ok(Some(_))) {
@@ -7390,12 +7400,12 @@ impl<C: Core> Elab<C> {
             if let Some(outer) = outer {
                 meta.rt.elab().end_lint_realized(outer);
             }
-            if let Some((start, started)) = timing {
-                meta.rt.host.linter_instructions[1] += crate::instr::count() - start;
-                meta.rt.host.linter_time[1] += started.elapsed();
-            }
             r
         })();
+        if let Some((start, started)) = timing {
+            meta.rt.host.linter_instructions[1] += crate::instr::count() - start;
+            meta.rt.host.linter_time[1] += started.elapsed();
+        }
         drop(meta);
         match result {
             Ok(Some(records)) => {
