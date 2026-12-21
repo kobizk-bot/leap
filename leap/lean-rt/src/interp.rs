@@ -2206,17 +2206,19 @@ impl<H: Host> Rt<H> {
         result
     }
 
-    /// Reset any cached `Entry::Ir` whose declaration address lies in one of `ranges` (sorted by `begin`),
-    /// so functions interpreted before a native library loads upgrade on their next call.
+    /// Reset any cached `Entry::Ir` whose declaration address lies in one of `ranges` (sorted by `begin`)
+    /// and now has native code in a loaded image, so functions interpreted before a library loads upgrade
+    /// on their next call while functions without native code keep `Entry::Ir`.
     pub(crate) fn reset_ir_entries_in_ranges(&mut self, ranges: &[(usize, usize)]) {
         if ranges.is_empty() {
             return;
         }
         let len = self.entry.len;
-        for (chunk_idx, slot) in self.entry.chunks.iter_mut().enumerate() {
-            let Some(chunk) = slot.as_deref_mut() else { continue; };
+        let mut to_reset = Vec::new();
+        for (chunk_idx, slot) in self.entry.chunks.iter().enumerate() {
+            let Some(chunk) = slot.as_deref() else { continue; };
             let base = chunk_idx * ENTRY_CHUNK;
-            for (off, entry) in chunk.iter_mut().enumerate() {
+            for (off, entry) in chunk.iter().enumerate() {
                 if !matches!(entry, Entry::Ir(_)) {
                     continue;
                 }
@@ -2227,9 +2229,14 @@ impl<H: Host> Rt<H> {
                 if let Some(addr) = self.fns.quick_decl_addr(id) {
                     let i = ranges.partition_point(|&(_, end)| end <= addr);
                     if i < ranges.len() && addr >= ranges[i].0 {
-                        *entry = Entry::Slow;
+                        to_reset.push(id);
                     }
                 }
+            }
+        }
+        for id in to_reset {
+            if self.has_image_native(id as u32) {
+                self.entry.set_slow(id);
             }
         }
     }
