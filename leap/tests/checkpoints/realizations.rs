@@ -1338,3 +1338,19 @@ theorem pairBound {α β} (xs : List α) (ys : List β) :
         assert_eq!(actual["artifact"], reference["artifact"], "{mode}: {log}");
     }
 }
+
+/// A guarded check realizes an equation on a discarded environment. A later command can use its equations.
+#[test]
+fn guarded_equations_keep_their_kernel_dependencies() {
+    check_project(&[("Aeneas", r#"def find42 : Nat → Bool
+  | 42 => true
+  | n => find42 (n + 1)
+partial_fixpoint
+
+#guard_msgs (drop info) in
+#check find42.eq_def
+
+#guard_msgs (drop info) in
+#print equations find42
+"#)]);
+}
