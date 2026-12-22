@@ -8,7 +8,7 @@ use crate::shared::Shared;
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Key {
     Star,
     Other,
@@ -87,12 +87,34 @@ struct Node {
     star: Option<u32>,
     children: Children,
     /// `children` by key, kept for nodes with many children.
-    index: Option<Arc<im::HashMap<Key, u32, rustc_hash::FxBuildHasher>>>,
+    index: Option<Arc<crate::shared::LayeredCopyMap<Key, u32>>>,
+    /// Whether this leaf had a repeated insertion (e.g. `insertVal` replacing an equal proof),
+    /// which in Lean 4.37 forces its path out of `.suffix` into `.chain`/`.node`.
+    #[serde(skip, default)]
+    forced: bool,
 }
 
 impl Default for Node {
     fn default() -> Self {
-        Self { vals: empty_values(), star: None, children: Children::Empty, index: None }
+        Self { vals: empty_values(), star: None, children: Children::Empty, index: None, forced: false }
+    }
+}
+
+impl Node {
+    /// Clone an inherited zygote node into lane-owned storage without mutating inherited buffers on future edits.
+    fn clone_for_lane_edit(&self) -> Self {
+        let vals = if self.vals.is_empty() { empty_values() } else { Arc::new((*self.vals).clone()) };
+        let children = match &self.children {
+            Children::Empty => Children::Empty,
+            Children::Small(xs) => Children::Small(Arc::new((**xs).clone())),
+            Children::Large(xs) => Children::Large(Arc::new((**xs).clone())),
+        };
+        let index = self.index.as_ref().map(|idx| {
+            let mut copy = (**idx).clone();
+            copy.freeze_for_lane();
+            Arc::new(copy)
+        });
+        Self { vals, star: self.star, children, index, forced: self.forced }
     }
 }
 
@@ -245,6 +267,9 @@ pub trait TrieRead {
     fn child(&self, n: u32, k: Key) -> Option<u32>;
     /// Whether `n` has no children, the star included.
     fn is_leaf(&self, n: u32) -> bool;
+    /// Whether `n` was forced out of Lean 4.37's `.suffix` representation (e.g. by replacing an
+    /// equal proof in place).
+    fn is_forced(&self, _n: u32) -> bool { false }
 
     fn may_match_prefix(&self, k: Key) -> bool {
         match k {
@@ -277,6 +302,10 @@ impl TrieRead for Trie {
         let node = self.node(n);
         node.star.is_none() && node.children.is_empty()
     }
+    #[inline]
+    fn is_forced(&self, n: u32) -> bool {
+        self.node(n).forced
+    }
 }
 
 trait InstTrieVis: TrieRead {
@@ -295,6 +324,14 @@ impl InstTrieVis for Trie {
     }
 }
 
+/// Shape of a `MatchTree` node's visible outgoing edges.
+#[derive(Clone, Copy)]
+pub enum ChildShape<N> {
+    None,
+    One(Key, N),
+    Many,
+}
+
 /// The part of a discrimination tree used by `getMatch`, including trees
 /// whose nodes and values are stored in several backing indexes.
 pub trait MatchTree {
@@ -305,7 +342,39 @@ pub trait MatchTree {
     fn push_values(&self, node: Self::Node, out: &mut Vec<Self::Value>);
     fn edge(&self, m: &mut Meta, node: Self::Node, key: Key) -> Option<Self::Node>;
     fn has_children(&self, m: &mut Meta, node: Self::Node) -> bool;
+    /// Visible values stored directly at `node`, capped at `2` (distinguishing `0`, `1`, and `>= 2`).
+    fn visible_vals_capped(&self, m: &Meta, node: Self::Node) -> usize;
+    /// Whether `node` was forced out of Lean 4.37's `.suffix` representation (e.g. repeated insertion
+    /// replacing an equal proof in place).
+    fn is_forced(&self, node: Self::Node) -> bool;
+    /// Visible outgoing edges of `node`: none, one unique `(key, child)`, or more than one.
+    fn unique_child(&self, m: &mut Meta, node: Self::Node) -> ChildShape<Self::Node>;
     fn push_child_keys(&self, m: &mut Meta, node: Self::Node, out: &mut Vec<Key>);
+
+    /// Checks whether `node` is a Lean 4.37 `.suffix` subtree — a linear chain with no intermediate
+    /// visible values and a single unforced visible value at its leaf.
+    /// On failure, returns `Err(steps)` where `steps` is the number of single-child, valueless nodes
+    /// starting at `node` before reaching the disqualifying node, so callers can skip redundant
+    /// suffix scans along that unique chain.
+    fn check_single_suffix(&self, m: &mut Meta, mut node: Self::Node) -> Result<(), usize> {
+        let mut steps = 0usize;
+        loop {
+            let vals = self.visible_vals_capped(m, node);
+            match self.unique_child(m, node) {
+                ChildShape::None => {
+                    return if vals == 1 && !self.is_forced(node) { Ok(()) } else { Err(steps) };
+                }
+                ChildShape::One(_, next) => {
+                    if vals != 0 {
+                        return Err(steps);
+                    }
+                    steps += 1;
+                    node = next;
+                }
+                ChildShape::Many => return Err(steps),
+            }
+        }
+    }
 
     fn may_match_prefix(&self, m: &mut Meta, k: Key) -> bool {
         let root = self.root();
@@ -335,6 +404,21 @@ impl<Tr: TrieRead + ?Sized> MatchTree for Tr {
     fn push_values(&self, node: u32, out: &mut Vec<u32>) { out.extend_from_slice(self.vals(node)); }
     fn edge(&self, _m: &mut Meta, node: u32, key: Key) -> Option<u32> { match_edge(self, node, key) }
     fn has_children(&self, _m: &mut Meta, node: u32) -> bool { !self.is_leaf(node) }
+    fn visible_vals_capped(&self, _m: &Meta, node: u32) -> usize { self.vals(node).len().min(2) }
+    fn is_forced(&self, node: u32) -> bool { TrieRead::is_forced(self, node) }
+    fn unique_child(&self, _m: &mut Meta, node: u32) -> ChildShape<u32> {
+        let mut only = self.star(node).map(|s| (Key::Star, s));
+        for (k, c) in self.children(node) {
+            if only.is_some() {
+                return ChildShape::Many;
+            }
+            only = Some((k, c));
+        }
+        match only {
+            None => ChildShape::None,
+            Some((k, c)) => ChildShape::One(k, c),
+        }
+    }
     fn push_child_keys(&self, _m: &mut Meta, node: u32, out: &mut Vec<Key>) { push_child_keys(self, node, out) }
 }
 
@@ -504,6 +588,91 @@ impl MatchTree for SimpMatchTree<'_> {
             || self.local.zip(local).is_some_and(|(trie, node)| !trie.is_leaf(node))
     }
 
+    fn visible_vals_capped(&self, m: &Meta, (mapped, added, local): Self::Node) -> usize {
+        let mut count = 0usize;
+        if let (Some(set), Some(trie), Some(node)) = (self.mapped, self.mapped_trie(), mapped) {
+            for &i in trie.vals(node) {
+                let t = set.thm(i);
+                if t.scope.is_none_or(|ns| self.active.contains(&ns))
+                    && entry_visible(&m.visible, &m.modules, &m.st.names, t.module, t.origin)
+                {
+                    count += 1;
+                    if count >= 2 {
+                        return 2;
+                    }
+                }
+            }
+        }
+        if let (Some((_, set)), Some(trie), Some(node)) = (self.added, self.added_trie(), added) {
+            for &i in trie.vals(node) {
+                let t = set.thm(i);
+                if t.scope.is_none_or(|ns| self.active.contains(&ns))
+                    && entry_visible(&m.visible, &m.modules, &m.st.names, t.module, t.origin)
+                {
+                    count += 1;
+                    if count >= 2 {
+                        return 2;
+                    }
+                }
+            }
+        }
+        if let Some((trie, node)) = self.local.zip(local) {
+            count += trie.vals(node).len();
+        }
+        count.min(2)
+    }
+
+    fn is_forced(&self, (_mapped, _added, local): Self::Node) -> bool {
+        self.local.zip(local).is_some_and(|(trie, node)| TrieRead::is_forced(trie, node))
+    }
+
+    fn unique_child(&self, m: &mut Meta, (mapped, added, local): Self::Node) -> ChildShape<Self::Node> {
+        let mut only: Option<Key> = None;
+        let mut see = |k: Key| -> bool {
+            match only {
+                None => {
+                    only = Some(k);
+                    true
+                }
+                Some(prev) => prev == k,
+            }
+        };
+        if let Some((trie, node)) = self.mapped_trie().zip(mapped) {
+            if let Some(s) = trie.star(node) && self.mapped_vis(m, s) & VIS_SUBTREE != 0 && !see(Key::Star) {
+                return ChildShape::Many;
+            }
+            for (k, c) in trie.children(node) {
+                if self.mapped_vis(m, c) & VIS_SUBTREE != 0 && !see(k) {
+                    return ChildShape::Many;
+                }
+            }
+        }
+        if let Some((trie, node)) = self.added_trie().zip(added) {
+            if let Some(s) = trie.star(node) && self.added_vis(m, s) & VIS_SUBTREE != 0 && !see(Key::Star) {
+                return ChildShape::Many;
+            }
+            for (k, c) in trie.children(node) {
+                if self.added_vis(m, c) & VIS_SUBTREE != 0 && !see(k) {
+                    return ChildShape::Many;
+                }
+            }
+        }
+        if let Some((trie, node)) = self.local.zip(local) {
+            if trie.star(node).is_some() && !see(Key::Star) {
+                return ChildShape::Many;
+            }
+            for (k, _) in trie.children(node) {
+                if !see(k) {
+                    return ChildShape::Many;
+                }
+            }
+        }
+        match only {
+            None => ChildShape::None,
+            Some(k) => ChildShape::One(k, self.edge(m, (mapped, added, local), k).expect("visible child key has edge")),
+        }
+    }
+
     fn push_child_keys(&self, m: &mut Meta, (mapped, added, local): Self::Node, out: &mut Vec<Key>) {
         if let Some((trie, node)) = self.mapped_trie().zip(mapped) {
             if let Some(s) = trie.star(node) && self.mapped_vis(m, s) & VIS_SUBTREE != 0 {
@@ -637,37 +806,109 @@ type PageGroup = Shared<Vec<NodePage>>;
 /// A snapshot shares all three levels. An edit copies the directory, group and page on its path
 /// the first time that path is written.
 #[derive(Clone, Default)]
+struct LaneNodes {
+    /// Exact 1-bit-per-node bitmap over inherited nodes (`0..frozen_len`) present in `overrides`.
+    /// Frozen tries are the unflushed deltas (`Info::simp_data`, `InstTrie::added`) kept bounded by
+    /// zygote restaging (`LEAP_SIMP_RESTAGE_THMS`, `LEAP_INST_RESTAGE_NODES`), with one bit per node
+    /// of that delta.
+    edited_bits: Shared<Vec<u64>>,
+    /// Lane-local copies of edited inherited nodes (`n < frozen_len`).
+    overrides: im::HashMap<u32, Arc<Node>, rustc_hash::FxBuildHasher>,
+    /// Lane-local appended nodes (`n >= frozen_len`), kept out of inherited `groups`.
+    tail: Shared<Vec<NodePage>>,
+}
+
+#[derive(Clone, Default)]
 struct Nodes {
     groups: Shared<Vec<PageGroup>>,
     len: usize,
+    /// Inherited zygote node count kept read-only in a forked lane (`0` outside a lane).
+    frozen_len: usize,
+    /// Lazily allocated on the first lane mutation so read-only frozen tries pay zero lookup/clone overhead.
+    lane: Option<Shared<LaneNodes>>,
 }
 
 impl Nodes {
+    fn freeze_for_lane(&mut self) {
+        if self.frozen_len == 0 {
+            self.frozen_len = self.len;
+        }
+    }
+
     #[inline]
     fn get(&self, n: u32) -> &Node {
         let i = n as usize;
+        if let Some(lane) = &self.lane {
+            return self.get_layered(lane, i);
+        }
         &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN]
+    }
+
+    #[inline]
+    fn get_layered<'a>(&'a self, lane: &'a LaneNodes, i: usize) -> &'a Node {
+        if i < self.frozen_len {
+            if let Some(&word) = lane.edited_bits.get(i >> 6)
+                && (word & (1u64 << (i & 63))) != 0
+            {
+                return lane.overrides.get(&(i as u32)).expect("edited_bits matches overrides");
+            }
+            &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN]
+        } else {
+            let j = i - self.frozen_len;
+            &lane.tail[j / PAGE_LEN][j % PAGE_LEN]
+        }
     }
 
     fn get_mut(&mut self, n: u32) -> &mut Node {
         let i = n as usize;
-        &mut self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN]
+        if self.frozen_len == 0 {
+            return &mut self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN];
+        }
+        let lane = self.lane.get_or_insert_with(Shared::default);
+        if i < self.frozen_len {
+            let w = i >> 6;
+            let bit = 1u64 << (i & 63);
+            let edited = lane.edited_bits.get(w).copied().unwrap_or(0) & bit != 0;
+            if !edited {
+                let orig = &self.groups[i / GROUP_NODES][i / PAGE_LEN % GROUP_LEN][i % PAGE_LEN];
+                let copy = orig.clone_for_lane_edit();
+                let words = self.frozen_len.div_ceil(64);
+                if lane.edited_bits.len() < words {
+                    lane.edited_bits.resize(words, 0);
+                }
+                lane.edited_bits[w] |= bit;
+                lane.overrides.insert(n, Arc::new(copy));
+            }
+            return Arc::make_mut(lane.overrides.get_mut(&n).expect("override node just inserted"));
+        }
+        let j = i - self.frozen_len;
+        &mut lane.tail[j / PAGE_LEN][j % PAGE_LEN]
     }
 
     fn push(&mut self, node: Node) {
-        if self.len.is_multiple_of(GROUP_NODES) {
-            self.groups.push(PageGroup::default());
+        if self.frozen_len == 0 {
+            if self.len.is_multiple_of(GROUP_NODES) {
+                self.groups.push(PageGroup::default());
+            }
+            let group = self.groups.last_mut().unwrap();
+            if self.len.is_multiple_of(PAGE_LEN) {
+                group.push(NodePage::default());
+            }
+            group.last_mut().unwrap().push(node);
+            self.len += 1;
+            return;
         }
-        let group = self.groups.last_mut().unwrap();
-        if self.len.is_multiple_of(PAGE_LEN) {
-            group.push(NodePage::default());
+        let lane = self.lane.get_or_insert_with(Shared::default);
+        let j = self.len - self.frozen_len;
+        if j.is_multiple_of(PAGE_LEN) {
+            lane.tail.push(NodePage::default());
         }
-        group.last_mut().unwrap().push(node);
+        lane.tail.last_mut().unwrap().push(node);
         self.len += 1;
     }
 
     fn iter(&self) -> impl Iterator<Item = &Node> {
-        self.groups.iter().flat_map(|group| group.iter()).flat_map(|page| page.iter())
+        (0..self.len).map(|i| self.get(i as u32))
     }
 }
 
@@ -808,6 +1049,10 @@ impl Trie {
         EMPTY.with(Clone::clone)
     }
 
+    pub fn freeze_for_lane(&mut self) {
+        self.nodes.freeze_for_lane();
+    }
+
     #[inline]
     fn node(&self, n: u32) -> &Node {
         self.nodes.get(n)
@@ -839,23 +1084,9 @@ impl Trie {
         self.replace_leaf_preserving(keys, values, |_| false);
     }
 
-    /// Like [`Trie::replace_leaf`], but never unlinks any node for which `keep(node)` is true.
-    fn replace_leaf_preserving(&mut self, keys: &[Key], values: Vec<u32>, keep: impl Fn(u32) -> bool) {
-        if !values.is_empty() {
-            self.edit_leaf(keys, |leaf| *leaf = values);
-            return;
-        }
-
-        let mut node = 0;
-        let mut parents = smallvec::SmallVec::<[(u32, Key); 8]>::new();
-        for &key in keys {
-            let next = if key == Key::Star { self.star(node) } else { self.child(node, key) };
-            let Some(next) = next else { return };
-            parents.push((node, key));
-            node = next;
-        }
-        self.edit(node, |leaf| Arc::make_mut(&mut leaf.vals).clear());
-        for (parent, key) in parents.into_iter().rev() {
+    /// Unlink empty leaf nodes back up `parents` until a kept, branching, or valued node is reached.
+    fn prune_empty_path(&mut self, mut node: u32, parents: &[(u32, Key)], keep: impl Fn(u32) -> bool) {
+        for &(parent, key) in parents.iter().rev() {
             if keep(node) || !self.is_leaf(node) || !self.vals(node).is_empty() {
                 break;
             }
@@ -875,6 +1106,28 @@ impl Trie {
         }
     }
 
+    /// Like [`Trie::replace_leaf`], but never unlinks any node for which `keep(node)` is true.
+    fn replace_leaf_preserving(&mut self, keys: &[Key], values: Vec<u32>, keep: impl Fn(u32) -> bool) {
+        if !values.is_empty() {
+            self.edit_leaf(keys, |leaf| *leaf = values);
+            return;
+        }
+
+        let mut node = 0;
+        let mut parents = smallvec::SmallVec::<[(u32, Key); 8]>::new();
+        for &key in keys {
+            let next = if key == Key::Star { self.star(node) } else { self.child(node, key) };
+            let Some(next) = next else { return };
+            parents.push((node, key));
+            node = next;
+        }
+        self.edit(node, |leaf| {
+            Arc::make_mut(&mut leaf.vals).clear();
+            leaf.forced = false;
+        });
+        self.prune_empty_path(node, &parents, keep);
+    }
+
     fn ensure_leaf(&mut self, keys: &[Key]) -> u32 {
         let mut node = 0;
         for &key in keys {
@@ -882,21 +1135,41 @@ impl Trie {
         }
         node
     }
-    /// Remove `v` from the leaf of `keys`.
+    /// Mark the leaf at `keys` as forced out of Lean 4.37's `.suffix` representation (e.g. after
+    /// `insertVal` replaces an equal proof in place), so wildcard reduction still runs along its path.
+    pub(crate) fn mark_forced(&mut self, keys: &[Key]) {
+        let mut n = 0u32;
+        for &k in keys {
+            let Some(next) = (if k == Key::Star { self.node(n).star } else { self.child(n, k) }) else {
+                return;
+            };
+            n = next;
+        }
+        self.edit(n, |node| node.forced = true);
+    }
+    /// Remove `v` from the leaf of `keys`, pruning empty paths left behind.
     pub fn remove(&mut self, keys: &[Key], v: u32) {
         let mut n = 0u32;
+        let mut parents = smallvec::SmallVec::<[(u32, Key); 8]>::new();
         for &k in keys {
-            n = if k == Key::Star { self.node(n).star } else { self.child(n, k) }.expect("inserted keys");
+            let next = if k == Key::Star { self.node(n).star } else { self.child(n, k) }.expect("inserted keys");
+            parents.push((n, k));
+            n = next;
         }
         self.edit(n, |node| Arc::make_mut(&mut node.vals).retain(|&x| x != v));
+        self.prune_empty_path(n, &parents, |_| false);
     }
-    /// Remove `v`, the last value inserted at the leaf of `keys`.
+    /// Remove `v`, the last value inserted at the leaf of `keys`, pruning empty paths left behind.
     pub fn pop(&mut self, keys: &[Key], v: u32) {
         let mut n = 0u32;
+        let mut parents = smallvec::SmallVec::<[(u32, Key); 8]>::new();
         for &k in keys {
-            n = if k == Key::Star { self.node(n).star } else { self.child(n, k) }.expect("inserted keys");
+            let next = if k == Key::Star { self.node(n).star } else { self.child(n, k) }.expect("inserted keys");
+            parents.push((n, k));
+            n = next;
         }
         assert_eq!(self.edit(n, |node| Arc::make_mut(&mut node.vals).pop()), Some(v));
+        self.prune_empty_path(n, &parents, |_| false);
     }
     fn child_or_new(&mut self, n: u32, k: Key) -> u32 {
         if k == Key::Star {
@@ -1228,6 +1501,10 @@ pub struct InstTrie {
 impl InstTrie {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn freeze_for_lane(&mut self) {
+        self.added.freeze_for_lane();
     }
 
     pub fn node_count(&self) -> usize {
@@ -2348,13 +2625,45 @@ impl Meta {
             }
             let (k, mut args) = m.dt_key_args_mode(e, true, true)?;
             if k != Key::Star && let Some(c) = trie.edge(m, root, k) {
-                m.dt_match_loop(trie, &mut args, c, &mut out)?;
+                m.dt_match_loop(trie, &mut args, c, 0, &mut out)?;
             }
             Ok((k, out))
         })
     }
 
-    fn dt_match_loop<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: Tr::Node, out: &mut Vec<Tr::Value>) -> R<()> {
+    fn dt_match_suffix<Tr: MatchTree + ?Sized>(&mut self, trie: &Tr, todo: &mut Vec<Expr>, n: Tr::Node, out: &mut Vec<Tr::Value>) -> R<()> {
+        let ChildShape::One(key, next) = trie.unique_child(self, n) else {
+            if todo.is_empty() {
+                trie.push_values(n, out);
+            }
+            return Ok(());
+        };
+        let Some(e) = todo.pop() else {
+            return Ok(());
+        };
+        if key == Key::Star {
+            self.dt_match_suffix(trie, todo, next, out)?;
+        } else {
+            let (k, args) = self.dt_key_args_mode(e, false, true)?;
+            if k == key {
+                let len = todo.len();
+                todo.extend(args);
+                self.dt_match_suffix(trie, todo, next, out)?;
+                todo.truncate(len);
+            }
+        }
+        todo.push(e);
+        Ok(())
+    }
+
+    fn dt_match_loop<Tr: MatchTree + ?Sized>(
+        &mut self,
+        trie: &Tr,
+        todo: &mut Vec<Expr>,
+        n: Tr::Node,
+        skip_suffix: usize,
+        out: &mut Vec<Tr::Value>,
+    ) -> R<()> {
         if todo.is_empty() {
             trie.push_values(n, out);
             return Ok(());
@@ -2362,15 +2671,38 @@ impl Meta {
         if !trie.has_children(self, n) {
             return Ok(());
         }
+        let mut next_skip = skip_suffix.saturating_sub(1);
+        if skip_suffix == 0
+            && let ChildShape::One(Key::Star, next) = trie.unique_child(self, n)
+            && trie.visible_vals_capped(self, n) == 0
+        {
+            match trie.check_single_suffix(self, next) {
+                Ok(()) => {
+                    // Matching Lean 4.37's `DiscrTree.matchesSuffix`: only a single-value `.suffix`
+                    // subtree skips `dt_key_args_mode` at `Key::Star` positions (avoiding reducing e.g.
+                    // an `Eq.rec` proof cast while still reducing under multi-entry `.chain` nodes like
+                    // default `simprocs.pre[ite/5]` = `[reduceIte, dreduceIte]`).
+                    let e = todo.pop().unwrap();
+                    self.dt_match_suffix(trie, todo, next, out)?;
+                    todo.push(e);
+                    return Ok(());
+                }
+                Err(non_suffix_chain) => {
+                    // Every remaining single-child, valueless node on this chain fails for the same
+                    // reason; skip redundant suffix scans down to the disqualifying node.
+                    next_skip = non_suffix_chain;
+                }
+            }
+        }
         let e = todo.pop().unwrap();
         let (k, args) = self.dt_key_args_mode(e, false, true)?;
         if let Some(s) = trie.edge(self, n, Key::Star) {
-            self.dt_match_loop(trie, todo, s, out)?;
+            self.dt_match_loop(trie, todo, s, next_skip, out)?;
         }
         if k != Key::Star && let Some(c) = trie.edge(self, n, k) {
             let len = todo.len();
             todo.extend(args);
-            self.dt_match_loop(trie, todo, c, out)?;
+            self.dt_match_loop(trie, todo, c, next_skip, out)?;
             todo.truncate(len);
         }
         todo.push(e);
@@ -2503,6 +2835,73 @@ impl Meta {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn frozen_trie_isolates_inherited_pages_and_index_on_lane_edits() {
+        use super::*;
+        let mut t = Trie::new();
+        // Create > INDEX_MIN children at root so root gets an `index` map, plus deeper paths.
+        for i in 0..12u32 {
+            t.insert(&[Key::Const(Name(i + 1), 0), Key::Lit(i as u64)], i);
+        }
+        let groups_ptr = t.nodes.groups.as_ptr();
+        let page0_ptr = t.nodes.groups[0][0].as_ptr();
+        let frozen_len = t.node_count();
+        t.freeze_for_lane();
+
+        // Snapshot before lane mutations, then edit existing indexed node (root), existing leaf, and add new nodes.
+        let snap = t.clone();
+        t.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 999);
+        t.insert(&[Key::Const(Name(100), 1), Key::Star], 1000);
+        t.insert(&[Key::Const(Name(101), 2)], 1001);
+
+        // Inherited backing pages must stay untouched at the same addresses with original values.
+        assert_eq!(t.nodes.groups.as_ptr(), groups_ptr);
+        assert_eq!(t.nodes.groups[0][0].as_ptr(), page0_ptr);
+        assert_eq!(t.nodes.groups[0][0][0].children.len(), 12);
+        assert_eq!(snap.node_count(), frozen_len);
+        assert_eq!(snap.child(0, Key::Const(Name(100), 1)), None);
+
+        // Mutated lane trie sees both inherited and new entries, and flattens cleanly.
+        assert_eq!(t.child(0, Key::Const(Name(1), 0)).is_some(), true);
+        let c1 = t.child(0, Key::Const(Name(1), 0)).unwrap();
+        let leaf = t.child(c1, Key::Lit(0)).unwrap();
+        assert_eq!(t.vals(leaf), &[0, 999]);
+        let c100 = t.child(0, Key::Const(Name(100), 1)).unwrap();
+        let star = t.star(c100).unwrap();
+        assert_eq!(t.vals(star), &[1000]);
+        let c101 = t.child(0, Key::Const(Name(101), 2)).unwrap();
+        assert_eq!(t.vals(c101), &[1001]);
+
+        // Snapshot after an inherited node is already overridden, then edit that same node again
+        // (exercising `Rc::make_mut` on the shared `Rc<Node>` in `overrides`) and verify snapshot isolation.
+        let snap_after_edit = t.clone();
+        t.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 9999);
+        t.insert(&[Key::Const(Name(102), 3)], 1002);
+        assert_eq!(snap_after_edit.vals(leaf), &[0, 999]);
+        assert_eq!(snap_after_edit.child(0, Key::Const(Name(102), 3)), None);
+        assert_eq!(t.vals(leaf), &[0, 999, 9999]);
+        let c102 = t.child(0, Key::Const(Name(102), 3)).unwrap();
+        assert_eq!(t.vals(c102), &[1002]);
+        // Inherited pages remain unmodified after repeated post-snapshot overrides.
+        assert_eq!(t.nodes.groups[0][0][0].children.len(), 12);
+
+        // Serialized bytes of a frozen/edited trie match an unfrozen trie built with the same operations.
+        let mut plain = Trie::new();
+        for i in 0..12u32 {
+            plain.insert(&[Key::Const(Name(i + 1), 0), Key::Lit(i as u64)], i);
+        }
+        plain.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 999);
+        plain.insert(&[Key::Const(Name(100), 1), Key::Star], 1000);
+        plain.insert(&[Key::Const(Name(101), 2)], 1001);
+        plain.insert(&[Key::Const(Name(1), 0), Key::Lit(0)], 9999);
+        plain.insert(&[Key::Const(Name(102), 3)], 1002);
+        assert_eq!(bincode::serialize(&t).unwrap(), bincode::serialize(&plain).unwrap());
+
+        let mut flat_arr = FlatArrays::default();
+        let range = t.flatten(&mut flat_arr);
+        assert_eq!((range.1 - range.0) as usize, t.node_count());
+    }
+
     use super::*;
 
     #[test]
@@ -2729,7 +3128,7 @@ mod tests {
         assert!(saved.child(0, key(count)).is_none());
         assert_eq!(edited.vals(edited.child(0, key(count)).unwrap()), &[2 * count]);
         edited.pop(&[key(count)], 2 * count);
-        assert!(edited.vals(edited.child(0, key(count)).unwrap()).is_empty());
+        assert!(edited.child(0, key(count)).is_none());
         assert_eq!(bincode::serialize(&saved).unwrap(), bytes);
     }
 
@@ -2977,6 +3376,99 @@ mod tests {
         trie.insert(&root_keys, 7);
         assert_eq!(m.dt_get_match(&trie, alias_app).unwrap(), vec![7]);
         assert_eq!(m.dt_get_match(&trie, root_app).unwrap(), vec![7]);
+    }
+
+    #[test]
+    fn dt_match_star_skip_matches_lean_437_single_value_suffix() {
+        let mut st = crate::env::Store::empty();
+        let u1 = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let f_n = st.names.of("f");
+        let g_n = st.names.of("g");
+        let h_n = st.names.of("h");
+        let x_n = st.names.of("x");
+        let y_n = st.names.of("y");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let inner = st.pi(y_n, crate::expr::BI::Default, nat_ty, nat_ty);
+        let f_ty = st.pi(x_n, crate::expr::BI::Default, nat_ty, inner);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = crate::env::Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(f_n, f_ty),
+            axiom(g_n, nat_ty),
+            axiom(h_n, nat_ty),
+        ]);
+        let mut m = Meta::new(st, env, crate::info::Info::default());
+        let nat_ty = m.st.cnst(nat_n, &[]);
+        let f_c = m.st.cnst(f_n, &[]);
+        let g_c = m.st.cnst(g_n, &[]);
+        let h_c = m.st.cnst(h_n, &[]);
+        let s_n = m.st.names.of("s");
+        let s_e = m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = m.fvar_id(s_e);
+        let term = m.st.apps(f_c, &[s_e, g_c]);
+
+        let match_tracking = |m: &mut Meta, trie: &Trie| -> (Vec<u32>, bool) {
+            let mut zset = rustc_hash::FxHashSet::default();
+            zset.insert(s_id);
+            let (res, used) = m.with_zeta_delta(false, zset, |m| {
+                m.with_zeta_delta_tracking(|m| m.dt_get_match(trie, term))
+            });
+            (res.unwrap(), used.contains(&s_id))
+        };
+
+        // 1. Single-value `.suffix` (`[f/2, *, *] -> [1]`): skips reducing `s`, does not unfold it.
+        let mut single_star = Trie::new();
+        single_star.insert(&[Key::Const(f_n, 2), Key::Star, Key::Star], 1);
+        assert_eq!(match_tracking(&mut m, &single_star), (vec![1], false));
+
+        // 1b. Popping the last value prunes the dead path so matching does not reduce `s`.
+        single_star.pop(&[Key::Const(f_n, 2), Key::Star, Key::Star], 1);
+        assert_eq!(match_tracking(&mut m, &single_star), (vec![], false));
+
+        // 2. Multi-value leaf (`[f/2, *, *] -> [1, 2]`): not a `.suffix`, reduces `s` and marks it used.
+        let mut multi_star = Trie::new();
+        multi_star.insert(&[Key::Const(f_n, 2), Key::Star, Key::Star], 1);
+        multi_star.insert(&[Key::Const(f_n, 2), Key::Star, Key::Star], 2);
+        assert_eq!(match_tracking(&mut m, &multi_star), (vec![1, 2], true));
+
+        // 3. Single-value `.suffix` with a non-star key after `*` (`[f/2, *, g/0] -> [3]`):
+        //    skips reducing `s` at `*` and still matches `g` at position 2.
+        let mut star_then_const = Trie::new();
+        star_then_const.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(g_n, 0)], 3);
+        assert_eq!(match_tracking(&mut m, &star_then_const), (vec![3], false));
+
+        // 4. Branching below `*` (`[f/2, *, g/0] -> [3]` and `[f/2, *, h/0] -> [4]`):
+        //    not a `.suffix` at the shared `*` node, so `s` is reduced and marked used.
+        let mut branching = Trie::new();
+        branching.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(g_n, 0)], 3);
+        branching.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(h_n, 0)], 4);
+        assert_eq!(match_tracking(&mut m, &branching), (vec![3], true));
+
+        // 5. Branching node whose child IS a `.suffix`: outer `*` reduces `s`, while the inner `.suffix`
+        //    below the branch (`k/1 -> *`) still skips reducing a second let-bound argument `t`.
+        let k_n = m.st.names.of("k");
+        let k_ty = m.st.pi(x_n, crate::expr::BI::Default, nat_ty, nat_ty);
+        m.env.push(axiom(k_n, k_ty));
+        let k_c = m.st.cnst(k_n, &[]);
+        let t_n = m.st.names.of("t");
+        let t_e = m.push_local(t_n, nat_ty, Some(g_c), crate::expr::BI::Default, false);
+        let t_id = m.fvar_id(t_e);
+        let kt = m.st.app(k_c, t_e);
+        let nested_term = m.st.apps(f_c, &[s_e, kt]);
+        let mut nested = Trie::new();
+        nested.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(k_n, 1), Key::Star], 5);
+        nested.insert(&[Key::Const(f_n, 2), Key::Star, Key::Const(h_n, 0)], 6);
+        let mut zset = rustc_hash::FxHashSet::default();
+        zset.insert(s_id);
+        zset.insert(t_id);
+        let (res, used) = m.with_zeta_delta(false, zset, |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match(&nested, nested_term))
+        });
+        assert_eq!(res.unwrap(), vec![5]);
+        assert!(used.contains(&s_id), "outer non-suffix star should reduce s");
+        assert!(!used.contains(&t_id), "inner .suffix star under branch should skip reducing t");
     }
 }
 

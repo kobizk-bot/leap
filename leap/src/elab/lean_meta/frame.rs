@@ -117,7 +117,8 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         .map(|(n, e)| Obj::pair(syntax::lean_name_owned(&mut rt.host, n), super::boundary::lean_expr(&mut rt.host, e))).collect::<Vec<_>>().into_iter());
     let (var_decls, var_uids) = section_variables(rt);
     let e = rt.elab();
-    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.command.scope.noncomputable, e.command.scope.meta, e.command.scope.public, e.command.scope.expose, e.exporting(), e.check_deprecated,
+    let flags = [e.may_postpone, e.err_to_sorry, e.heed_elab_as_elim, e.save_rec_app_syntax, e.in_pattern, e.command.scope.noncomputable, e.command.scope.meta, e.command.scope.public, e.command.scope.expose, e.exporting(),
+        e.check_deprecated != crate::elab::DeprecationCheck::None, e.check_deprecated == crate::elab::DeprecationCheck::UserWritten,
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?.into_obj();
     // SAFETY: the trace classes and the frame's reference syntax, owned.
@@ -137,11 +138,11 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let max_depth = depth.limit.map_or(Obj::none(), |n| Obj::some(Obj::<Nat>::of_u64(n)));
     let postponed = if input.command { Vec::new() } else { rt.elab().m.postponed_levels().to_vec() };
     let postponed = super::postponed::encode(rt, &postponed, None)?;
-    let [p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, tc, ho] = flags;
+    let [p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, cu, tc, ho] = flags;
     calls::mk_frame_spec(rt, env, opts, traces, main_module, ns, opens, Obj::<Nat>::small(curr), Obj::<Nat>::small(next), prefix,
         Obj::<Nat>::small(first_name), ref_stx, lctx, insts, mctx, config_key, decl_name, levels, autos, section, var_decls, var_uids,
         macro_stack, fixed, header, includes, omits, outer, Obj::<Nat>::of_u64(depth.current), max_depth, postponed,
-        p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, tc, ho)
+        p, ep, el, ra, ip, nc, me, pu, ex, xp, cd, cu, tc, ho)
 }
 
 /// The names `ns`, as a Lean list in their order.
@@ -353,6 +354,7 @@ pub(super) fn exception<C: Core>(rt: &mut Rt<H<C>>, ex: Ref<'_>) -> R<crate::met
         4 => Ex::abort(),
         6 => Ex::abort_tactic(),
         7 => Ex::abort_term(),
+        11 => Ex::string_lit_to_ctor(),
         _ => match calls::is_auto_bound_implicit_local_exception(rt, ex)?.borrow().get() {
             None => Ex::internal(super::InternalException { value: super::env::retain_value(rt, ex)?, name: text() }),
             Some(n) => Ex::auto_bound(syntax::native_name_ref(&mut rt.host, n)),

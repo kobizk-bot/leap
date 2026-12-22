@@ -185,69 +185,74 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `Mutual.packType`.
-    fn mutual_pack_type(&mut self, ds: &[Expr]) -> R<Expr> {
-        let mut r = *ds.last().expect("Mutual.packType of nothing");
-        for &d in ds[..ds.len() - 1].iter().rev() {
-            r = self.mk_app_m("PSum", &[d, r])?;
-        }
-        Ok(r)
+    /// Lean 4.37 `Mutual.numLeft`: balanced binary tree split for iterated `PSum`.
+    fn mutual_num_left(n: usize) -> usize {
+        n / 2
     }
 
-    /// Lean's `Mutual.unpackType`.
+    /// Lean 4.37 `Mutual.packType` (balanced binary tree of `PSum`).
+    fn mutual_pack_type(&mut self, ds: &[Expr]) -> R<Expr> {
+        if ds.len() <= 1 {
+            return Ok(ds[0]);
+        }
+        let k = Self::mutual_num_left(ds.len());
+        let l = self.mutual_pack_type(&ds[..k])?;
+        let r = self.mutual_pack_type(&ds[k..])?;
+        self.mk_app_m("PSum", &[l, r])
+    }
+
+    /// Lean 4.37 `Mutual.unpackType`.
     fn mutual_unpack_type(&mut self, n: usize, ty: Expr) -> R<Vec<Expr>> {
         match n {
             0 => Ok(Vec::new()),
             1 => Ok(vec![ty]),
             _ => {
                 let Some((_, ab)) = self.app_of(ty, "PSum", 2) else { return err("Mutual.unpackType: expected PSum type") };
-                let mut out = vec![ab[0]];
-                out.extend(self.mutual_unpack_type(n - 1, ab[1])?);
+                let k = Self::mutual_num_left(n);
+                let mut out = self.mutual_unpack_type(k, ab[0])?;
+                out.extend(self.mutual_unpack_type(n - k, ab[1])?);
                 Ok(out)
             }
         }
     }
 
-    /// Lean's `Mutual.pack`.
+    /// Lean 4.37 `Mutual.pack`.
     fn mutual_pack(&mut self, num_funcs: usize, domain: Expr, fidx: usize, arg: Expr) -> R<Expr> {
-        self.mutual_pack_go(num_funcs, 0, domain, fidx, arg)
-    }
-
-    fn mutual_pack_go(&mut self, num_funcs: usize, i: usize, ty: Expr, fidx: usize, arg: Expr) -> R<Expr> {
-        if i + 1 >= num_funcs {
+        if num_funcs <= 1 {
             return Ok(arg);
         }
-        let t = self.whnf_d(ty)?;
+        let t = self.whnf_d(domain)?;
         let (f, args) = self.m.st_ref().app_args(t);
         let E::Const(_, us) = self.m.st_ref().get(f) else { return err("Mutual.pack: expected PSum") };
         let us = self.m.st_ref().lv.list_get(us).to_vec();
-        if i == fidx {
-            Ok(self.const_app("PSum.inl", &us, &[args[0], args[1], arg]))
+        let k = Self::mutual_num_left(num_funcs);
+        if fidx < k {
+            let r = self.mutual_pack(k, args[0], fidx, arg)?;
+            Ok(self.const_app("PSum.inl", &us, &[args[0], args[1], r]))
         } else {
-            let r = self.mutual_pack_go(num_funcs, i + 1, args[1], fidx, arg)?;
+            let r = self.mutual_pack(num_funcs - k, args[1], fidx - k, arg)?;
             Ok(self.const_app("PSum.inr", &us, &[args[0], args[1], r]))
         }
     }
 
-    /// Lean's `Mutual.unpack`.
-    fn mutual_unpack(&mut self, num_funcs: usize, e: Expr) -> Option<(usize, Expr)> {
-        let mut funidx = 0;
-        let mut e = e;
-        while funidx + 1 < num_funcs {
-            if let Some((_, a)) = self.app_of(e, "PSum.inr", 3) {
-                e = a[2];
-                funidx += 1;
-            } else if let Some((_, a)) = self.app_of(e, "PSum.inl", 3) {
-                e = a[2];
-                break;
-            } else {
-                return None;
-            }
+    /// Lean 4.37 `Mutual.unpack`.
+    pub(super) fn mutual_unpack(&mut self, num_funcs: usize, e: Expr) -> Option<(usize, Expr)> {
+        if num_funcs <= 1 {
+            return Some((0, e));
         }
-        Some((funidx, e))
+        let k = Self::mutual_num_left(num_funcs);
+        if let Some((_, a)) = self.app_of(e, "PSum.inl", 3) {
+            self.mutual_unpack(k, a[2])
+        } else if let Some((_, a)) = self.app_of(e, "PSum.inr", 3) {
+            let (funidx, inner) = self.mutual_unpack(num_funcs - k, a[2])?;
+            Some((k + funidx, inner))
+        } else {
+            None
+        }
     }
 
-    /// Lean's `Mutual.mkCodomain`.
+    /// Lean 4.37 `Mutual.mkCodomain`: omits `PSum.casesOn` when both branches have the same
+    /// non-dependent type.
     fn mutual_mk_codomain(&mut self, types: &[Expr], x: Expr) -> R<Expr> {
         let saved = self.m.lctx();
         let u = (|| {
@@ -256,41 +261,48 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let u = u?;
-        self.mutual_codomain_go(types, x, 0, u)
+        self.mutual_codomain_go(types, x, u)
     }
 
-    fn mutual_codomain_go(&mut self, types: &[Expr], x: Expr, i: usize, u: Level) -> R<Expr> {
+    fn mutual_codomain_go(&mut self, types: &[Expr], x: Expr, u: Level) -> R<Expr> {
         let body_of = |me: &mut Self, t: Expr, y: Expr| -> R<Expr> {
             match me.m.st_ref().get(t) {
                 E::Pi(_, _, _, b) => Ok(me.m.st().instantiate1(b, y)),
                 _ => err("Mutual.mkCodomain: expected a function type"),
             }
         };
-        if i + 1 >= types.len() {
-            return body_of(self, types[i], x);
+        if types.len() <= 1 {
+            return body_of(self, types[0], x);
         }
+        let k = Self::mutual_num_left(types.len());
         let xt = self.m.infer(x)?;
         let xt = self.whnf_d(xt)?;
         let Some((us, ab)) = self.app_of(xt, "PSum", 2) else { return err("Mutual.mkCodomain: expected PSum") };
-        let su = self.m.st().lv.succ(u);
-        let mut lv = vec![su];
-        lv.extend_from_slice(&us);
-        let sort = self.m.st().sort(u);
-        let motive = self.m.mk_lambda(&[x], sort)?;
         let saved = self.m.lctx();
         let r = (|| {
             let n1 = self.macro_scoped("_x");
             let y1 = self.m.push_local(n1, ab[0], None, BI::Default, false);
-            let b1 = body_of(self, types[i], y1)?;
+            let b1 = self.mutual_codomain_go(&types[..k], y1, u)?;
             let minor1 = self.m.mk_lambda(&[y1], b1)?;
             let n2 = self.macro_scoped("_x");
             let y2 = self.m.push_local(n2, ab[1], None, BI::Default, false);
-            let b2 = self.mutual_codomain_go(types, y2, i + 1, u)?;
+            let b2 = self.mutual_codomain_go(&types[k..], y2, u)?;
             let minor2 = self.m.mk_lambda(&[y2], b2)?;
             Ok((minor1, minor2))
         })();
         self.m.set_lctx(saved);
         let (minor1, minor2) = r?;
+        if let (E::Lam(_, _, _, r1), E::Lam(_, _, _, r2)) = (self.m.st_ref().get(minor1), self.m.st_ref().get(minor2))
+            && self.m.st_ref().ex.lbr(r1) == 0
+            && r1 == r2
+        {
+            return Ok(r1);
+        }
+        let su = self.m.st().lv.succ(u);
+        let mut lv = vec![su];
+        lv.extend_from_slice(&us);
+        let sort = self.m.st().sort(u);
+        let motive = self.m.mk_lambda(&[x], sort)?;
         Ok(self.const_app("PSum.casesOn", &lv, &[ab[0], ab[1], motive, x, minor1, minor2]))
     }
 
@@ -320,34 +332,38 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `Mutual.casesOn`.
+    /// Lean 4.37 `Mutual.casesOn` (balanced binary tree of `PSum.casesOn`).
     fn mutual_cases_on(&mut self, x: Expr, codomain: Expr, alts: &[Expr]) -> R<Expr> {
         match alts {
             [] => err("Mutual.casesOn: no alternatives"),
             [alt] => Ok(self.m.st().beta(*alt, &[x])),
-            [alt1, rest @ ..] => {
+            _ => {
                 let t = self.m.infer(x)?;
                 let Some((us, ab)) = self.app_of(t, "PSum", 2) else { return err("Mutual.casesOn: expected PSum type") };
                 let u = self.m.get_level(codomain)?;
                 let motive = self.m.mk_lambda(&[x], codomain)?;
-                let alt2 = if rest.len() == 1 {
-                    rest[0]
-                } else {
-                    let saved = self.m.lctx();
+                let mut mk_alt = |me: &mut Self, ctor: &str, d: Expr, sub_alts: &[Expr]| -> R<Expr> {
+                    if sub_alts.len() == 1 {
+                        return Ok(sub_alts[0]);
+                    }
+                    let saved = me.m.lctx();
                     let r = (|| {
-                        let n = self.macro_scoped("_x");
-                        let y = self.m.push_local(n, ab[1], None, BI::Default, false);
-                        let inr = self.const_app("PSum.inr", &us, &[ab[0], ab[1], y]);
-                        let codomain2 = self.m.st().beta(motive, &[inr]);
-                        let inner = self.mutual_cases_on(y, codomain2, rest)?;
-                        self.m.mk_lambda(&[y], inner)
+                        let n = me.macro_scoped("_x");
+                        let y = me.m.push_local(n, d, None, BI::Default, false);
+                        let inj = me.const_app(ctor, &us, &[ab[0], ab[1], y]);
+                        let codomain2 = me.m.st().beta(motive, &[inj]);
+                        let inner = me.mutual_cases_on(y, codomain2, sub_alts)?;
+                        me.m.mk_lambda(&[y], inner)
                     })();
-                    self.m.set_lctx(saved);
-                    r?
+                    me.m.set_lctx(saved);
+                    r
                 };
+                let k = Self::mutual_num_left(alts.len());
+                let alt1 = mk_alt(self, "PSum.inl", ab[0], &alts[..k])?;
+                let alt2 = mk_alt(self, "PSum.inr", ab[1], &alts[k..])?;
                 let mut lv = vec![u];
                 lv.extend_from_slice(&us);
-                Ok(self.const_app("PSum.casesOn", &lv, &[ab[0], ab[1], motive, x, *alt1, alt2]))
+                Ok(self.const_app("PSum.casesOn", &lv, &[ab[0], ab[1], motive, x, alt1, alt2]))
             }
         }
     }

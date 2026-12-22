@@ -77,6 +77,14 @@ impl<T: Clone> From<Vec<T>> for AppendVec<T> {
     }
 }
 impl<T: Clone> AppendVec<T> {
+    pub fn base_ptr_eq(a: &Self, b: &Self) -> bool {
+        Shared::ptr_eq(&a.base, &b.base)
+            && Shared::ptr_eq(&a.chunks, &b.chunks)
+            && Shared::ptr_eq(&a.tail, &b.tail)
+    }
+    pub fn shares_base(a: &Self, b: &Self) -> bool {
+        Shared::ptr_eq(&a.base, &b.base)
+    }
     #[inline]
     pub fn len(&self) -> usize {
         self.base.len() + (self.chunks.len() << APPEND_CHUNK_SHIFT) + self.tail.len()
@@ -108,6 +116,19 @@ impl<T: Clone> AppendVec<T> {
         if self.tail.len() == APPEND_CHUNK_LEN {
             let full = std::mem::take(&mut self.tail);
             self.chunks.push(full);
+        }
+    }
+    /// Append items directly into the flat `base` vector when no snapshot shares it and no chunks exist yet;
+    /// otherwise append into `tail`/`chunks` without copy-on-write cloning `base`.
+    pub fn extend_base(&mut self, iter: impl IntoIterator<Item = T>) {
+        if self.chunks.is_empty() && self.tail.is_empty()
+            && let Some(base) = Arc::get_mut(&mut self.base.0)
+        {
+            base.extend(iter);
+            return;
+        }
+        for value in iter {
+            self.push(value);
         }
     }
     pub fn iter(&self) -> impl Iterator<Item = &T> {
@@ -341,7 +362,42 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
 
     pub fn is_empty(&self) -> bool { self.len == 0 }
 
-    fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        if !self.frozen && self.changes.is_empty() && Arc::strong_count(&self.base) == 1 {
+            return Arc::get_mut(&mut self.base).unwrap().get_mut(key);
+        }
+        if !self.changes.contains_key(key) {
+            let cloned = self.base.get(key)?.clone();
+            self.bloom |= bloom_mask(key);
+            self.changes.insert(key.clone(), Some(Arc::new(cloned)));
+        }
+        self.changes.get_mut(key).and_then(|e| e.as_mut()).map(Arc::make_mut)
+    }
+
+    pub fn entry_or_default_mut(&mut self, key: K) -> &mut V
+    where
+        V: Default,
+    {
+        if !self.frozen && self.changes.is_empty() {
+            if self.base.is_empty() && Arc::strong_count(&self.base) > 1 {
+                self.base = Arc::new(rustc_hash::FxHashMap::default());
+            }
+            if Arc::strong_count(&self.base) == 1 {
+                let base = Arc::get_mut(&mut self.base).unwrap();
+                let missing = !base.contains_key(&key);
+                if missing {
+                    self.len += 1;
+                }
+                return base.entry(key).or_default();
+            }
+        }
+        if !self.contains_key(&key) {
+            self.insert(key.clone(), V::default());
+        }
+        self.get_mut(&key).expect("entry just inserted")
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         self.base.iter().filter(|(key, _)| !self.changes.contains_key(*key))
             .chain(self.changes.iter().filter_map(|(key, value)| value.as_deref().map(|value| (key, value))))
     }
@@ -371,6 +427,116 @@ impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Clone + 
     }
 }
 
+/// Immutable imported metadata with copy-value persistent overrides (no per-override `Rc` allocation).
+#[derive(Clone)]
+pub struct LayeredCopyMap<K, V: Copy> {
+    base: Arc<rustc_hash::FxHashMap<K, V>>,
+    changes: im::HashMap<K, Option<V>, rustc_hash::FxBuildHasher>,
+    bloom: u64,
+    len: usize,
+    frozen: bool,
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Copy> Default for LayeredCopyMap<K, V> {
+    fn default() -> Self { Self::from(rustc_hash::FxHashMap::default()) }
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Copy> From<rustc_hash::FxHashMap<K, V>> for LayeredCopyMap<K, V> {
+    fn from(base: rustc_hash::FxHashMap<K, V>) -> Self {
+        Self { len: base.len(), base: Arc::new(base), changes: Default::default(), bloom: 0, frozen: false }
+    }
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Copy> FromIterator<(K, V)> for LayeredCopyMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        Self::from(iter.into_iter().collect::<rustc_hash::FxHashMap<K, V>>())
+    }
+}
+
+impl<K: Clone + Eq + std::hash::Hash, V: Copy> LayeredCopyMap<K, V> {
+    /// Freeze `base` for a forked lane so writes go into `changes` without touching inherited zygote pages.
+    pub fn freeze_for_lane(&mut self) {
+        self.frozen = true;
+    }
+
+    #[inline]
+    pub fn get(&self, key: &K) -> Option<&V> {
+        if self.bloom == 0 { return self.base.get(key); }
+        let mask = bloom_mask(key);
+        if (self.bloom & mask) != mask { return self.base.get(key); }
+        if let Some(value) = self.changes.get(key) { value.as_ref() }
+        else { self.base.get(key) }
+    }
+
+    #[inline]
+    pub fn contains_key(&self, key: &K) -> bool { self.get(key).is_some() }
+
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if !self.frozen && self.changes.is_empty() {
+            if self.base.is_empty() && Arc::strong_count(&self.base) > 1 {
+                self.base = Arc::new(rustc_hash::FxHashMap::default());
+            }
+            if let Some(base) = Arc::get_mut(&mut self.base) {
+                let old = base.insert(key, value);
+                self.len += usize::from(old.is_none());
+                return old;
+            }
+        }
+        let old = self.get(&key).copied();
+        self.len += usize::from(old.is_none());
+        self.bloom |= bloom_mask(&key);
+        self.changes.insert(key, Some(value));
+        old
+    }
+
+    pub fn remove(&mut self, key: &K) -> Option<V> {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Arc::get_mut(&mut self.base) {
+            let old = base.remove(key);
+            self.len -= usize::from(old.is_some());
+            return old;
+        }
+        let old = self.get(key).copied()?;
+        if self.base.contains_key(key) {
+            self.bloom |= bloom_mask(key);
+            self.changes.insert(key.clone(), None);
+        } else {
+            self.changes.remove(key);
+        }
+        self.len -= 1;
+        Some(old)
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    #[inline]
+    pub fn len(&self) -> usize { self.len }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
+        self.base.iter().filter(|(key, _)| !self.changes.contains_key(*key))
+            .chain(self.changes.iter().filter_map(|(key, value)| value.as_ref().map(|value| (key, value))))
+    }
+}
+
+impl<K: Clone + Eq + Ord + std::hash::Hash + serde::Serialize, V: Copy + serde::Serialize> serde::Serialize for LayeredCopyMap<K, V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut entries: Vec<(&K, &V)> = self.iter().collect();
+        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+        let mut map = serializer.serialize_map(Some(entries.len()))?;
+        for (k, v) in entries {
+            map.serialize_entry(k, v)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de, K: Clone + Eq + std::hash::Hash + serde::Deserialize<'de>, V: Copy + serde::Deserialize<'de>> serde::Deserialize<'de> for LayeredCopyMap<K, V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        rustc_hash::FxHashMap::<K, V>::deserialize(deserializer).map(Self::from)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,6 +561,45 @@ mod tests {
         assert_eq!(restored[&2], vec![21]);
         let decoded: rustc_hash::FxHashMap<i32, Vec<i32>> = bincode::deserialize(&bincode::serialize(&current).unwrap()).unwrap();
         assert_eq!(decoded, [(1, vec![11]), (2, vec![21])].into_iter().collect());
+    }
+
+    #[test]
+    fn frozen_layered_copy_map_and_get_mut_isolate_base_pages() {
+        let mut cm = LayeredCopyMap::default();
+        cm.insert(1u32, (10u32, 1u8));
+        cm.insert(2u32, (20u32, 2u8));
+        let base_ptr = Arc::as_ptr(&cm.base);
+        cm.freeze_for_lane();
+        // Edits and removals must not mutate `base` even when `Arc::strong_count(&cm.base) == 1`.
+        assert_eq!(Arc::strong_count(&cm.base), 1);
+        assert_eq!(cm.insert(1, (11, 3)), Some((10, 1)));
+        assert_eq!(cm.insert(3, (30, 0)), None);
+        assert_eq!(cm.remove(&2), Some((20, 2)));
+        assert_eq!(cm.get(&1), Some(&(11, 3)));
+        assert_eq!(cm.get(&2), None);
+        assert_eq!(cm.get(&3), Some(&(30, 0)));
+        assert_eq!(cm.len(), 2);
+        assert_eq!(Arc::as_ptr(&cm.base), base_ptr);
+        assert_eq!(cm.base.get(&1), Some(&(10, 1)));
+        assert_eq!(cm.base.get(&2), Some(&(20, 2)));
+        assert_eq!(cm.base.get(&3), None);
+        // Canonical serialization is independent of insertion/freeze/tombstone history.
+        let mut cm2 = LayeredCopyMap::default();
+        cm2.insert(3u32, (30u32, 0u8));
+        cm2.insert(1u32, (11u32, 3u8));
+        assert_eq!(bincode::serialize(&cm).unwrap(), bincode::serialize(&cm2).unwrap());
+
+        let mut vm: LayeredMap<u32, Vec<u32>> = LayeredMap::default();
+        vm.entry_or_default_mut(7).push(1);
+        let vm_base_ptr = Arc::as_ptr(&vm.base);
+        vm.freeze_for_lane();
+        vm.entry_or_default_mut(7).push(2);
+        vm.entry_or_default_mut(8).push(9);
+        assert_eq!(vm.get(&7).map(Vec::as_slice), Some(&[1, 2][..]));
+        assert_eq!(vm.get(&8).map(Vec::as_slice), Some(&[9][..]));
+        assert_eq!(Arc::as_ptr(&vm.base), vm_base_ptr);
+        assert_eq!(vm.base.get(&7).map(Vec::as_slice), Some(&[1][..]));
+        assert_eq!(vm.base.get(&8), None);
     }
 
     #[test]
@@ -516,6 +721,7 @@ mod tests {
 
 /// Scratch tables retain ordinary declaration-sized storage; unusually large declarations release theirs
 /// when their entries are discarded. This bounds retained capacity without limiting a live computation.
+/// Maximum retained backing storage per cleared declaration-scratch table (256 KiB).
 const SCRATCH_KEEP_BYTES: usize = 256 << 10;
 
 pub(crate) fn clear_map<K, V>(map: &mut rustc_hash::FxHashMap<K, V>) {

@@ -61,6 +61,7 @@ impl File {
         let scope = Arc::new(Scope { tokens: ps.header_tokens.clone(), ..ps.builtin.clone() });
         let c = Parsers::ctx(scope);
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
+        e.verso_k = Some(&ps.verso_k);
         let mut s = St::new(self.src.len(), 0);
         self.errors.clear();
         e.whitespace(&c, &mut s);
@@ -74,7 +75,7 @@ impl File {
             self.errors.push(err.report(s.pos, s.last_trailing()));
         }
         let stx = if s.size() == 0 { Stx::Missing } else { s.back() };
-        collect_header_modifier_errors(rt.names(), &stx, &mut self.errors);
+        collect_header_modifier_errors(e.rt.names(), &stx, &mut self.errors);
         let (stx, set) = start_of_file_leading(&stx);
         self.pos = s.pos;
         self.recovering = s.has_error();
@@ -86,6 +87,7 @@ impl File {
     pub fn command(&mut self, ps: &Parsers, rt: &mut dyn Interp, scope: &Arc<Scope>) -> Stx {
         let c = Ctx { verso: self.verso, verso_module: self.verso_module, ..Parsers::ctx(scope.clone()) };
         let mut e = Engine::new(&ps.g, rt, &ps.k, &self.src, &self.lines, ps.antiquot_expr);
+        e.verso_k = Some(&ps.verso_k);
         let mut stx;
         self.errors.clear();
         loop {

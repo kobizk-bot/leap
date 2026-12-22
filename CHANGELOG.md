@@ -5,12 +5,12 @@
 ## 4.37-0.14
 
 - Support for Lean 4.37.0: elaborator, meta layer, runtime, verified kernel (including Lean 4.37 partial-application structure eta), Mathlib, and binary caches.
-- All caching, incremental-build, and compatibility improvements from 4.36-0.14:
+- All caching, incremental-build, and compatibility improvements from 4.36-0.14 and the Lean 4.37 port:
   - A first build from `leap cache get` is faster for Mathlib (removing 4.36-0.13's first-build slowdown): the dependency snapshot ships with both its module visibility cache and its parser import plan, rebuilt automatically if incomplete.
   - `leap cache get` downloads 89 MB less for Mathlib: a dependency set's kernel image travels without the parts it shares with the release's own toolchain image, its fixed-width tables byte-transposed, and is rebuilt and checked on arrival.
-  - Warm single-file edits, targeted builds, and incremental builds finish faster and use less memory (#327, #341, #357, #363, #391, #396).
+  - Source builds scale up to sixteen module lanes when memory headroom allows (#419), with lower kernel-worker memory (#241) and faster elaboration, type inference, warm edits, and incremental builds (#327, #341, #357, #363, #371, #375, #380, #391, #396, #400, #431).
   - Out-of-bounds `Array.set!`, `Array.get!Internal`, and `Array.get!InternalBorrowed` in interpreted code (such as `#eval`) report `Error: index out of bounds` to stderr like stock Lean instead of returning silently, while `Array.setIfInBounds` stays silent.
-  - Compatibility fixes matching stock Lean: `instantiateMVars` compression write-back, pass-1 delayed-assignment handling, and non-external subterm pointer identity; native simproc `MData` handling and `Lean.Internal.coeM` `resultIsOutParamSupport` gating; `extraModUses` ordering; realized-constant async kernel-check marker propagation; shadowed-declaration restoration between stock `.olean` conversions; and stdio flushing on fast worker exit.
+  - Compatibility fixes matching stock Lean 4.37: `AlphaShareCommon` `LetE.type_` hashing/matching (#434), `instantiateMVars` compression write-back, pass-1 delayed-assignment handling, non-external subterm pointer identity, and cross-scope sharing (#388, #411), native simproc `MData` handling and `Lean.Internal.coeM` `resultIsOutParamSupport` gating (#385), `extraModUses` ordering (#383), realized-constant async kernel-check marker propagation (#399), command recovery (#417), shadowed-declaration restoration between stock `.olean` conversions (#331), and stdio flushing on fast worker exit (#329).
 
 ## 4.36-0.14
 

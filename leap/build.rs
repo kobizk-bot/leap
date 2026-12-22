@@ -60,7 +60,8 @@ fn leapmeta_key(build_id: &mut blake3::Hasher) {
 }
 
 fn main() {
-    lean_version(&Path::new(env!("CARGO_MANIFEST_DIR")).join("lean-meta/lean-toolchain"));
+    // Cargo runs build scripts in the package root and can reuse the executable across checkouts.
+    lean_version(Path::new("lean-meta/lean-toolchain"));
     // A build's native libraries link C code compiled against Lean's `lean.h`: it calls the runtime's C ABI
     // (`lean_rt::capi`) and mimalloc, which resolve against the executable's exports when the library is loaded, as do
     // the C definitions of `@[export]` declarations (`leap_call_export`).

@@ -347,22 +347,26 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro ps sc u p _
     exact .convProof h1 h2 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
       (fun hd => ih4 hd ps sc u p trivial) (fun hd => ih5 hd ps sc u p trivial)
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ hf1 hf2 _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 _ _ ih9 ih10 ih11 ih12 =>
     intro ps sc u p _
     exact .convEta (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h3
       (ih3 ps sc u p trivial) (ih4 ps sc u p trivial)
       (fun hd => ih5 hd ps sc u p trivial) (fun hd => ih6 hd ps sc u p trivial)
       h8 h9 h10 h11 h12 (ih7 ps sc u p trivial) (ih8 ps sc u p trivial)
+      (by simpa [Ctx.rescope] using hf1) (by simpa [Ctx.rescope] using hf2)
       (fun hd => ih9 hd ps sc u p trivial) (fun hd => ih10 hd ps sc u p trivial)
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+      (fun hd => ih11 hd ps sc u p trivial) (fun hd => ih12 hd ps sc u p trivial)
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ hf1 hf2 _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 _ _ ih9 ih10 ih11 ih12 =>
     intro ps sc u p _
     exact .convEtaR (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h3
       (ih3 ps sc u p trivial) (ih4 ps sc u p trivial)
       (fun hd => ih5 hd ps sc u p trivial) (fun hd => ih6 hd ps sc u p trivial)
       h8 h9 h10 h11 h12 (ih7 ps sc u p trivial) (ih8 ps sc u p trivial)
+      (by simpa [Ctx.rescope] using hf1) (by simpa [Ctx.rescope] using hf2)
       (fun hd => ih9 hd ps sc u p trivial) (fun hd => ih10 hd ps sc u p trivial)
+      (fun hd => ih11 hd ps sc u p trivial) (fun hd => ih12 hd ps sc u p trivial)
   | convNatL h1 _ ih => intro ps sc u p _; exact .convNatL h1 (ih ps sc u p trivial)
   | convNatR h1 _ ih => intro ps sc u p _; exact .convNatR h1 (ih ps sc u p trivial)
   | convStrL _ _ _ ih1 ih2 ih3 =>
@@ -384,6 +388,16 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro ps sc u p _
     exact .etaConvFieldsCons (ih1 ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
       (fun hd => ih3 hd ps sc u p trivial) (ih4 ps sc u p trivial)
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro ps sc u p _
+    exact .etaConvPartial h1 h2 h3 h4 h5 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
+      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) (ih5 ps sc u p trivial)
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro ps sc u p _
+    exact .etaConvUnderStep (ih1 ps sc u p trivial) h2 (ih2 ps sc u p trivial) h4 h5 h6 h7 h8
+      (ih3 ps sc u p trivial) (ih4 ps sc u p trivial) (ih5 ps sc u p trivial) (ih6 ps sc u p trivial)
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    intro ps sc u p _; exact .etaConvUnderDone h1 h2 h3 h4 (ih1 ps sc u p trivial)
   | spinesNil => intro _ _ _ _ _; exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _

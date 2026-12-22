@@ -70,7 +70,7 @@ enum Binding {
     Handle(usize, usize),
     Task(Value),
     ThunkValue(Value),
-    ThunkClosure(Value),
+    ThunkClosure { fun: Value, imported: bool, task_shared: bool },
     Ctor { tag: u8, fields: u8, bytes: u16 },
     Array(usize),
     Closure(u32, usize, usize),
@@ -268,9 +268,28 @@ impl<H> Heap<H> {
                                 GraphNode::Thunk => {
                                     if let Some(value) = o.thunk_value_ref() {
                                         Finish::Thunk(value, true)
+                                    } else if o.is_shared_cell() {
+                                        if let Some(fun) = o.thunk_take_shared_closure() {
+                                            if fun.borrow().closure().is_none() {
+                                                o.thunk_restore_closure(fun);
+                                                return Err("a thunk is being forced".into());
+                                            }
+                                            if !fun.borrow().is_shared_cell() {
+                                                o.thunk_restore_closure(fun);
+                                                return Err("a shared thunk has a local closure".into());
+                                            }
+                                            o.thunk_restore_closure(fun.clone());
+                                            let (fun, next) = tail.0.get_or_init(|| (fun, Box::default()));
+                                            tail = next;
+                                            Finish::Thunk(fun.borrow(), false)
+                                        } else if let Some(value) = o.thunk_value_ref() {
+                                            Finish::Thunk(value, true)
+                                        } else {
+                                            return Err("a shared thunk is still evaluating".into());
+                                        }
                                     } else {
                                         let Some((None, Some(fun))) = o.cell_contents() else {
-                                            return Err("a shared thunk is still evaluating".into());
+                                            return Err("a thunk is being forced".into());
                                         };
                                         if fun.borrow().closure().is_none() { return Err("a thunk is being forced".into()); }
                                         let (fun, next) = tail.0.get_or_init(|| (fun, Box::default()));
@@ -304,7 +323,13 @@ impl<H> Heap<H> {
                     }
                     Finish::Thunk(payload, evaluated) => {
                         if evaluated { Binding::ThunkValue(values.index(payload)) }
-                        else { Binding::ThunkClosure(values.index(payload)) }
+                        else {
+                            Binding::ThunkClosure {
+                                fun: values.index(payload),
+                                imported: o.is_imported_thunk(),
+                                task_shared: o.is_task_shared_cell() || o.is_shared_cell(),
+                            }
+                        }
                     }
                     Finish::Task(value) => Binding::Task(values.index(value)),
                     Finish::Compound { edges: before, visited: start, .. } if edges == before => {
@@ -367,7 +392,7 @@ impl<H> Heap<H> {
         self.handles.iter().all(independent) && self.bindings.iter().all(|b| match b {
             Binding::Handle(..) | Binding::Array(_) | Binding::Ctor { .. } => true,
             Binding::Closure(..) | Binding::ThunkValue(_) => true,
-            Binding::Task(_) | Binding::ThunkClosure(_) => false,
+            Binding::Task(_) | Binding::ThunkClosure { .. } => false,
         })
     }
 
@@ -386,7 +411,11 @@ impl<H> Heap<H> {
                 Binding::Handle(i, n) => bind(&self.handles[i], fields.by_ref().take(n).map(at).collect())?,
                 Binding::Task(v) => Obj::completed_task(at(v), owner),
                 Binding::ThunkValue(v) => crate::prims::sys::pure_thunk(at(v)),
-                Binding::ThunkClosure(f) => Obj::new_thunk_in(at(f), 0),
+                Binding::ThunkClosure { fun, imported, task_shared } => {
+                    let thunk = if imported { Obj::new_imported_thunk(at(fun), 0) } else { Obj::new_thunk_in(at(fun), 0) };
+                    if task_shared { thunk.borrow().mark_task_shared(); }
+                    thunk
+                }
                 Binding::Ctor { tag, fields: n, bytes } => {
                     let (data, rest) = scalars.split_at(bytes as usize);
                     scalars = rest;
@@ -560,6 +589,35 @@ mod tests {
         let (_, Some(f)) = local.cell_contents().unwrap() else { panic!("missing thunk closure") };
         assert_eq!(f.borrow().closure().unwrap().fun_id(), 42);
         assert!(lazy.borrow().thunk_value_ref().is_none());
+    }
+
+    #[test]
+    fn shared_and_imported_unforced_thunks_publish_unless_evaluating() {
+        let persistent = Obj::new_imported_thunk(Obj::closure_of(42, 2, vec![Obj::scalar(7)]), 18);
+        persistent.mark_persistent();
+        let mt = Obj::new_thunk_in(Obj::closure_of(43, 2, vec![Obj::scalar(8)]), 19);
+        mt.mark_mt();
+        let heap = Heap::<()>::publish(&[persistent.borrow(), mt.borrow()], |_| Ok(Access::Inspect)).unwrap();
+        assert!(!heap.reusable(|_| true));
+        let values = heap.open(91, |_, _| unreachable!()).unwrap();
+        let p_local = values[0].borrow();
+        let m_local = values[1].borrow();
+        assert!(!p_local.same(persistent.borrow()));
+        assert!(!m_local.same(mt.borrow()));
+        assert!(p_local.is_imported_thunk());
+        assert!(p_local.is_task_shared_cell());
+        assert!(!m_local.is_imported_thunk());
+        assert!(m_local.is_task_shared_cell());
+        let (_, Some(pf)) = p_local.cell_contents().unwrap() else { panic!("missing persistent thunk closure") };
+        let (_, Some(mf)) = m_local.cell_contents().unwrap() else { panic!("missing mt thunk closure") };
+        assert_eq!(pf.borrow().closure().unwrap().fun_id(), 42);
+        assert_eq!(mf.borrow().closure().unwrap().fun_id(), 43);
+
+        // An active evaluation holds the shared closure slot and must still be refused.
+        let taken = mt.borrow().thunk_take_shared_closure().unwrap();
+        let err = Heap::<()>::publish(&[mt.borrow()], |_| Ok(Access::Inspect)).err().unwrap();
+        assert_eq!(err, "a shared thunk is still evaluating");
+        mt.borrow().thunk_restore_closure(taken);
     }
 
     #[test]

@@ -153,13 +153,14 @@ theorem gcd_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L : Logi
 
 /-! ### Bitwise (`BitsHeads`, `BitsSch`, `bits_body_eval`, `land`/`lor`/`xor`) -/
 
-/-- Five extra closed heads of `Nat.bitwise` (`native.rs:408-417, 1983-1992`). -/
+/-- The five extra closed heads of `Nat.bitwise` and the arity of its recursion lemma. -/
 structure BitsHeads {ζ : Sigs} (E : Env ζ) where
   mod : Expr ζ 0 0
   div : Expr ζ 0 0
   add : Expr ζ 0 0
   decide : Expr ζ 0 0
   proof : Expr ζ 0 0
+  proofTakesM : Bool
 
 namespace BitsHeads
 variable {ζ : Sigs} {E : Env ζ} (P : Peano E) (Bl : Bools E) (L : LogicHeads E)
@@ -169,9 +170,11 @@ def boolArrow2 {n : Nat} : Expr ζ 0 n := arrow Bl.B (arrow Bl.B Bl.B)
 def odd {n : Nat} (e : Expr ζ 0 n) : Expr ζ 0 n :=
   let em := ap₂ (w Bh.mod) e (P.L 2)
   ap₂ (w Bh.decide) (X.eqNat P em (P.L 1)) (ap₂ (w X.decEqNat) em (P.L 1))
+def proofApp {n : Nat} (x y h : Expr ζ 0 n) : Expr ζ 0 n :=
+  if Bh.proofTakesM then ap (w Bh.proof) ([x, y, h]) else ap (w Bh.proof) ([x, h])
 def step {n : Nat} (g x y r h : Expr ζ 0 n) : Expr ζ 0 n :=
   let call := ap r ([X.pair P (ap₂ (w Bh.div) x (P.L 2)) (ap₂ (w Bh.div) y (P.L 2)),
-                    ap (w Bh.proof) ([x, y, h])])
+                    Bh.proofApp x y h])
   let twice := ap₂ (w Bh.add) call call
   X.ifTrue P Bl L (ap g ([Bh.odd P X x, Bh.odd P X y])) (ap₂ (w Bh.add) twice (P.L 1)) twice
 def right {n : Nat} (g x y r h : Expr ζ 0 n) : Expr ζ 0 n :=
@@ -201,6 +204,10 @@ abbrev bitsCtx : Ctx ζ 0 0 4 :=
 @[simp] theorem odd_subst {k m : Nat} (e : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (Bh.odd P X e).subst σ = Bh.odd P X (e.subst σ) := by
   simp [odd]
+
+@[simp] theorem proofApp_subst {k m : Nat} (x y h : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
+    (Bh.proofApp x y h).subst σ = Bh.proofApp (x.subst σ) (y.subst σ) (h.subst σ) := by
+  cases hpt : Bh.proofTakesM <;> simp [proofApp, hpt]
 
 @[simp] theorem step_subst {k m : Nat} (g x y r h : Expr ζ 0 k) (σ : Subst ζ 0 k m) :
     (Bh.step P Bl L X g x y r h).subst σ =
@@ -246,7 +253,7 @@ structure BitsSchS {ζ : Sigs} {E : Env ζ} (S : SchemaPred ζ) (P : Peano E) (B
                    (F.ltApp P
                      (X.mu P (X.pair P (ap₂ (w Bh.div) (v 0) (P.L 2)) (ap₂ (w Bh.div) (v 1) (P.L 2))))
                      (X.mu P (X.pair P (v 0) (v 1))))
-                   (ap (w Bh.proof) ([v 0, v 1, v 2])) (ap (w Bh.proof) ([v 0, v 1, v 2]))
+                   (Bh.proofApp (v 0) (v 1) (v 2)) (Bh.proofApp (v 0) (v 1) (v 2))
   -- `bits_function_schemas` (`:1936-1975`, 9 schemas = 5 + 4 truth-table equations)
   fApp         : S (tele3 (BitsHeads.boolArrow2 Bl) Bl.B Bl.B) Bl.B
                    (ap (v 0) ([v 1, v 2])) (ap (v 0) ([v 1, v 2]))
@@ -380,14 +387,14 @@ theorem bits_body_eval {ζ : Sigs} {E : Env ζ} {P : Peano E} {Bl : Bools E} {L 
         X.pair P (P.lit ((a + 1) / 2)) (P.lit (b / 2)) : X.sig P := by
       have h := inst2 hFix.pairCongr (hdiv (a + 1) 2) (hdiv b 2)
       simpa [HDiv.hDiv, Div.div] using h
-    have hq : E[(.nil : Ctx ζ 0 0 0)] ⊢ ap Bh.proof ([P.lit (a + 1), P.lit b, p]) :
+    have hq : E[(.nil : Ctx ζ 0 0 0)] ⊢ Bh.proofApp (P.lit (a + 1)) (P.lit b) p :
         F.ltApp P
           (X.mu P (X.pair P (ap₂ Bh.div (P.lit (a + 1)) (P.lit 2)) (ap₂ Bh.div (P.lit b) (P.lit 2))))
           (X.mu P (X.pair P (P.lit (a + 1)) (P.lit b))) := by
       simpa using inst3 hBits.recLemmaType (P.litTy (a + 1)) (P.litTy b) (by simpa using hp)
     have hcall : E[(.nil : Ctx ζ 0 0 0)] ⊢
         ap R ([X.pair P (ap₂ Bh.div (P.lit (a + 1)) (P.lit 2)) (ap₂ Bh.div (P.lit b) (P.lit 2)),
-               ap Bh.proof ([P.lit (a + 1), P.lit b, p])]) ≡
+               Bh.proofApp (P.lit (a + 1)) (P.lit b) p]) ≡
         P.lit (Nat.bitwise tbl ((a + 1) / 2) (b / 2)) : P.nat :=
       hrec (Nat.div_lt_self (Nat.succ_pos a) (by decide)) hy hq
     have hdbl := bits_add_eval hBits hadd hcall hcall

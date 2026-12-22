@@ -35,13 +35,49 @@ fn match_loop_in<'a, C: Core>(
     mut result: Obj<Array<Any>>,
     m: MetaArgs<'_>,
 ) -> R<Obj<IoResult<Array<Any>>>> {
-    let node = super::simp::trie::lazy::resolved_any(rt, node)?;
+    let node = super::simp::trie::lazy::resolved_any(rt, node)?.to_owned();
     let mut work = vec![(
         todo.borrow().iter().map(Ref::to_owned).collect::<Vec<_>>(),
         node,
     )];
     while let Some((mut todo, node)) = work.pop() {
-        match node.try_concrete().expect("resolved trie node") {
+        let resolved = super::simp::trie::lazy::resolved_any(rt, node.borrow())?;
+        match resolved.try_concrete().expect("resolved trie node") {
+            lean_rt::containers::ConcreteDiscrTrie::Lazy { t } => {
+                let forced = lean_rt::prims::sys::thunk_force(rt, t)?
+                    .downcast::<Trie>()
+                    .map_err(lean_rt::interp::Trap)?;
+                work.push((todo, forced));
+            }
+            lean_rt::containers::ConcreteDiscrTrie::Suffix { keys, i, v } => {
+                let mut idx = i.to_machine::<usize>().unwrap_or(usize::MAX);
+                let mut matched = true;
+                while idx < keys.len() {
+                    if todo.is_empty() {
+                        matched = false;
+                        break;
+                    }
+                    let e = todo.pop().unwrap();
+                    let reduced = meta_call!(rt, calls::get_key_args, m, e, true, false)?;
+                    let Some(pair) = reduced.borrow().ok() else {
+                        return Ok(reduced.rethrow());
+                    };
+                    let (k, extra) = (pair.fst(), pair.snd());
+                    let chain_key = keys.get(idx).unwrap();
+                    if matches!(chain_key.view(), DiscrKeyView::Star) {
+                        idx += 1;
+                    } else if !key_lt(chain_key, k) && !key_lt(k, chain_key) {
+                        todo.extend(extra.iter().map(Ref::to_owned));
+                        idx += 1;
+                    } else {
+                        matched = false;
+                        break;
+                    }
+                }
+                if matched && todo.is_empty() {
+                    result = result.push(v.to_owned());
+                }
+            }
             lean_rt::containers::ConcreteDiscrTrie::Chain { key: chain_key, child } => {
                 if todo.is_empty() {
                     continue;
@@ -53,10 +89,10 @@ fn match_loop_in<'a, C: Core>(
                 };
                 let (k, extra) = (pair.fst(), pair.snd());
                 if matches!(chain_key.view(), DiscrKeyView::Star) {
-                    work.push((todo, child));
+                    work.push((todo, child.to_owned()));
                 } else if !key_lt(chain_key, k) && !key_lt(k, chain_key) {
                     todo.extend(extra.iter().map(Ref::to_owned));
-                    work.push((todo, child));
+                    work.push((todo, child.to_owned()));
                 }
             }
             lean_rt::containers::ConcreteDiscrTrie::Node { vs, children } => {
@@ -89,12 +125,12 @@ fn match_loop_in<'a, C: Core>(
                         let mut next = todo.clone();
                         next.extend(extra.iter().map(Ref::to_owned));
                         // The exact edge goes on the stack first so the wildcard edge runs first.
-                        work.push((next, entry.snd()));
+                        work.push((next, entry.snd().to_owned()));
                     }
                 }
                 let first = children.get(0).unwrap();
                 if matches!(first.fst().view(), DiscrKeyView::Star) {
-                    work.push((todo, first.snd()));
+                    work.push((todo, first.snd().to_owned()));
                 }
             }
         }
@@ -130,9 +166,27 @@ fn match_core_in<C: Core>(
     let mut result = Obj::<Array<Any>>::empty_with_capacity(8);
     let star = Obj::<lean::DiscrKey>::star();
     if let Some(node) = root_find(root, star.borrow()) {
-        let node = super::simp::trie::lazy::resolved_any(rt, node)?;
-        if let lean_rt::containers::ConcreteDiscrTrie::Node { vs, .. } = node.try_concrete().expect("resolved trie node") {
-            result = result.extend_from(vs);
+        let mut node = super::simp::trie::lazy::resolved_any(rt, node)?.to_owned();
+        loop {
+            let resolved = super::simp::trie::lazy::resolved_any(rt, node.borrow())?;
+            match resolved.try_concrete().expect("resolved trie node") {
+                lean_rt::containers::ConcreteDiscrTrie::Lazy { t } => {
+                    node = lean_rt::prims::sys::thunk_force(rt, t)?
+                        .downcast::<Trie>()
+                        .map_err(lean_rt::interp::Trap)?;
+                }
+                lean_rt::containers::ConcreteDiscrTrie::Node { vs, .. } => {
+                    result = result.extend_from(vs);
+                    break;
+                }
+                lean_rt::containers::ConcreteDiscrTrie::Suffix { keys, i, v } => {
+                    if i.to_machine::<usize>().unwrap_or(usize::MAX) >= keys.len() {
+                        result = result.push(v.to_owned());
+                    }
+                    break;
+                }
+                lean_rt::containers::ConcreteDiscrTrie::Chain { .. } => break,
+            }
         }
     }
     let reduced = meta_call!(rt, calls::get_key_args, m, e, true, true)?;

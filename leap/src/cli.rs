@@ -9233,7 +9233,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: crate::build
         cache.preload_stamps(&canon_ws);
     }
     let validated_active: Vec<Option<crate::build::user_cache::Entry>> =
-        crate::build::par::map(&active_cands, |cand| {
+        crate::build::par::map_paths(&active_cands, |cand| {
             // Validate using borrowed references without cloning `CandidateEntry`.
             cache.validate_candidate_ref(cand, &canon_ws)
         });
@@ -12434,7 +12434,11 @@ mod tests {
         );
         assert_eq!(line, expected);
         assert!(line.starts_with("leap "));
-        assert!(line.contains(&format!(", Lean {}, artifact format ", super::LEAN_VERSION)));
+        let pin = include_str!("../lean-meta/lean-toolchain").trim();
+        assert_eq!(super::TOOLCHAIN, pin);
+        let version = pin.strip_prefix("leanprover/lean4:v").unwrap();
+        assert_eq!(lean_rt::region::lean_version(), version);
+        assert!(line.contains(&format!(", Lean {version}, artifact format ")));
     }
 
     #[test]

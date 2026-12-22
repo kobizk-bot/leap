@@ -21,6 +21,9 @@ pub struct Module {
     /// its private `.olean` part (or, outside the module system, the IR's own `.olean`), once loaded.
     ir_olean: OnceLock<Region>,
     ir_provided: bool,
+    /// Whether `ir` is an actual separate `.ir` / artifact IR part (true for provided artifact IR or a search-path
+    /// `.ir` file; false when the search path fell back to `.olean`, e.g. non-module or `writeIR := false`).
+    pub has_ir_part: bool,
 }
 
 /// A module's cold `.olean` parts: mapped, or mapped on first use ([`DeferredCold`]).
@@ -230,6 +233,7 @@ impl Images {
                     path: PathBuf::new(),
                     ir_olean: OnceLock::new(),
                     ir_provided: false,
+                    has_ir_part: ir.fingerprint != [0; 32],
                 }
             })
             .collect();
@@ -269,7 +273,18 @@ impl Images {
             std::iter::once(module.ir).chain(module.ir_sig).chain(module.mapped_olean().into_iter().flatten())
                 .chain(module.mapped_cold_olean().into_iter().flatten())
                 .chain(module.ir_olean.get().copied())
-        }).map(|region| (region.begin, region.begin + region.size)));
+        }).filter(|region| region.size > 0).map(|region| {
+            // Page-aligned mappings (`StartupPack`, `RegionArena`, and standalone `mmap`s) own their
+            // trailing partial page exclusively; rounding `end` to the page boundary lets contiguous
+            // packed sections coalesce into one interval in `ImageRanges`.
+            let raw_end = region.begin.saturating_add(region.size);
+            let end = if region.begin != 0 && region.begin & 4095 == 0 {
+                raw_end.checked_next_multiple_of(4096).unwrap_or(raw_end)
+            } else {
+                raw_end
+            };
+            (region.begin, end)
+        }));
         self.generation()
     }
 
@@ -741,10 +756,10 @@ impl Images {
         // already-seen `Name` addresses skips `NameKey` hashing and `Name` shape downcasts on repeated edges.
         let mut seen_addrs: rustc_hash::FxHashSet<usize> = Default::default();
         // Depth-first, post-order, with an explicit stack: (module, its image, next import index).
-        type Image = (Region, Option<Region>, PathBuf, Option<([Region; 3], Option<ProvidedCold>, bool)>);
+        type Image = (Region, Option<Region>, PathBuf, bool, Option<([Region; 3], Option<ProvidedCold>, bool)>);
         let mut stack: Vec<(Ref<'static, crate::views::Name>, Option<Image>, usize)> = roots.iter().rev().map(|&r| (r, None, 0)).collect();
         while let Some((n, img, next)) = stack.pop() {
-            let (ir, ir_sig, path, olean) = match img {
+            let (ir, ir_sig, path, has_ir_part, olean) = match img {
                 Some(x) => x,
                 None => {
                     if !seen.insert(NameKey::of(n)) {
@@ -753,8 +768,8 @@ impl Images {
                     }
                     seen_addrs.insert(n.addr());
                     let given = provided(n);
-                    let (ir, ir_sig, path) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
-                        Some((ir, path)) => (ir, None, path),
+                    let (ir, ir_sig, path, has_ir_part) = match given.as_ref().and_then(|p| p.ir.map(|ir| (ir, p.path.clone()))) {
+                        Some((ir, path)) => (ir, None, path, true),
                         None => {
                             let Some(path) = self.locate(n) else {
                                 return Err(region::Error::Format(format!("module {} not found", crate::name::to_string(n))));
@@ -763,13 +778,13 @@ impl Images {
                             let ir_path = path.with_extension("ir");
                             if ir_path.exists() {
                                 let sig = region::read(&path.with_extension("ir.sig"), &[])?;
-                                (region::read(&ir_path, &[sig])?, Some(sig), path)
+                                (region::read(&ir_path, &[sig])?, Some(sig), path, true)
                             } else {
-                                (region::read(&path.with_extension("olean"), &[])?, None, path)
+                                (region::read(&path.with_extension("olean"), &[])?, None, path, false)
                             }
                         }
                     };
-                    (ir, ir_sig, path, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
+                    (ir, ir_sig, path, has_ir_part, given.map(|p| (p.olean, p.cold_olean, p.ir.is_some())))
                 }
             };
             let imports = ir.root().field(module_data::IMPORTS);
@@ -788,7 +803,7 @@ impl Images {
                 Some((i + 1, m))
             });
             if let Some((next, m)) = next_import {
-                stack.push((n, Some((ir, ir_sig, path, olean)), next));
+                stack.push((n, Some((ir, ir_sig, path, has_ir_part, olean)), next));
                 stack.push((m, None, 0));
             } else {
                 let n = n.lasting();
@@ -800,7 +815,7 @@ impl Images {
                     })),
                     None => (OnceLock::new(), None),
                 };
-                modules.push(Module { name: n, ir, ir_sig, olean, cold, path, ir_olean: OnceLock::new(), ir_provided });
+                modules.push(Module { name: n, ir, ir_sig, olean, cold, path, ir_olean: OnceLock::new(), ir_provided, has_ir_part });
             }
         }
         Ok(modules)

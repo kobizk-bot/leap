@@ -11,7 +11,7 @@ bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 libc = "0.2"
 libmimalloc-sys = { version = "0.1", default-features = false }
 memmap2 = "0.9"
-rustix = { version = "1.1", default-features = false, features = ["std", "net", "process"] }
+rustix = { version = "1.1", default-features = false, features = ["std", "fs", "net", "process"] }
 
 [build-dependencies]
 cc = "1"

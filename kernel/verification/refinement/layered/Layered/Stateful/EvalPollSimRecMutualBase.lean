@@ -35,6 +35,9 @@ instance : RecOutStrict nbe.Engine.conv_pis.closure where
 instance : RecOutStrict nbe.Engine.conv_lambdas.closure where
   holds := fun s c => HasRecMode s c.2.2.1
 
+instance : RecOutStrict nbe.Engine.conv_structure_eta.closure where
+  holds := fun s c => HasRecMode s c.2.2.2.2.2.1
+
 instance {α β : Type} [RecOutStrict α] [RecOutStrict β] : RecOutStrict (α × β) where
   holds := fun s p => RecOutStrict.holds s p.1 ∧ RecOutStrict.holds s p.2
 
@@ -417,18 +420,6 @@ theorem nbe.Engine.same_head.ext_rec
   have hsrc := same_head_src (evalTransferWF_of_teuc hst he) hleg run
   have hrm := Rec.nbe.Engine.same_head.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
   exact ⟨WF.nbe.Engine.same_head.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
-
-theorem nbe.Engine.congruent_chain.ext_rec
-    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
-    {en : nbe.Engine} {x y : nbe.V} {r : Bool × nbe.Engine}
-    (he : TEUCFrame.holds t₀ env₀ ctx₀ en) (hrec : HasRecMode strict en)
-    (hleg : AllReplies (LegalReply pureClosures own) q)
-    (run : (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
-      (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = Result.ok (r, rest)) :
-    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
-  have hsrc := congruent_chain_src (evalTransferWF_of_teuc hst he) hleg run
-  have hrm := Rec.nbe.Engine.congruent_chain.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
-  exact ⟨WF.nbe.Engine.congruent_chain.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
 theorem nbe.Engine.string_parts.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)

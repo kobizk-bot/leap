@@ -26,7 +26,7 @@ run_meta do
       let arg := chain (if first then 1 else 2) steps
       let e := mkApp2 (mkConst ``select) (mkConst ``Nat) arg
       let r ← whnf (mkApp (mkConst ``wrap) arg)
-      guard (e == r)
+      guard ((← Expr.equalBudgeted e r 64) == .true)
       discard <| inferType (if first then e else r)
       guard (← cached (if first then r else e))
 

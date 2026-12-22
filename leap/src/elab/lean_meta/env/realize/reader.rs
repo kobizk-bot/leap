@@ -21,6 +21,8 @@ type Result<T> = std::result::Result<T, String>;
 enum Handle {
     Expr(Expr),
     Level(Level),
+    ImportedConsts,
+    LookupCache,
     Constants { scope: usize, epoch: usize, bindings: Bindings, extra: Vec<(u32, bool)> },
     Modules(usize),
     Declaration(Arc<Declaration>, usize),
@@ -133,7 +135,7 @@ struct Declaration {
 /// RealizationContext. A name lookup needs only the map's spine. Project
 /// the saved environment and its private memo the first time Lean reads
 /// the context, keeping the projection alive as long as its handle.
-pub(in crate::elab::lean_meta) const K_SAVED_REALIZATION: usize = 22;
+pub(in crate::elab::lean_meta) const K_SAVED_REALIZATION: usize = 24;
 
 struct SavedRealization {
     version: Arc<Declaration>,
@@ -573,12 +575,17 @@ impl<C: Core> Writer<'_, C> {
                 let v = &rt.host.exts.module_data_views[data];
                 Handle::ModuleData(v.source, v.private, Persistent::of(v.root).expect("permanent module data"))
             }
+            K_IMPORTED_CONSTS => {
+                let h = o.external::<ImportedConstsHandle>().unwrap().get();
+                return Ok(Access::Project(Handle::ImportedConsts, vec![h.module_data.ref_handle()]));
+            }
+            K_LOOKUP_CACHE => Handle::LookupCache,
             K_CONSTS => {
                 let c = constants_ref(o);
                 let scope = scope_of(c.epoch_scope);
                 self.scope(scope)?;
                 let mut extra = Vec::new();
-                let mut children = Vec::new();
+                let mut children = vec![c.imported.ref_handle()];
                 if let Some(map) = &c.extra {
                     for (&n, entry) in map {
                         extra.push((n, entry.0.is_some()));
@@ -640,13 +647,19 @@ impl Reader<'_> {
                 Handle::Memo(id) => self.rt.host.exts.published_declarations.memo(id),
                 Handle::Expr(e) => handles::expr(&mut self.rt.host, *e),
                 Handle::Level(l) => handles::level(&mut self.rt.host, *l).erase(),
+                Handle::ImportedConsts => {
+                    let module_data = args.next().expect("imported module data");
+                    imported_consts_handle(&self.rt.host.exts, module_data.borrow()).into_obj()
+                }
+                Handle::LookupCache => lookup_cache(),
                 Handle::Constants { scope, epoch, bindings, extra } => {
+                    let imported = State::from(args.next().expect("imported constants"));
                     let exts = &self.rt.host.exts;
                     let extra = (!extra.is_empty()).then(|| extra.iter().map(|&(n, present)| {
                         let value = present.then(|| args.next().expect("extra constant"));
                         (n, Rc::new(ExtraConst(value, exts.retired_objects.clone())))
                     }).collect());
-                    constants_object_with_extra(exts, scope_id(*scope) << SCOPE_BITS | *epoch, bindings, extra)
+                    constants_object_with_extra(exts, scope_id(*scope) << SCOPE_BITS | *epoch, bindings, imported, extra)
                 }
                 Handle::Subtree(version, index) => self.rt.host.exts.published_extensions.installed.get(version)
                     .expect("extension dependency")[*index].clone().into_obj(),
@@ -665,7 +678,12 @@ impl Reader<'_> {
                 Handle::Header(module) => header(self.rt, *module).map_err(|Trap(t)| t)?.into_obj(),
                 Handle::ModuleData(source, private, root) => match source {
                     ModuleDataSource::Image(i) => artifact_module_data(self.rt, *i, *private, root.get()).to_owned(),
-                    ModuleDataSource::Build(m) => build_module_data(self.rt, *m, *private).map_err(|Trap(t)| t)?.into_obj(),
+                    ModuleDataSource::Build(m) => build_module_data(
+                        self.rt, *m, ModuleId(0), Some(OLeanLevel::declaration(*private)),
+                    ).map_err(|Trap(t)| t)?.into_obj(),
+                    ModuleDataSource::Ir(m, id) => build_module_data(
+                        self.rt, *m, *id, None,
+                    ).map_err(|Trap(t)| t)?.into_obj(),
                 },
                 Handle::Server(data) => Obj::external_word(K_SERVER_EXTS, *data),
                 Handle::Opaque(data) => Obj::external_word(K_OPAQUE, *data),
@@ -1044,7 +1062,8 @@ mod tests {
                 roots.add(term.borrow().erase());
                 // A lazy entry can be projected during a later job. Keep
                 // the epoch distinct from the command's own constants.
-                let constants = constants_object(&rt.host.exts, 7, &Bindings::default());
+                let hdr = header(rt, module).unwrap();
+                let constants = constants_object(&rt.host.exts, 7, &Bindings::default(), hdr.ref_handle());
                 let entry = Obj::ctor(0, [constants, Obj::scalar(0), Obj::scalar(0)], 0);
                 let mut fragment = Roots::default();
                 fragment.add(entry.borrow());

@@ -400,7 +400,10 @@ private def verifierFrameSegment (run : TacticM Bool → TacticM Unit) (goal : M
       for id in lctx.getFVarIds.reverse do
         let d := lctx.get! id
         let ty := (← instantiateMVars d.type).consumeMData
-        if needed.fvarSet.contains id || (← isProp ty) then
+        -- The current run equation, state and step are roots above. Keep shadowed versions
+        -- only when another premise depends on them, since each equation carries a whole suffix.
+        let state := [`h, `hv, `g0].contains d.userName
+        if needed.fvarSet.contains id || (!state && (← isProp ty)) then
           needed := collectFVars (collectFVars needed d.toExpr) ty
           if let some value := d.value? then needed := collectFVars needed value
       let args := lctx.getFVarIds.filter (needed.fvarSet.contains ·)
