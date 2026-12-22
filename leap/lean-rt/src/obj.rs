@@ -1188,6 +1188,15 @@ pub fn cached_big_int(v: BigInt) -> Ref<'static> {
 /// [`crate::views`].
 pub enum Any {}
 
+/// A Lean value type whose handles ([`Obj<T>`], [`Ref<'a, T>`]) may be type-erased or passed to a Lean call.
+///
+/// Monadic and frame result wrappers ([`crate::views::EstOut`], [`crate::views::StateResult`],
+/// [`crate::views::FrameOut`]) deliberately do not implement `Erasable`, so an unwrapped `IO` / `EStateM` result
+/// cannot be erased or passed as an argument to compiled Lean code without unwrapping it first.
+pub trait Erasable {}
+
+impl Erasable for Any {}
+
 /// An owned reference to a Lean value of type `T`: released when dropped, another one taken only by [`Obj::clone`].
 #[repr(transparent)]
 pub struct Obj<T = Any>(O, std::marker::PhantomData<fn() -> T>);
@@ -1219,7 +1228,7 @@ impl<T> PublishedObj<T> {
 
     /// Prepare a pure value (no externals, closures, cells, thunks, promises, or tasks) to cross a thread boundary.
     pub fn pure(object: Obj<T>) -> Result<Self, String> {
-        let mut stack = vec![object.borrow().erase()];
+        let mut stack = vec![object.borrow().erase_any()];
         let mut seen = rustc_hash::FxHashSet::default();
         while let Some(o) = stack.pop() {
             if o.is_scalar() || o.is_persistent() || !seen.insert(o.addr()) { continue; }
@@ -1523,7 +1532,7 @@ impl Obj {
     /// Replace element `i` of an exclusive array by `v`, giving back the old value.
     #[inline(always)]
     #[track_caller]
-    pub fn array_replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
+    pub fn array_replace<F: Erasable>(&mut self, i: usize, v: Obj<F>) -> Obj {
         if self.borrow().array_len().is_none_or(|n| i >= n) || !self.is_exclusive() { misuse("replacing an element", self.0); }
         let (_, init, _) = self.array_parts_mut();
         let old = std::mem::replace(&mut init[i], v.into_raw());
@@ -1532,7 +1541,7 @@ impl Obj {
     /// Replace element `i` of an exclusive array by `v`, releasing the old value.
     #[inline(always)]
     #[track_caller]
-    pub fn array_set<F>(&mut self, i: usize, v: Obj<F>) {
+    pub fn array_set<F: Erasable>(&mut self, i: usize, v: Obj<F>) {
         drop(self.array_replace(i, v));
     }
 }
@@ -1541,13 +1550,13 @@ impl Obj {
     /// Replace field `i` of an exclusive constructor by `v`, releasing the old value.
     #[inline(always)]
     #[track_caller]
-    pub fn set<F>(&mut self, i: usize, v: Obj<F>) {
+    pub fn set<F: Erasable>(&mut self, i: usize, v: Obj<F>) {
         self.set_field(i, v.erase());
     }
     /// Replace field `i` of an exclusive constructor by `v`, giving back the old value.
     #[inline(always)]
     #[track_caller]
-    pub fn replace<F>(&mut self, i: usize, v: Obj<F>) -> Obj {
+    pub fn replace<F: Erasable>(&mut self, i: usize, v: Obj<F>) -> Obj {
         self.replace_field(i, v.erase())
     }
     /// Overwrite field `i` of an exclusive constructor with `v` without releasing the prior word (IR's `set`).
@@ -1820,12 +1829,17 @@ pub(crate) fn misuse(what: &str, o: O) -> ! {
 }
 
 impl<T> Obj<T> {
-    /// Hand the reference over to a caller that owns it from now on.
+    /// Hand the reference over to a caller that owns it from now on (crate-internal, for any `T` including result wrappers).
     #[inline(always)]
-    pub fn into_raw(self) -> O {
+    pub(crate) fn into_raw_any(self) -> O {
         let o = self.0;
         std::mem::forget(self);
         o
+    }
+    /// The same reference, its Lean type forgotten (crate-internal, for generic `lean-rt` helpers).
+    #[inline(always)]
+    pub(crate) fn erase_any(self) -> Obj {
+        Obj(self.into_raw_any(), std::marker::PhantomData)
     }
     #[inline(always)]
     pub fn borrow(&self) -> Ref<'_, T> {
@@ -1839,7 +1853,7 @@ impl<T> Obj<T> {
     #[inline]
     #[track_caller]
     pub fn unshared(self) -> Obj<T> {
-        if !self.borrow().erase().is_ctor() { misuse("making a constructor exclusive", self.0); }
+        if !self.borrow().erase_any().is_ctor() { misuse("making a constructor exclusive", self.0); }
         if self.is_exclusive() {
             return self;
         }
@@ -1847,18 +1861,13 @@ impl<T> Obj<T> {
         drop(self);
         copy
     }
-    /// The same reference, its Lean type forgotten.
-    #[inline(always)]
-    pub fn erase(self) -> Obj {
-        Obj(self.into_raw(), std::marker::PhantomData)
-    }
     /// The same reference as a value of type `U`, which it is.
     ///
     /// # Safety
     /// The underlying Lean value must have the runtime representation of `U`.
     #[inline(always)]
     pub unsafe fn cast<U>(self) -> Obj<U> {
-        Obj(self.into_raw(), std::marker::PhantomData)
+        Obj(self.into_raw_any(), std::marker::PhantomData)
     }
     /// [`mark_persistent`] this value and everything it reaches.
     pub fn mark_persistent(&self) {
@@ -1867,6 +1876,19 @@ impl<T> Obj<T> {
     /// Make the counts of the object and of every object it reaches atomic, for references on other threads.
     pub fn mark_mt(&self) {
         mark_mt(self.0)
+    }
+}
+
+impl<T: Erasable> Obj<T> {
+    /// Hand the reference over to a caller that owns it from now on.
+    #[inline(always)]
+    pub fn into_raw(self) -> O {
+        self.into_raw_any()
+    }
+    /// The same reference, its Lean type forgotten.
+    #[inline(always)]
+    pub fn erase(self) -> Obj {
+        self.erase_any()
     }
 }
 
@@ -1982,7 +2004,7 @@ impl std::fmt::Debug for Root {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Root({:p})", self.0.0) }
 }
 
-impl<T> From<Obj<T>> for Root {
+impl<T: Erasable> From<Obj<T>> for Root {
     #[inline(always)]
     fn from(o: Obj<T>) -> Self { Self::adopt(o.into_raw()) }
 }
@@ -2547,7 +2569,7 @@ impl<'a, T> Ref<'a, T> {
     /// Add `n` references to this live value (no-op for scalars and persistent objects).
     #[inline(always)]
     pub fn retain_n(self, n: u32) {
-        if let Some(h) = self.erase().header() {
+        if let Some(h) = self.erase_any().header() {
             watch(self.0, "inc_n");
             increase_count(h, n);
         }
@@ -2555,19 +2577,19 @@ impl<'a, T> Ref<'a, T> {
     /// The scalar area of a constructor, including its alignment padding.
     #[inline(always)]
     pub(crate) fn ctor_scalars(self) -> &'a [u8] {
-        self.erase().ctor_parts().expect("scalar area of a constructor").2
+        self.erase_any().ctor_parts().expect("scalar area of a constructor").2
     }
 
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
-        let (h, objs, scalars) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
+        let (h, objs, scalars) = self.erase_any().ctor_parts().expect("copying a borrowed constructor of another object kind");
         let copy = Obj::ctor_with_scalars(h.tag, objs.iter().map(|&o| o.to_owned()), scalars);
-        Obj(copy.into_raw(), std::marker::PhantomData)
+        Obj(copy.into_raw_any(), std::marker::PhantomData)
     }
-    /// The same value, its Lean type forgotten.
+    /// The same value, its Lean type forgotten (crate-internal, for generic `lean-rt` helpers).
     #[inline(always)]
-    pub fn erase(self) -> Ref<'a> {
+    pub(crate) fn erase_any(self) -> Ref<'a> {
         Ref(self.0, std::marker::PhantomData)
     }
     /// The same value as one of type `U`, which it is.
@@ -2599,12 +2621,20 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     #[track_caller]
     pub fn tag(self) -> u8 {
-        self.erase().header().unwrap_or_else(|| misuse("reading a tag", self.0)).tag
+        self.erase_any().header().unwrap_or_else(|| misuse("reading a tag", self.0)).tag
     }
     /// The value as the `U` that `typed` is, when it is the same object: typed by identity, with no check of its own.
     #[inline(always)]
     pub fn as_same<U>(self, typed: Ref<'_, U>) -> Option<Ref<'a, U>> {
         (self.0 == typed.0).then_some(Ref(self.0, std::marker::PhantomData))
+    }
+}
+
+impl<'a, T: Erasable> Ref<'a, T> {
+    /// The same value, its Lean type forgotten.
+    #[inline(always)]
+    pub fn erase(self) -> Ref<'a> {
+        self.erase_any()
     }
     /// The value as a `U`, checked to be one in its outermost object: what it holds keeps its types unchecked.
     #[inline(always)]
@@ -2618,10 +2648,13 @@ impl<'a, T> Ref<'a, T> {
         crate::verified::Shapes::check::<U>(self.erase())?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
+}
+
+impl<'a, T> Ref<'a, T> {
     /// The raw header tag of a heap object, `None` for a scalar.
     #[inline(always)]
     fn heap_tag(self) -> Option<u8> {
-        self.erase().header().map(|h| h.tag)
+        self.erase_any().header().map(|h| h.tag)
     }
     /// What the value is: a boxed scalar or the kind of object, read from its header.
     #[inline(always)]
@@ -2647,7 +2680,7 @@ impl<'a, T> Ref<'a, T> {
     /// string's capacity, not its length, rounded to the allocator's 8-byte classes; 0 for a boxed scalar.
     #[inline]
     pub fn cell_size(self) -> usize {
-        let r = self.erase();
+        let r = self.erase_any();
         let Some(h) = r.header() else { return 0; };
         let sz = if h.tag <= MAX_CTOR_TAG {
             h.heap_size() as usize
@@ -2678,7 +2711,7 @@ impl<'a, T> Ref<'a, T> {
     /// The object's reference count: 0 for a persistent object, negative for a multi-threaded one's references.
     #[inline(always)]
     pub fn ref_count(self) -> i32 {
-        self.erase().header().map_or(0, |h| h.rc.load(Ordering::Relaxed))
+        self.erase_any().header().map_or(0, |h| h.rc.load(Ordering::Relaxed))
     }
     /// Whether this object is shared between threads (atomic negative reference count).
     #[inline(always)]
@@ -4847,12 +4880,12 @@ impl<'a, T> Ref<'a, crate::view::Array<T>> {
     /// Element `i`, when the array has it, without requiring `T: 'a`.
     #[inline(always)]
     pub(crate) fn array_elem(self, i: usize) -> Option<Ref<'a, T>> {
-        self.erase().array_parts().expect("an array").1.get(i).map(|&e| Ref(e.0, std::marker::PhantomData))
+        self.erase_any().array_parts().expect("an array").1.get(i).map(|&e| Ref(e.0, std::marker::PhantomData))
     }
     /// Borrowed element iterator without requiring `T: 'a`.
     #[inline(always)]
     pub(crate) fn array_elems(self) -> impl DoubleEndedIterator<Item = Ref<'a, T>> + ExactSizeIterator {
-        self.erase().array_parts().expect("an array").1.iter().map(|&e| Ref(e.0, std::marker::PhantomData))
+        self.erase_any().array_parts().expect("an array").1.iter().map(|&e| Ref(e.0, std::marker::PhantomData))
     }
 }
 
@@ -4860,7 +4893,7 @@ impl<'a, T: 'a> Ref<'a, crate::view::Array<T>> {
     /// The elements, borrowed as long as the array is.
     #[inline(always)]
     pub(crate) fn array_slice(self) -> &'a [Ref<'a, T>] {
-        let (_, elems) = self.erase().array_parts().expect("an array");
+        let (_, elems) = self.erase_any().array_parts().expect("an array");
         // SAFETY: `Ref<'a, T>` and `Ref<'a>` are both `#[repr(transparent)]` over `O`, and every element of `Array<T>` is a `T`.
         unsafe { std::slice::from_raw_parts(elems.as_ptr() as *const Ref<'a, T>, elems.len()) }
     }
@@ -4877,7 +4910,7 @@ impl<T> Obj<crate::view::Array<T>> {
             return Obj::empty_array();
         }
         let mut a = Self::array_with_capacity(n);
-        let raw = v.into_raw();
+        let raw = v.into_raw_any();
         if n > 1 {
             let mut rem = n - 1;
             while rem > 0 {
@@ -4894,7 +4927,7 @@ impl<T> Obj<crate::view::Array<T>> {
     /// The array, exclusive, with room for `extra` more elements. A shared array is copied, reporting nonlinear use.
     #[inline]
     pub(crate) fn array_reserve(mut self, extra: usize) -> Self {
-        let r = self.borrow().erase();
+        let r = self.borrow().erase_any();
         let (ah, elems) = r.array_parts().expect("an array");
         let n = ah.size;
         let marked = ah.header.other & LINEAR_MARK != 0;
@@ -4911,7 +4944,7 @@ impl<T> Obj<crate::view::Array<T>> {
                 dst_ah.size = n;
                 src_ah.size = 0;
             }
-            self.erase().del();
+            self.erase_any().del();
             dst
         } else {
             if marked {
@@ -4945,7 +4978,7 @@ impl<T> Obj<crate::view::Array<T>> {
     /// (avoiding a redundant retain+drop on the overwritten element and any temporary `empty_array` swap).
     #[inline]
     pub(crate) fn array_set(mut self, i: usize, v: Obj<T>) -> Self {
-        let r = self.borrow().erase();
+        let r = self.borrow().erase_any();
         let (ah, elems) = r.array_parts().expect("an array");
         let n = ah.size;
         if i >= n {
@@ -4954,7 +4987,7 @@ impl<T> Obj<crate::view::Array<T>> {
         let marked = ah.header.other & LINEAR_MARK != 0;
         if self.is_exclusive() {
             let (_, init, _) = self.array_parts_mut();
-            let old = std::mem::replace(&mut init[i], v.into_raw());
+            let old = std::mem::replace(&mut init[i], v.into_raw_any());
             drop(Obj::<T>(old, std::marker::PhantomData));
             self
         } else {
@@ -4969,7 +5002,7 @@ impl<T> Obj<crate::view::Array<T>> {
                     e.retain_n(1);
                     slot.write(e.0);
                 }
-                dst_spare[i].write(v.into_raw());
+                dst_spare[i].write(v.into_raw_any());
                 for (slot, &e) in dst_spare[i + 1..n].iter_mut().zip(&elems[i + 1..n]) {
                     e.retain_n(1);
                     slot.write(e.0);
@@ -4984,13 +5017,13 @@ impl<T> Obj<crate::view::Array<T>> {
     pub(crate) fn array_push(self, v: Obj<T>) -> Self {
         let mut a = self.array_reserve(1);
         let (ah, _, spare) = a.array_parts_mut();
-        spare[0].write(v.into_raw());
+        spare[0].write(v.into_raw_any());
         ah.size += 1;
         a
     }
     /// Remove and return the last element, if any.
     pub(crate) fn array_pop_value(self) -> (Self, Option<Obj<T>>) {
-        if self.borrow().erase().array_size() == 0 {
+        if self.borrow().erase_any().array_size() == 0 {
             return (self, None);
         }
         let mut a = self.array_reserve(0);
@@ -5018,7 +5051,7 @@ impl<T> Obj<crate::view::Array<T>> {
             }
         } else {
             for (dst, &v) in spare[..len].iter_mut().zip(values.array_slice()) {
-                dst.write(v.to_owned().into_raw());
+                dst.write(v.to_owned().into_raw_any());
             }
         }
         ah.size += len;
@@ -5204,7 +5237,7 @@ impl Obj {
     }
     /// An `Array T` built from `items`.
     pub(crate) fn array_typed<T>(items: impl ExactSizeIterator<Item = Obj<T>>) -> Obj<crate::view::Array<T>> {
-        Obj(Obj::array(items.map(Obj::erase)).into_raw(), std::marker::PhantomData)
+        Obj(Obj::array(items.map(Obj::erase_any)).into_raw(), std::marker::PhantomData)
     }
     /// `Option.none`.
     #[inline(always)]
@@ -5214,29 +5247,29 @@ impl Obj {
     /// `Option.some v`.
     #[inline(always)]
     pub(crate) fn opt_some<T>(v: Obj<T>) -> Obj<crate::view::Opt<T>> {
-        Obj(Obj::ctor(1, [v.erase()], 0).into_raw(), std::marker::PhantomData)
+        Obj(Obj::ctor(1, [v.erase_any()], 0).into_raw(), std::marker::PhantomData)
     }
     /// `Prod.mk a b`.
     #[inline(always)]
     pub(crate) fn pair_typed<A, B>(a: Obj<A>, b: Obj<B>) -> Obj<crate::view::Prod<A, B>> {
-        Obj(Obj::ctor(0, [a.erase(), b.erase()], 0).into_raw(), std::marker::PhantomData)
+        Obj(Obj::ctor(0, [a.erase_any(), b.erase_any()], 0).into_raw(), std::marker::PhantomData)
     }
     /// `List T` from `items`.
     pub(crate) fn list_typed<T>(items: impl DoubleEndedIterator<Item = Obj<T>>) -> Obj<crate::view::List<T>> {
-        Obj(Obj::list(items.map(Obj::erase)).into_raw(), std::marker::PhantomData)
+        Obj(Obj::list(items.map(Obj::erase_any)).into_raw(), std::marker::PhantomData)
     }
     /// `List.cons head tail`.
     #[inline(always)]
     pub(crate) fn cons_typed<T>(head: Obj<T>, tail: Obj<crate::view::List<T>>) -> Obj<crate::view::List<T>> {
-        Obj(Obj::ctor(1, [head.erase(), tail.erase()], 0).into_raw(), std::marker::PhantomData)
+        Obj(Obj::ctor(1, [head.erase_any(), tail.erase_any()], 0).into_raw(), std::marker::PhantomData)
     }
     /// An unattached `ST.Ref σ T` cell holding `v`.
     pub(crate) fn st_ref_unattached<T>(v: Obj<T>) -> Obj<crate::view::StRef<T>> {
-        Obj(Obj::new_cell(v.erase()).into_raw(), std::marker::PhantomData)
+        Obj(Obj::new_cell(v.erase_any()).into_raw(), std::marker::PhantomData)
     }
     /// An `ST.Ref σ T` cell holding `v` in native `context`.
     pub(crate) fn st_ref_in<T>(v: Obj<T>, context: usize) -> Obj<crate::view::StRef<T>> {
-        Obj(Obj::new_cell_in(REF, v.erase(), Obj::scalar(0), context).into_raw(), std::marker::PhantomData)
+        Obj(Obj::new_cell_in(REF, v.erase_any(), Obj::scalar(0), context).into_raw(), std::marker::PhantomData)
     }
     /// An `IO.Promise` cell holding its pending result task in native `context`.
     pub(crate) fn promise_in(task: Obj, context: usize) -> Obj<crate::tasks::Promise> {

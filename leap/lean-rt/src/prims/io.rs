@@ -897,14 +897,14 @@ pub(crate) fn some(v: Obj) -> Obj {
 }
 /// `EST.Out.ok v`.
 pub(crate) fn ok(v: Obj) -> R<Obj> {
-    Ok(Obj::<IoResult<Any>>::ok(v).erase())
+    Ok(Obj::<IoResult<Any>>::ok(v).erase_any())
 }
 pub(crate) fn unit() -> R<Obj> {
     ok(Obj::scalar(0))
 }
 /// `EST.Out.error e`.
 pub(crate) fn fail(e: Obj) -> R<Obj> {
-    Ok(Obj::<IoResult<Any>>::error(e).erase())
+    Ok(Obj::<IoResult<Any>>::error(e).erase_any())
 }
 /// The error of `errno` now, about file `file`.
 fn os_fail(file: Option<Ref>) -> R<Obj> {

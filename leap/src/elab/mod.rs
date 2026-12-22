@@ -3381,13 +3381,17 @@ pub(in crate::elab) struct RealizationStart {
     replayed: usize,
 }
 
-/// A realization's entries in the module's lists of constants, auxiliary declarations, auxiliary lemmas and matchers.
+/// A memoized realization whose branch left the environment. Its declaration and compiler work return together on the
+/// first kept replay. The kernel keeps its check until the module ends (`BuildKernel::keep_module`).
 #[derive(Clone, Default)]
 pub(in crate::elab) struct HeldRealization {
     consts: Vec<crate::env::Const>,
     aux_decls: Vec<decl::AuxDecl>,
     aux_lemmas: Vec<AuxLemma>,
     matchers: Vec<matcher::ModuleMatcher>,
+    compile: Vec<CompileGroup>,
+    inlines: Vec<(Name, u8, bool)>,
+    implementations: Vec<(Name, Name)>,
 }
 
 /// The entries of `list` named `n`, taken out of it.
@@ -3434,6 +3438,7 @@ impl<C: Core> Elab<C> {
     /// Realization `n`, made on a branch the module's environment left, leaves the module's lists and stays held.
     fn hold_realization(&mut self, n: Name) {
         if self.branch_realized.remove(&n) {
+            self.unlinted_realizations.remove(&n);
             self.realized_undo.push(RealizationUndo {
                 name: n,
                 branch: true,
@@ -3448,12 +3453,16 @@ impl<C: Core> Elab<C> {
             aux_decls: self.aux_decls.extract_from(0, |d| d.name == n).collect(),
             aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
             matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
+            compile: self.compile_queue.extract_if(.., |g| g.names.contains(&n)).collect(),
+            inlines: self.inline_marks.extract_if(.., |m| m.0 == n).collect(),
+            implementations: self.implemented_by.extract_if(.., |m| m.0 == n).collect(),
         };
         if !held.aux_decls.is_empty() {
             self.m.retract_pending_decide(&[n]);
         }
         self.unregister_name_prefixes(n);
-        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty())
+        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()
+            && held.compile.is_empty() && held.inlines.is_empty() && held.implementations.is_empty())
             || !self.command.held_realizations.contains_key(&n)
         {
             self.command.held_realizations.insert(n, held);
@@ -3580,7 +3589,16 @@ impl<C: Core> Elab<C> {
         let was_async = self.command.async_realized.contains(&n);
         let is_held = self.command.held_realizations.contains_key(&n);
         if let Some(held) = self.command.held_realizations.get(&n).cloned() {
-            if !self.effects.consts.iter().any(|c| c.name == n) {
+            // Nested realization contexts can see different branches of
+            // the same command. Only the first insertion queues its work.
+            let restore_const = !held.consts.is_empty() && !self.effects.consts.iter().any(|c| c.name == n);
+            let restore_aux = !held.aux_decls.is_empty() && !self.aux_decls.iter().any(|d| d.name == n);
+            if restore_const || restore_aux {
+                self.compile_queue.extend(held.compile);
+                self.inline_marks.extend(held.inlines);
+                self.implemented_by.extend(held.implementations);
+            }
+            if restore_const {
                 // An earlier discarded command cannot put the realization on the main branch. If the first kept
                 // request is in a proof, a reserved name reaches the public view through `allRealizations`.
                 if self.async_proof.is_some()
@@ -3596,7 +3614,7 @@ impl<C: Core> Elab<C> {
                 }
                 self.effects.consts.extend(held.consts);
             }
-            if !self.aux_decls.iter().any(|d| d.name == n) { self.aux_decls.extend(held.aux_decls); }
+            if restore_aux { self.aux_decls.extend(held.aux_decls); }
             if !self.module_aux_lemmas.iter().any(|l| l.name == n) { self.module_aux_lemmas.extend(held.aux_lemmas); }
             if !self.module_matchers.iter().any(|m| m.name == n) { self.module_matchers.extend(held.matchers); }
         }
