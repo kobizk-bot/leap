@@ -95,6 +95,22 @@ private theorem l014_apply_term_frame_run
       ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩
   exact .of_teuc laws wf post.1.2 post.2.2
 
+private theorem l014_apply_spine_term_frame_run
+    {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
+    {own : Option InputId} {q rest : Cursor pureSignature}
+    {en en' : nbe.Engine} {f : nbe.V} {sp : U32}
+    {res : core.result.Result nbe.V nbe.Fail}
+    (wf : EvalTransferWF en) (mode : HasRecMode false en)
+    (legal : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.apply_spine en f sp).eval
+      (Twin.Body.Kernel.nbe.Engine.apply_spine en f sp).entry q = .ok ((res, en'), rest)) :
+    TermFrameRunPost keeps en en' := by
+  rw [Twin.Body.Kernel.nbe.Engine.apply_spine.eq_body] at run
+  have post := (l014_rec_uncond own en.t en.env en.context (WF.EvalTransferWF.toStatic wf)
+    Engine.apply_spine.index (en, f, sp) q (res, en') rest run).2 legal
+      ⟨⟨rfl, rfl, rfl, wf.storeLevelsWF, wf.storeLevelMapFlat⟩, trivial, trivial⟩ false ⟨mode, trivial, trivial⟩
+  exact .of_teuc laws wf post.1.2 post.2.2
+
 private theorem l014_instantiate_term_frame_run
     {keeps : term.Terms → term.Terms → Prop} (laws : CheckerTermFrame keeps)
     {own : Option InputId} {q rest : Cursor pureSignature}
@@ -536,6 +552,21 @@ resume_proof quote_step := by
       obtain ⟨⟨_, _⟩, _, node, step⟩ := bind_body_ok step
       cases Result.ok_injective (MBody.evalWith_lift_ok step).1
       exact term_node_run_post laws wf mode legal node
+    | Let val0 _ =>
+      obtain ⟨⟨r, en₁⟩, mid, applyRun, step⟩ := bind_body_ok step
+      obtain ⟨_, pre⟩ := body_prefix _ _ applyRun
+      have appliedPost := l014_apply_spine_term_frame_run laws wf mode legal applyRun
+      cases r with
+      | Err _ =>
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        exact appliedPost
+      | Ok applied =>
+        obtain ⟨⟨r₂, en₂⟩, mid₂, call, step⟩ := bind_call_ok step
+        cases Result.ok_injective (MBody.evalWith_lift_ok step).1
+        have post := (ih (0 : Fin 4) (en₁, applied) mid (r₂, en₂) mid₂ call).2
+          (allReplies_suffix (pre ▸ legal)) appliedPost.wf appliedPost.mode
+          (appliedPost.backing.hintBasesUnpacked hints)
+        exact appliedPost.trans laws post
     | Proj _ _ target =>
       obtain ⟨⟨r, en₁⟩, mid, call, step⟩ := bind_call_ok step
       obtain ⟨⟨_, pre⟩, post⟩ := ih (0 : Fin 4) (en, target) q (r, en₁) mid call

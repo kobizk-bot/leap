@@ -76,6 +76,7 @@ crate::prim! {
 
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()> {
+    rt.check_shared_ref_write(reference)?;
     mark_impure();
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
@@ -90,6 +91,7 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()>
 }
 /// Replace a cell's value, transferring its previous reference to the caller.
 pub fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<Obj> {
+    rt.check_shared_ref_write(reference)?;
     mark_impure();
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
@@ -108,6 +110,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        rt.check_shared_ref_write(r)?;
         mark_impure();
         rt.note_ref_before_write(r);
         let value = r.read_ref_cell(true);
@@ -153,11 +156,19 @@ fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
     loop {
         if let Some(v) = thunk.thunk_value_owned() { return Ok(v); }
         let shared = thunk.is_shared_cell();
+        let local = shared && rt.reader_forces_locally(thunk)?;
         let function = if shared {
             let Some(f) = thunk.thunk_take_shared_closure() else {
                 std::thread::yield_now();
                 continue;
             };
+            if local {
+                // Release the slot before calling Lean. A nested force or
+                // reference operation must never wait for this evaluation.
+                thunk.thunk_restore_closure(f.clone());
+                let apply = |rt: &mut Rt<H>| rt.apply_obj::<Obj>(f, [Obj::scalar(0)]);
+                return if thunk.is_imported_thunk() { rt.with_imported_thunks(apply) } else { apply(rt) };
+            }
             f
         } else {
             thunk.thunk_take_local_closure()
@@ -291,6 +302,7 @@ crate::prim! {
 crate::prim! {
     /// `dbgTrace (msg) (f)`: `msg` on the standard error stream, then `f ()`.
     pub(crate) fn dbg_trace(rt, _t: Erased, msg: Obj, f: Obj) -> Obj {
+        rt.check_reader_side_effect()?;
         rt.observe_str(msg.borrow().addr());
         super::io::eprintln(rt, msg.borrow().str())?;
         rt.apply_obj(f, [Obj::scalar(0)])
@@ -299,6 +311,7 @@ crate::prim! {
 crate::prim! {
     /// `dbgTraceIfShared (s : @&) (a)`: `a`, after a message when it is shared.
     pub(crate) fn dbg_trace_if_shared(rt, _t: Erased, s: Ref, a: Obj) -> Obj {
+        rt.check_reader_side_effect()?;
         if !a.borrow().is_scalar() && a.borrow().is_shared() {
             rt.observe_str(s.addr());
             super::io::eprintln(rt, &format!("shared RC {}", s.str()))?;
@@ -308,6 +321,7 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn dbg_stack_trace(rt, _t: Erased, f: Obj) -> Obj {
+        rt.check_reader_side_effect()?;
         rt.apply_obj(f, [Obj::scalar(0)])
     }
 }
@@ -455,12 +469,14 @@ crate::prim! {
 crate::prim! {
     /// `Lean.Internal.enableDebug (tag : @&)`: the C++ code's debug tags, which a release build ignores.
     pub(crate) fn enable_debug(rt, _tag: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         Ok(Obj::scalar(0))
     }
 }
 crate::prim! {
     /// `Lean.Internal.setExitOnPanic (exit)`.
     pub(crate) fn set_exit_on_panic(rt, exit: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         rt.io.exit_on_panic = exit != 0;
         Ok(Obj::scalar(0))
     }
@@ -513,6 +529,7 @@ crate::prim! {
     /// `Lean.runModInitCore (sym : @&)`: whether the executable has module initializer `sym`, which runs; none here,
     /// so the initializers are interpreted.
     pub(crate) fn run_mod_init_core(rt, _sym: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         Ok(io_ok(Obj::scalar(0)))
     }
 }
@@ -579,6 +596,7 @@ impl ExternalKind for DynlibSymbol {
 crate::prim! {
     /// `Dynlib.load (path : @&)`.
     pub(crate) fn dynlib_load(rt, path: Ref<Str>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         match Dynlib::load(path.as_str()) {
             Ok(lib) => Ok(io_ok(Obj::<External<Dynlib>>::new(lib).erase())),
             Err(e) => Ok(io_error_msg(&format!("error loading library, {e}"))),

@@ -276,7 +276,8 @@ fn build_with(
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
     let mut recovery = if lanes.is_some() { Recovery::default() } else { Recovery::start() };
     output::create_dir_all(out);
-    let mut memory = lanes.is_none().then(|| super::memory::Tracker::start(out, recovery.replaying()));
+    let track_mem = std::env::var_os("LEAP_PROFILE_BUILD").is_some() || !matches!(inputs, super::Inputs::Plan { .. });
+    let mut memory = (lanes.is_none() && track_mem).then(|| super::memory::Tracker::start(out, recovery.replaying()));
     // Bootstrap the kernel before retaining the elaborator's imported environment and parser state.
     let kernel_start = crate::instr::count_with_workers();
     // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
@@ -650,7 +651,7 @@ fn build_with(
         }
     }
     startup_phase("artifact store", &mut phase);
-    let set_data: Vec<super::deps::SetModuleData> = crate::json::from_slice_deep(&std::fs::read(cache_lease.path.join(SET_DATA)).expect("the set's module data"))
+    let set_data = super::deps::SetModuleData::read_bin(&cache_lease.path.join(SET_DATA))
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     if let Some(placed) = pending_live_ws_placed.take()
@@ -672,24 +673,7 @@ fn build_with(
     // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
     let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
         .map(|m| m.header.module.clone()).collect();
-    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> = set.modules.iter().zip(&set_data).map(|(m, d)| {
-        (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
-            path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
-            is_module: d.is_module(),
-        })
-    }).collect();
-    for (m, is_mod) in &program_extra {
-        images.push((
-            m.header.module.clone(),
-            crate::elab::lean_meta::DependencyImage {
-                path: m.path.clone(),
-                hash: m.hash,
-                header: m.header.clone(),
-                directory: m.directory.clone(),
-                is_module: *is_mod,
-            },
-        ));
-    }
+    let set_is_module: Vec<bool> = set_data.iter().map(|d| d.is_module()).collect();
     let bundled = started_list.is_bundled();
     let uncached_build_count = precomputed_user_cache.as_ref().map_or(selected_build_count, |pre| {
         (full_deps..layout.names.len())
@@ -697,8 +681,6 @@ fn build_with(
             .count()
     });
     crate::elab::lean_meta::set_multi_module_build(uncached_build_count >= 16 && !bundled);
-    crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
-    crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
     eprintln!("dependency snapshot prepared: {:.3} G instructions", delta(crate::instr::count_with_workers(), dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
@@ -807,8 +789,30 @@ fn build_with(
     });
     drop(plan);
     // The parser export is the last reader of artifact headers and section directories.
-    // Cache keys and kernel snapshots need only the ordered hashes. Keep the reader lease.
-    drop(set.modules);
+    // Move `set.modules` directly into the meta layer's dependency images instead of cloning every
+    // module's header, direct-import list, and section directory; keep the reader lease.
+    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> =
+        set.modules.into_iter().zip(set_is_module).map(|(m, is_module)| {
+            let name = m.header.module.clone();
+            (name, crate::elab::lean_meta::DependencyImage {
+                path: m.path, hash: m.hash, header: m.header, directory: m.directory,
+                is_module,
+            })
+        }).collect();
+    for (m, is_mod) in &program_extra {
+        images.push((
+            m.header.module.clone(),
+            crate::elab::lean_meta::DependencyImage {
+                path: m.path.clone(),
+                hash: m.hash,
+                header: m.header.clone(),
+                directory: m.directory.clone(),
+                is_module: *is_mod,
+            },
+        ));
+    }
+    crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
+    crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
     if lanes.is_none() {
         set_digests.clear();
         set_digests.shrink_to_fit();
@@ -959,7 +963,7 @@ fn build_with(
         (Some(parser_cache), restored, ps)
     };
     startup_phase("parser tables", &mut phase);
-    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, supervised: recovery.active(), reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
+    let mut cx = Cx { e, ps: Lent::new(ps), parser_boot, export: pexport, unloaded: None, supervised: recovery.active(), reference, set_renamed, set_renamed_stock, renamed: FxHashMap::default(), stock_ir_heads: FxHashMap::default(), stock_helpers: FxHashMap::default(), stock_oleans: FxHashMap::default(), stock_auxiliaries: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
     // From here on the parser reads the elaborator, whose meta layer runs the parsers written in Lean.
     let defer_dep_parsers = lanes.is_some() && parser_cache.is_none() && !toolchain;
@@ -2000,8 +2004,8 @@ impl CommandProfile {
 }
 
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
-/// in the set's order.
-pub(super) const SET_DATA: &str = "set-data.json";
+/// in the set's order (`LSDT0001`).
+pub(super) const SET_DATA: &str = "set-data.bin";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 /// Non-partial definitions exported as axioms from the dependency set, grouped by module index.
@@ -2158,8 +2162,7 @@ fn load_snapshot(base_dir: &Path, prefix: &[SnapshotModule]) -> Option<LoadedBas
             return None;
         }
     }
-    let set_data: Vec<super::deps::SetModuleData> =
-        serde_json::from_slice(&std::fs::read(base_dir.join(SET_DATA)).ok()?).ok()?;
+    let set_data = super::deps::SetModuleData::read_bin(&base_dir.join(SET_DATA)).ok()?;
     if set_data.len() != prefix.len() {
         return None;
     }
@@ -2540,11 +2543,6 @@ fn deps_snapshot_with_hook(
             }
         }
         startup_phase("cache lazy index & metadata", &mut phase);
-        if let (Some(fa), Some(fi)) = (from_added, from_inst) {
-            info.extend_full_view(fa, fi);
-        } else {
-            info.view(&st.names, |_, _| true);
-        }
         let wf_lazy: Vec<_> = wf_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let structural_lazy: Vec<_> = structural_map.into_iter().map(|(n, (m, i, owner))| (n, m, i, owner)).collect();
         let modules_txt: String = set.names().map(|n| format!("{n}\n")).collect();
@@ -2572,9 +2570,9 @@ fn deps_snapshot_with_hook(
             };
             crate::env::save_lazy_deps(temp, &st.names, env_names, &spec)?
         };
-        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format, st));
-        info.save(temp, stamp)?;
-        drop(info);
+        drop((lazy_modules, lazy_consts, wf_lazy, structural_lazy, const_index, module_recs, repeated, modules_txt, imports_txt, visibility_jsonl, export_format));
+        let crate::env::Store { names, .. } = st;
+        info.save_snapshot_view(names, from_added.zip(from_inst), temp, stamp)?;
         if let Some(meta) = &base_prefix_meta {
             write_snapshot_file(
                 temp.join(BASE_PREFIX_META),
@@ -2582,7 +2580,7 @@ fn deps_snapshot_with_hook(
             )?;
         }
         drop(base_lease_guard);
-        write_snapshot_file(temp.join(SET_DATA), serde_json::to_vec(&set_data).expect("the set's module data"))?;
+        write_snapshot_file(temp.join(SET_DATA), super::deps::SetModuleData::encode_bin(&set_data))?;
         if !lossy_modules.is_empty() {
             write_snapshot_file(temp.join(super::deps::LOSSY_MODULES), lossy_modules.join("\n") + "\n")?;
         }
@@ -3203,13 +3201,13 @@ fn prepare_dependency_image(
     Ok(DependencyImage { lease, sections })
 }
 
-/// A build's recovery loop recognises a lost kernel worker in the panic and restarts it.
-/// The language server has no such loop and reports both kinds of failure to its clients.
+/// A build restarts a lost worker. A reported internal failure or write error must reach
+/// the caller after the snapshot lease cleans up. The editor reports all three errors.
 fn build_image_error(error: crate::kernel::worker::BootstrapImageError) -> std::io::Error {
     use crate::kernel::worker::BootstrapImageError;
     match error {
         BootstrapImageError::Kernel(e) => panic!("writing the dependencies' kernel image: {e}"),
-        BootstrapImageError::Write(e) => std::io::Error::other(e),
+        BootstrapImageError::Internal(e) | BootstrapImageError::Write(e) => std::io::Error::other(e),
     }
 }
 
@@ -3411,7 +3409,7 @@ pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet
         use crate::kernel::worker::BootstrapImageError;
         write_image(staging).map_err(|e| match e {
             BootstrapImageError::Kernel(e) => std::io::Error::other(format!("kernel worker: {e}")),
-            BootstrapImageError::Write(e) => std::io::Error::other(e),
+            BootstrapImageError::Internal(e) | BootstrapImageError::Write(e) => std::io::Error::other(e),
         })
     })
 }
@@ -3528,6 +3526,8 @@ pub(super) struct Cx {
     /// function (none for one it has no compiled code of), read once per import for the functions asked; or why that
     /// build is not read.
     pub(super) stock_ir_heads: FxHashMap<Name, Result<FxHashMap<Name, Option<Head>>, String>>,
+    /// Each helper's immediate dependencies or mismatch, independent of the consumer's import view.
+    pub(super) stock_helpers: FxHashMap<(Name, Name, HelperPhase), Result<Vec<Name>, String>>,
     /// Stock's builds of imports leap built whose auxiliary definitions were compared ([`stock_olean`]), by import, or
     /// why one is not read.
     pub(super) stock_oleans: FxHashMap<Name, Result<crate::elab::lean_meta::StockOlean, String>>,
@@ -3763,7 +3763,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     stages.parse += delta(crate::instr::raw(), i0);
     cx.e.new_file(name, header.to_syntax().has_atom("module"));
     cx.e.file_text = fe.file.src.clone();
-    cx.e.file_lines.clone_from(&fe.file.lines);
+    (*cx.e.file_lines).clone_from(&fe.file.lines);
     let drain_pending_begin = |cx: &mut Cx| {
         if let Some(kernel) = &mut cx.e.m.kernel
             && let Err(RequestError::Irreversible(why)) = kernel.begin_module_finish()
@@ -3862,17 +3862,20 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
     // messages have errors fails, at its first.
     let mut first_error: Option<Status> = None;
-    let mut pending_lints = super::completion::CommandQueue::default();
     let lint_mode = std::env::var("LEAP_TEST_LINT_MODE");
+    let reader_available = matches!(lint_mode.as_deref(), Ok("worker"));
+    let mut pipeline = CommandPipeline {
+        proofs: Proofs::new(), pending_lints: Default::default(), lints: LintResults::default(),
+    };
+    pipeline.lints.trace = reader_available;
+    let mut last_prepared = None;
     let mut line_pos: usize = 0;
     let mut line_num: usize = 1;
     macro_rules! flush_pending_lint {
         () => { flush_pending_lint!(true) };
-        ($all:expr) => {
-            while let Some((through, pending)) = pending_lints.pop_due(e.m.kernel.as_ref(), $all) {
-                if let Err(status) = flush_driver_pending_lint(e, through, pending, &mut consts, &mut first_error, stages) {
-                    return first_error.unwrap_or(status);
-                }
+        ($barrier:expr) => {
+            if let Err(status) = pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, $barrier) {
+                return first_error.unwrap_or(status);
             }
         };
     }
@@ -3912,7 +3915,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         let errors = e.command_logged_errors();
         if first_error.is_none() && !errors.is_empty() {
-            first_error = Some(Status::Failed { stage: "parse", command: Some(k), line: Some(line_num), kind: None, reason: errors.join("\n") });
+            flush_pending_lint!();
+            first_error.get_or_insert(Status::Failed { stage: "parse", command: Some(k), line: Some(line_num), kind: None, reason: errors.join("\n") });
         }
         if Frontend::is_eoi(&cx.ps, &stx) {
             flush_pending_lint!();
@@ -3933,11 +3937,45 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             break;
         }
-        if !pending_lints.is_empty() {
-            let barrier = e.lints_in_place() || !e.is_overlap_safe_command(&stx);
+        // An ordinary linter can update an imported IO.Ref. Commands
+        // that can observe linter effects wait for the checked reports.
+        let candidate = !pipeline.proofs.unavailable && !reader_available && !profiling && stop_after.is_none()
+            && e.m.kernel.is_some() && !crate::tactic_dump::enabled() && !e.lints_in_place()
+            && e.proof_candidate(&stx);
+        let proof_command = candidate && pipeline.proofs.admit(start, text.len());
+        let outstanding = !pipeline.pending_lints.is_empty() || !pipeline.lints.running.is_empty() || !pipeline.proofs.pending.is_empty();
+        // An admitted declaration macro can expand while earlier proofs
+        // run. Its command elaborator still waits unless the expansion is
+        // itself a single theorem.
+        let barrier = !proof_command && !pipeline.proofs.pending.is_empty()
+            || (outstanding || last_prepared.is_some()) && (e.lints_in_place()
+                || !proof_command && !e.is_overlap_safe_command(&stx));
+        if let Some(work) = last_prepared.take() && !barrier { pipeline.lints.admission.observe(work); }
+        if pipeline.lints.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { pipeline.lints.unavailable = true; }
+        let concurrent = reader_available && !pipeline.lints.unavailable && (pipeline.lints.trace || pipeline.lints.admission.admit(start, text.len()));
+        if outstanding {
             if !barrier && !matches!(lint_mode.as_deref(), Ok("defer")) && let Some(kernel) = &mut e.m.kernel {
                 // A failed check is reported by the command that submitted it.
                 let _ = kernel.poll_checks();
+            }
+            // Decide after parsing the successor, before it elaborates.
+            // There is nothing to overlap at an observation boundary. Keep
+            // that version local rather than publishing and then waiting.
+            if !barrier && reader_available && let Some(pending) = pipeline.pending_lints.last_mut()
+                && pending.report.cmd_idx + 1 == k && matches!(pending.target, LintTarget::Owner)
+            {
+                if concurrent && (pipeline.lints.trace || pipeline.lints.admission.attempts.probe()) {
+                    // A runtime-local resource keeps this command on the owner.
+                    let input = lint_worker::Input::capture(e, &pending.lint);
+                    pipeline.lints.admission.attempts.published(input.is_ok());
+                    match input {
+                        Ok(input) => pending.target = LintTarget::Reader(input),
+                        Err(reason) => {
+                            pipeline.lints.refused_capture += 1;
+                            if pipeline.lints.trace { eprintln!("linter reader declined: capture refused: {reason}"); }
+                        }
+                    }
+                }
             }
             flush_pending_lint!(barrier);
         }
@@ -3953,6 +3991,38 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         let top_ref = stx.to_syntax();
         let mut cmd_const_names: Vec<crate::name::Name> = Vec::new();
         let mut captured_lint: Option<DriverPendingLint> = None;
+        let mut scheduled = None;
+        let mut proof_records = Vec::new();
+        if proof_command && !pipeline.proofs.unavailable && pipeline.proofs.lane.is_none() {
+            let proof_width = pipeline.proofs.width;
+            match crate::elab::lean_meta::Lane::pool(e, proof_width, pipeline.proofs.forced) {
+                Ok(lane) => {
+                    // A standalone build has no zygote to shed the pages
+                    // touched by initialization. Before the readers begin
+                    // allocating, keep just the working set they fault in.
+                    if drop_export_after_start {
+                        crate::elab::lean_meta::release_startup_pages(e);
+                        crate::elab::lean_meta::release_image_pages(e);
+                        e.m.env.release_mapped_pages();
+                    }
+                    pipeline.proofs.lane = Some(std::rc::Rc::new(lane));
+                    pipeline.proofs.window = 2 * proof_width;
+                }
+                Err(lint_worker::Decline::Capture(reason)) => {
+                    if pipeline.proofs.forced { eprintln!("proof reader: capture refused: {reason}"); }
+                    pipeline.proofs.slots.clear();
+                    pipeline.proofs.unavailable = true;
+                }
+                Err(reason) => {
+                    flush_pending_lint!();
+                    return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k),
+                        line: Some(cmd_line), kind, reason: format!("proof reader: {reason}") });
+                }
+            }
+        }
+        if proof_command && pipeline.proofs.lane.is_none() {
+            flush_pending_lint!();
+        }
         crate::tactic_dump::enter_command(e, &top_ref);
         e.enter_top_level_command(&stx, &fe.file.src);
         e.suppress_elab_errors = stx.has_missing() && e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
@@ -3972,7 +4042,31 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // A deriving handler's command runs in the namespace and visibility that generated it.
             e.info_readers += 1;
             e.defer_task_logs = true;
-            let r = e.run_handler_command(cmd, hscope);
+            let mut failed = None;
+            let readers = if hscope.is_none() && candidate {
+                if proof_command { pipeline.proofs.lane.clone() }
+                else {
+                    if pipeline.proofs.width == 0 { e.proof_nodes = Some(0); }
+                    None
+                }
+            } else { None };
+            let mut finish = |e: &mut crate::elab::Elab<crate::meta::Meta>| {
+                pipeline.finish_due(e, &cx.unloaded, stages, &mut consts, &mut first_error, true)
+                    .map_err(|status| {
+                        failed = Some(status);
+                        crate::meta::Ex::abort()
+                    })
+            };
+            let schedule = match readers {
+                Some(readers) => crate::elab::command::Schedule::Theorem { readers, finish: &mut finish },
+                None => crate::elab::command::Schedule::Ordered,
+            };
+            let r = e.run_handler_command(cmd, hscope, schedule);
+            if let Some(nodes) = e.proof_nodes.take() { pipeline.proofs.admission.observe(nodes); }
+            if let Some(proof) = e.scheduled_proof.take() {
+                assert!(scheduled.is_none());
+                scheduled = Some(proof);
+            }
             e.defer_task_logs = false;
             e.info_readers -= 1;
             let (fe_back, ps_back, entries_back) = e.parser_frontend.take().expect("command parser")
@@ -3980,8 +4074,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             fe = fe_back;
             cx.ps.put(ps_back);
             parser_entries = entries_back;
+            if let Some(status) = failed { return first_error.unwrap_or(status); }
             let r = if todo.is_empty() && e.effects.commands.is_empty() {
-                let uses = e.record_used_syntax_kinds(&stx, &cx.ps.builtin.kinds);
+                let uses = e.record_used_syntax_kinds(&top_ref, &cx.ps.builtin.kinds);
                 r.and(uses)
             } else { r };
             stages.elaborated(i0, meta0, workers0);
@@ -4031,22 +4126,28 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
                 let all: Vec<crate::name::Name> = cmd_const_names.iter().copied().chain(e.effects.consts.iter().map(|c| c.name)).collect();
-                let async_lint = !lint_in_place
-                    && !all.is_empty()
+                // Until the last reply, all async linters go to the
+                // same reader in source order. A non-declaring command
+                // then has the same kernel prerequisite as its predecessor.
+                let pending_reader = concurrent && (!pipeline.pending_lints.is_empty() || !pipeline.lints.running.is_empty());
+                let async_lint = scheduled.is_some() || !lint_in_place
+                    && (pending_reader || !all.is_empty())
                     && !terminal
                     && stop_after.is_none()
                     && !crate::tactic_dump::enabled()
                     && !e.has_pending_lean_tasks()
                     && e.m.kernel.is_some();
-                let can_defer = async_lint && !profiling
-                    && (!e.m.kernel_pending.is_empty()
+                let can_defer = scheduled.is_some() || async_lint && !profiling
+                    && (pending_reader
+                        || !e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 stages.elaborated(i0, meta0, workers0);
                 let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
                 if async_lint {
+                    if can_defer && scheduled.is_none() && !pipeline.proofs.pending.is_empty() { flush_pending_lint!(); }
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
-                    if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
+                    if scheduled.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
                         flush_pending_lint!();
                         return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
                     }
@@ -4063,11 +4164,16 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                     };
                     if let Some(prepared) = prepared {
+                        if reader_available && !concurrent {
+                            last_prepared = Some((fe.file.pos as usize).saturating_sub(start));
+                        }
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
                         let ready = match lint_mode.as_deref() {
                             _ if !can_defer => Ok(true),
+                            _ if scheduled.is_some() => Ok(false),
                             Ok("defer") => Ok(false),
                             Ok("sync") => kernel.finish().map(|()| true),
+                            _ if concurrent => Ok(false),
                             _ => kernel.poll_checks(),
                         };
                         match ready {
@@ -4075,11 +4181,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                             Ok(false) => match e.capture_pending_lint(&top_ref, all.clone(), prepared) {
                                 Ok(lint) => {
                                     captured_lint = Some(DriverPendingLint {
-                                        lint,
-                                        cmd_idx: k,
-                                        cmd_line,
-                                        kind: kind.clone(),
-                                        from_handler: !std::rc::Rc::ptr_eq(&text, &fe.file.src),
+                                        lint, target: LintTarget::Owner, recycle: None,
+                                        report: CommandReport {
+                                            cmd_idx: k,
+                                            cmd_line,
+                                            kind: kind.clone(),
+                                            from_handler: !std::sync::Arc::ptr_eq(&text, &fe.file.src),
+                                        },
                                     });
                                 }
                                 Err(x) => {
@@ -4155,10 +4263,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             if first_error.is_none() && !errors.is_empty() {
                 let mut reason = errors.join("\n");
-                if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
+                if !std::sync::Arc::ptr_eq(&text, &fe.file.src) {
                     reason = format!("{reason} (in a deriving handler's command)");
                 }
-                first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
+                first_error.get_or_insert(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind: kind.clone(), reason });
             }
             if let Err(x) = e.add_no_index_records() {
                 let reason = message(e, x);
@@ -4175,8 +4283,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             }
             cmd_const_names.extend(effects.consts.iter().map(|c| c.name));
             consts.extend(effects.consts);
-            e.module_records.extend(effects.entries.into_records());
-            let handler: std::rc::Rc<str> = "".into();
+            if scheduled.is_some() {
+                proof_records.extend(effects.entries.into_records());
+            } else {
+                e.module_records.extend(effects.entries.into_records());
+            }
+            let handler: std::sync::Arc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
             }
@@ -4186,20 +4298,30 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if crate::tactic_dump::enabled() {
             if crate::tactic_dump::done(fe.file.pos) {
                 let refs: Vec<_> = consts.iter().collect();
-                let bin = super::write::Writer::module_in(&e.m.st, &e.m.env, &refs, &e.m.env.structural);
+                let bin = super::write::Writer::module_in(&e.m.st, &e.m.env, &refs, &e.m.env.tables.structural);
                 std::fs::write(cx.out.join("command.bin"), bin).expect("diagnostic command terms");
                 return Status::Probed;
             }
             if terminal { break; }
             continue;
         }
-        if let Some(captured) = captured_lint {
+        if let Some(proof) = scheduled {
+            let Some(lint) = captured_lint else {
+                flush_pending_lint!();
+                return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind,
+                    reason: "a scheduled proof needs a deferred command".into() });
+            };
+            let at = consts.iter().rposition(|c| matches!(c.kind, crate::env::Kind::Thm { value: crate::env::LazyExpr::Pending(_), .. }))
+                .expect("published theorem");
+            e.reserve_deferred_messages();
+            pipeline.proofs.push(ProofCommand { proof, lint, at, records: proof_records, heap_start, kernel: std::mem::take(&mut e.m.kernel_pending) });
+        } else if let Some(captured) = captured_lint {
             if let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
                 flush_pending_lint!();
                 return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
             e.reserve_deferred_messages();
-            pending_lints.push(e.m.kernel.as_ref(), heap_start, captured);
+            pipeline.pending_lints.push(e.m.kernel.as_ref(), heap_start, captured);
         } else {
             let submits = !e.m.kernel_pending.is_empty();
             if stop_after.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -4242,6 +4364,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if stop_after.is_some() {
         return first_error.unwrap_or(Status::Failed { stage: "verify", command: None, line: None, kind: None, reason: "the module ends before the command to stop after".into() });
     }
+    let mut order = std::mem::take(&mut pipeline.proofs.order);
+    drop(pipeline);
     let meta0 = meta_instructions();
     let workers0 = (crate::instr::background(), crate::instr::tools());
     let i0 = crate::instr::raw();
@@ -4282,11 +4406,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let mut entries = std::mem::take(&mut e.module_records);
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     // Extra dependencies come from the final environment: Lean commands may replace their extension state.
-    entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
-    match e.extra_mod_uses_for_export() {
-        Ok(uses) => entries.extend(uses.into_iter().rev().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta })),
+    let uses = match e.extra_mod_uses_for_export(&mut order) {
+        Ok(uses) => uses,
         Err(error) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason: message(e, error) },
-    }
+    };
+    entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
+    entries.extend(uses.into_iter().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta }));
     let entries = module_records(e, entries, &own);
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
@@ -4318,7 +4443,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     }
     let i0 = crate::instr::raw();
     let names: Vec<crate::name::Name> = refs.iter().map(|c| c.name).collect();
-    let region = crate::elab::lean_meta::export_module_entries(&mut cx.e, &names);
+    let region = crate::elab::lean_meta::export_module_entries(&mut cx.e, &names, &order);
     stages.write += delta(crate::instr::raw(), i0);
     startup_phase("module export entries", &mut mod_phase);
     if !refs.is_empty() {
@@ -4368,17 +4493,22 @@ fn kernel_refusals(e: &mut crate::elab::Elab<crate::meta::Meta>, consts: &mut Ve
 /// `MapDeclarationExtension`, takes entries only for the module's own declarations.
 fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crate::record::Record>,
     own: &rustc_hash::FxHashSet<crate::name::Name>) -> Vec<crate::record::Record> {
-    use crate::record::{Record, Tag};
+    use crate::record::Record;
     let mut last_reducibility = rustc_hash::FxHashMap::default();
     let mut last_decl_range = rustc_hash::FxHashMap::default();
     for (i, rec) in records.iter().enumerate() {
         match rec {
-            Record::Reducibility { name, scope: None, .. } if own.contains(name) => { last_reducibility.insert(*name, i); }
+            Record::Reducibility { name, scope: None, .. } if own.contains(name) => {
+                // Two proofs can demand the same realization. Replaying
+                // its unchanged status does not move its registration.
+                let first = last_reducibility.entry(*name).or_insert(i);
+                if records[*first] != *rec { *first = i; }
+            }
             Record::DeclRanges { name, .. } => { last_decl_range.insert(*name, i); }
             _ => {}
         }
     }
-    let mut keyed_entries = rustc_hash::FxHashSet::default();
+    let mut keyed_entries = rustc_hash::FxHashMap::default();
     let mut entries = Vec::with_capacity(records.len());
     for (i, mut rec) in records.into_iter().enumerate() {
         match &mut rec {
@@ -4400,82 +4530,416 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
             }
             _ => {}
         }
-        // Map and tag extensions export one registration when separate branches realize the same declaration.
-        let keyed = matches!(rec, Record::CongrKinds { .. } | Record::FunIndInfo { .. } | Record::MethodSpecs { .. }
-            | Record::Tag(Tag::Defeq | Tag::BackwardDefeq | Tag::MatchPattern, _));
-        if !keyed || keyed_entries.insert(rec.to_json(&elab.m.st.names).to_string()) {
-            entries.push(rec);
+        if let Some(key) = rec.declaration_key() {
+            if let Some(&j) = keyed_entries.get(&key) && entries[j] == rec { continue; }
+            keyed_entries.insert(key, entries.len());
         }
+        entries.push(rec);
     }
     entries
 }
 
-/// The data needed to report one command's diagnostics when its kernel prefix completes.
+use crate::elab::lean_meta::{HelperPhase, StockCode, lint_worker};
+
+struct ProofCommand {
+    proof: crate::elab::lean_meta::proof_worker::Pending,
+    lint: DriverPendingLint,
+    at: usize,
+    records: Vec<crate::record::Record>,
+    heap_start: usize,
+    kernel: crate::shared::Shared<Vec<crate::name::Name>>,
+}
+
+/// Outstanding command work advances in source order. The same completion
+/// boundary serves a parsed command and a command reached by macro expansion.
+struct CommandPipeline {
+    proofs: Proofs,
+    pending_lints: super::completion::CommandQueue<DriverPendingLint>,
+    lints: LintResults,
+}
+
+impl CommandPipeline {
+    fn finish_due(
+        &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages,
+        consts: &mut Vec<crate::env::Const>, first_error: &mut Option<Status>, barrier: bool,
+    ) -> Result<(), Status> {
+        self.proofs.finish_due(e, unloaded, stages, consts, &mut self.pending_lints, barrier)?;
+        while let Some((through, pending)) = self.pending_lints.pop_due(e.m.kernel.as_ref(), barrier) {
+            self.lints.dispatch(e, through, pending, consts, first_error, stages)?;
+        }
+        while self.lints.running.front_mut().is_some_and(|job| barrier || job.reply.ready()) {
+            self.lints.finish_one(e, first_error)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Proofs {
+    forced: bool,
+    unavailable: bool,
+    width: usize,
+    admission: super::completion::ProofAdmission,
+    lane: Option<std::rc::Rc<crate::elab::lean_meta::Lane>>,
+    slots: Vec<recovery::PoolSlot>,
+    pending: std::collections::VecDeque<ProofCommand>,
+    order: crate::elab::lean_meta::ExportOrder,
+    window: usize,
+    max_pending: usize,
+    completed: usize,
+    resumed: usize,
+    refused_results: usize,
+}
+
+impl Proofs {
+    fn new() -> Self {
+        let mut proofs = Self::default();
+        match std::env::var("LEAP_TEST_PROOF_WORKERS").as_deref() {
+            Ok("auto") => proofs.unavailable = recovery::module_width() < 3,
+            Err(_) => proofs.unavailable = true,
+            Ok(n) => {
+                proofs.width = n.parse().expect("LEAP_TEST_PROOF_WORKERS is auto or a reader count");
+                proofs.unavailable = proofs.width == 0;
+                proofs.forced = proofs.width != 0;
+            }
+        }
+        proofs
+    }
+
+    fn admit(&mut self, start: usize, total: usize) -> bool {
+        if let Some(lane) = &self.lane { return !lane.retired(); }
+        if self.width != 0 { return true; }
+        if !self.admission.ready(start, total) { return false; }
+        let limit = recovery::module_width();
+        let mut count = super::completion::proof_readers(limit, super::checkpoint::available_memory());
+        if recovery::in_lane() {
+            self.slots = recovery::proof_slots(limit, count);
+            count = self.slots.len();
+        }
+        // One reader still serializes the whole sequence of bodies.
+        self.admission.attempts.published(count >= 2);
+        if count < 2 {
+            self.slots.clear();
+            return false;
+        }
+        self.width = count;
+        true
+    }
+
+    fn push(&mut self, command: ProofCommand) {
+        self.pending.push_back(command);
+        self.max_pending = self.max_pending.max(self.pending.len());
+    }
+
+    /// Proofs produce declarations and task logs. Only the owner submits
+    /// checks, in source order, and attaches their receipts to command lints.
+    fn finish_due(
+        &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, unloaded: &Option<String>, stages: &mut Stages,
+        consts: &mut Vec<crate::env::Const>, lints: &mut super::completion::CommandQueue<DriverPendingLint>,
+        barrier: bool,
+    ) -> Result<(), Status> {
+        loop {
+            let full = self.pending.len() >= self.window;
+            let Some(front) = self.pending.front_mut() else {
+                if self.lane.as_ref().is_some_and(|lane| lane.retired()) {
+                    self.unavailable = true;
+                    self.lane.take();
+                    self.slots.clear();
+                }
+                return Ok(());
+            };
+            if !barrier && !full && lean_rt::obj::small_object_reserved().saturating_sub(front.heap_start) < (8 << 20)
+                && !front.proof.ready() { return Ok(()); }
+            let ProofCommand { proof, mut lint, at, records, heap_start, kernel } = self.pending.pop_front().unwrap();
+            // The body occupies its own position in the module's extension
+            // log, after its header and before the declaration attributes.
+            let mut records = records.into_iter();
+            e.module_records.extend(records.by_ref().take(proof.header_records));
+            let mut outer = std::mem::replace(&mut e.m.kernel_pending, kernel);
+            let signature = proof.index;
+            let header = proof.header_revision;
+            let before = crate::elab::lean_meta::record_revision();
+            let finished = proof.finish(e, &mut lint.lint).map_err(|reason| lint.report.failure(reason))?;
+            self.order.proof(header, before, crate::elab::lean_meta::record_revision());
+            self.resumed += usize::from(finished.recycle.is_none());
+            self.refused_results += usize::from(finished.refused_result);
+            let mut result = finished.published;
+            lint.recycle = finished.recycle;
+            e.module_records.append(&mut result.records);
+            e.module_records.extend(records);
+            e.module_records.extend(result.no_index);
+            // Realizations race with attributes and later headers. Use
+            // the owner's one installation, moving its still-unsubmitted
+            // check and module entry to the earliest producer's position.
+            for reuse in result.reused.into_iter().rev() {
+                let (name, position, from) = (reuse.name, reuse.position, reuse.check_at);
+                let mut pending_check = true;
+                if let Some(i) = e.m.kernel_pending.get(from..).and_then(|xs| xs.iter().position(|&n| n == name)) {
+                    e.m.kernel_pending.remove(from + i);
+                } else if let Some((later, i)) = self.pending.iter_mut().find_map(|later| {
+                    let i = later.kernel.iter().position(|&n| n == name)?;
+                    Some((later, i))
+                }) {
+                    if i < later.proof.kernel_position { later.proof.kernel_position -= 1; }
+                    later.kernel.remove(i);
+                } else if let Some(i) = outer.iter().position(|&n| n == name) {
+                    outer.remove(i);
+                } else {
+                    pending_check = false;
+                }
+                let declaration = if let Some(i) = consts[at + 1..].iter().position(|c| c.name == name) {
+                    let index = at + 1 + i;
+                    for next in &mut self.pending {
+                        if next.at > index { next.at -= 1; }
+                    }
+                    consts.remove(index)
+                } else {
+                    let Some(i) = e.effects.consts.iter().position(|c| c.name == name) else {
+                        assert!(!pending_check, "pending realization");
+                        continue;
+                    };
+                    e.effects.consts.remove(i)
+                };
+                if pending_check { e.m.kernel_pending.insert(from, name); }
+                result.constants.insert(position, declaration);
+            }
+            if let Some(kernel) = &mut e.m.kernel {
+                kernel.order_proof(&e.m.env, signature, &result.constants);
+            }
+            let added = result.constants.len() - 1;
+            for next in &mut self.pending { next.at += added; }
+            consts.splice(at..=at, result.constants);
+            submit_declarations(&mut e.m, unloaded, stages).map_err(|reason| Status::Failed {
+                stage: "check", command: None, line: None, kind: None, reason,
+            })?;
+            e.m.kernel_pending = outer;
+            self.completed += 1;
+            lints.push(e.m.kernel.as_ref(), heap_start, lint);
+        }
+    }
+}
+
+impl Drop for Proofs {
+    fn drop(&mut self) {
+        if self.forced && (self.lane.is_some() || self.completed != 0) {
+            eprintln!("proof reader: completed={} resumed={} max_pending={} result_refused={}",
+                self.completed.saturating_sub(self.resumed), self.resumed, self.max_pending, self.refused_results);
+        }
+    }
+}
+
+enum LintTarget {
+    Owner,
+    Reader(lint_worker::Input),
+}
+
 struct DriverPendingLint {
     lint: crate::elab::lean_meta::PendingCommandLint,
+    target: LintTarget,
+    report: CommandReport,
+    recycle: Option<crate::elab::lean_meta::proof_worker::Recycle>,
+}
+
+struct CommandReport {
     cmd_idx: usize,
     cmd_line: usize,
     kind: Option<String>,
     from_handler: bool,
 }
 
-fn flush_driver_pending_lint(
-    e: &mut crate::elab::Elab<crate::meta::Meta>,
-    through: crate::kernel::worker::CheckId,
-    pending: DriverPendingLint,
-    consts: &mut Vec<crate::env::Const>,
-    first_error: &mut Option<Status>,
-    stages: &mut Stages,
-) -> Result<(), Status> {
-    let i0 = crate::instr::count_with_workers();
-    let refusals = match &mut e.m.kernel {
-        Some(kernel) => {
-            if let Err(reason) = kernel.finish_through(through) {
-                stages.check += delta(crate::instr::count_with_workers(), i0);
-                return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+impl CommandReport {
+    fn failure(&self, reason: String) -> Status {
+        Status::Failed {
+            stage: "elaborate", command: Some(self.cmd_idx), line: Some(self.cmd_line),
+            kind: self.kind.clone(), reason,
+        }
+    }
+
+    fn complete(
+        self,
+        e: &mut crate::elab::Elab<crate::meta::Meta>,
+        log: crate::elab::log::RenderedLog,
+        first_error: &mut Option<Status>,
+    ) {
+        let errors = e.record_deferred_command_messages(log);
+        if first_error.is_none() && !errors.is_empty() {
+            let mut reason = errors.join("\n");
+            if self.from_handler {
+                reason = format!("{reason} (in a deriving handler's command)");
             }
-            kernel.take_refusals_of(&e.m.st, &pending.lint.all)
+            *first_error = Some(self.failure(reason));
         }
-        None => Vec::new(),
-    };
-    stages.check += delta(crate::instr::count_with_workers(), i0);
-    let refusals = e.filter_realized_kernel_refusals(refusals);
-    if !refusals.is_empty() {
-        e.apply_refusal_fallbacks(&refusals, consts);
     }
-    let meta0 = meta_instructions();
-    let workers0 = (crate::instr::background(), crate::instr::tools());
-    let i0 = crate::instr::raw();
-    let ran = e.run_deferred_lint(pending.lint, refusals, false);
-    stages.elaborated(i0, meta0, workers0);
-    let (msgs, extra_errors) = match ran {
-        Ok(res) => res,
-        Err(x) => {
-            let reason = message(e, x);
-            return Err(Status::Failed {
-                stage: "elaborate",
-                command: Some(pending.cmd_idx),
-                line: Some(pending.cmd_line),
-                kind: pending.kind,
-                reason,
-            });
+}
+
+/// Kernel receipts are a prerequisite for dispatch. The replies advance in
+/// command order even when a command has to run in the current runtime.
+#[derive(Default)]
+struct LintResults {
+    admission: super::completion::ReaderAdmission,
+    trace: bool,
+    unavailable: bool,
+    lane: Option<crate::elab::lean_meta::Lane>,
+    running: std::collections::VecDeque<RunningLint>,
+    completed_reader: usize,
+    refused_capture: usize,
+    retired_reader: usize,
+    failed_reader: usize,
+    start_decline: Option<lint_worker::Decline>,
+}
+
+struct RunningLint {
+    report: CommandReport,
+    reply: lint_worker::Reply,
+    fallback: crate::elab::lean_meta::PendingCommandLint,
+    heap: usize,
+}
+
+impl Drop for LintResults {
+    fn drop(&mut self) {
+        if self.trace {
+            eprintln!("command reader jobs: completed={} capture_refused={} retired={} unexpected={}",
+                self.completed_reader, self.refused_capture, self.retired_reader, self.failed_reader);
         }
-    };
-    let errors = e.record_deferred_command_messages(msgs, extra_errors);
-    if first_error.is_none() && !errors.is_empty() {
-        let mut reason = errors.join("\n");
-        if pending.from_handler {
-            reason = format!("{reason} (in a deriving handler's command)");
-        }
-        *first_error = Some(Status::Failed {
-            stage: "elaborate",
-            command: Some(pending.cmd_idx),
-            line: Some(pending.cmd_line),
-            kind: pending.kind,
-            reason,
-        });
     }
-    Ok(())
+}
+
+impl LintResults {
+    fn decline(&mut self, reason: &lint_worker::Decline) {
+        match reason {
+            lint_worker::Decline::Capture(_) => self.refused_capture += 1,
+            lint_worker::Decline::Retired(_) => self.retired_reader += 1,
+            lint_worker::Decline::Unexpected(_) => self.failed_reader += 1,
+        }
+    }
+
+    /// Start one reader for the module while admission permits it.
+    fn ensure_reader(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>) {
+        if self.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) { self.unavailable = true; }
+        if self.lane.is_none() && !self.unavailable {
+            match crate::elab::lean_meta::Lane::start(e) {
+                Ok(lane) => self.lane = Some(lane),
+                Err(reason) => {
+                    self.decline(&reason);
+                    if self.trace { eprintln!("command reader unavailable: {reason}"); }
+                    self.unavailable = true;
+                    self.start_decline = Some(reason);
+                }
+            }
+        }
+    }
+
+    fn finish_one(
+        &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, first_error: &mut Option<Status>,
+    ) -> Result<(), Status> {
+        let RunningLint { report, reply, fallback, .. } = self.running.pop_front().expect("an unfinished command");
+        let log = match reply.finish(e) {
+            Ok(log) => {
+                self.completed_reader += 1;
+                log
+            }
+            Err(reason) => {
+                self.decline(&reason);
+                self.unavailable = true;
+                if self.trace { eprintln!("linter reader declined: {reason}"); }
+                if self.trace && matches!(reason, lint_worker::Decline::Unexpected(_)) {
+                    return Err(report.failure(reason.to_string()));
+                }
+                let (messages, extra) = e.run_deferred_lint(fallback, vec![], false)
+                    .map_err(|x| report.failure(message(e, x)))?;
+                crate::elab::Elab::<crate::meta::Meta>::render_log(messages, extra)
+            }
+        };
+        report.complete(e, log, first_error);
+        Ok(())
+    }
+
+    fn drain(
+        &mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, first_error: &mut Option<Status>,
+    ) -> Result<(), Status> {
+        while !self.running.is_empty() { self.finish_one(e, first_error)?; }
+        Ok(())
+    }
+
+    fn dispatch(
+        &mut self,
+        e: &mut crate::elab::Elab<crate::meta::Meta>,
+        through: crate::kernel::worker::CheckId,
+        pending: DriverPendingLint,
+        consts: &mut Vec<crate::env::Const>,
+        first_error: &mut Option<Status>,
+        stages: &mut Stages,
+    ) -> Result<(), Status> {
+        let i0 = crate::instr::count_with_workers();
+        let refusals = match &mut e.m.kernel {
+            Some(kernel) => {
+                if let Err(reason) = kernel.finish_through(through) {
+                    stages.check += delta(crate::instr::count_with_workers(), i0);
+                    self.drain(e, first_error)?;
+                    return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
+                }
+                kernel.take_refusals_of(&e.m.st, &pending.lint.frame.all)
+            }
+            None => Vec::new(),
+        };
+        stages.check += delta(crate::instr::count_with_workers(), i0);
+        let refusals = e.filter_realized_kernel_refusals(refusals);
+        let DriverPendingLint { lint, target, report, recycle: _recycle } = pending;
+        if refusals.is_empty() && let LintTarget::Reader(input) = target {
+            self.ensure_reader(e);
+            if self.trace && let Some(lint_worker::Decline::Unexpected(reason)) = &self.start_decline {
+                return Err(report.failure(format!("command reader failed: {reason}")));
+            }
+            if !self.unavailable && self.lane.is_some() {
+                // The kernel window bounds speculative declarations. These commands have already passed it.
+                // Allow small commands to run ahead of a slow linter until they grow the retained heap.
+                const GROWTH: usize = 8 << 20;
+                const MAX_REPORTS: usize = 64;
+                while self.running.front_mut().is_some_and(|oldest| oldest.reply.ready()
+                    || lean_rt::obj::small_object_reserved().saturating_sub(oldest.heap) >= GROWTH)
+                    || self.running.len() >= MAX_REPORTS
+                {
+                    self.finish_one(e, first_error)?;
+                }
+                if self.unavailable || self.lane.as_ref().is_some_and(crate::elab::lean_meta::Lane::retired) {
+                    self.unavailable = true;
+                } else {
+                    let lane = self.lane.as_ref().expect("a running reader");
+                    match input.submit(e, lane, lint.clone()) {
+                        Ok(reply) => {
+                            if self.trace {
+                                eprintln!("linter worker: {}:{}", e.m.st.names.display(e.module), report.cmd_idx);
+                            }
+                            self.running.push_back(RunningLint {
+                                report, reply, fallback: lint, heap: lean_rt::obj::small_object_reserved(),
+                            });
+                            return Ok(());
+                        }
+                        Err(reason) => {
+                            self.decline(&reason);
+                            self.unavailable = true;
+                            if self.trace { eprintln!("linter reader declined: {reason}"); }
+                            if self.trace && matches!(reason, lint_worker::Decline::Unexpected(_)) {
+                                return Err(report.failure(reason.to_string()));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.drain(e, first_error)?;
+        if !refusals.is_empty() {
+            e.apply_refusal_fallbacks(&refusals, consts);
+        }
+        let meta0 = meta_instructions();
+        let workers0 = (crate::instr::background(), crate::instr::tools());
+        let i0 = crate::instr::raw();
+        let ran = e.run_deferred_lint(lint, refusals, false);
+        stages.elaborated(i0, meta0, workers0);
+        let (msgs, extra) = ran.map_err(|x| report.failure(message(e, x)))?;
+        report.complete(e, crate::elab::Elab::<crate::meta::Meta>::render_log(msgs, extra), first_error);
+        Ok(())
+    }
 }
 
 /// Run the linters of the file command synchronously, waiting for
@@ -4639,10 +5103,10 @@ pub(super) fn forget_since(meta: &mut crate::meta::Meta, start: usize) {
             meta.env.forget(n);
         }
         meta.env.unlist(n, |i| i < start);
-        meta.env.wf.remove(&n);
-        meta.env.structural.remove(&n);
-        meta.env.wf_lazy.remove(&n);
-        meta.env.structural_lazy.remove(&n);
+        meta.env.tables.wf.remove(&n);
+        meta.env.tables.structural.remove(&n);
+        meta.env.tables.wf_lazy.remove(&n);
+        meta.env.tables.structural_lazy.remove(&n);
     }
     meta.kernel_pending.clear();
 }
@@ -4797,6 +5261,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
 {
     let mod_name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
     let ours = cx.e.m.modules.as_ref().expect("the build's modules").index(mod_name).expect("a project module");
+    let revision = cx.e.m.env.revision();
     let stand_in_mod = enter_stand_in(cx, m, start);
     let attempt = (|| -> Result<(String, Vec<(std::path::PathBuf, crate::artifact::Hash)>), OleanError> {
         let files = crate::elab::lean_meta::StockFiles::of(olean).map_err(OleanError::retryable)?;
@@ -4853,8 +5318,7 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     let retryable = matches!(attempt, Err(OleanError::Retryable { .. }));
     if retryable || (attempt.is_ok() && rollback_after_store) {
         crate::elab::lean_meta::drop_records(m);
-        forget_since(&mut cx.e.m, start);
-        cx.e.m.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in_mod, ours, start);
+        rollback_olean(&mut cx.e.m, revision, start, stand_in_mod, ours);
         if retryable {
             enter_module(cx, m);
         }
@@ -4865,6 +5329,19 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
         cx.e.m.entries_changed();
     }
     attempt
+}
+
+/// A conversion may shadow a realization in an unrelated module. Restore the exact
+/// index the lane inherited so the next sibling can adopt its imports' realizations.
+/// `install_stand_in` restores the recursion tables separately.
+fn rollback_olean(meta: &mut crate::meta::Meta, revision: usize, start: usize, stand_in: u32, ours: u32) {
+    meta.env.select(revision);
+    for i in start..meta.env.len() {
+        let n = meta.env.name_at(i);
+        meta.env.unlist(n, |j| j < start);
+    }
+    meta.kernel_pending.clear();
+    meta.modules.as_mut().expect("the build's modules").rollback_stand_in(stand_in, ours, start);
 }
 
 fn olean_fault_matches(phase: &str, module: &str) -> bool {
@@ -4898,15 +5375,11 @@ fn olean_error_fault(phase: &str, module: &str) -> Result<(), String> {
 /// theirs, and an auxiliary definition only when it is stock's ([`same_auxiliaries`]).
 ///
 /// Their compiled code is leap's compiler's. A function the module's compiled code calls (its IR declarations', less
-/// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]), not by
-/// its name: one no import defines is refused; one an import leap built defines is taken only when it is the compiled
-/// code of a declaration of that import that is not auxiliary or is stock's, its reduced-arity form (`_redArg`) or a
-/// boxed form of either ([`compiled_form`]), which leap's build of the import compiled to the interface stock's build of it did, which stock compiled the
-/// call against ([`same_interfaces`]). A function their compiler made otherwise (`_lambda_N`, `_closed_N`, a
-/// specialization `f._at_.g.spec_N` whatever `f` is) stock's compiler may have made and named apart. Its compiler data
-/// (exported LCNF bodies and its specialisation cache), which leap's compiler takes for an importer, is held to the
-/// same: what it names of an import leap built is a declaration of that import that is not auxiliary or is stock's, or
-/// a reduced-arity or boxed form of one at stock's interface.
+/// its own) is classified by the import whose compiled code defines it ([`crate::elab::lean_meta::ir_definer`]).
+/// For a declaration and its reduced-arity and boxed forms, check the interface ([`same_interfaces`]) and any
+/// auxiliary definition. For a compiler-generated helper, even the same name and interface can denote another
+/// function. Require identical IR and check all its callees by the same rule. For helpers in the
+/// module's LCNF and specialisation cache, check the earlier compiler phases and their dependencies too.
 fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[(String, std::path::PathBuf)]) -> Result<(), String> {
     // The names the dependency set's own build gives apart from stock's (its recorded renames, the toolchain's among
     // them): stock's name, which the module mentions or calls, is another declaration of leap's, or none.
@@ -4936,10 +5409,10 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
         let modules = meta.modules.as_ref().expect("the build's modules");
         modules.name(modules.of_const(i))
     };
+    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
     {
         let meta = &cx.e.m;
         let names = &meta.st.names;
-        let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
         let exprs = stock.consts.iter().flat_map(|c| [Some(c.ty), c.ready_value()]).flatten()
             .chain(stock.wf.iter().flat_map(|(_, w)| [w.ty, w.value]))
             .chain(stock.structural.iter().flat_map(|(_, s)| [s.ty, s.value]));
@@ -4960,52 +5433,83 @@ fn mixing(cx: &mut Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_
     let test_use = std::env::var("LEAP_TEST_IR_USE").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
     // The functions of imports leap built whose interface its calls need, with the import.
     let mut calls: Vec<(Name, Name)> = Vec::new();
-    for &f in stock.ir_uses.iter().chain(&test_use) {
-        if own_ir.contains(&f) { continue; }
-        let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, f)? else {
-            return Err(format!("its compiled code calls {}, which none of its imports defines", cx.e.m.st.names.display(f)));
-        };
-        if !theirs.contains(&definer) { continue; }
-        let meta = &cx.e.m;
-        let names = &meta.st.names;
-        let decl = compiled_declaration(names, f);
-        if !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
-            return Err(format!("its compiled code calls {}, which leap's compiler made in {}: stock's may be another",
-                names.display(f), names.display(definer)));
-        }
-        if super::equiv::auxiliary(names, decl) {
-            auxiliaries.push((definer, decl, true, format!("its compiled code calls {}", names.display(f))));
-        }
-        calls.push((definer, f));
-    }
-    // Its compiler data, which leap's compiler takes for an importer it compiles (inlining an exported LCNF body,
-    // reusing a specialisation): what it names that an import leap built defines is a declaration of that import that is
-    // not auxiliary, not a function its compiler made, or a reduced-arity or boxed form of one at stock's interface.
-    // A body's or specialisation's name no import defines leap's compiler would call by it; a key's, which no key of
-    // leap's names, matches none (`ToExpr`'s markers among them).
-    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+    let mut ir: Vec<_> = stock.ir_uses.iter().chain(&test_use).copied().filter(|f| !own_ir.contains(f)).collect();
     let (bodies, keys) = &stock.compiler_uses;
-    for (&n, in_key) in bodies.iter().map(|n| (n, false)).chain(keys.iter().map(|n| (n, true))) {
-        if own.contains(&n) || own_ir.contains(&n) { continue; }
-        let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, n)? else {
-            if in_key { continue; }
-            return Err(format!("its compiler data names {}, which none of its imports defines", cx.e.m.st.names.display(n)));
-        };
-        if !theirs.contains(&definer) { continue; }
-        let meta = &cx.e.m;
-        let names = &meta.st.names;
-        let decl = compiled_declaration(names, n);
-        if !meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
-            return Err(format!("its compiler data names {}, which leap's compiler made in {}: stock's may be another",
-                names.display(n), names.display(definer)));
+    // A specialisation key also contains markers with no declaration. An unknown
+    // marker cannot match. A real use takes precedence over a marker.
+    let mut todo: Vec<_> = keys.iter().map(|&n| (n, true)).chain(bodies.iter().map(|&n| (n, false)))
+        .filter(|(n, _)| !own.contains(n) && !own_ir.contains(n)).collect();
+    let mut provider: Option<StockCode> = None;
+    for phase in [HelperPhase::Lcnf, HelperPhase::Ir] {
+        let compiler = phase == HelperPhase::Lcnf;
+        if !compiler { todo.extend(ir.drain(..).map(|f| (f, false))); }
+        let mut seen = FxHashSet::default();
+        while !todo.is_empty() {
+            let mut asked: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
+            while let Some((f, in_key)) = todo.pop() {
+                if seen.contains(&f) { continue; }
+                let decl = compiled_declaration(&cx.e.m.st.names, f);
+                let how = if compiler { "its compiler data names" } else { "its compiled code calls" };
+                if cx.set_renamed_stock.contains(&decl) || cx.set_renamed_stock.contains(&f) {
+                    return Err(format!("{how} {}, which leap's build of its imports names apart", cx.e.m.st.names.display(f)));
+                }
+                let Some(definer) = crate::elab::lean_meta::ir_definer(&mut cx.e, f)? else {
+                    if in_key { continue; }
+                    return Err(format!("{how} {}, which none of its imports defines", cx.e.m.st.names.display(f)));
+                };
+                seen.insert(f);
+                if !theirs.contains(&definer) { continue; }
+                let meta = &cx.e.m;
+                let names = &meta.st.names;
+                if meta.env.index_of(decl).is_some_and(|i| owner(meta, i) == definer) {
+                    if super::equiv::auxiliary(names, decl) {
+                        auxiliaries.push((definer, decl, true, format!("{how} {}", names.display(f))));
+                    }
+                    // LCNF can name a declaration without compiled code.
+                    if !compiler || decl != f { calls.push((definer, f)); }
+                    continue;
+                }
+                // Follow the LCNF graph before the IR graph. Each helper the compiler
+                // can inline must also agree at runtime, even if not called directly.
+                if compiler { ir.push(f); }
+                asked.entry(definer).or_default().push(f);
+            }
+            let current = provider.as_ref().and_then(|p| asked.remove_entry(&p.definer));
+            for (definer, functions) in current.into_iter().chain(asked) {
+                let missing: Vec<_> = functions.iter().copied().filter(|&f| !cx.stock_helpers.contains_key(&(definer, f, phase))).collect();
+                if !missing.is_empty() {
+                    let checked = provider_code(&mut provider, cx, &sources, definer, phase)
+                        .and_then(|code| code.helpers(&mut cx.e, &missing))
+                        .unwrap_or_else(|e| vec![Err(e); missing.len()]);
+                    for (f, result) in missing.into_iter().zip(checked) {
+                        cx.stock_helpers.insert((definer, f, phase), result);
+                    }
+                }
+                for f in functions {
+                    let deps = cx.stock_helpers[&(definer, f, phase)].as_ref().map_err(|e| {
+                        let names = &cx.e.m.st.names;
+                        format!("its compiled code calls {}, which leap's compiler made in {}: {e}", names.display(f), names.display(definer))
+                    })?;
+                    todo.extend(deps.iter().map(|&n| (n, false)));
+                }
+            }
         }
-        if super::equiv::auxiliary(names, decl) {
-            auxiliaries.push((definer, decl, true, format!("its compiler data names {}", names.display(n))));
-        }
-        if decl != n { calls.push((definer, n)); }
+        if compiler { provider = None; }
     }
     same_auxiliaries(cx, &sources, &theirs, auxiliaries)?;
-    same_interfaces(cx, &sources, &calls)
+    same_interfaces(cx, &sources, &calls, provider)
+}
+
+/// Reuse the current provider for further calls in a helper chain and its interfaces.
+/// Release it before reading the next provider, even if the next read fails.
+fn provider_code<'a>(provider: &'a mut Option<StockCode>, cx: &Cx, sources: &FxHashMap<Name, &std::path::Path>,
+    definer: Name, phase: HelperPhase) -> Result<&'a StockCode, String>
+{
+    if provider.as_ref().is_none_or(|p| p.definer != definer) {
+        *provider = None;
+        *provider = Some(StockCode::read(&stock_files(cx, sources, definer)?, definer, phase)?);
+    }
+    Ok(provider.as_ref().expect("loaded provider"))
 }
 
 /// That each auxiliary definition `decl` of an import leap built (`definer`, of `theirs`) that the module takes (`how`)
@@ -5134,16 +5638,19 @@ fn stock_differs(st: &crate::env::Store, stock: &crate::env::Const, ours: &crate
 /// records the source as it is (Lake's build of the module took it as up to date with it), read once per lane.
 fn stock_olean(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, definer: Name) -> Result<crate::elab::lean_meta::StockOlean, String> {
     if let Some(read) = cx.stock_oleans.get(&definer) { return read.clone(); }
-    let module = cx.e.m.st.names.display(definer).to_string();
-    let file = sources[&definer];
-    let read = match crate::build::plan::lake_olean(&module, file) {
-        Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
-            crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::StockOlean::read(&files)),
-        Some(_) => Err("its build's trace does not record its source as it is".into()),
-        None => Err(format!("its source is not at the path of {module}")),
-    };
+    let read = stock_files(cx, sources, definer).and_then(|files| crate::elab::lean_meta::StockOlean::read(&files));
     cx.stock_oleans.insert(definer, read.clone());
     read
+}
+
+fn stock_files(cx: &Cx, sources: &FxHashMap<Name, &std::path::Path>, definer: Name) -> Result<crate::elab::lean_meta::StockFiles, String> {
+    let module = cx.e.m.st.names.display(definer).to_string();
+    let file = sources[&definer];
+    match crate::build::plan::lake_olean(&module, file) {
+        Some(olean) if crate::build::plan::source_traced(&module, file, &olean) => crate::elab::lean_meta::StockFiles::of(&olean),
+        Some(_) => Err("its build's trace does not record its source as it is".into()),
+        None => Err(format!("its source is not at the path of {module}")),
+    }
 }
 
 /// Where stock's term `a` and leap's `b` differ apart from their binders' names and kinds and their metadata, as Lean's
@@ -5237,8 +5744,8 @@ fn show(h: Option<&Head>) -> String {
 /// did ([`same_sig`]), which stock compiled the module's calls against, and of a reduced-arity form that reads an
 /// argument ([`reads_no_argument`]), kept the same parameters ([`same_mask`]). Stock's build of an import is its `.olean` beside its source `sources[definer]`, whose
 /// trace records the source as it is (Lake's build of the module took it as up to date with it), read once per import
-/// and lane for the functions asked of it ([`crate::elab::lean_meta::stock_ir_heads`]).
-fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, calls: &[(Name, Name)]) -> Result<(), String> {
+/// and lane for the functions asked of it ([`StockCode::heads`]).
+fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, calls: &[(Name, Name)], mut provider: Option<StockCode>) -> Result<(), String> {
     // The gate's import without stock's compiled code of `LEAP_TEST_STOCK_IR_DROP` (which only its test sets): a call of
     // it is refused.
     let dropped = std::env::var("LEAP_TEST_STOCK_IR_DROP").ok().map(|f| crate::meta::discr::parse_name(&mut cx.e.m.st.names, &f));
@@ -5265,17 +5772,12 @@ fn same_interfaces(cx: &mut Cx, sources: &FxHashMap<Name, &std::path::Path>, cal
             if !known { asked.entry(*definer).or_default().push(n); }
         }
     }
-    for (definer, mut names) in asked {
+    let current = provider.as_ref().and_then(|p| asked.remove_entry(&p.definer));
+    for (definer, mut names) in current.into_iter().chain(asked) {
         names.sort_unstable();
         names.dedup();
-        let module = cx.e.m.st.names.display(definer).to_string();
-        let file = sources[&definer];
-        let read = match crate::build::plan::lake_olean(&module, file) {
-            Some(olean) if crate::build::plan::source_traced(&module, file, &olean) =>
-                crate::elab::lean_meta::StockFiles::of(&olean).and_then(|files| crate::elab::lean_meta::stock_ir_heads(&mut cx.e, &files, &names)),
-            Some(_) => Err("its build's trace does not record its source as it is".into()),
-            None => Err(format!("its source is not at the path of {module}")),
-        };
+        let read = provider_code(&mut provider, cx, sources, definer, HelperPhase::Ir)
+            .and_then(|code| code.heads(&mut cx.e, &names));
         match read {
             Ok(heads) => { cx.stock_ir_heads.entry(definer).or_insert_with(|| Ok(FxHashMap::default())).as_mut().expect("read").extend(names.into_iter().zip(heads)); }
             Err(e) => { cx.stock_ir_heads.insert(definer, Err(e)); }
@@ -5311,12 +5813,12 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
     for (n, mut w) in wf {
         w.ty = meta.st.persist(w.ty).expect("the persistent segment is full");
         w.value = meta.st.persist(w.value).expect("the persistent segment is full");
-        prev_wf.push((n, meta.env.wf.insert(n, w)));
+        prev_wf.push((n, meta.env.tables.wf.insert(n, w)));
     }
     for (n, mut s) in structural {
         s.ty = meta.st.persist(s.ty).expect("the persistent segment is full");
         s.value = meta.st.persist(s.value).expect("the persistent segment is full");
-        prev_structural.push((n, meta.env.structural.insert(n, s)));
+        prev_structural.push((n, meta.env.tables.structural.insert(n, s)));
     }
     let attempt = (|| -> Result<(), OleanError> {
         let meta = &mut cx.e.m;
@@ -5505,14 +6007,14 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
         let meta = &mut cx.e.m;
         for (n, prev) in prev_wf.into_iter().rev() {
             match prev {
-                Some(old) => { meta.env.wf.insert(n, old); }
-                None => { meta.env.wf.remove(&n); }
+                Some(old) => { meta.env.tables.wf.insert(n, old); }
+                None => { meta.env.tables.wf.remove(&n); }
             }
         }
         for (n, prev) in prev_structural.into_iter().rev() {
             match prev {
-                Some(old) => { meta.env.structural.insert(n, old); }
-                None => { meta.env.structural.remove(&n); }
+                Some(old) => { meta.env.tables.structural.insert(n, old); }
+                None => { meta.env.tables.structural.remove(&n); }
             }
         }
     }
@@ -5528,8 +6030,8 @@ pub(super) struct CommandParser {
     ps: Box<crate::parse::parsers::Parsers>,
     entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
     boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
-    aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
-    text: std::rc::Rc<str>,
+    aliases: std::sync::Arc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
+    text: std::sync::Arc<str>,
     journal: Option<ParserJournal>,
 }
 
@@ -5546,8 +6048,8 @@ impl CommandParser {
         ps: Box<crate::parse::parsers::Parsers>,
         entries: Vec<(Option<Name>, crate::parse::state::Entry)>,
         boot: Option<std::rc::Rc<(crate::expr::Exprs, crate::env::Env)>>,
-        aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
-        text: std::rc::Rc<str>,
+        aliases: std::sync::Arc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
+        text: std::sync::Arc<str>,
     ) -> Self {
         Self { fe, ps, entries, boot, aliases, text, journal: None }
     }
@@ -5738,7 +6240,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     };
     let jsonl: String = entries.iter().map(|e| format!("{}\n", e.to_json(&cx.e.m.st.names))).collect();
     let i0 = crate::instr::raw();
-    let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.structural);
+    let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.tables.structural);
     output::write(cx.out.join(format!("{m}.bin")), &bin);
     output::write(cx.out.join(format!("{m}.jsonl")), &jsonl);
     stages.write += delta(crate::instr::raw(), i0);
@@ -6015,7 +6517,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             };
             cx.e.m.root_kernels.close();
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
-            leap_sys::process::exit_now(code)
+            leap_sys::process::exit_flushing_stdio(code)
         }
         Ok(Some(child)) => {
             let status = leap_sys::process::wait(child)
@@ -6054,6 +6556,46 @@ mod tests {
         stages.elaborated(0, [0; 2], (100, 0));
         assert_eq!(stages.check, 12);
         assert!(!crate::instr::counters_sound());
+    }
+
+    #[test]
+    fn rolling_back_a_sibling_preserves_imported_realizations() {
+        use crate::modules::{Exported, Modules};
+        let mut meta = crate::meta::Meta::new(Store::empty(), crate::env::Env::new(Vec::new()), Default::default());
+        let provider = meta.st.names.of("Provider");
+        let sibling = meta.st.names.of("Sibling");
+        let consumer = meta.st.names.of("Consumer");
+        let mut modules = Modules::empty();
+        let base = modules.add_module(provider, &[], true);
+        let ours = modules.add_module(sibling, &[], true);
+        modules.add_module(consumer, &[(base, true, true, false)], true);
+        meta.modules = Some(modules);
+
+        let eq = Const { name: name(&mut meta.st, "f.eq_1"), lparams: vec![], ty: meta.st.prop(),
+            kind: Kind::Thm { value: meta.st.prop().into(), all: Block::Alone }, unsafe_: false };
+        meta.enter_module_for_stand_in(provider);
+        meta.add_const(eq.clone(), Exported::AsIs);
+        let original = meta.env.index_of(eq.name).unwrap();
+
+        // One conversion lane processes two independent modules. Only the second imports Provider.
+        let start = meta.env.len();
+        let revision = meta.env.revision();
+        meta.enter_module_for_stand_in(sibling);
+        let stand_in = meta.modules.as_mut().unwrap().stand_in(ours);
+        meta.modules.as_mut().unwrap().current = Some(stand_in);
+        meta.enter_stand_in_view();
+        assert!(meta.adopt_stand_in_const(&eq, Exported::AsIs, false).unwrap().is_none());
+        meta.add_const(eq.clone(), Exported::AsIs);
+        let local = meta.st.names.of("SiblingOnly");
+        meta.add_const(Const { name: local, ..eq.clone() }, Exported::AsIs);
+        assert_ne!(meta.env.index_of(eq.name), Some(original));
+        super::rollback_olean(&mut meta, revision, start, stand_in, ours);
+        assert!(meta.env.index_of(local).is_none());
+        assert!(!meta.env.is_repeated(eq.name));
+
+        meta.enter_module_for_stand_in(consumer);
+        let adopted = meta.adopt_stand_in_const(&eq, Exported::AsIs, false).unwrap().expect("the imported realization");
+        assert_eq!(adopted.index, original);
     }
 
     #[test]
@@ -6301,7 +6843,7 @@ mod tests {
         let head = root.join("head.jsonl");
         let parse = root.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{\"tokens\":[\"t0\"]}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"tokens\":[\"t0\"],\"inits\":[],\"kinds\":[]}}\n").unwrap();
 
         let make_art = |mod_name: &str, direct: Vec<DirectImport>, const_names: &[&str], recs: &[Record], parser_entries: serde_json::Value, renames: serde_json::Value, partial_axioms: serde_json::Value| {
             let mut st = Store::empty();
@@ -6890,9 +7432,11 @@ mod tests {
 
         let mut st = crate::env::Store::empty();
         let env = crate::env::Env::new(Vec::new());
+        let ns = st.names.of("MyScopedNs");
         let mut export = crate::parse::state::Export::default();
         let mut m = crate::parse::state::Module::default();
         m.entries.push((None, crate::parse::state::Entry::Token("my_ws_tok".into())));
+        m.entries.push((Some(ns), crate::parse::state::Entry::Token("my_scoped_tok".into())));
         export.add("WsMod".into(), m);
         export.omit_empty_dependencies(&["WsMod".to_owned()]);
 
@@ -6914,6 +7458,8 @@ mod tests {
         }
 
         let mut fresh_st = crate::env::Store::empty();
+        let ns_fresh = fresh_st.names.of("MyScopedNs");
+        assert_eq!(ns, ns_fresh);
         let mut loaded = crate::parse::cache::load(&path, &mut fresh_st).expect("load compiled parsers-base");
         assert!(loaded.has_compiled_module("WsMod"), "reloaded parsers-base must retain compiled modules");
 
@@ -6923,9 +7469,21 @@ mod tests {
             ns: &crate::parse::parsers::TopScope,
         };
         let mut src = crate::parse::parsers::Src::new(&mut tables, None);
-        let imports = [crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }];
-        let scope = loaded.scope_once(&mut src, &export, &imports, false);
-        assert!(scope.tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat module entries");
+        let mut fe = crate::parse::module::Frontend {
+            file: crate::parse::module::File::new(""),
+            scopes: Vec::new(),
+            delimits_local: Vec::new(),
+            imports: vec![crate::parse::state::Import { module: "WsMod".into(), exported: true, all: false }],
+            is_module: false,
+        };
+        fe.start_once(&mut loaded, &mut src, &export);
+        assert!(fe.scope().tokens.contains("my_ws_tok"), "scope_once must apply precompiled flat global entries");
+        assert!(!fe.scope().tokens.contains("my_scoped_tok"), "scoped token must remain inactive before open");
+        assert!(fe.scope().deferred_scoped.contains_key(&ns_fresh), "scope_once must defer flat scoped entries");
+        assert!(!fe.scope().scoped.contains_key(&ns_fresh), "scope_once must not eagerly decode unopened flat scoped entries");
+        fe.activate_with(&mut loaded, &mut src, ns_fresh);
+        assert!(fe.scope().tokens.contains("my_scoped_tok"), "activate_with must materialize deferred flat scoped entries");
+        assert!(!fe.scope().deferred_scoped.contains_key(&ns_fresh));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

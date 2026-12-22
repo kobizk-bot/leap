@@ -130,9 +130,78 @@ impl<T> ModuleList<T> {
 
 }
 
+/// The module-local matcher and auxiliary-lemma caches have a branch at
+/// every theorem signature. A reader extends its own path through the
+/// vector while the owner keeps advancing. Task marks are runtime-local.
+pub struct ModuleCache<T: Copy> {
+    entries: im::Vector<T>,
+    marks: ModuleMarks,
+    kind: ListKind,
+}
+
+impl<T: Copy> std::ops::Deref for ModuleCache<T> {
+    type Target = im::Vector<T>;
+    fn deref(&self) -> &Self::Target { &self.entries }
+}
+
+impl<T: Copy> ModuleCache<T> {
+    pub(super) fn new(marks: &ModuleMarks, kind: ListKind) -> Self {
+        Self { entries: im::Vector::new(), marks: marks.clone(), kind }
+    }
+
+    pub(super) fn install(&mut self, entries: im::Vector<T>) {
+        assert!(self.entries.is_empty());
+        self.entries = entries;
+    }
+
+    pub fn push(&mut self, entry: T) { self.entries.push_back(entry); }
+
+    pub fn extend(&mut self, entries: impl IntoIterator<Item = T>) { self.entries.extend(entries); }
+
+    pub fn clear(&mut self) { self.truncate(0); }
+
+    pub(super) fn truncate(&mut self, len: usize) {
+        if self.len() > len {
+            self.entries.truncate(len);
+            self.marks.update(&self.kind, |mark| mark.min(len));
+        }
+    }
+
+    pub(super) fn extract_from(&mut self, mut start: usize, mut remove: impl FnMut(&T) -> bool) -> impl Iterator<Item = T> {
+        std::iter::from_fn(move || {
+            while let Some(entry) = self.entries.get(start) {
+                if remove(entry) {
+                    self.marks.update(&self.kind, |mark| mark - usize::from(mark > start));
+                    return Some(self.entries.remove(start));
+                }
+                start += 1;
+            }
+            None
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_proof_extends_its_own_matcher_cache() {
+        let marks = ModuleMarks::default();
+        let mut owner = ModuleCache::new(&marks, ListKind::Matchers);
+        owner.extend(0..150);
+        let mut proof = ModuleCache::new(&ModuleMarks::default(), ListKind::Matchers);
+        proof.install(owner.clone());
+        let mark = marks.mark([0, 0, owner.len()]);
+        owner.push(150);
+        proof.truncate(100);
+        proof.push(151);
+        assert!(owner.extract_from(20, |&i| i == 30 || i == 150).eq([30, 150]));
+        assert_eq!(mark.positions()[2], 149);
+        assert_eq!(owner[30], 31);
+        assert_eq!(proof[30], 30);
+        assert_eq!(proof[100], 151);
+    }
 
     #[test]
     fn task_marks_follow_entries_removed_while_either_task_runs() {

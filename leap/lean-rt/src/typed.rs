@@ -53,6 +53,42 @@ impl Sig {
         }
         Err(format!("the primitive takes {:?} and gives {:?}, the declaration passes {ir:?} and returns {:?}", self.params, self.result, d.ret))
     }
+
+    /// Check `self` directly against a [`DeclHead::pack`] signature slice without unpacking `DeclHead`
+    /// or validating `IrFnBody`.
+    pub(crate) fn check_packed(&self, sig: &[u8]) -> Result<(), String> {
+        let ret = crate::ir::ty_of_code(sig[1]);
+        let n = u16::from_le_bytes([sig[2], sig[3]]) as usize;
+        let result = match self.result {
+            Pass::Scalar(t) => t == irrelevant_as_erased(ret),
+            Pass::Borrowed | Pass::Owned => ret.is_obj(),
+        };
+        let params_match = n == self.params.len() && (0..n).all(|i| {
+            let off = 4 + i * 6;
+            let ty = crate::ir::ty_of_code(sig[off + 4]);
+            let borrow = sig[off + 5] != 0;
+            let pass = match (ty.is_obj(), borrow) {
+                (true, true) => Pass::Borrowed,
+                (true, false) => Pass::Owned,
+                (false, _) => Pass::Scalar(irrelevant_as_erased(ty)),
+            };
+            pass == self.params[i]
+        });
+        if params_match && result {
+            return Ok(());
+        }
+        let ir: Vec<Pass> = (0..n).map(|i| {
+            let off = 4 + i * 6;
+            let ty = crate::ir::ty_of_code(sig[off + 4]);
+            let borrow = sig[off + 5] != 0;
+            match (ty.is_obj(), borrow) {
+                (true, true) => Pass::Borrowed,
+                (true, false) => Pass::Owned,
+                (false, _) => Pass::Scalar(irrelevant_as_erased(ty)),
+            }
+        }).collect();
+        Err(format!("the primitive takes {:?} and gives {:?}, the declaration passes {ir:?} and returns {ret:?}", self.params, self.result))
+    }
 }
 
 /// A primitive's raw entry and its signature.
@@ -598,12 +634,12 @@ impl<H: Host> crate::interp::Rt<H> {
     /// Function `f`, which takes `A` and gives `T`: its declaration passes each parameter as `A` does (borrowed for a
     /// [`Ref`], owned for an [`Obj`], else a scalar) and returns an object exactly when `T` is one.
     pub fn typed_fn<A: Args, T: Param>(&self, f: u32) -> Fun<A, T> {
-        let head = self.fns[f as usize].head.as_ref().unwrap_or_else(|| panic!("{} has no declaration", self.name_of(f)));
         let sig = Sig { params: A::PASSES, result: T::PASS };
-        if let Err(e) = sig.check(head) {
-            panic!("the host calls {}: {e}", self.name_of(f));
+        match self.fns.check_sig(f as usize, &sig) {
+            Some(Ok(())) => Fun(f, std::marker::PhantomData),
+            Some(Err(e)) => panic!("the host calls {}: {e}", self.name_of(f)),
+            None => panic!("{} has no declaration", self.name_of(f)),
         }
-        Fun(f, std::marker::PhantomData)
     }
 
     /// Call function `i` of [`crate::calls::CALLS`] with `args`, which its stub types as the declaration passes them.
@@ -646,11 +682,11 @@ impl<H: Host> crate::interp::Rt<H> {
     /// function or its declaration passes the parameters or result otherwise.
     pub fn ir_fn<S: Signature>(&self) -> crate::interp::R<IrFn<S>> {
         let Some(f) = self.find_str(S::NAME) else { return crate::interp::trap(format!("no function {}", S::NAME)) };
-        let Some(head) = self.fns[f as usize].head.as_ref() else { return crate::interp::trap(format!("{} has no declaration", S::NAME)) };
-        if let Err(e) = S::SIG.check(head) {
-            return crate::interp::trap(format!("{}: {e}", S::NAME));
+        match self.fns.check_sig(f as usize, S::SIG) {
+            Some(Ok(())) => Ok(IrFn(f, std::marker::PhantomData)),
+            Some(Err(e)) => crate::interp::trap(format!("{}: {e}", S::NAME)),
+            None => crate::interp::trap(format!("{} has no declaration", S::NAME)),
         }
-        Ok(IrFn(f, std::marker::PhantomData))
     }
 
     /// The IR of `f` (never the host's replacement of it) on `args` as its signature takes them, lending its [`Ref`]s
@@ -939,5 +975,32 @@ mod tests {
         assert_eq!(SEEN.with(Cell::get), 0);
         (est_result::<ReturnHost>().imp)(&mut rt, &[]).unwrap();
         assert_eq!(SEEN.with(Cell::get), 1);
+    }
+
+    #[test]
+    fn check_packed_matches_check() {
+        use super::{Pass, Sig};
+        use crate::ir::{DeclHead, Param, Ty};
+        let n = crate::name::cached_name_str(crate::name::anonymous(), "test");
+        let heads = [
+            DeclHead::new(n, vec![Param { x: 0, ty: Ty::Object, borrow: true }, Param { x: 1, ty: Ty::Object, borrow: false }, Param { x: 2, ty: Ty::Void, borrow: false }], Ty::Object, None),
+            DeclHead::new(n, vec![Param { x: 0, ty: Ty::U64, borrow: false }], Ty::Void, None),
+            DeclHead::new(n, vec![], Ty::U8, Some(vec!["c_sym".into()])),
+        ];
+        let sigs = [
+            Sig { params: &[Pass::Borrowed, Pass::Owned, Pass::Scalar(Ty::Erased)], result: Pass::Owned },
+            Sig { params: &[Pass::Owned, Pass::Owned, Pass::Scalar(Ty::Erased)], result: Pass::Owned },
+            Sig { params: &[Pass::Scalar(Ty::U64)], result: Pass::Scalar(Ty::Erased) },
+            Sig { params: &[Pass::Scalar(Ty::U32)], result: Pass::Scalar(Ty::Erased) },
+            Sig { params: &[], result: Pass::Scalar(Ty::U8) },
+            Sig { params: &[], result: Pass::Owned },
+        ];
+        for h in &heads {
+            let mut packed = Vec::new();
+            h.pack(&mut packed);
+            for s in &sigs {
+                assert_eq!(s.check_packed(&packed), s.check(h));
+            }
+        }
     }
 }

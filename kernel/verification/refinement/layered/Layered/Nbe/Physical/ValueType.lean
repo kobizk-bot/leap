@@ -303,7 +303,7 @@ theorem head_type_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     HeadTypeSpec W (Proof.Core.head_type (Proof.Core.body fs)) := by
   rw [Proof.Core.head_type.eq_body]
-  intro G Δ en en' hd ch r hinv hh hbel hallow h
+  intro G Δ en en' hd ch r hinv hh hbel hallow hheadCh h
   core_opaque dsimp only [Proof.Core.head_type.body] at h
   cases hd with
   | Var lv ty =>
@@ -329,6 +329,13 @@ theorem head_type_step {W : World} {fs : Proof.Core.Functions}
         simp [headOrigin, hinfo, hheadOrig]
       rw [hho]
       exact ⟨G, EnginePost.refl hinv, _, htyR, hcl0.scopedBy, huTy, fun _ _ _ => .headLoc⟩
+  | Let _ tv =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hh with
+    | letVal _ htvR =>
+      refine ⟨G, EnginePost.refl hinv, _, htvR, ?_, hheadCh.2, fun _ _ _ => .headLet⟩
+      intro k hk
+      cases hk with | neutral h1 _ => cases h1 with | letVal _ h2 => exact h2
   | Proj n i s =>
     cases hh with
     | proj hsR =>
@@ -403,9 +410,9 @@ theorem value_type_closure_step {W : World} {fs : Proof.Core.Functions}
       (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once
         (Proof.Core.body fs)) := by
   rw [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.eq_body]
-  intro G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
+  intro G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs h
   core_opaque dsimp only [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.body] at h
-  obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
+  obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs h
   refine ⟨G1, hp1, ?_⟩
   cases r with
   | Err _ => receipt
@@ -460,8 +467,10 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
     obtain ⟨⟨r0, self1⟩, hguard, h⟩ := bind_eq_ok h
     have hheadUs : UsableBy (G.handles.val v) (headOrigin G (EngineRd en) hd) :=
       hinv.neuOrigin.head_usable hsv hbvs
+    have hheadCh : HeadChildrenUsable G (EngineRd en) hd (headOrigin G (EngineRd en) hd) :=
+      hinv.neuOrigin.head_children_usable hsv hbvs
     have hargUs : ∀ u ∈ vs, UsableBy (G.handles.val v) (G.handles.val u) :=
-      (hinv.neuOrigin v hd sp vs hsv hbvs).2
+      (hinv.neuOrigin v hd sp vs hsv hbvs).2.1
     have hres : ∃ G1, EnginePost W G Δ en self1 G1 ∧
         match r0 with
         | .Err f => FailureIn W G1 Δ self1 f
@@ -474,7 +483,7 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
         obtain ⟨G2, hpB, hcallOut⟩ := hc.value_type_c hinv1 hh
-          (fun n ls c heq => hinv.valsClass v hd sp n ls c hsv heq) hsp hbvs hbel hallow hheadUs hargUs hcall
+          (fun n ls c heq => hinv.valsClass v hd sp n ls c hsv heq) hsp hbvs hbel hallow hheadUs hheadCh hargUs hcall
         have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
@@ -619,14 +628,15 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
         simp only [↓reduceIte] at hs
         cases Result.ok_injective hs
         exact value_type_neutral_cached hc hinv hsv hh hsp hbvs hbel hallow h
-      | Var _ _ | Local _ | Const _ _ _ | Stuck _ =>
+      | Var _ _ | Local _ | Let _ _ | Const _ _ _ | Stuck _ =>
         cases Result.ok_injective hb
         simp only [Bool.false_eq_true, ↓reduceIte] at hs
         obtain ⟨⟨r0, self1⟩, hht, hs⟩ := bind_eq_ok hs
         cases Result.ok_injective hs
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hbel (hheadUs Δ hallow) hht
+        have hheadCh := hinv.neuOrigin.head_children_usable hsv hbvs
+        obtain ⟨G1, hp1, hhtOut⟩ := hc.head_type hinv hh hbel (hheadUs Δ hallow) hheadCh hht
         exact value_type_head_finish hinv hsv hbvs hp1 hhtOut
     · have hsInl : s = .inl hd := by
         split at hs
@@ -809,8 +819,10 @@ private theorem value_type_neutral_cachedP {W G Δ} {en en' : nbe.Engine}
     obtain ⟨⟨r0, self1⟩, _, guardRun, afterGuard⟩ := MBody.evalWith_bind_ok run
     have hheadUs : UsableBy (G.handles.val v) (headOrigin G (EngineRd en) hd) :=
       hinv.neuOrigin.head_usable hsv hbvs
+    have hheadCh : HeadChildrenUsable G (EngineRd en) hd (headOrigin G (EngineRd en) hd) :=
+      hinv.neuOrigin.head_children_usable hsv hbvs
     have hargUs : ∀ u ∈ vs, UsableBy (G.handles.val v) (G.handles.val u) :=
-      (hinv.neuOrigin v hd sp vs hsv hbvs).2
+      (hinv.neuOrigin v hd sp vs hsv hbvs).2.1
     have hres : ∃ G1, EnginePost W G Δ en self1 G1 ∧
         match r0 with
         | .Err f => FailureIn W G1 Δ self1 f
@@ -835,7 +847,7 @@ private theorem value_type_neutral_cachedP {W G Δ} {en en' : nbe.Engine}
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
         obtain ⟨G2, hpB, hcallOut⟩ := hClosure q hq hpA.inv hh
           (fun n ls c heq => hinv.valsClass v hd sp n ls c hsv heq) hsp hbvs hbel
-          hallow hheadUs hargUs (atCursor_of callRun)
+          hallow hheadUs hheadCh hargUs (atCursor_of callRun)
         obtain ⟨out, _⟩ := MBody.evalWith_lift_ok guardRun
         obtain ⟨restored, _, out⟩ := bind_eq_ok out
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective out)
@@ -876,12 +888,12 @@ theorem value_type_closure_stepP {W : World} {cl : PureClosures} {own : Option I
       ValueTypeClosureSpec W (fun f en =>
         atCursor (fun arg => (valueTypeClosureMember arg).evalWith cc
           (valueTypeClosureMember arg).entry) q (f, en)) := by
-  intro q hq G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs run
+  intro q hq G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs run
   obtain ⟨_, run⟩ := of_atCursor run
   dsimp only [valueTypeClosureMember] at run
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFail.call_once.member.eq_body] at run
   obtain ⟨G1, hp1, hspOut⟩ :=
-    hSpine q hq hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs
+    hSpine q hq hinv hh hcls hsp hbvs hbel hallow hheadUs hheadCh hargUs
       (atCursor_of (MBody.evalWith_call_ok run))
   refine ⟨G1, hp1, ?_⟩
   cases r with
@@ -949,7 +961,7 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok selectRun
         cases Result.ok_injective eq
         exact value_type_neutral_cachedP hClosure hq hinv hsv hh hsp hbvs hbel hallow h
-      | Var _ _ | Local _ | Const _ _ _ | Stuck _ =>
+      | Var _ _ | Local _ | Let _ _ | Const _ _ _ | Stuck _ =>
         cases Result.ok_injective hb
         replace selectRun := (evalWith_dite_neg Bool.false_ne_true).symm.trans selectRun
         obtain ⟨⟨r0, self1⟩, _, headRun, selectRun⟩ := bind_call_ok selectRun
@@ -958,7 +970,8 @@ theorem value_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         obtain ⟨eq, _⟩ := MBody.evalWith_lift_ok h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective eq)
         have hheadUs := hinv.neuOrigin.head_usable hsv hbvs
-        obtain ⟨G1, hp1, headPost⟩ := hHead q hq hinv hh hbel (hheadUs Δ hallow)
+        have hheadCh := hinv.neuOrigin.head_children_usable hsv hbvs
+        obtain ⟨G1, hp1, headPost⟩ := hHead q hq hinv hh hbel (hheadUs Δ hallow) hheadCh
           (atCursor_of headRun)
         exact value_type_head_finish hinv hsv hbvs hp1 headPost
     · have hb : sp.bv ≠ 0#32 := fun h => zero (UScalar.eq_of_val_eq
@@ -1108,7 +1121,7 @@ theorem head_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
     ∀ q, AllReplies (LegalReply cl own) q →
       HeadTypeSpec W (fun en hd =>
         atCursor (fun x => (headTypeMember x).evalWith cc (headTypeMember x).entry) q (en, hd)) := by
-  intro q hleg G Δ en en' hd ch r hinv hh hbel hallow h0
+  intro q hleg G Δ en en' hd ch r hinv hh hbel hallow hheadCh h0
   obtain ⟨rest, h⟩ := of_atCursor h0
   dsimp only [headTypeMember] at h
   rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.head_type.member.eq_body] at h
@@ -1140,6 +1153,15 @@ theorem head_type_stepP {W : World} {cl : PureClosures} {own : Option InputId}
         simp [headOrigin, hinfo, hheadOrig]
       rw [hho]
       exact ⟨G, EnginePost.refl hinv, _, htyR, hcl0.scopedBy, huTy, fun _ _ _ => .headLoc⟩
+  | Let _ tv =>
+    dsimp only at h
+    obtain ⟨h, -⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hh with
+    | letVal _ htvR =>
+      refine ⟨G, EnginePost.refl hinv, _, htvR, ?_, hheadCh.2, fun _ _ _ => .headLet⟩
+      intro k hk
+      cases hk with | neutral h1 _ => cases h1 with | letVal _ h2 => exact h2
   | Proj n i s =>
     dsimp only at h
     cases hh with

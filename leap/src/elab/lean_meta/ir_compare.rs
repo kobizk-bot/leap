@@ -718,13 +718,13 @@ impl IrDifference {
 pub fn ir_difference<C: Core>(
     rt: &mut Rt<H<C>>, module: &str, known: &[(Name, Name)],
 ) -> Result<IrDifference, String> {
-    let id = rt.host.exts.module_names.ids.get(module).copied()
+    let id = rt.host.exts.artifacts.module_names.ids.get(module).copied()
         .ok_or_else(|| format!("no IR entries of {module}"))?;
     ensure_module_ir_by_id(rt, id);
-    let mut ours: FxHashMap<String, Ref<'static>> = rt.host.exts.module_ir_entries.get(&id)
+    let mut ours: FxHashMap<String, Ref<'static>> = rt.host.exts.artifacts.module_ir_entries.get(&id)
         .ok_or_else(|| format!("no IR entries of {module}"))?
         .iter()
-        .map(|&(ext_id, arr)| (rt.host.exts.ext_names.name(ext_id).to_owned(), arr))
+        .map(|&(ext_id, arr)| (rt.host.exts.artifacts.ext_names.name(ext_id).to_owned(), arr.get()))
         .collect();
     let olean = rt.host.im.find_olean(module).map_err(|e| format!("{e}"))?
         .ok_or_else(|| format!("stock's .olean of {module} is not on the search path"))?;
@@ -736,32 +736,32 @@ pub fn ir_difference<C: Core>(
     const EXPORT: &str = "Lean.exportAttr";
     const EXTERN: &str = "Lean.externAttr";
     // Some code-generation metadata is in the private module data, not in the .ir entries.
-    if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
+    if let Some(id) = rt.host.exts.artifacts.module_names.ids.get(module).copied() {
         ensure_module_entries_by_id(rt, id);
     }
     if stock_ir.is_some() {
         let private = Images::index_entries(olean[2].root().field(lean_rt::region::module_data::ENTRIES));
         for attr in [BUILTIN_INIT, EXPORT, EXTERN] {
             if let Some(&a) = private.get(attr) { stock.insert(attr.to_owned(), a); }
-            if let Some(ext_id) = rt.host.exts.ext_names.get(attr)
-                && let Some(a) = rt.host.exts.module_names.ids.get(module)
-                    .and_then(|id| rt.host.exts.module_entries.get(id))
+            if let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(attr)
+                && let Some(a) = rt.host.exts.artifacts.module_names.ids.get(module)
+                    .and_then(|id| rt.host.exts.artifacts.module_entries.get(id))
                     .and_then(|p| lookup_entry_part(&p[2], ext_id))
             {
                 ours.insert(attr.to_owned(), a);
             }
         }
-    } else if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
+    } else if let Some(id) = rt.host.exts.artifacts.module_names.ids.get(module).copied() {
         ensure_module_cold_entries_by_id(rt, id);
         // Legacy module: `Section::Ir` holds `Lean.IR.declMapExt`, while other private entries live in `Section::Entries`/`Section::ColdEntries`.
-        if let Some(private) = rt.host.exts.module_entries.get(&id).map(|p| &p[2]) {
+        if let Some(private) = rt.host.exts.artifacts.module_entries.get(&id).map(|p| &p[2]) {
             for &(ext_id, a) in private.iter() {
-                ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
+                ours.entry(rt.host.exts.artifacts.ext_names.name(ext_id).to_owned()).or_insert(a.get());
             }
         }
-        if let Some(private) = rt.host.exts.module_cold_entries.get(&id).map(|p| &p[2]) {
+        if let Some(private) = rt.host.exts.artifacts.module_cold_entries.get(&id).map(|p| &p[2]) {
             for &(ext_id, a) in private.iter() {
-                ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
+                ours.entry(rt.host.exts.artifacts.ext_names.name(ext_id).to_owned()).or_insert(a.get());
             }
         }
     }
@@ -891,10 +891,10 @@ pub fn ir_difference<C: Core>(
             }
             protected[1].extend(array(level.root().field(lean_rt::region::module_data::CONST_NAMES)).map(Sym::of));
         }
-        if let Some(id) = rt.host.exts.module_names.ids.get(module).copied() {
+        if let Some(id) = rt.host.exts.artifacts.module_names.ids.get(module).copied() {
             ensure_module_entries_by_id(rt, id);
-            if let Some(ext_id) = rt.host.exts.ext_names.get(ir)
-                && let Some(levels) = rt.host.exts.module_entries.get(&id)
+            if let Some(ext_id) = rt.host.exts.artifacts.ext_names.get(ir)
+                && let Some(levels) = rt.host.exts.artifacts.module_entries.get(&id)
             {
                 for level in levels {
                     if let Some(ds) = lookup_entry_part(level, ext_id) {

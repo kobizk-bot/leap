@@ -57,7 +57,7 @@ mod tests {
         let ty = m.st.prop();
         m.env.push(crate::env::Const { name: instance, lparams: vec![class], ty, kind: crate::env::Kind::Axiom, unsafe_: false });
         m.info.instances.push(crate::info::InstEntry { name: instance, class, prio: 1000.into(),
-            synth_order: Rc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
+            synth_order: std::sync::Arc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
         m.prepare_instance_indexes();
         let saved = m.xcands.environment(m.info.instances.len());
         m.prepare_instance_indexes();
@@ -74,7 +74,7 @@ mod tests {
             let name = m.st.names.of(&format!("inst_{i}"));
             m.env.push(crate::env::Const { name, lparams: vec![class], ty, kind: crate::env::Kind::Axiom, unsafe_: false });
             m.info.instances.push(crate::info::InstEntry { name, class, prio: 1000.into(),
-                synth_order: Rc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
+                synth_order: std::sync::Arc::new(Vec::new()), scope: None, module: crate::info::ALWAYS });
         }
         m.prepare_instance_indexes();
         let saved = m.xcands.environment(m.info.instances.len());
@@ -188,9 +188,17 @@ impl Meta {
 }
 
 impl XCands {
-    pub(super) fn environment(&self, instances: usize) -> Self {
+    pub(super) fn parameters(&self, instances: usize) -> crate::shared::AppendVec<u32> {
         let mut lparams = self.lparams.clone();
         if lparams.len() > instances { lparams.truncate(instances); }
+        lparams
+    }
+
+    pub(super) fn with_parameters(lparams: crate::shared::AppendVec<u32>) -> Self {
         Self { lparams, ..Self::default() }
+    }
+
+    pub(super) fn environment(&self, instances: usize) -> Self {
+        Self::with_parameters(self.parameters(instances))
     }
 }

@@ -147,7 +147,7 @@ impl<C: Core> Elab<C> {
             me.set_exporting(public);
             let vars = me.command.scope.vars.clone();
             let r = me.elab_declaration(&c, source, &vars);
-            me.file_declaration_add(std::slice::from_ref(&c), &[name], std::slice::from_ref(source), r)
+            me.file_single_declaration_add(&c, name, source, r)
                 .map(|()| me.log_goals_accomplished_fork(std::slice::from_ref(&c), &[name], &[true]))
         })
     }
@@ -175,7 +175,7 @@ impl<C: Core> Elab<C> {
     /// branch.
     pub(super) fn with_example_env(&mut self, f: impl FnOnce(&mut Self) -> R<()>) -> R<()> {
         // The example's separate kernel queue can refer to declarations the enclosing command has published.
-        self.m.submit_pending_kernel_declarations()?;
+        self.checked_prefix()?.submit_pending_kernel_declarations()?;
         self.set_exporting(false);
         self.with_discarded_environment(|me| {
             me.with_core_messages(|me| {
@@ -208,7 +208,7 @@ impl<C: Core> Elab<C> {
         let file_namespaces = self.command.file_namespaces.clone();
         let effects = std::mem::take(&mut self.effects);
         let realized = self.command.async_realized.clone();
-        let pending_mod_uses = self.command.pending_mod_uses.clone();
+        let mod_uses = self.command.mod_uses.clone();
         let branch_realized = self.branch_realized.clone();
         let simp_const_thms = self.simp_const_thms.clone();
         let rec_eqn_infos = self.command.definitions.rec_eqn_infos.clone();
@@ -256,7 +256,7 @@ impl<C: Core> Elab<C> {
         self.command.file_namespaces = file_namespaces;
         self.effects = effects;
         self.command.async_realized = realized;
-        self.command.pending_mod_uses = pending_mod_uses;
+        self.command.mod_uses = mod_uses;
         self.branch_realized = branch_realized;
         self.simp_const_thms = simp_const_thms;
         self.command.definitions.rec_eqn_infos = rec_eqn_infos;

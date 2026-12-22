@@ -378,7 +378,7 @@ impl<C: Core> Elab<C> {
 
 /// The nodes of `stx`, by identity.
 fn subtrees(stx: &Syntax, out: &mut rustc_hash::FxHashSet<*const crate::syntax::Node>) {
-    if out.insert(std::rc::Rc::as_ptr(&stx.0)) {
+    if out.insert(std::sync::Arc::as_ptr(&stx.0)) {
         for a in stx.args() {
             subtrees(a, out);
         }
@@ -388,7 +388,7 @@ fn subtrees(stx: &Syntax, out: &mut rustc_hash::FxHashSet<*const crate::syntax::
 /// `stx` with the reference information `info` where it has none (`Syntax::with_ref_info`), except in the nodes of
 /// `input`, which keep their own.
 fn with_ref_info_outside(stx: &Syntax, info: crate::syntax::Info, input: &rustc_hash::FxHashSet<*const crate::syntax::Node>) -> Syntax {
-    if input.contains(&std::rc::Rc::as_ptr(&stx.0)) {
+    if input.contains(&std::sync::Arc::as_ptr(&stx.0)) {
         return stx.clone();
     }
     let own = if matches!(stx.1, crate::syntax::Info::None) { info } else { stx.1 };

@@ -14441,6 +14441,72 @@ impl Obj<Import> {
     pub fn into_mut(self) -> ImportMut { ImportMut(self.unshared_obj()) }
 }
 
+/// `Lean.ExtraModUse`
+pub enum ExtraModUse {}
+
+impl Shape for ExtraModUse {
+    #[inline]
+    fn shape<'a>(o: Ref<'a>, todo: &mut Shapes<'a>) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 1, size } if size >= 18 => { todo.push::<Name>(o, 0); Ok(()) }
+            c => Err(crate::verified::bad_shape("a Lean.ExtraModUse", c)),
+        }
+    }
+}
+
+impl<'a> Ref<'a, ExtraModUse> {
+    /// `module : Lean.Name`
+    #[inline(always)]
+    pub fn module(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 1, 0) } }
+    /// `is_exported : Bool`
+    #[inline(always)]
+    pub fn is_exported(self) -> bool { self.scalar_at(0, 1, 1, 0) }
+    /// `is_meta : Bool`
+    #[inline(always)]
+    pub fn is_meta(self) -> bool { self.scalar_at(0, 1, 1, 1) }
+}
+
+impl Obj<ExtraModUse> {
+    /// `Lean.ExtraModUse.mk`
+    pub fn new(module: Obj<Name>, is_exported: bool, is_meta: bool) -> Self {
+        let mut o = Obj::ctor::<1>(0, [module.erase()], 2);
+        o.set_scalar_field(1, 0, is_exported);
+        o.set_scalar_field(1, 1, is_meta);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.ExtraModUse.mk`, owned and exclusive: its fields are replaced, updated and set in place.
+pub struct ExtraModUseMut(Obj<ExtraModUse>);
+
+impl ExtraModUseMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ExtraModUse> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ExtraModUse> { self.0 }
+    /// `module : Lean.Name`, replaced by `v`: the old value.
+    #[inline(always)]
+    pub fn replace_module(&mut self, v: Obj<Name>) -> Obj<Name> { unsafe { self.0.replace_field(0, v.erase()).cast() } }
+    /// `module : Lean.Name`, given to `f`, which gives the new value.
+    #[inline(always)]
+    pub fn update_module(&mut self, f: impl FnOnce(Obj<Name>) -> Obj<Name>) { unsafe { self.0.update_field(0, |old| f(old.cast()).erase()) } }
+    /// `module : Lean.Name`, given to `f`, which gives the new value or an error, which drops the whole value.
+    #[inline(always)]
+    pub fn try_update_module<E>(mut self, f: impl FnOnce(Obj<Name>) -> Result<Obj<Name>, E>) -> Result<Self, E> { unsafe { self.0.try_update_field(0, |old| f(old.cast()).map(Obj::erase))?; } Ok(self) }
+    #[inline(always)]
+    pub fn set_module(&mut self, v: Obj<Name>) { self.0.set_field(0, v.erase()) }
+    #[inline(always)]
+    pub fn set_is_exported(&mut self, v: bool) { self.0.set_scalar_at(1, 0, v) }
+    #[inline(always)]
+    pub fn set_is_meta(&mut self, v: bool) { self.0.set_scalar_at(1, 1, v) }
+}
+
+impl Obj<ExtraModUse> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ExtraModUseMut { ExtraModUseMut(self.unshared_obj()) }
+}
+
 /// `Lean.Elab.WF.EqnInfo`
 pub enum WfEqnInfo {}
 
@@ -42050,6 +42116,7 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Except.ok", cidx: 1, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.ModuleData.mk", cidx: 0, size: 7, usize: 0, ssize: 1 },
     Layout { name: "Lean.Import.mk", cidx: 0, size: 1, usize: 0, ssize: 3 },
+    Layout { name: "Lean.ExtraModUse.mk", cidx: 0, size: 1, usize: 0, ssize: 2 },
     Layout { name: "Lean.Elab.WF.EqnInfo.mk", cidx: 0, size: 8, usize: 0, ssize: 0 },
     Layout { name: "Lean.Elab.Structural.EqnInfo.mk", cidx: 0, size: 7, usize: 0, ssize: 0 },
     Layout { name: "Lean.Parser.ParserExtension.OLeanEntry.token", cidx: 0, size: 1, usize: 0, ssize: 0 },

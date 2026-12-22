@@ -249,7 +249,7 @@ private abbrev m0 : std.sync.poison.mutex.Mutex Unit := ⟨0, ()⟩
 private abbrev g0 : std.sync.poison.mutex.MutexGuard Unit := ⟨0, ()⟩
 
 /-- Generic skeleton lemma for `write_bootstrap` parameterized by abstract `bReg` and `bWS` so
-Lean never unfolds `encode_bootstrap_registry` or `write_staged` during `isDefEq`. -/
+Lean never unfolds `encode_bootstrap_registry_head` or `write_staged` during `isDefEq`. -/
 private theorem writeBootstrap_prefix_to_ws
     {b : Body Generated.signature (core.result.Result Unit core.io.error.Error)}
     {rQ : Result (core.result.Result Unit core.io.error.Error)}
@@ -388,8 +388,8 @@ theorem writeBootstrap_body_fileOpen_err
                  (std.sync.poison.PoisonError (std.sync.poison.mutex.MutexGuard Unit)))
     (hrep_g : lockRep = .Ok g0 ∨ lockRep = .Err ⟨g0⟩)
     (hq : inp.ensure_quiescent = .ok (.Ok ()))
-    (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc)
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc).entry)
+    (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc)
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc).entry)
               ([] : List BindEvent) (.Ok reg))
     (hfmt : alloc.fmt.format () = .ok suffix)
     (hbytes : alloc.string.String.as_bytes suffix = .ok suffixBytes)
@@ -411,8 +411,8 @@ theorem writeBootstrap_body_fileOpen_err
   intro stagedPath b
   obtain ⟨gNew, gLock, fAfterNew, liftF, sNewE, sNewL, sLockE, sLockL, hLift, hFin⟩ :=
     writeBootstrap_prefix_to_ws (b := b)
-      (bReg := Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc)
-      (bWS := fun r => Body.Kernel.snapshot.write_staged dest inp r.deref snapshot.BOOTSTRAP_SOURCE)
+      (bReg := Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc)
+      (bWS := fun r => Body.Kernel.snapshot.write_staged dest inp r.deref secs snapshot.BOOTSTRAP_SOURCE)
       (dest := dest) rfl hrep_g hq hreg tNew tLock
   obtain ⟨gPidC, gOpenC, fMidC, hc1, hc2, hc3, hc4⟩ :=
     stagedCreate_steps dest pid suffix suffixBytes hfmt hbytes (.Err err) tPid tOpen
@@ -433,25 +433,25 @@ theorem writeBootstrap_body_fileOpen_err
     exact ⟨Sum.inr ⟨core.result.Result.Err err, ()⟩,
       bp_trans (bp_mapInl hpc) (.reduce (by dsimp [Body.bind]; rw [hdc]; rfl) (.stop _)), rfl⟩
   obtain ⟨gPidW, gOpenW, fMidW, hw1, hw2, hw3, hw4⟩ :=
-    hWSErr (Body.Kernel.snapshot.write_staged dest inp reg.deref snapshot.BOOTSTRAP_SOURCE) _ rfl
+    hWSErr (Body.Kernel.snapshot.write_staged dest inp reg.deref secs snapshot.BOOTSTRAP_SOURCE) _ rfl
   let wsCont : core.result.Result snapshot.Staged core.io.error.Error →
       Body Generated.signature (core.result.Result Unit core.io.error.Error) := fun a =>
     core.result.Result.casesOn a
       (fun a => (Body.Kernel.snapshot.Staged.rename a dest).bind fun a =>
         (Body.read (σ := Generated.signature) (.mutexUnlock .staging) g0).bind fun _ => Body.lift (.ok a))
       (fun a => (Body.read (σ := Generated.signature) (.mutexUnlock .staging) g0).bind fun _ => Body.lift (.ok (.Err a)))
-  have hOpenL : BodyPrefix ((Body.Kernel.snapshot.write_staged dest inp reg.deref snapshot.BOOTSTRAP_SOURCE).bind wsCont)
+  have hOpenL : BodyPrefix ((Body.Kernel.snapshot.write_staged dest inp reg.deref secs snapshot.BOOTSTRAP_SOURCE).bind wsCont)
       (.waiting (Sum.inl gOpenW) tOpen)
       ([.leave ⟨.fileOpen, (stagedPath, createNewOpts), .Err err, tOpen⟩] : List BindEvent)
       (.running (Sum.inr ⟨core.result.Result.Err err, Sum.inl none⟩)) := by
     obtain ⟨fw, hpw, hdw⟩ := hw4
     exact bp_trans (bp_mapInl hpw) (.reduce (by dsimp [Body.bind]; rw [hdw]; rfl) (.stop _))
-  have hUnlE : BodyPrefix ((Body.Kernel.snapshot.write_staged dest inp reg.deref snapshot.BOOTSTRAP_SOURCE).bind wsCont)
+  have hUnlE : BodyPrefix ((Body.Kernel.snapshot.write_staged dest inp reg.deref secs snapshot.BOOTSTRAP_SOURCE).bind wsCont)
       (.running (Sum.inr ⟨core.result.Result.Err err, Sum.inl none⟩))
       ([.enter tUnl (.mutexUnlock .staging) g0] : List BindEvent)
       (.waiting (Sum.inr ⟨core.result.Result.Err err, Sum.inl none⟩) tUnl) :=
     bp_inr_rw (read_bind_enter' _ tUnl)
-  have hUnlL : FinishedFrom ((Body.Kernel.snapshot.write_staged dest inp reg.deref snapshot.BOOTSTRAP_SOURCE).bind wsCont)
+  have hUnlL : FinishedFrom ((Body.Kernel.snapshot.write_staged dest inp reg.deref secs snapshot.BOOTSTRAP_SOURCE).bind wsCont)
       (.waiting (Sum.inr ⟨core.result.Result.Err err, Sum.inl none⟩) tUnl)
       ([.leave ⟨.mutexUnlock .staging, g0, (), tUnl⟩] : List BindEvent) (.Err err) :=
     ff_inr_w ⟨Sum.inr ⟨(), ()⟩, read_bind_leave' (k := .mutexUnlock .staging) _ () tUnl, rfl⟩
@@ -472,8 +472,8 @@ theorem writeBootstrap_body_to_bufNew
     (suffix : String) (suffixBytes : Slice Std.U8)
     (file : std.fs.File) (bw : alloc.io.buffered.bufwriter.BufWriter std.fs.File)
     (hq : inp.ensure_quiescent = .ok (.Ok ()))
-    (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc)
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc).entry)
+    (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc)
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc).entry)
               ([] : List BindEvent) (.Ok reg))
     (hfmt : alloc.fmt.format () = .ok suffix)
     (hbytes : alloc.string.String.as_bytes suffix = .ok suffixBytes)
@@ -496,8 +496,8 @@ theorem writeBootstrap_body_to_bufNew
   intro stagedPath cap b
   obtain ⟨gNew, gLock, fAfterNew, liftF, sNewE, sNewL, sLockE, sLockL, hLift, _⟩ :=
     writeBootstrap_prefix_to_ws (b := b)
-      (bReg := Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry inp secs tc)
-      (bWS := fun r => Body.Kernel.snapshot.write_staged dest inp r.deref snapshot.BOOTSTRAP_SOURCE)
+      (bReg := Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head inp secs tc)
+      (bWS := fun r => Body.Kernel.snapshot.write_staged dest inp r.deref secs snapshot.BOOTSTRAP_SOURCE)
       (dest := dest) rfl (.inl rfl) hq hreg tNew tLock
   obtain ⟨gPidC, gOpenC, fMidC, hc1, hc2, hc3, hc4⟩ :=
     stagedCreate_steps dest pid suffix suffixBytes hfmt hbytes (.Ok file) tPid tOpen
@@ -533,7 +533,7 @@ theorem writeBootstrap_body_to_bufNew
     · apply bp_inr_wr; apply bp_inr_wr
       exact read_bind_leave' (k := .bufNew) _ bw tBuf
   obtain ⟨gPidW, gOpenW, gBufW, fMidW, fAfterOpenW, fAfterBufW, hw1, hw2, hw3, hw4, hw5, hw6⟩ :=
-    hCapBuf (Body.Kernel.snapshot.write_staged dest inp reg.deref snapshot.BOOTSTRAP_SOURCE) _ rfl
+    hCapBuf (Body.Kernel.snapshot.write_staged dest inp reg.deref secs snapshot.BOOTSTRAP_SOURCE) _ rfl
   exact ⟨gNew, gLock, _, _, _, fAfterNew, _, _, _, _,
     sNewE, sNewL, sLockE, sLockL,
     hLift _ _ _ (bp_mapInl hw1), hLift _ _ _ (bp_mapInl hw2),
@@ -1000,7 +1000,7 @@ private theorem c1_replay_part2
     rfl rfl rfl rfl rfl rfl rfl wHeap_read
     (m6Atom_event_eq (hatom 7 (by decide)) rfl rfl rfl)
     (m6Atom_event_eq (hatom 8 (by decide)) rfl rfl rfl)
-    ⟨cells2.files, ⟨rfl, FileState.empty_fresh⟩, rfl, rfl⟩ rfl sOpenE sOpenL (by simp [UpdateDrops])
+    ⟨cells2.files, ⟨rfl, FileState.empty_fresh⟩, rfl, rfl⟩ rfl sOpenE sOpenL (by simp only [UpdateDrops])
   have hUnl := m6ReplayPrimSite (atom := atom) (hist := log.take 9) (pub := pub0) (cells := cells2) (cells' := cells3)
     (owner := wAct 0) (ancestor := none) (e := .abi c args) (drops := ([.guard .staging 0] : List _)) (drops' := ([] : List _)) (rest := ([] : List _))
     (k := .mutexUnlock .staging) (a := g0) (v := ()) (tk := 5) (preds := ([] : List _))
@@ -1009,14 +1009,14 @@ private theorem c1_replay_part2
     (m6Atom_event_eq (hatom 10 (by decide)) rfl rfl rfl)
     (by
       refine ⟨⟨(), some ((wLane, ⟨0⟩), false), false, none⟩, ⟨(), none, false, some 10⟩,
-        by simp [cells2, m6SmHeld, StdMutexState.set], rfl, ?_, rfl⟩
-      simp [cells2, cells3, m6SmHeld, m6SmReleased, m6Sm_set_eq])
-    rfl sUnlE hpDone ⟨⟨([] : List _), ([] : List _), rfl, rfl⟩, fun _ _ h => by simp at h⟩
+        by dsimp only [cells2, m6SmHeld, StdMutexState.set, g0]; simp only [↓reduceDIte, ↓reduceIte], rfl, ?_, rfl⟩
+      exact congrArg (fun sm => { cells0 with stdMutexes := sm }) (m6Sm_set_eq _ _).symm)
+    rfl sUnlE hpDone ⟨⟨([] : List _), ([] : List _), rfl, rfl⟩, fun _ _ h => nomatch h⟩
   have hLeave : BoundaryStep (MultiProcess.publicOps 0) atom (log.take 11)
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([⟨wAct 0, none, .abi c args, .running fDone, false, ([] : List _)⟩] : List _), 6⟩
       ⟨wAct 0, .leaveABI c args (.Err err) (.Err err)⟩
       ⟨pub0, cells3, m6LaneStack (code := m6Code) ([] : List _), 6⟩ :=
-    { publicEffect := by simp [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState, c]; rfl
+    { publicEffect := by dsimp only [PublicStep, MultiProcess.publicOps, MultiProcess.leaveState, c]; simp only [↓reduceIte]; rfl
       cells := { draw := rfl, heapAndAtomic := ⟨([] : List _), ⟨_, wHeap_read, rfl, rfl⟩,
                    m6Atom_event_eq (hatom 11 (by decide)) rfl rfl rfl⟩,
                  readSource := fun _ _ _ h => by cases h }
@@ -1046,9 +1046,9 @@ theorem witness_prod_writeBootstrap_fileOpen_err
     (reg : alloc.vec.Vec Std.U8) (pid : Std.U32)
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq : inp.ensure_quiescent = .ok (.Ok ()))
-    (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+    (hreg : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg))
     (hfmt : alloc.fmt.format () = .ok suffix)
@@ -1772,9 +1772,9 @@ private theorem c2_replay_call1
     (reg0 : alloc.vec.Vec Std.U8) (pid : Std.U32)
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq0 : inp0.ensure_quiescent = .ok (.Ok ()))
-    (hreg0 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+    (hreg0 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg0))
     (hfmt : alloc.fmt.format () = .ok suffix)
@@ -1814,9 +1814,9 @@ private theorem c2_replay_call2
     (reg1 : alloc.vec.Vec Std.U8) (pid : Std.U32)
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq1 : inp1.ensure_quiescent = .ok (.Ok ()))
-    (hreg1 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+    (hreg1 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg1))
     (hfmt : alloc.fmt.format () = .ok suffix)
@@ -1879,14 +1879,14 @@ theorem witness_prod_writeBootstrap_unwind_then_resumed_call
     (suffix : String) (suffixBytes : Slice Std.U8) (err : core.io.error.Error)
     (hq0 : inp0.ensure_quiescent = .ok (.Ok ()))
     (hq1 : inp1.ensure_quiescent = .ok (.Ok ()))
-    (hreg0 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+    (hreg0 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp0 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg0))
-    (hreg1 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+    (hreg1 : FinishedFrom (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc))
-              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+              (.running (Body.Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
                 inp1 (MultiProcess.abiSections secs hsecs) (MultiProcess.abiDigest tc)).entry)
               ([] : List BindEvent) (.Ok reg1))
     (hfmt : alloc.fmt.format () = .ok suffix)

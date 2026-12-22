@@ -60,7 +60,7 @@ fn open_decls<C: Core>(host: &mut MetaHost<C>, list: Ref<'_, List<lean::OpenDecl
 pub(super) fn saved<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: Ref<'_, lean::TermSavedContext>) -> R<Rc<SavedTermContext>> {
     let mut result = options::with_native(rt, ctx.options().to_owned(), |rt| rt.elab().save_term_context())?;
     result.decl_name = decl_name(&mut rt.host, ctx.decl_name());
-    result.opens = Rc::new(open_decls(&mut rt.host, ctx.open_decls()));
+    result.opens = std::sync::Arc::new(open_decls(&mut rt.host, ctx.open_decls()));
     result.reader = TermReader::from_lean(ctx.macro_stack(), ctx.fixed_term_elabs());
     result.level_names = frame::decode_levels(rt, ctx.level_names());
     result.err_to_sorry = ctx.err_to_sorry();
@@ -93,7 +93,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
     let section = std::mem::replace(&mut e.section_fvars, section);
     let check = std::mem::replace(&mut e.check_deprecated, check);
     let name = std::mem::replace(&mut e.decl_name, name);
-    let opens = std::mem::replace(&mut e.command.scope.opens, Rc::new(opens));
+    let opens = std::mem::replace(&mut e.command.scope.opens, std::sync::Arc::new(opens));
     let ns = std::mem::replace(&mut e.command.scope.ns, ns);
     let reader = std::mem::replace(&mut e.term_reader, reader);
     let save_rec_app_syntax = std::mem::replace(&mut e.save_rec_app_syntax, flags & 1 != 0);
@@ -129,7 +129,7 @@ impl MacroStacks {
 }
 
 fn same_syntax(a: &Syntax, b: &Syntax) -> bool {
-    Rc::ptr_eq(&a.0, &b.0) && a.1 == b.1
+    std::sync::Arc::ptr_eq(&a.0, &b.0) && a.1 == b.1
 }
 
 /// The macro stack of a new interpreted frame, owned by the caller.

@@ -535,6 +535,7 @@ pub(super) const NEXT_MODULE: i32 = 75;
 pub(super) fn end_lane(code: i32) -> ! {
     use std::io::Write;
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    leap_sys::stdio::flush_all();
     // Done with its module: the lanes' parent takes what it learned while this one's memory is unmapped.
     if code == NEXT_MODULE && let Some(mut done) = LANE_DONE.lock().unwrap_or_else(|e| e.into_inner()).take() {
         let _ = done.write_all(b"1");
@@ -597,7 +598,9 @@ pub(crate) fn exited(pidfd: &std::os::fd::OwnedFd) -> bool {
     leap_sys::process::pidfd_exited(pidfd)
 }
 
-static IN_LANE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+// Zero in the parent. A source lane can borrow unused source slots
+// at its first substantial run of independent proofs.
+static LANE_WIDTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// In a lane's process: the write end of the pipe on which it tells its parent it is done ([`end_lane`]).
 static LANE_DONE: std::sync::Mutex<Option<std::io::PipeWriter>> = std::sync::Mutex::new(None);
@@ -741,7 +744,7 @@ const POOL_BUILD_POLL: Duration = Duration::from_millis(500);
 /// Owned `flock`-backed machine source-lane slot. Dropping in the parent unlocks immediately (so brief helper forks
 /// holding an inherited fd never stall peers); forked children must call [`Self::disarm`] before dropping so they
 /// only close their duplicate fd without releasing the parent's lock.
-struct PoolSlot(Option<fs::File>);
+pub(super) struct PoolSlot(Option<fs::File>);
 
 impl PoolSlot {
     fn disarm(&mut self) {
@@ -891,21 +894,35 @@ impl MachineLanePool {
 
     /// Try to acquire one non-blocking machine-wide source-lane slot within `0..limit`.
     fn try_acquire_slot(&mut self, limit: usize) -> Option<PoolSlot> {
-        let limit = limit.clamp(1, self.max_slots);
-        let start = self.next_slot % limit;
+        PoolSlot::acquire(&self.dir, limit.clamp(1, self.max_slots), &mut self.next_slot)
+    }
+}
+
+impl PoolSlot {
+    fn acquire(dir: &Path, limit: usize, next: &mut usize) -> Option<Self> {
+        let start = *next % limit;
         for offset in 0..limit {
             let idx = (start + offset) % limit;
-            let path = self.dir.join(format!("slot-{idx}"));
+            let path = dir.join(format!("slot-{idx}"));
             let Ok(file) = fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(&path) else {
                 continue;
             };
             if file.try_lock().is_ok() {
-                self.next_slot = (idx + 1) % limit;
+                *next = (idx + 1) % limit;
                 return Some(PoolSlot(Some(file)));
             }
         }
         None
     }
+}
+
+/// Reserve actual free slots at the point of admission. Shorter modules
+/// that ran alongside this one may have finished since the fork. The
+/// supervisor and the readers use the same locks and release on exit.
+pub(super) fn proof_slots(limit: usize, count: usize) -> Vec<PoolSlot> {
+    let dir = crate::elab::lean_meta::cache_dir().join("lane-slots");
+    let mut next = std::process::id() as usize;
+    (0..count).map_while(|_| PoolSlot::acquire(&dir, limit, &mut next)).collect()
 }
 
 /// A lane's process, as its parent holds it: the lane's index, a pidfd readable once it exits, the read end of the
@@ -926,8 +943,17 @@ struct LaneProcess {
     trace_len: Option<u64>,
 }
 
+/// Share the scheduler's allocation between the module and its internal
+/// jobs. A single-module build runs outside the forked lane scheduler.
+pub(super) fn module_width() -> usize {
+    match LANE_WIDTH.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
+        width => width,
+    }
+}
+
 /// Whether this process is a lane forked by [`fork_lanes`].
-pub(crate) fn in_lane() -> bool { IN_LANE.load(std::sync::atomic::Ordering::Relaxed) }
+pub(crate) fn in_lane() -> bool { LANE_WIDTH.load(std::sync::atomic::Ordering::Relaxed) != 0 }
 
 /// Fork the lanes from this process, which holds the loaded dependencies they share, and supervise them: a lane's process
 /// builds one module, which `zygote` claims for it after installing the modules it imports, and ends; the lane is forked
@@ -978,7 +1004,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     let mut lane_externs_len = vec![usize::MAX; lanes.count];
     // In the lane: its index; in the parent: none, with the lane running.
     let fork = |i: usize, modules: Vec<usize>, is_olean: bool, olean_bytes: u64, kernel: Option<(String, crate::kernel::worker::EndpointId)>, mut slot: Option<PoolSlot>, failures: &Failures,
-                dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool,
+                dirty: &mut bool, had_skips: &mut bool, externs_stale: bool, solo: bool, width: usize,
                 oom_tracker: &mut OomTracker,
                 running: &mut rustc_hash::FxHashMap<libc::pid_t, LaneProcess>, watch: &mut Watch| -> Option<usize> {
         let work = &works[i];
@@ -1009,7 +1035,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
         crate::elab::lean_meta::report_zygote_profile::<crate::meta::Meta>();
         match fork_child("a lane") {
             Forked::Child => {
-                IN_LANE.store(true, std::sync::atomic::Ordering::Relaxed);
+                LANE_WIDTH.store(if solo { 1 } else { width }, std::sync::atomic::Ordering::Relaxed);
                 if externs_stale {
                     crate::elab::lean_meta::mark_externs_stale();
                 }
@@ -1153,7 +1179,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 lane_externs_len[i] = cur_len;
                 let solo_is_olean = zygote.has_olean(k);
                 let solo_slot = if solo_is_olean { None } else { lane_pool.try_acquire_slot(lane_pool.max_slots) };
-                if let Some(i) = fork(i, vec![k], solo_is_olean, zygote.olean_size(k), kernel, solo_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, &mut oom_tracker, &mut running, &mut watch[i]) {
+                if let Some(i) = fork(i, vec![k], solo_is_olean, zygote.olean_size(k), kernel, solo_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, true, threads, &mut oom_tracker, &mut running, &mut watch[i]) {
                     for p in running.values_mut().chain(leaving.values_mut()) {
                         if let Some(s) = p.slot.as_mut() { s.disarm(); }
                     }
@@ -1298,7 +1324,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                 let cur_len = crate::elab::lean_meta::externs_reached_len();
                 let externs_stale = lane_externs_len[i] != cur_len;
                 lane_externs_len[i] = cur_len;
-                if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, &mut oom_tracker, &mut running, &mut watch[i]) {
+                let width = if is_olean || acquired_slot.is_none() || active_builds > 1 { 1 } else { effective_slots.min(cores) };
+                if let Some(i) = fork(i, batch_modules, is_olean, batch_bytes, kernel, acquired_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, false, width, &mut oom_tracker, &mut running, &mut watch[i]) {
                     for p in running.values_mut().chain(leaving.values_mut()) {
                         if let Some(s) = p.slot.as_mut() { s.disarm(); }
                     }
@@ -1521,7 +1548,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
                         }
                     };
                     let replay_slot = if is_olean { None } else { process.slot };
-                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, &mut oom_tracker, &mut running, &mut watch[i]) {
+                    if let Some(i) = fork(i, vec![k], is_olean, zygote.olean_size(k), kernel, replay_slot, &failures, &mut lane_dirty[i], &mut lane_had_skips[i], externs_stale, process.solo, 1, &mut oom_tracker, &mut running, &mut watch[i]) {
                         for p in running.values_mut().chain(leaving.values_mut()) {
                             if let Some(s) = p.slot.as_mut() { s.disarm(); }
                         }
@@ -2488,6 +2515,24 @@ mod tests {
         assert!(w2_cp.join("gone-0").is_file(), "lane must be retired");
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proof_jobs_borrow_only_unoccupied_source_slots() {
+        let dir = std::env::temp_dir().join(format!("leap-proof-slots-{}", std::process::id()));
+        let mut pool = MachineLanePool::open(dir.clone(), 3, 8, 32 << 30);
+        let owner = pool.try_acquire_slot(3).unwrap();
+        let other = pool.try_acquire_slot(3).unwrap();
+        let mut next = 0;
+        let one = PoolSlot::acquire(&dir, 3, &mut next).unwrap();
+        assert!(PoolSlot::acquire(&dir, 3, &mut next).is_none());
+        drop(other);
+        let two = PoolSlot::acquire(&dir, 3, &mut next).unwrap();
+        assert!(pool.try_acquire_slot(3).is_none());
+        drop((one, two));
+        assert!(pool.try_acquire_slot(3).is_some());
+        drop((owner, pool));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
