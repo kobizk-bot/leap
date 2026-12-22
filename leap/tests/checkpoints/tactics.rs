@@ -796,6 +796,17 @@ fn library_search_checks_binder_visibility_when_exporting() {
     ]);
 }
 
+/// Conditional match equation proving (`proveCondEqThm`) handles `simpIfTarget` and `splitIfTarget?` + `trySubst` natively.
+#[test]
+fn match_cond_eq_if_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_if.lean"))]);
+}
+
+#[test]
+fn match_cond_eq_simp_if_state_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_simp_if_state.lean"))]);
+}
+
 /// Native `fun_induction` and `fun_cases` match stock Lean across explicit args, bare-identifier call
 /// collection, `generalizing`, non-fvar/let target generalization, `tactic.fun_induction.unfolding`,
 /// multi-LHS alternatives, imported definitions, and error paths.
