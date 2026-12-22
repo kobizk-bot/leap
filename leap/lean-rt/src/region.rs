@@ -1481,11 +1481,11 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
         Ok(i32::from_le_bytes(slice.try_into().expect("4 bytes")))
     };
 
-    if bytes.len() < HEADER + 8 {
+    if bytes.len() < FIRST_OBJ {
         return Err(fail("compacted region smaller than header"));
     }
     let part_base = read_u64(80)? as usize;
-    let root_word = read_u64(HEADER)?;
+    let root_word = read_u64(DATA_OFFSET)?;
 
     let resolve_off = |w: u64| -> Result<usize, Error> {
         if w & 1 == 1 {
@@ -1494,7 +1494,7 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
         let off = (w as usize)
             .checked_sub(part_base)
             .ok_or_else(|| fail("pointer below part_base"))?;
-        if off < HEADER + 8 || off % 8 != 0 || off + 8 > bytes.len() {
+        if off < FIRST_OBJ || off % 8 != 0 || off + 8 > bytes.len() {
             return Err(fail("pointer outside compacted region"));
         }
         Ok(off)
