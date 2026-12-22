@@ -1320,6 +1320,8 @@ def panicOuter : Nat := panicInner + 10
                     "{name} lost {message:?} in the build after {build:?}:\n{text}");
             }
         }
+    }
+}
 
 /// A folder of leap's own cache that cannot be written ends a build with one error that names it and says what to do,
 /// not with a crash.
