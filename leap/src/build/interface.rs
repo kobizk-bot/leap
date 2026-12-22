@@ -547,6 +547,8 @@ struct ConstHasher<'a> {
     kv_id: FxHashMap<KV, u32>,
     canon_kv: FxHashMap<Vec<u8>, u32>,
     next_kv: u32,
+    persist_start: u32,
+    persisted_expr_id: Vec<u32>,
     expr_id: FxHashMap<Expr, u32>,
     canon_expr: FxHashMap<CanonExpr, u32>,
     next_expr: u32,
@@ -606,6 +608,8 @@ impl<'a> ConstHasher<'a> {
         let mut canon_levels = FxHashMap::default();
         canon_levels.insert(SmallVec::new(), 0);
         let expr_cap = const_hint.saturating_mul(16).max(64);
+        let persist_start = st.ex.persist_start();
+        let persisted_expr_id = vec![u32::MAX; st.ex.persisted_len().min(2_000_000)];
         Self {
             st,
             name_id,
@@ -625,13 +629,37 @@ impl<'a> ConstHasher<'a> {
             kv_id: FxHashMap::default(),
             canon_kv: FxHashMap::default(),
             next_kv: 0,
-            expr_id: FxHashMap::with_capacity_and_hasher(expr_cap, Default::default()),
+            persist_start,
+            persisted_expr_id,
+            expr_id: FxHashMap::with_capacity_and_hasher(expr_cap.min(4096), Default::default()),
             canon_expr: FxHashMap::with_capacity_and_hasher(expr_cap, Default::default()),
             next_expr: 0,
             level_stack: Vec::with_capacity(16),
             expr_stack: Vec::with_capacity(256),
             name_chain: Vec::with_capacity(16),
         }
+    }
+
+    #[inline(always)]
+    fn get_expr_id(&self, e: Expr) -> Option<u32> {
+        if let Some(off) = e.0.checked_sub(self.persist_start)
+            && let Some(&v) = self.persisted_expr_id.get(off as usize)
+        {
+            return (v != u32::MAX).then_some(v);
+        }
+        self.expr_id.get(&e).copied()
+    }
+
+    #[inline(always)]
+    fn set_expr_id(&mut self, e: Expr, id: u32) {
+        debug_assert_ne!(id, u32::MAX);
+        if let Some(off) = e.0.checked_sub(self.persist_start)
+            && let Some(slot) = self.persisted_expr_id.get_mut(off as usize)
+        {
+            *slot = id;
+            return;
+        }
+        self.expr_id.insert(e, id);
     }
 
     fn name_id(&mut self, h: &mut BufHasher, n: Name) -> u32 {
@@ -898,13 +926,13 @@ impl<'a> ConstHasher<'a> {
     }
 
     fn expr_id(&mut self, h: &mut BufHasher, e: Expr) -> u32 {
-        if let Some(&id) = self.expr_id.get(&e) {
+        if let Some(id) = self.get_expr_id(e) {
             return id;
         }
         self.expr_stack.clear();
         self.expr_stack.push((e, false));
         while let Some((x, ready)) = self.expr_stack.pop() {
-            if !ready && self.expr_id.contains_key(&x) {
+            if !ready && self.get_expr_id(x).is_some() {
                 continue;
             }
             let node = self.st.ex.get(x);
@@ -917,7 +945,7 @@ impl<'a> ConstHasher<'a> {
                         let lid = self.levels_id(h, us);
                         CanonExpr::Const(nid, lid)
                     }
-                    E::App(f, a) => match (self.expr_id.get(&f).copied(), self.expr_id.get(&a).copied()) {
+                    E::App(f, a) => match (self.get_expr_id(f), self.get_expr_id(a)) {
                         (Some(fid), Some(aid)) => CanonExpr::App(fid, aid),
                         (fid, aid) => {
                             self.expr_stack.push((x, true));
@@ -930,7 +958,7 @@ impl<'a> ConstHasher<'a> {
                             continue;
                         }
                     },
-                    E::Lam(n, bi, t, b) => match (self.expr_id.get(&t).copied(), self.expr_id.get(&b).copied()) {
+                    E::Lam(n, bi, t, b) => match (self.get_expr_id(t), self.get_expr_id(b)) {
                         (Some(tid), Some(bid)) => {
                             let (hyg, nid) = self.binder_id(h, n);
                             CanonExpr::Lam(hyg, bi.code(), nid, tid, bid)
@@ -946,7 +974,7 @@ impl<'a> ConstHasher<'a> {
                             continue;
                         }
                     },
-                    E::Pi(n, bi, t, b) => match (self.expr_id.get(&t).copied(), self.expr_id.get(&b).copied()) {
+                    E::Pi(n, bi, t, b) => match (self.get_expr_id(t), self.get_expr_id(b)) {
                         (Some(tid), Some(bid)) => {
                             let (hyg, nid) = self.binder_id(h, n);
                             CanonExpr::Pi(hyg, bi.code(), nid, tid, bid)
@@ -962,32 +990,30 @@ impl<'a> ConstHasher<'a> {
                             continue;
                         }
                     },
-                    E::Let(n, t, v, b, nd) => {
-                        match (self.expr_id.get(&t).copied(), self.expr_id.get(&v).copied(), self.expr_id.get(&b).copied()) {
-                            (Some(tid), Some(vid), Some(bid)) => {
-                                let (hyg, nid) = self.binder_id(h, n);
-                                CanonExpr::Let(hyg, u8::from(nd), nid, tid, vid, bid)
-                            }
-                            (tid, vid, bid) => {
-                                self.expr_stack.push((x, true));
-                                if bid.is_none() {
-                                    self.expr_stack.push((b, false));
-                                }
-                                if vid.is_none() {
-                                    self.expr_stack.push((v, false));
-                                }
-                                if tid.is_none() {
-                                    self.expr_stack.push((t, false));
-                                }
-                                continue;
-                            }
+                    E::Let(n, t, v, b, nd) => match (self.get_expr_id(t), self.get_expr_id(v), self.get_expr_id(b)) {
+                        (Some(tid), Some(vid), Some(bid)) => {
+                            let (hyg, nid) = self.binder_id(h, n);
+                            CanonExpr::Let(hyg, u8::from(nd), nid, tid, vid, bid)
                         }
-                    }
+                        (tid, vid, bid) => {
+                            self.expr_stack.push((x, true));
+                            if bid.is_none() {
+                                self.expr_stack.push((b, false));
+                            }
+                            if vid.is_none() {
+                                self.expr_stack.push((v, false));
+                            }
+                            if tid.is_none() {
+                                self.expr_stack.push((t, false));
+                            }
+                            continue;
+                        }
+                    },
                     E::Nat(k) => CanonExpr::Nat(k),
                     E::BigNat(i) => CanonExpr::BigNat(self.bignat_id(h, i)),
                     E::Str(i) => CanonExpr::Str(self.str_id(h, i)),
                     E::Proj(s, idx, y) => {
-                        if let Some(&yid) = self.expr_id.get(&y) {
+                        if let Some(yid) = self.get_expr_id(y) {
                             let sid = self.name_id(h, s);
                             match idx {
                                 ProjIndex::Small(i) => CanonExpr::ProjSmall(sid, i, yid),
@@ -1000,7 +1026,7 @@ impl<'a> ConstHasher<'a> {
                         }
                     }
                     E::MData(kv, y) => {
-                        if let Some(&yid) = self.expr_id.get(&y) {
+                        if let Some(yid) = self.get_expr_id(y) {
                             let kvid = self.kv_id(h, kv);
                             CanonExpr::MData(kvid, yid)
                         } else {
@@ -1013,22 +1039,29 @@ impl<'a> ConstHasher<'a> {
                 }
             } else {
                 match node {
-                    E::App(f, a) => CanonExpr::App(self.expr_id[&f], self.expr_id[&a]),
+                    E::App(f, a) => CanonExpr::App(self.get_expr_id(f).unwrap(), self.get_expr_id(a).unwrap()),
                     E::Lam(n, bi, t, b) => {
                         let (hyg, nid) = self.binder_id(h, n);
-                        CanonExpr::Lam(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
+                        CanonExpr::Lam(hyg, bi.code(), nid, self.get_expr_id(t).unwrap(), self.get_expr_id(b).unwrap())
                     }
                     E::Pi(n, bi, t, b) => {
                         let (hyg, nid) = self.binder_id(h, n);
-                        CanonExpr::Pi(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
+                        CanonExpr::Pi(hyg, bi.code(), nid, self.get_expr_id(t).unwrap(), self.get_expr_id(b).unwrap())
                     }
                     E::Let(n, t, v, b, nd) => {
                         let (hyg, nid) = self.binder_id(h, n);
-                        CanonExpr::Let(hyg, u8::from(nd), nid, self.expr_id[&t], self.expr_id[&v], self.expr_id[&b])
+                        CanonExpr::Let(
+                            hyg,
+                            u8::from(nd),
+                            nid,
+                            self.get_expr_id(t).unwrap(),
+                            self.get_expr_id(v).unwrap(),
+                            self.get_expr_id(b).unwrap(),
+                        )
                     }
                     E::Proj(s, idx, y) => {
                         let sid = self.name_id(h, s);
-                        let yid = self.expr_id[&y];
+                        let yid = self.get_expr_id(y).unwrap();
                         match idx {
                             ProjIndex::Small(i) => CanonExpr::ProjSmall(sid, i, yid),
                             ProjIndex::Big(i) => CanonExpr::ProjBig(sid, self.bignat_id(h, i), yid),
@@ -1036,7 +1069,7 @@ impl<'a> ConstHasher<'a> {
                     }
                     E::MData(kv, y) => {
                         let kvid = self.kv_id(h, kv);
-                        CanonExpr::MData(kvid, self.expr_id[&y])
+                        CanonExpr::MData(kvid, self.get_expr_id(y).unwrap())
                     }
                     _ => unreachable!("only compound nodes push ready frames"),
                 }
@@ -1140,9 +1173,9 @@ impl<'a> ConstHasher<'a> {
                     id
                 }
             };
-            self.expr_id.insert(x, id);
+            self.set_expr_id(x, id);
         }
-        self.expr_id[&e]
+        self.get_expr_id(e).unwrap()
     }
 
     fn hash_name_slice(&mut self, h: &mut BufHasher, ns: &[Name]) {
@@ -1647,29 +1680,56 @@ fn is_external_axiom(st: &Store, env: &Env, n: Name) -> bool {
         || (st.names.prefix(n).is_anon() && st.names.last_str(n) == Some("sorryAx"))
 }
 
+const AXIOM_MASK_UNCOMPUTED: u32 = u32::MAX;
+
 struct FastAxiomCollector<'a> {
     st: &'a Store,
     env: &'a Env,
     local_by_name: &'a FxHashMap<Name, &'a Const>,
     axiom_json: Vec<String>,
-    name_mask: FxHashMap<Name, u64>,
+    name_mask: FxHashMap<Name, u32>,
     in_progress: FxHashSet<Name>,
-    expr_mask: FxHashMap<Expr, u64>,
+    persist_start: u32,
+    persisted_mask: Vec<u32>,
+    other_mask: FxHashMap<Expr, u32>,
+    stack: Vec<(Expr, bool)>,
 }
 
 impl<'a> FastAxiomCollector<'a> {
-    fn alloc_axiom_bit(&mut self, n: Name) -> Option<u64> {
+    #[inline(always)]
+    fn get_mask(&self, e: Expr) -> Option<u32> {
+        if let Some(off) = e.0.checked_sub(self.persist_start)
+            && let Some(&v) = self.persisted_mask.get(off as usize)
+        {
+            return (v != AXIOM_MASK_UNCOMPUTED).then_some(v);
+        }
+        self.other_mask.get(&e).copied()
+    }
+
+    #[inline(always)]
+    fn set_mask(&mut self, e: Expr, m: u32) {
+        debug_assert_ne!(m, AXIOM_MASK_UNCOMPUTED);
+        if let Some(off) = e.0.checked_sub(self.persist_start)
+            && let Some(slot) = self.persisted_mask.get_mut(off as usize)
+        {
+            *slot = m;
+            return;
+        }
+        self.other_mask.insert(e, m);
+    }
+
+    fn alloc_axiom_bit(&mut self, n: Name) -> Option<u32> {
         let bit = self.axiom_json.len();
-        if bit >= 64 {
+        if bit >= 31 {
             return None;
         }
         self.axiom_json.push(crate::record::name_json(&self.st.names, n).to_string());
-        let mask = 1u64 << bit;
+        let mask = 1u32 << bit;
         self.name_mask.insert(n, mask);
         Some(mask)
     }
 
-    fn resolve_name(&mut self, n: Name, depth: usize) -> Option<u64> {
+    fn resolve_name(&mut self, n: Name, depth: usize) -> Option<u32> {
         if let Some(&m) = self.name_mask.get(&n) {
             return Some(m);
         }
@@ -1677,7 +1737,7 @@ impl<'a> FastAxiomCollector<'a> {
             if matches!(lc.kind, crate::env::Kind::Axiom) {
                 return self.alloc_axiom_bit(n);
             }
-            if depth >= 256 || !self.in_progress.insert(n) {
+            if depth >= 1024 || !self.in_progress.insert(n) {
                 return None;
             }
             let mut m = self.eval_expr(lc.ty, depth + 1)?;
@@ -1696,25 +1756,42 @@ impl<'a> FastAxiomCollector<'a> {
     }
 
     #[inline]
-    fn try_immediate(&mut self, e: Expr, depth: usize) -> Option<Option<u64>> {
+    fn try_immediate(&mut self, e: Expr, depth: usize) -> Option<Option<u32>> {
+        if let Some(m) = self.get_mask(e) {
+            return Some(Some(m));
+        }
         match self.st.get(e) {
             E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => {
+                if let Some(off) = e.0.checked_sub(self.persist_start)
+                    && let Some(slot) = self.persisted_mask.get_mut(off as usize)
+                {
+                    *slot = 0;
+                }
                 Some(Some(0))
             }
-            E::Const(n, _) => Some(Some(self.resolve_name(n, depth)?)),
-            _ => Some(self.expr_mask.get(&e).copied()),
+            E::Const(n, _) => {
+                let m = self.resolve_name(n, depth)?;
+                if let Some(off) = e.0.checked_sub(self.persist_start)
+                    && let Some(slot) = self.persisted_mask.get_mut(off as usize)
+                {
+                    *slot = m;
+                }
+                Some(Some(m))
+            }
+            _ => Some(None),
         }
     }
 
-    fn eval_expr(&mut self, root: Expr, depth: usize) -> Option<u64> {
+    fn eval_expr(&mut self, root: Expr, depth: usize) -> Option<u32> {
         if let Some(m) = self.try_immediate(root, depth)? {
             return Some(m);
         }
-        let mut stack: Vec<(Expr, bool)> = Vec::with_capacity(64);
-        stack.push((root, false));
-        while let Some((e, ready)) = stack.pop() {
+        let base = self.stack.len();
+        self.stack.push((root, false));
+        while self.stack.len() > base {
+            let (e, ready) = self.stack.pop().unwrap();
             if !ready {
-                if self.expr_mask.contains_key(&e) {
+                if self.get_mask(e).is_some() {
                     continue;
                 }
                 match self.st.get(e) {
@@ -1722,14 +1799,14 @@ impl<'a> FastAxiomCollector<'a> {
                         let fm = self.try_immediate(f, depth)?;
                         let am = self.try_immediate(a, depth)?;
                         if let (Some(fm), Some(am)) = (fm, am) {
-                            self.expr_mask.insert(e, fm | am);
+                            self.set_mask(e, fm | am);
                         } else {
-                            stack.push((e, true));
+                            self.stack.push((e, true));
                             if am.is_none() {
-                                stack.push((a, false));
+                                self.stack.push((a, false));
                             }
                             if fm.is_none() {
-                                stack.push((f, false));
+                                self.stack.push((f, false));
                             }
                         }
                     }
@@ -1738,35 +1815,35 @@ impl<'a> FastAxiomCollector<'a> {
                         let vm = self.try_immediate(v, depth)?;
                         let bm = self.try_immediate(b, depth)?;
                         if let (Some(tm), Some(vm), Some(bm)) = (tm, vm, bm) {
-                            self.expr_mask.insert(e, tm | vm | bm);
+                            self.set_mask(e, tm | vm | bm);
                         } else {
-                            stack.push((e, true));
+                            self.stack.push((e, true));
                             if bm.is_none() {
-                                stack.push((b, false));
+                                self.stack.push((b, false));
                             }
                             if vm.is_none() {
-                                stack.push((v, false));
+                                self.stack.push((v, false));
                             }
                             if tm.is_none() {
-                                stack.push((t, false));
+                                self.stack.push((t, false));
                             }
                         }
                     }
                     E::Proj(s, _, y) => {
                         let sm = self.resolve_name(s, depth)?;
                         if let Some(ym) = self.try_immediate(y, depth)? {
-                            self.expr_mask.insert(e, sm | ym);
+                            self.set_mask(e, sm | ym);
                         } else {
-                            stack.push((e, true));
-                            stack.push((y, false));
+                            self.stack.push((e, true));
+                            self.stack.push((y, false));
                         }
                     }
                     E::MData(_, y) => {
                         if let Some(ym) = self.try_immediate(y, depth)? {
-                            self.expr_mask.insert(e, ym);
+                            self.set_mask(e, ym);
                         } else {
-                            stack.push((e, true));
-                            stack.push((y, false));
+                            self.stack.push((e, true));
+                            self.stack.push((y, false));
                         }
                     }
                     _ => unreachable!("try_immediate handles all leaf and Const nodes"),
@@ -1792,10 +1869,10 @@ impl<'a> FastAxiomCollector<'a> {
                     E::MData(_, y) => self.try_immediate(y, depth)?.expect("child resolved before parent"),
                     _ => unreachable!("only compound nodes push ready frames"),
                 };
-                self.expr_mask.insert(e, m);
+                self.set_mask(e, m);
             }
         }
-        Some(self.expr_mask[&root])
+        Some(self.get_mask(root).expect("root resolved"))
     }
 }
 
@@ -1813,7 +1890,10 @@ fn collect_thm_axioms_fast(
         axiom_json: Vec::new(),
         name_mask: FxHashMap::with_capacity_and_hasher(consts.len().saturating_mul(4).max(32), Default::default()),
         in_progress: FxHashSet::default(),
-        expr_mask: FxHashMap::with_capacity_and_hasher(consts.len().saturating_mul(16).max(64), Default::default()),
+        persist_start: st.ex.persist_start(),
+        persisted_mask: vec![AXIOM_MASK_UNCOMPUTED; st.ex.persisted_len().min(2_000_000)],
+        other_mask: FxHashMap::default(),
+        stack: Vec::with_capacity(256),
     };
     let mut thm_axioms: Vec<(String, Vec<String>)> = Vec::new();
     for &c in consts {
@@ -1964,9 +2044,10 @@ fn compute_kernel_pub_hash(
     drop(seen);
 
     // 2. For every reachable theorem, collect its transitive axiom/sorry footprint (across local constants and direct
-    //    references to axioms in `input.env`). The fast path memoizes a `u64` axiom bitmask per compound `Expr` and
-    //    per `Name` across the entire module so every shared proof subterm is walked at most once; if a module has
-    //    cyclic local constants, deep local chains, or more than 64 distinct axioms, fall back to the general walk.
+    //    references to axioms in `input.env`). The fast path memoizes a `u32` axiom bitmask in a dense array over
+    //    persisted `Expr`s and per `Name` across the entire module so every shared proof subterm is walked at most
+    //    once; if a module has cyclic local constants, deep local chains, or more than 31 distinct axioms, fall back
+    //    to the general walk.
     let mut thm_axioms = collect_thm_axioms_fast(input.st, input.env, input.consts, &local_by_name, &kernel_needed)
         .unwrap_or_else(|| collect_thm_axioms_slow(input.st, input.env, input.consts, &local_by_name, &kernel_needed));
 
