@@ -473,6 +473,10 @@ impl ErrMsg {
         self.0.structure = Some(data);
         self
     }
+    pub(crate) fn bind_structure(&mut self, data: crate::elab::lean_meta::StructuredMessage) {
+        self.0.structure = Some(data);
+        self.0.deferred = None;
+    }
     pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
         self.0.structure.as_ref()
     }
