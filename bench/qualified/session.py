@@ -139,12 +139,16 @@ def mathlib(arm, d):
     env = dict(os.environ)
     env.pop('LEAP_BUILD_LANES', None)
     env.update(BENCH_WIDTH=str(width), BENCH_CPUS=cpus, BENCH_LANES=str(width) if force_lanes else '')
-    r = run(tree / 'bench/memory-milestone/run.sh', side, 'user', d, cwd=tree, env=env,
+    # This session's harness measures every arm (run.sh measures the checkout it runs in), so that an older arm, a
+    # release's tag, is measured as a cold build too.
+    r = run(repo / 'bench/memory-milestone/run.sh', side, 'user', d, cwd=tree, env=env,
             stdout=open(f'{d}.log', 'w'), stderr=subprocess.STDOUT)
     res = d / 'result.json'
     if not res.exists():
         return {'ok': False, 'why': f'run.sh exited {r.returncode}'}
     x = json.loads(res.read_text())
+    if x['cacheDownloads']:
+        return {'ok': False, 'why': f"the build's log shows leap cache activity ({x['cacheDownloads']} lines): not cold"}
     return {'ok': x['exit'] == 0, 'lanes': x['effectiveLanes'], 'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'],
             'peakPss': x['peakPss'], 'window': x['window'],
             'calibrationSeconds': x['calibrationSeconds'], 'stealPercent': x['stealPercent']}

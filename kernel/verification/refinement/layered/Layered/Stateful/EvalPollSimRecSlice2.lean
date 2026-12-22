@@ -21,6 +21,7 @@ split_l014_rec Engine.conv_delta 48
 split_l014_rec Engine.conv_delta 32
 split_l014_rec Engine.conv_delta 16
 split_l014_rec Engine.conv_delta 16
+split_l014_rec Engine.conv_delta 32
 derive_l014_rec Engine.conv_delta
 derive_l014_rec Engine.conv_spines
 derive_l014_rec Engine.conv_spines_loop
