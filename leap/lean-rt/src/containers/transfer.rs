@@ -270,8 +270,15 @@ impl<H> Heap<H> {
                                         Finish::Thunk(value, true)
                                     } else if o.is_shared_cell() {
                                         if let Some(fun) = o.thunk_take_shared_closure() {
+                                            if fun.borrow().closure().is_none() {
+                                                o.thunk_restore_closure(fun);
+                                                return Err("a thunk is being forced".into());
+                                            }
+                                            if !fun.borrow().is_shared_cell() {
+                                                o.thunk_restore_closure(fun);
+                                                return Err("a shared thunk has a local closure".into());
+                                            }
                                             o.thunk_restore_closure(fun.clone());
-                                            if fun.borrow().closure().is_none() { return Err("a thunk is being forced".into()); }
                                             let (fun, next) = tail.0.get_or_init(|| (fun, Box::default()));
                                             tail = next;
                                             Finish::Thunk(fun.borrow(), false)

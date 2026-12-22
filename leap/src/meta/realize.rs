@@ -840,7 +840,8 @@ mod tests {
         let x = m.st.names.of("x");
         let prop = m.st.prop();
         let prop = m.st.persist(prop).unwrap();
-        let type0 = m.st.sort(crate::level::Level::ONE);
+        let one = m.st.lv.succ(crate::level::Level(0));
+        let type0 = m.st.sort(one);
         let type0 = m.st.persist(type0).unwrap();
         let a_ty = m.st.cnst(ty_a, &[]);
         let a_ty = m.st.persist(a_ty).unwrap();
@@ -850,14 +851,14 @@ mod tests {
         let a_val = m.st.persist(a_val).unwrap();
         let b_val = m.st.cnst(val_b, &[]);
         let b_val = m.st.persist(b_val).unwrap();
-        let id_a_ty = m.st.forall(x, a_ty, a_ty, BI::Default);
+        let id_a_ty = m.st.pi(x, BI::Default, a_ty, a_ty);
         let id_a_ty = m.st.persist(id_a_ty).unwrap();
         let bvar0 = m.st.bvar(0);
-        let id_a_val = m.st.lam(x, a_ty, bvar0, BI::Default);
+        let id_a_val = m.st.lam(x, BI::Default, a_ty, bvar0);
         let id_a_val = m.st.persist(id_a_val).unwrap();
-        let id_b_ty = m.st.forall(x, b_ty, b_ty, BI::Default);
+        let id_b_ty = m.st.pi(x, BI::Default, b_ty, b_ty);
         let id_b_ty = m.st.persist(id_b_ty).unwrap();
-        let id_b_val = m.st.lam(x, b_ty, bvar0, BI::Default);
+        let id_b_val = m.st.lam(x, BI::Default, b_ty, bvar0);
         let id_b_val = m.st.persist(id_b_val).unwrap();
         let id_a_const = m.st.cnst(id_a, &[]);
         let id_a_const = m.st.persist(id_a_const).unwrap();
@@ -865,7 +866,9 @@ mod tests {
         let id_b_const = m.st.persist(id_b_const).unwrap();
         let axiom = |name, ty| Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
         let defn = |name, ty, value| Const {
-            name, lparams: vec![], ty, kind: Kind::Def { value, hints: crate::env::Hints::Regular(1), safety: crate::env::Safety::Safe }, unsafe_: false,
+            name, lparams: vec![], ty,
+            kind: Kind::Def { value, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+            unsafe_: false,
         };
         m.env.push(axiom(ty_a, prop));
         m.env.push(axiom(ty_b, type0));
@@ -885,8 +888,8 @@ mod tests {
         job1.assign(mv1_id, a_val);
         let app_mv1 = job1.st.app(id_a_const, mv1);
         assert_eq!(job1.whnf(e1).unwrap(), a_val);
-        assert_eq!(job1.infer_type(e1).unwrap(), a_ty);
-        assert_eq!(job1.instantiate_mvars(app_mv1).unwrap(), e1);
+        assert_eq!(job1.infer(e1).unwrap(), a_ty);
+        assert_eq!(job1.instantiate_mvars(app_mv1), e1);
         reader.release(job1);
 
         let mut job2 = reader.enter(second);
@@ -897,8 +900,8 @@ mod tests {
         let app_mv2 = job2.st.app(id_b_const, mv2);
         assert_eq!(app_mv2, app_mv1);
         assert_eq!(job2.whnf(e2).unwrap(), b_val);
-        assert_eq!(job2.infer_type(e2).unwrap(), b_ty);
-        assert_eq!(job2.instantiate_mvars(app_mv2).unwrap(), app_mv2);
+        assert_eq!(job2.infer(e2).unwrap(), b_ty);
+        assert_eq!(job2.instantiate_mvars(app_mv2), app_mv2);
         reader.release(job2);
     }
 
