@@ -24,6 +24,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -135,6 +136,11 @@ def suite_leap(tree, p, out):
     return records
 
 
+def edited(output, i):
+    """Whether run.sh's rebuild after edit I, whose output is the file OUTPUT, built that edit: its `#print axioms` was run."""
+    return output.exists() and re.search(rf"'edit{i}' (depends on axioms: \[|does not depend on any axioms)", output.read_text(errors='replace')) is not None
+
+
 def mathlib(arm, name, out):
     side, tree = ('stock', REPO) if arm == 'stock' else ('leap', arm)
     env = {**{k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}, 'BENCH_TIMED': '1'}
@@ -152,11 +158,14 @@ def mathlib(arm, name, out):
     records = [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
                 'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
     if MATHLIB[name] == 'user':
-        # The builds again after a small edit: the middle one by wall time.
+        # The builds again after a small edit: the middle one by wall time. Their lanes are unknown: what run.sh counts is
+        # the cold build's.
         edits = sorted(x['edits'], key=lambda w: w['wallSeconds'])
+        why = why or next((f'the rebuild after edit {i} exited {w["exit"]}' for i, w in enumerate(x['edits'], 1) if w['exit'] != 0), None)
+        why = why or next((f'the rebuild after edit {i} did not build it' for i in (1, 2, 3) if not edited(out / f'mathlib/edit-{i}.out', i)), None)
         why = why or (None if len(edits) == 3 else f'{len(edits)} of 3 rebuilds')
         records.append({'cache': 'edit', 'ok': why is None, 'why': why, 'window': edits[1] if why is None else None,
-                        'wallSeconds': [w['wallSeconds'] for w in edits], 'lanes': x['effectiveLanes'], 'startupList': None})
+                        'wallSeconds': [w['wallSeconds'] for w in edits], 'lanes': None, 'startupList': None})
     return records
 
 

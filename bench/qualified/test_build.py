@@ -68,12 +68,16 @@ sys.exit({exit})
             self.assertTrue(records and not any(r['ok'] for r in records), name)
             self.assertIn('exited 2', records[0]['why'])
 
-    def mathlib(self, name, shape, **result):
-        """unit()'s records of Mathlib's unit NAME, whose run.sh, given SHAPE for a timed build, leaves RESULT."""
+    BUILT = "info: U/Basic.lean:7:0: 'edit{}' depends on axioms: [propext]"
+
+    def mathlib(self, name, shape, outputs=(BUILT, "info: U/Basic.lean:7:0: 'edit{}' does not depend on any axioms", BUILT), **result):
+        """unit()'s records of Mathlib's unit NAME, whose run.sh, given SHAPE for a timed build, leaves RESULT and the rebuilds'
+        OUTPUTS."""
+        left = ''.join(f"cat > $3/edit-{i}.out <<'X'\n{o.format(i)}\nX\n" for i, o in enumerate(outputs, 1))
         result = {'exit': 0, 'cacheDownloads': 0, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
                   'peakCgroup': 1, 'downloadSeconds': None, 'edits': [], **result}
         return self.unit('leap', name, 'bench/memory-milestone/run.sh',
-                         f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")[0]
+                         f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n{left}")[0]
 
     def test_a_mathlib_build_from_source_that_took_from_the_cache_is_no_measurement(self):
         edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
@@ -86,8 +90,17 @@ sys.exit({exit})
         edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
         _, edit = self.mathlib('mathlib-dependency', 'user', edits=edits)
         self.assertEqual((edit['window']['wallSeconds'], edit['wallSeconds']), (4.0, [3.0, 4.0, 9.0]))
-        _, edit = self.mathlib('mathlib-dependency', 'user', edits=edits[:2])
-        self.assertEqual((edit['ok'], edit['why']), (False, '2 of 3 rebuilds'))
+        self.assertIsNone(edit['lanes'])
+
+    def test_a_rebuild_that_failed_or_did_not_build_its_edit_is_no_measurement_and_the_cold_build_stays_one(self):
+        edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
+        warning = "warning: U/Basic.lean:7:0: declaration 'edit{}' uses an old instance"
+        for why, left in (('2 of 3 rebuilds', {'edits': edits[:2]}),
+                          ('the rebuild after edit 2 exited 1', {'edits': [edits[0], {**WINDOW, 'exit': 1}, edits[2]]}),
+                          ('the rebuild after edit 2 did not build it', {'edits': edits, 'outputs': (self.BUILT, warning, self.BUILT)}),
+                          ('the rebuild after edit 3 did not build it', {'edits': edits, 'outputs': (self.BUILT, self.BUILT, "'edit2' depends on axioms: [propext]")})):
+            cold, edit = self.mathlib('mathlib-dependency', 'user', **left)
+            self.assertEqual((cold['ok'], edit['ok'], edit['why']), (True, False, why))
 
     def test_a_project_s_sources_are_its_files_but_no_build(self):
         with tempfile.TemporaryDirectory() as tmp:

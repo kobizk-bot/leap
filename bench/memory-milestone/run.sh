@@ -214,21 +214,20 @@ startup_list=$(python3 -B "$here/bench/startup-lists.py" use "$work/lists-before
 counters > "$work/after"
 steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
-if [ -n "$timed" ] && [ "$status" = 0 ]; then case $shape in user|slice)
-  cp "$project/U/Basic.lean" "$work/Basic.lean"
-  for i in 1 2 3; do
-    printf '\ntheorem edit%s (a b : ℕ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2 := by ring\n\n#print axioms edit%s\n' "$i" "$i" |
-      cat "$work/Basic.lean" - > "$project/U/Basic.lean"
-    (cd "$project" && python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/edit-$i.json" taskset -c "$cpus" "${rebuild[@]}") > "$out/edit-$i.out" 2>&1 || status=$?
-    # The theorem's own message: this very edit was built.
-    grep -q "'edit$i' " "$out/edit-$i.out" || { echo "run.sh: the rebuild after edit $i does not show it ($out/edit-$i.out)" >&2; [ "$status" != 0 ] || status=1; }
-  done
-esac; fi
 # Leap's lanes: the most lane directories (lanes/N) any of its builds (the dependencies', the project's) made.
 effective_lanes=$width
 if [ "$side" = leap ]; then
   effective_lanes=$(for d in "$project"/.lake/leap/*/lanes; do find "$d" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | wc -l; done 2>/dev/null | sort -n | tail -1)
 fi
+if [ -n "$timed" ] && [ "$status" = 0 ]; then case $shape in user|slice)
+  cp "$project/U/Basic.lean" "$work/Basic.lean"
+  for i in 1 2 3; do
+    printf '\ntheorem edit%s (a b : ℕ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2 := by ring\n\n#print axioms edit%s\n' "$i" "$i" |
+      cat "$work/Basic.lean" - > "$project/U/Basic.lean"
+    # Its window has its exit; its output, whether it built this very edit (bench/qualified/build.py's edited).
+    (cd "$project" && python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/edit-$i.json" taskset -c "$cpus" "${rebuild[@]}") > "$out/edit-$i.out" 2>&1 || true
+  done
+esac; fi
 python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
   "$work/steal-before" "$work/steal-after" "$("$here/bench/cpu-id.sh")" "$width" "$cpus" "$lanes" "$effective_lanes" "$startup_list" "$work/phases" <<'RESULT'
 import json, os, sys
