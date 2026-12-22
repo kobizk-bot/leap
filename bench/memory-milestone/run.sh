@@ -6,9 +6,10 @@
 # as the workspace (a fresh checkout of it with its packages); shape user builds it as a user does, as a dependency of a
 # fresh project whose one module imports Mathlib (`lake new NAME math`, Mathlib required at the pin, its manifest as
 # `lake update` writes it); shape slice builds as user does the closure of a few Mathlib modules instead (below); shape cached is user with each tool's own published cache, from an empty home: `lake exe cache get` then `lake build` against `leap cache get` then `leap build`, by the extracted release this is run in (its archives are a published release's, over the network). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
-# the process tree's total Pss (bench/memory-census/peak.py) and the wall time. OUT/result.json: side, revision (leap's)
+# the process tree's total Pss (bench/memory-census/peak.py) and the wall time. With BENCH_TIMED=1, for a build whose time is what counts, Pss is not sampled: walking every
+# mapped page of the tree twice a second takes about 2% of a build's CPU time, on its cores. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
-# peakCgroupMapped, peakPss (bytes), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
+# peakCgroupMapped, peakPss (bytes; null with BENCH_TIMED), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
 # workingset_refault_file, pages: load from outside the build shows there), and its speed: calibrationSeconds (a fixed
 # single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
 # other guests during the build).
@@ -18,6 +19,8 @@ side=$1 shape=$2 out=$(realpath -m "$3")
 case $shape in root|user|slice|cached) ;; *) echo "run.sh leap|stock root|user|slice|cached OUT" >&2; exit 2 ;; esac
 width=${BENCH_WIDTH:-8}
 case $width in 8|16) ;; *) echo "run.sh: unsupported BENCH_WIDTH=$width (expected 8 or 16)" >&2; exit 2 ;; esac
+timed=${BENCH_TIMED:-}
+case $timed in ''|1) ;; *) echo "run.sh: unsupported BENCH_TIMED=$timed" >&2; exit 2 ;; esac
 lanes=${BENCH_LANES:-}
 case $lanes in ''|[1-9]|[1-9][0-9]) ;; *) echo "run.sh: unsupported BENCH_LANES=$lanes" >&2; exit 2 ;; esac
 [ "$(nproc)" -ge "$width" ] || { echo "run.sh: requested $width cores, VM has $(nproc)" >&2; exit 1; }
@@ -192,12 +195,12 @@ status=0
 # Leap's learned startup lists live in the run's own home, so its build is always their first use (startupList).
 python3 -B "$here/bench/startup-lists.py" snapshot "$work/home/.cache/leap/startup-files" > "$work/lists-before"
 # The build's window (bench/window.py: wall time, counters over the build's processes, CPU time, disk reads).
-XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$here/bench/cgroup-anon-peak.py \
+TIMED=$timed XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$here/bench/cgroup-anon-peak.py \
   PEAKPY=$here/bench/memory-census/peak.py LOG=$out/build.out DIR=$project BUILD_CPUS=$cpus BENCH_CPUS=$cpus \
   python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/window.json" /usr/bin/systemd-run --user --scope --slice-inherit -q --collect -p MemoryAccounting=yes bash -c '
     python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
     (cd "$DIR" && exec taskset -c "$BUILD_CPUS" "$@") > "$LOG" 2>&1 & build=$!
-    (if sudo -n true 2>/dev/null; then exec sudo -n python3 -B "$PEAKPY" "$build"; else exec python3 -B "$PEAKPY" "$build"; fi) > "$PSS" & pss=$!
+    (if [ -n "$TIMED" ]; then exec echo "{\"peakPss\": null}"; elif sudo -n true 2>/dev/null; then exec sudo -n python3 -B "$PEAKPY" "$build"; else exec python3 -B "$PEAKPY" "$build"; fi) > "$PSS" & pss=$!
     wait "$build"; status=$?
     kill "$sampler"; wait "$sampler" "$pss" || true
     exit "$status"' _ "${build[@]}" || status=$?

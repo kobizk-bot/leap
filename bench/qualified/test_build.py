@@ -72,7 +72,7 @@ sys.exit({exit})
         for name, shape, downloads, ok in (('mathlib-dependency', 'user', 0, True), ('mathlib-dependency', 'user', 7, False),
                                            ('mathlib-workspace', 'root', 0, True), ('new-project', 'cached', 7, True)):
             result = {'exit': 0, 'cacheDownloads': downloads, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
-                      'peakCgroup': 1, 'peakPss': 2, 'downloadSeconds': None}
+                      'peakCgroup': 1, 'downloadSeconds': None}
             records, _ = self.unit('leap', name, 'bench/memory-milestone/run.sh',
                                    f"#!/bin/sh\n[ $2 = {shape} ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
             self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])

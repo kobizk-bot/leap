@@ -36,7 +36,7 @@ MATHLIB = {'mathlib-workspace': 'root', 'mathlib-dependency': 'user', 'new-proje
 UNITS = [*PROJECTS, *MATHLIB]
 # What measures stock's builds.
 SCRIPTS = ['bench/qualified/build.py', 'bench/stock-wall.py', 'bench/stock-deps.sh', 'bench/window.py',
-           'bench/memory-milestone/run.sh', 'bench/cgroup-anon-peak.py', 'bench/memory-census/peak.py']
+           'bench/memory-milestone/run.sh', 'bench/cgroup-anon-peak.py']
 # Machine settings that move a build's speed; an absent one reads null.
 SETTINGS = ['/sys/devices/system/cpu/smt/control', '/sys/devices/system/cpu/cpufreq/boost',
             '/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor', '/sys/kernel/mm/transparent_hugepage/enabled',
@@ -136,7 +136,7 @@ def suite_leap(tree, p, out):
 
 def mathlib(arm, name, out):
     side, tree = ('stock', REPO) if arm == 'stock' else ('leap', arm)
-    env = {k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}
+    env = {**{k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}, 'BENCH_TIMED': '1'}
     with open(out / 'mathlib.log', 'w') as log:
         r = subprocess.run([REPO / 'bench/memory-milestone/run.sh', side, MATHLIB[name], out / 'mathlib'], cwd=tree, env=env,
                            stdout=log, stderr=subprocess.STDOUT)
@@ -149,8 +149,7 @@ def mathlib(arm, name, out):
     elif x['cacheDownloads'] and name != 'new-project':
         why = f'the build took {x["cacheDownloads"]} things from the leap cache: not cold'
     return [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
-             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'peakPss': x['peakPss'],
-             'downloadSeconds': x['downloadSeconds']}]
+             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
 
 
 def unit(out, arm, name):
