@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""build.py inputs | prepare OUT TREE... | unit OUT ARM UNIT: the pieces of a qualified speed session, stock Lean beside
+leap, on a machine that is this command's alone (vm-only.sh) and on its CPUs 0-7. A session's runner calls them: how
+often it repeats a build, in what order, and how it scores them are its own.
+
+inputs prints, as JSON, what decides stock's times: the machine's setup, the shared data's Mathlib pin, projects and
+module lists, and the scripts that measure. A stock measurement stands for another session exactly when these are equal.
+prepare makes each leap checkout TREE's measured build (its own measure-build.sh) and stock's builds of Strata's and Veil's
+packages (stock-deps.sh), unmeasured, their logs in OUT.
+unit is one measured build of UNIT by ARM, `stock` or a prepared leap checkout, into OUT/records.json: of a verification
+project's own modules over its built dependencies (validate-part.sh's files-P for leap, stock-wall.py's build of the
+same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); or of all
+of Mathlib as a fresh project's dependency (memory-milestone/run.sh user), cold. Leap picks its own lanes. Each record
+says whether the build is a measurement (ok, or why not), with its window (bench/window.py: raw wall seconds,
+instructions, CPU time, disk reads). Every arm is measured by this checkout's scripts, whatever its own are."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+
+REPO = Path(__file__).resolve().parent.parent.parent
+SHARED = Path.home() / 'code/leap-scratch'
+PROJECTS = {'aeneas': SHARED / 'aeneas-lib/backends/lean', 'comppoly': SHARED / 'projects/CompPoly',
+            'compstark': SHARED / 'projects/CompStark', 'strata': SHARED / 'projects/Strata', 'veil': SHARED / 'projects/veil'}
+UNITS = [*PROJECTS, 'mathlib']
+# What measures stock's builds.
+SCRIPTS = ['bench/qualified/build.py', 'bench/stock-wall.py', 'bench/stock-deps.sh', 'bench/window.py',
+           'bench/memory-milestone/run.sh', 'bench/cgroup-anon-peak.py', 'bench/memory-census/peak.py']
+# Machine settings that move a build's speed; an absent one reads null.
+SETTINGS = ['/sys/devices/system/cpu/smt/control', '/sys/devices/system/cpu/cpufreq/boost',
+            '/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor', '/sys/kernel/mm/transparent_hugepage/enabled',
+            '/sys/devices/system/cpu/cpu0/microcode/version']
+
+
+def text(*args):
+    return subprocess.run([str(a) for a in args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def inputs():
+    return {
+        'machine': {'cpu': text(REPO / 'bench/cpu-id.sh'), 'kernel': platform.release(), 'cpus': os.cpu_count(),
+                    'settings': {s: Path(s).read_text().strip() if Path(s).exists() else None for s in SETTINGS}},
+        'mathlib': text('git', '-C', SHARED / 'ml-check', 'rev-parse', 'HEAD'),
+        'mathlibToolchain': (SHARED / 'ml-check/lean-toolchain').read_text().strip(),
+        'projects': {p: {'lakeManifest': sha(c / 'lake-manifest.json'), 'toolchain': (c / 'lean-toolchain').read_text().strip(),
+                         'modules': sha(SHARED / f'baseline-run/out/{p}/files.txt')} for p, c in PROJECTS.items()},
+        'scripts': {s: sha(REPO / s) for s in SCRIPTS}}
+
+
+def prepare(out, trees):
+    """The measured builds are where validate-part.sh runs the elaborator (target/release) and run.sh (target/measure)."""
+    script = '''set -e
+"$1/bench/measure-build.sh" "$1" "$1/leap/target"
+cd "$1/leap"
+mkdir -p target/release
+cp -a target/measure/leap-elab target/measure/native target/measure/leap-launch target/release/'''
+    steps = [(f'build-{Path(t).name}', ['bash', '-c', script, '_', t]) for t in trees]
+    steps += [(f'stock-deps-{p}', ['bash', REPO / 'bench/stock-deps.sh', p]) for p in ('strata', 'veil')]
+    for name, command in steps:
+        with open(out / f'{name}.log', 'w') as log:
+            if subprocess.run([str(c) for c in command], stdout=log, stderr=subprocess.STDOUT).returncode != 0:
+                sys.exit(f'build.py: {name} failed ({out}/{name}.log)')
+
+
+def suite_stock(p, out):
+    with open(out / 'stock.log', 'w') as log:
+        r = subprocess.run(['python3', '-B', REPO / 'bench/stock-wall.py', p, out / 'stock-wall.json'], stdout=log, stderr=subprocess.STDOUT)
+    if r.returncode != 0 or not (out / 'stock-wall.json').exists():
+        return [{'cache': c, 'ok': False, 'why': f'stock-wall.py exited {r.returncode}'} for c in ('cold', 'warm')]
+    w = json.loads((out / 'stock-wall.json').read_text())
+    return [{'cache': c, 'ok': x['exit'] == 0, 'why': None if x['exit'] == 0 else f'the build exited {x["exit"]}', 'window': x}
+            for c, x in (('cold', w['windows'][0]), ('warm', w['warmWindow']))]
+
+
+def suite_leap(tree, p, out):
+    env = {k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'STOCK_WALL')}
+    with open(out / 'part.log', 'w') as log:
+        r = subprocess.run([REPO / 'bench/validate-part.sh', tree, out, f'files-{p}'], env=env, stdout=log, stderr=subprocess.STDOUT)
+    wall, status = out / f'files/{p}/wall.json', out / f'files/{p}/status.jsonl'
+    if not wall.exists():
+        return [{'cache': c, 'ok': False, 'why': f'validate-part.sh exited {r.returncode}, no wall.json'} for c in ('cold', 'warm')]
+    w = json.loads(wall.read_text())
+    expected = len((SHARED / f'baseline-run/out/{p}/files.txt').read_text().split())
+    recorded = [json.loads(l) for l in status.read_text().splitlines()] if status.exists() else []
+    built = sum(1 for x in recorded if x.get('status') == 'built')
+    records = []
+    for cache, window, lanes, startup in (('cold', w['window'], w['lanes'], w['startupList']),
+                                          ('warm', w['warmWindow'], w['warmLanes'], w['warmStartupList'])):
+        why = None
+        if not window or window['exit'] != 0:
+            why = 'no build' if not window else f'the build exited {window["exit"]}'
+        elif cache == 'cold' and built != expected:
+            why = f'{built} of {expected} modules built'
+        records.append({'cache': cache, 'ok': why is None, 'why': why, 'window': window, 'lanes': lanes, 'startupList': startup})
+    return records
+
+
+def mathlib(arm, out):
+    side, tree = ('stock', REPO) if arm == 'stock' else ('leap', arm)
+    env = {k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}
+    with open(out / 'mathlib.log', 'w') as log:
+        r = subprocess.run([REPO / 'bench/memory-milestone/run.sh', side, 'user', out / 'mathlib'], cwd=tree, env=env,
+                           stdout=log, stderr=subprocess.STDOUT)
+    if not (out / 'mathlib/result.json').exists():
+        return [{'cache': 'cold', 'ok': False, 'why': f'run.sh exited {r.returncode}'}]
+    x = json.loads((out / 'mathlib/result.json').read_text())
+    why = None
+    if x['exit'] != 0:
+        why = f'the build exited {x["exit"]}'
+    elif x['cacheDownloads']:
+        why = f'the build took {x["cacheDownloads"]} things from the leap cache: not cold'
+    return [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
+             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'peakPss': x['peakPss']}]
+
+
+def unit(out, arm, name):
+    if name == 'mathlib':
+        records = mathlib(arm, out)
+    else:
+        records = suite_stock(name, out) if arm == 'stock' else suite_leap(arm, name, out)
+    (out / 'records.json').write_text(json.dumps([{'unit': name, **r} for r in records], indent=1) + '\n')
+    # Of what a leap build of a project left, its records stay; its outputs, some GB, go.
+    for d in (out / 'files').glob('*/'):
+        for x in d.iterdir():
+            if x.is_dir():
+                shutil.rmtree(x)
+            elif x.name not in ('status.jsonl', 'wall.json', 'memory.json'):
+                x.unlink()
+
+
+def main(args):
+    match args:
+        case ['inputs']:
+            print(json.dumps(inputs(), indent=1))
+        case ['prepare', out, *trees] if trees:
+            Path(out).mkdir(parents=True, exist_ok=True)
+            prepare(Path(out).resolve(), [str(Path(t).resolve()) for t in trees])
+        case ['unit', out, arm, name] if name in UNITS:
+            subprocess.run([REPO / 'bench/vm-only.sh', 'qualified/build.py'], check=True)
+            Path(out).mkdir(parents=True)
+            unit(Path(out).resolve(), arm if arm == 'stock' else str(Path(arm).resolve()), name)
+        case _:
+            sys.exit('usage: build.py inputs | prepare OUT TREE... | unit OUT stock|TREE ' + '|'.join(UNITS))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

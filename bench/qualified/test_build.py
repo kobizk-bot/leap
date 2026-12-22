@@ -1,0 +1,73 @@
+"""build.py's records: which builds are measurements, with validate-part.sh, stock-wall.py and run.sh stood in."""
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build
+
+WINDOW = {'exit': 0, 'wallSeconds': 10.0}
+
+
+class Records(unittest.TestCase):
+    def unit(self, arm, name, script, body, modules='A.lean\nB.lean\n'):
+        """unit()'s records of NAME by ARM, where the repository's SCRIPT is BODY."""
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, shared, out = Path(tmp, 'repo'), Path(tmp, 'shared'), Path(tmp, 'out')
+            f = repo / script
+            f.parent.mkdir(parents=True)
+            f.write_text(body)
+            f.chmod(0o755)
+            lists = shared / 'baseline-run/out/aeneas'
+            lists.mkdir(parents=True)
+            (lists / 'files.txt').write_text(modules)
+            out.mkdir()
+            with mock.patch.multiple(build, REPO=repo, SHARED=shared):
+                build.unit(out, tmp if arm == 'leap' else arm, name)
+            return json.loads((out / 'records.json').read_text()), sorted(str(p.relative_to(out)) for p in out.rglob('*') if p.is_file())
+
+    def leap_suite(self, window, status):
+        wall = {'window': window, 'warmWindow': WINDOW, 'lanes': 8, 'warmLanes': 8, 'startupList': 'learned', 'warmStartupList': 'learned'}
+        return self.unit('leap', 'aeneas', 'bench/validate-part.sh', f"""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+assert sys.argv[3] == 'files-aeneas'
+d = Path(sys.argv[2], 'files/aeneas')
+(d / 'lanes/0').mkdir(parents=True)
+(d / 'A.bin').write_text('output')
+(d / 'wall.json').write_text({json.dumps(json.dumps(wall))})
+(d / 'status.jsonl').write_text({json.dumps(''.join(json.dumps({'status': s}) + chr(10) for s in status))})
+""")
+
+    def test_a_complete_leap_build_is_measured_and_leaves_only_its_records(self):
+        records, files = self.leap_suite(WINDOW, ['built', 'built'])
+        self.assertEqual([(r['unit'], r['cache'], r['ok'], r['why']) for r in records],
+                         [('aeneas', 'cold', True, None), ('aeneas', 'warm', True, None)])
+        self.assertEqual(files, ['files/aeneas/status.jsonl', 'files/aeneas/wall.json', 'part.log', 'records.json'])
+
+    def test_a_failed_module_or_build_is_no_measurement(self):
+        self.assertEqual(self.leap_suite(WINDOW, ['built', 'failed'])[0][0]['why'], '1 of 2 modules built')
+        self.assertEqual(self.leap_suite({**WINDOW, 'exit': 3}, ['built', 'built'])[0][0]['why'], 'the build exited 3')
+
+    def test_a_script_that_left_nothing_is_no_measurement(self):
+        for arm, name, script in (('leap', 'aeneas', 'bench/validate-part.sh'), ('stock', 'aeneas', 'bench/stock-wall.py'),
+                                  ('leap', 'mathlib', 'bench/memory-milestone/run.sh')):
+            body = 'raise SystemExit(2)' if script.endswith('.py') else '#!/bin/sh\nexit 2\n'
+            records, _ = self.unit(arm, name, script, body)
+            self.assertTrue(records and not any(r['ok'] for r in records), name)
+            self.assertIn('exited 2', records[0]['why'])
+
+    def test_a_mathlib_build_from_the_cache_is_no_measurement(self):
+        for downloads, ok in ((0, True), (7, False)):
+            result = {'exit': 0, 'cacheDownloads': downloads, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
+                      'peakCgroup': 1, 'peakPss': 2}
+            records, _ = self.unit('leap', 'mathlib', 'bench/memory-milestone/run.sh',
+                                   f"#!/bin/sh\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
+            self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])
+
+
+if __name__ == '__main__':
+    unittest.main()

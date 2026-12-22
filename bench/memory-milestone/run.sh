@@ -176,7 +176,7 @@ python3 -B "$here/bench/startup-lists.py" snapshot "$work/home/.cache/leap/start
 # The build's window (bench/window.py: wall time, counters over the build's processes, CPU time, disk reads).
 XDG_RUNTIME_DIR=/run/user/$(id -u) PEAK=$out/peak PSS=$out/pss.json SAMPLER=$here/bench/cgroup-anon-peak.py \
   PEAKPY=$here/bench/memory-census/peak.py LOG=$out/build.out DIR=$project BUILD_CPUS=$cpus BENCH_CPUS=$cpus \
-  python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/window.json" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c '
+  python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/window.json" /usr/bin/systemd-run --user --scope --slice-inherit -q --collect -p MemoryAccounting=yes bash -c '
     python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
     (cd "$DIR" && exec taskset -c "$BUILD_CPUS" "$@") > "$LOG" 2>&1 & build=$!
     (if sudo -n true 2>/dev/null; then exec sudo -n python3 -B "$PEAKPY" "$build"; else exec python3 -B "$PEAKPY" "$build"; fi) > "$PSS" & pss=$!
