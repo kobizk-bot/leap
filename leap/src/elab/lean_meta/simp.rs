@@ -1485,7 +1485,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
             r: R<crate::meta::R<SRes>>,
             rec: Option<RecordedKind>,
             caches: Option<crate::elab::simp::SimpCaches>,
-            v0: Obj<lean::MetavarContext>,
+            run: usize,
             t: u64,
             t_simp: u64,
         },
@@ -1530,18 +1530,17 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         } else { None };
         let caches = rec.is_some().then(|| m.ctx.take_caches());
         drop(m);
-        // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
-        // since: stock's callbacks run in the caller's `MetaM`.
-        let v0 = state::run_left(rt, run);
-        Ok(SimpRunOut::Ran { r, rec, caches, v0, t, t_simp })
+        Ok(SimpRunOut::Ran { r, rec, caches, run, t, t_simp })
     });
+    // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
+    // since: stock's callbacks run in the caller's `MetaM`.
     drop(senv);
     let (r, rec, caches, v0, t, t_simp) = match run_out {
         Ok(SimpRunOut::Fallback(why)) => {
             boundary::exit_config(rt, old)?;
             return main_ir(rt, args, why);
         }
-        Ok(SimpRunOut::Ran { r, rec, caches, v0, t, t_simp }) => (r, rec, caches, v0, t, t_simp),
+        Ok(SimpRunOut::Ran { r, rec, caches, run, t, t_simp }) => (r, rec, caches, state::run_left(rt, run), t, t_simp),
         Err(err) => return boundary::abort(rt, old, err),
     };
     let r = match r {
@@ -2203,7 +2202,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let r = (|| -> R<crate::meta::R<()>> {
             let module = rt.elab().module;
-            let env_root = env::active_environment(rt, module)?;
+            let env_root = env::environment(rt, module)?;
             if ctx.user_congr {
                 let state = lean_rt::calls::simp_congr_theorems_in(rt, env_root.ref_handle().to_owned())?;
                 ctx.congr_view = Some(congr_view(rt, state)?);
@@ -2321,7 +2320,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let r = (|| -> R<crate::meta::R<bool>> {
             let module = rt.elab().module;
-            let env_root = env::active_environment(rt, module)?;
+            let env_root = env::environment(rt, module)?;
             let opts = super::options::caller(rt)?;
             let ln = super::syntax::lean_name_owned(&mut rt.host, n);
             let out = lean_rt::calls::is_simproc_decl(rt, ln, env_root.ref_handle().to_owned(), opts, Erased)?;
@@ -2859,7 +2858,7 @@ fn active_symm_trie<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<SymmLookup> {
         }
     };
     let ext = ext_ref.downcast::<ScopedEnvExtension<Any, Any, Tree>>().map_err(Trap)?;
-    let env = super::env::active_environment(rt, module)?;
+    let env = super::env::environment(rt, module)?;
     let stack = super::env::persistent_state_default_in(
         rt,
         ext.ext().erase(),

@@ -121,7 +121,7 @@ impl<C: Core> crate::elab::Elab<C> {
                     p
                 }
             };
-            let env = env::active_environment(rt, module)?;
+            let env = env::environment(rt, module)?;
             let lean_name = lean_name_owned(&mut rt.host, induct_name);
             let checked = env::Env::of(env.ref_handle())?;
             let opt = match env::map_decl_ext_find(rt, ext_ref, checked, lean_name.borrow().erase())? {

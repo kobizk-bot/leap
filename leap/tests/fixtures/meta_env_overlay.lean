@@ -245,4 +245,33 @@ run_meta do
       | _ => pure lhs
     logInfo m!"7c congr: before={rBefore}, after={rAfter}, convLhs={convAfter}"
 
+-- 7d: Lean tactic calling `evalTactic` on `open ScopedProcNS in simp` where `ScopedProcNS` has a scoped simproc.
+opaque spTarget (n : Nat) : Nat
+axiom spTarget_eq : spTarget 0 = 42
+namespace ScopedProcNS
+scoped simproc [simp] spTargetProc (spTarget 0) := fun _ =>
+  return .done { expr := mkNatLit 42, proof? := some (mkConst ``spTarget_eq) }
+end ScopedProcNS
+
+run_meta do
+  withoutModifyingEnv do
+    let lhs := mkApp (mkConst ``spTarget) (mkNatLit 0)
+    let goalTy ← mkEq lhs (mkNatLit 42)
+    let withoutOpen ← Elab.Term.TermElabM.run' <| runTacticOnGoal goalTy (← `(tactic| simp))
+    let withOpen ← Elab.Term.TermElabM.run' <| runTacticOnGoal goalTy (← `(tactic| open ScopedProcNS in simp))
+    logInfo m!"7d evalTactic open scoped simproc: without={withoutOpen}, with={withOpen}"
+
+-- 7e: One `elabCommand` call on a block that declares an `@[symm]` lemma and then uses `symm` on it.
+def myRel2 (a b : Nat) : Prop := a = b
+
+elab "run_symm_block" : command => do
+  let n1 := mkIdent `myRel2_symm
+  let n2 := mkIdent `myRel2_use
+  let c1 ← `(command| @[symm] theorem $n1 {a b : Nat} (h : myRel2 a b) : myRel2 b a := h.symm)
+  let c2 ← `(command| theorem $n2 {a b : Nat} (h : myRel2 a b) : myRel2 b a := by symm; exact h)
+  Elab.Command.elabCommand (mkNullNode #[c1, c2])
+
+run_symm_block
+#check @myRel2_use
+
 end MetaEnvOverlay

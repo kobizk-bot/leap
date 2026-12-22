@@ -206,7 +206,7 @@ impl<C: Core> Elab<C> {
 
 fn do_elem_overrides_builtin<C: Core>(rt: &mut Rt<MetaHost<C>>, kind: Name) -> RuntimeResult<bool> {
     let module = rt.elab().module;
-    let env = env::active_environment(rt, module)?;
+    let env = env::environment(rt, module)?;
     let name = syntax::lean_name_owned(&mut rt.host, kind);
     let builtins = rt.host.do_builtins.clone().expect("builtin do elaborators");
     calls::do_elem_overrides_builtin(rt, builtins.borrow(), env.into_obj(), name.borrow())

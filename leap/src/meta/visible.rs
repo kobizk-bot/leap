@@ -863,10 +863,7 @@ impl Meta {
                     }
                 }
                 if !simp_erased.is_empty() {
-                    let module = module.unwrap();
-                    for &(set, origin, inv) in simp_erased {
-                        self.info.erase_simp_overlay(set, origin, inv, module);
-                    }
+                    self.info.erase_simp_overlay(simp_erased, module.unwrap());
                 }
                 if let Some(from) = from {
                     self.info.keep_entered_simp(&mut self.simp_entries, from, simp.clone(), defeq_tags.clone());

@@ -118,6 +118,12 @@ pub(super) fn enter<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>) -> R<Entered> {
 fn enter_mode<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, mode: Mode) -> R<Entered> {
     let _meter = super::meters::enter(super::meters::Kind::Overlay);
     let module = rt.elab().module;
+    if !rt.host.exts.envs.contains_key(&module.0) {
+        let checked = super::env::Env::of(env)?;
+        if rt.host.exts.matches_module_base(checked) {
+            return Ok(Entered(None));
+        }
+    }
     let env0 = super::env::environment(rt, module)?;
     if env.same(env0.ref_handle()) {
         return Ok(Entered(None));
@@ -172,19 +178,21 @@ fn enter_mode<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, mode: Mode) -> R<Entered
 }
 
 /// Fast check before cloning `env` or calling `env::environment`: when `csref`'s environment has no extension
-/// changes relative to the module's cached environment (or is already covered by the active overlay), returns `true`
-/// with zero reference-count operations.
+/// changes relative to the module's environment (whether `exts.envs` is populated or not), or is already covered by
+/// the active overlay, returns `true` with zero reference-count operations and without constructing `env0`.
 #[inline]
 fn unchanged_or_covered<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CoreState>>, mode: Mode) -> bool {
     if rt.host.exts.has_forwarded() {
         return false;
     }
     let module = rt.host.elab_ref().module;
+    let has_retired = rt.host.exts.has_retired();
     let Some(env0) = rt.host.exts.envs.get(&module.0) else {
-        return false;
+        return csref.with_value(rt, |st| {
+            super::env::Env::of(st.env()).is_ok_and(|checked| rt.host.exts.matches_module_base(checked))
+        });
     };
     let env0_ref = env0.ref_handle();
-    let has_retired = rt.host.exts.has_retired();
     csref.with_value(rt, |st| {
         let env = st.env();
         if env.same(env0_ref) {
@@ -394,6 +402,9 @@ fn sync_catalog<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
 }
 
 /// Newly erased declaration origins `(set, decl, inv)` in simp set `set_name` between `env0` and `env`.
+/// Native `SimpSet` only stores declaration origins (non-declaration erasures are handled per call in `simp::map`).
+/// An origin removed from `erased` (re-added via `addSimpEntry`) is restored by the `SimpThm`/`SimpUnfold` record
+/// emitted by `Leap.envOverlay`, which appends a new non-erased event after the earlier erasure.
 fn simp_set_erased_diff<C: Core>(
     rt: &mut Rt<H<C>>,
     set_name: Name,
