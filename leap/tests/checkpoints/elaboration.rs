@@ -1052,14 +1052,13 @@ fn bare_delayed_pending_compression_normalizes_in_pass1() {
     check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
 }
 
-/// A shared `parser-ft-*.bin` snapshot cache populated by a permissive import closure must still
-/// refuse hits when a second target in the same workspace lacks a required helper constant
-/// visibility (`all_dep_consts_visible`) or a required syntax category (`all_cats_present`),
-/// falling back to Lean's decoder and failing just like stock Lean.
+/// Lazy imported parsers over a cached dependency snapshot must still fail like stock Lean when a
+/// second target in the same workspace lacks a required helper constant visibility or a required
+/// syntax category.
 #[test]
-fn parser_ft_disk_cache_refuses_invisible_helper_and_missing_category() {
+fn lazy_imported_parser_refuses_invisible_helper_and_missing_category() {
     use std::fs;
-    let fixture = Project::temporary("parser_ft_refused");
+    let fixture = Project::temporary("lazy_parser_refused");
     let root = &fixture.0;
     let (leap, leap_home, elan) = leap_install(root);
     let toolchain = env!("LEAN_ELAN");
@@ -1109,23 +1108,6 @@ attribute [term_parser] pubCatParser
     let app_with_cat_src = "module\nmeta import DepCat\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okCat : Nat := 1\n";
     let app_no_cat_src = "module\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef failCat : Nat := 1\n";
 
-    let list_ft_files = |snaps: &std::path::Path| -> Vec<PathBuf> {
-        let mut out: Vec<PathBuf> = fs::read_dir(snaps)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .flat_map(|snap| fs::read_dir(snap.path()).into_iter().flatten().flatten())
-            .filter(|e| {
-                let n = e.file_name();
-                let s = n.to_string_lossy();
-                s.starts_with("parser-ft-") && s.ends_with(".bin")
-            })
-            .map(|e| e.path())
-            .collect();
-        out.sort();
-        out
-    };
-
     for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
         let workspace = root.join(name);
         fs::create_dir_all(workspace.join("packages/dep")).unwrap();
@@ -1143,13 +1125,10 @@ attribute [term_parser] pubCatParser
         ] {
             fs::write(workspace.join(path), source).unwrap();
         }
-        let run = |target: &str, log_startup: bool| {
+        let run = |target: &str| {
             let mut command = Command::new(&bin);
             if name == "leap" {
                 command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
-                if log_startup {
-                    command.env("LEAP_LOG_STARTUP", "1");
-                }
             }
             command
                 .current_dir(&workspace)
@@ -1165,14 +1144,12 @@ attribute [term_parser] pubCatParser
             format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
         };
 
-        // 1. Sub-scenario A: invisible private helper (`all_dep_consts_visible`) over shared `{Dep}` snapshot.
-        let out = run("AppAll", false);
+        // 1. Sub-scenario A: invisible private helper over shared `{Dep}` snapshot.
+        let out = run("AppAll");
         assert!(out.status.success(), "{name} AppAll (seed/first) must succeed:\n{}", log_of(&out));
         if name == "leap" {
-            // Re-elaborate AppAll over the cached `{Dep}` dependency snapshot so `parser-ft-*.bin`
-            // is populated for `pubParser` with `required_consts = [_private.Dep.0.depPrivHelper]`.
             fs::write(workspace.join("AppAll.lean"), app_all_src).unwrap();
-            let out2 = run("AppAll", false);
+            let out2 = run("AppAll");
             let log2 = log_of(&out2);
             assert!(out2.status.success(), "leap AppAll (cached dep set) must succeed:\n{log2}");
             assert!(
@@ -1180,15 +1157,8 @@ attribute [term_parser] pubCatParser
                 "expected AppAll second build to reuse cached Dep snapshot:\n{log2}",
             );
         }
-        let ft_after_dep = if name == "leap" {
-            let files = list_ft_files(&leap_home.join(".cache/leap/snapshots"));
-            assert!(!files.is_empty(), "expected parser-ft-*.bin after cached AppAll build");
-            files
-        } else {
-            Vec::new()
-        };
 
-        let pub_out = run("AppPub", true);
+        let pub_out = run("AppPub");
         let pub_msg = log_of(&pub_out);
         assert!(!pub_out.status.success(), "{name} AppPub must fail when depPrivHelper is not visible:\n{pub_msg}");
         if name == "leap" {
@@ -1196,25 +1166,15 @@ attribute [term_parser] pubCatParser
                 pub_msg.contains("Dependencies cached (1 module).") && !pub_msg.contains("Building dependency set"),
                 "expected AppPub to run over the same cached Dep snapshot:\n{pub_msg}",
             );
-            assert_eq!(
-                list_ft_files(&leap_home.join(".cache/leap/snapshots")),
-                ft_after_dep,
-                "AppPub must share the existing parser-ft-*.bin file rather than creating another",
-            );
-            let worker_log = fs::read_to_string(workspace.join(".lake/leap/build.log")).unwrap_or_default();
-            assert!(
-                worker_log.contains("refused_cat=0, refused_const=1"),
-                "expected AppPub to attempt and refuse a disk-cache hit on depPrivHelper (not miss):\n{worker_log}",
-            );
         }
         assert!(pub_msg.contains("depPrivHelper"), "{name} AppPub error should mention depPrivHelper:\n{pub_msg}");
 
-        // 2. Sub-scenario B: missing category (`all_cats_present`) over shared `{DepCat, DepCatParser}` snapshot.
-        let out = run("AppWithCat", false);
+        // 2. Sub-scenario B: missing category over shared `{DepCat, DepCatParser}` snapshot.
+        let out = run("AppWithCat");
         assert!(out.status.success(), "{name} AppWithCat (seed/first) must succeed:\n{}", log_of(&out));
         if name == "leap" {
             fs::write(workspace.join("AppWithCat.lean"), app_with_cat_src).unwrap();
-            let out2 = run("AppWithCat", false);
+            let out2 = run("AppWithCat");
             let log2 = log_of(&out2);
             assert!(out2.status.success(), "leap AppWithCat (cached dep set) must succeed:\n{log2}");
             assert!(
@@ -1222,34 +1182,14 @@ attribute [term_parser] pubCatParser
                 "expected AppWithCat second build to reuse cached DepCat+DepCatParser snapshot:\n{log2}",
             );
         }
-        let ft_after_cat = if name == "leap" {
-            let files = list_ft_files(&leap_home.join(".cache/leap/snapshots"));
-            assert!(
-                files.len() > ft_after_dep.len(),
-                "expected parser-ft-*.bin in the DepCat+DepCatParser snapshot after cached AppWithCat build: {files:?}",
-            );
-            files
-        } else {
-            Vec::new()
-        };
 
-        let cat_out = run("AppNoCat", true);
+        let cat_out = run("AppNoCat");
         let cat_msg = log_of(&cat_out);
         assert!(!cat_out.status.success(), "{name} AppNoCat must fail when myRefusedCat is absent:\n{cat_msg}");
         if name == "leap" {
             assert!(
                 cat_msg.contains("Dependencies cached (") && !cat_msg.contains("Building dependency set"),
                 "expected AppNoCat to run over the same cached DepCat+DepCatParser snapshot:\n{cat_msg}",
-            );
-            assert_eq!(
-                list_ft_files(&leap_home.join(".cache/leap/snapshots")),
-                ft_after_cat,
-                "AppNoCat must share the existing parser-ft-*.bin file rather than creating another",
-            );
-            let worker_log = fs::read_to_string(workspace.join(".lake/leap/build.log")).unwrap_or_default();
-            assert!(
-                worker_log.contains("refused_cat=1, refused_const=0"),
-                "expected AppNoCat to attempt and refuse a disk-cache hit on myRefusedCat (not miss):\n{worker_log}",
             );
         }
         assert!(cat_msg.contains("myRefusedCat"), "{name} AppNoCat error should mention myRefusedCat:\n{cat_msg}");

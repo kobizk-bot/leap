@@ -1042,7 +1042,7 @@ pub(super) fn canonicalize_paths(paths: &[&PathBuf]) -> Vec<Option<PathBuf>> {
         .map(|p| p.as_os_str().as_encoded_bytes())
         .zip(resolved_parents)
         .collect();
-    super::par::map(paths, |p| {
+    super::par::map_paths(paths, |p| {
         if let Some((parent, name, must_be_dir)) = split_normal(p)
             && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
         {
