@@ -982,6 +982,8 @@ crate::prim! {
 /// `IO.Promise α`: a cell holding its pending result task.
 pub enum Promise {}
 
+impl crate::obj::Erasable for Promise {}
+
 /// A new promise. A promise owns its pending result task. Dropping the promise resolves an unfulfilled result to
 /// `none`.
 pub fn new_promise<H: Host>(rt: &mut Rt<H>) -> Obj<Promise> {

@@ -4,7 +4,7 @@ Notes for coding agents, and people, working on leap. [CONTRIBUTING.md](CONTRIBU
 
 ## Build
 
-leap runs on Linux x86-64 with AVX2. The Rust toolchain is pinned in `leap/rust-toolchain.toml` (rustup picks it up), and the Lean toolchain in `leap/lean-meta/lean-toolchain` (elan picks it up).
+leap runs on Linux x86-64 with AVX2. It also builds from source and runs on Linux aarch64; releases and the binary cache are x86-64 only. The Rust toolchain is pinned in `leap/rust-toolchain.toml` (rustup picks it up), and the Lean toolchain in `leap/lean-meta/lean-toolchain` (elan picks it up).
 
 ```sh
 cd leap

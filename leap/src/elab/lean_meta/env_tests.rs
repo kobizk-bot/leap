@@ -251,7 +251,7 @@ fn check_attribute_declarations() {
             lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: true,
         }).unwrap();
         let out = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased).unwrap();
-        let core_ctx: Obj<lean::CoreContext> = est_value_obj(rt, out.erase(), "core context").unwrap().downcast().unwrap();
+        let core_ctx: Obj<lean::CoreContext> = super::super::io_value(rt, out, "core context").unwrap();
         let mut core = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased).unwrap().erase().unshared();
         let env_root = environment(rt, Name(0)).unwrap();
         core.set(0, env_root.ref_handle().to_owned());
@@ -1189,7 +1189,10 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         rt.elab().realize_const(owner, key, |me| {
             let ty = me.m.st().prop();
             let c = Const { name: key, lparams: vec![], ty, kind: crate::env::Kind::Thm { value: ty.into(), all: crate::env::Block::Alone }, unsafe_: false };
-            me.add_realized_const(owner, c)
+            me.add_realized_const(owner, c)?;
+            me.set_inline(key, 0);
+            me.queue_realization_compile(vec![key], crate::elab::CompileErrors::Ignore, owner);
+            Ok(())
         }).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 2);
         assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
@@ -1225,6 +1228,8 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         let epoch0 = super::Env::of(env0.borrow()).unwrap().epoch();
         super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
         assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(rt.elab().compile_queue.is_empty());
+        assert!(rt.elab().inline_marks.is_empty());
         assert!(!rt.elab().contains_on_branch(key));
         assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| !rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
 
@@ -1232,7 +1237,11 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         let saved_native = rt.elab().save_env();
         rt.elab().realize_const(owner, key, |_| panic!("speculative held replay must not re-run closure")).unwrap();
         assert!(rt.elab().contains_on_branch(key));
+        assert_eq!(rt.elab().compile_queue.len(), 1);
+        assert_eq!(rt.elab().inline_marks, [(key, 0, false)]);
         rt.elab().restore_env(&saved_native);
+        assert!(rt.elab().compile_queue.is_empty());
+        assert!(rt.elab().inline_marks.is_empty());
         assert!(rt.elab().command.held_realizations.contains_key(&key));
         assert!(!rt.elab().contains_on_branch(key));
         // Reset `aux_name_idx` back to 3 and roll back `exts.current_epoch` to `epoch0` before the kept replay.
@@ -1250,6 +1259,9 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         // Repeating in native mode does not advance again or re-run the closure.
         rt.elab().realize_const(owner, key, |_| panic!("post-native-replay must not re-run closure")).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 4);
+        assert_eq!(rt.elab().compile_queue.len(), 1);
+        assert_eq!(rt.elab().compile_queue[0].names, [key]);
+        assert_eq!(rt.elab().inline_marks, [(key, 0, false)]);
 
         // Two-declaration parity check: even when a held entry was empty (no constants re-added to
         // `effects.consts`), `take_effects` drops held entries that were replayed onto `branch_realized`.
@@ -1285,6 +1297,74 @@ fn ignored_and_spec_cache_extension_names_are_registered() {
                 assert!(ignores_imported_entries(name), "not ignored: {name}");
                 assert!(registered.contains(name), "missing registered extension: {name}");
             }
+        });
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn sync_command_roots_and_resolve_preserve_heartbeats_with_prior_workspace_modules() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut meta = Native::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let mod_a = meta.n("ModA");
+        let mod_b = meta.n("ModB");
+        let c_a = meta.n("ModA.prior");
+        let c_b = meta.n("ModB.local");
+        let prop = meta.st.prop();
+        let mk_const = |name| Const { name, lparams: vec![], ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let mut modules = crate::modules::Modules::empty();
+        let a_id = modules.add_module(mod_a, &[], false);
+        modules.add_module(mod_b, &[(a_id, true, false, false)], false);
+        meta.modules = Some(modules);
+        meta.enter_module(mod_a);
+        meta.add_const(mk_const(c_a), Exported::AsIs);
+        meta.enter_module(mod_b);
+        let mut elab = Elab::new(meta);
+        elab.module = mod_b;
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let env = environment(rt, mod_b).unwrap();
+            let gen0 = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().unwrap().to_machine::<usize>().unwrap();
+            assert_eq!(gen0, 0, "prior workspace module constants must not bump constGen");
+            let synced = sync_command_roots(rt, mod_b, env.clone());
+            assert!(synced.ref_handle().same(env.ref_handle()), "sync_command_roots must not allocate at local_len == 0");
+
+            let ln_a = super::super::syntax::lean_name_owned(&mut rt.host, c_a);
+            assert_eq!(native_const_added_gen(rt, env.ref_handle(), ln_a.borrow().erase()).unwrap(), 0);
+
+            rt.elab().m.add_const(mk_const(c_b), Exported::AsIs);
+            let synced1 = sync_command_roots(rt, mod_b, env.clone());
+            let gen1 = synced1.ref_handle().field(12).downcast::<lean_rt::view::Nat>().unwrap().to_machine::<usize>().unwrap();
+            assert_eq!(gen1, 1);
+            let ln_b = super::super::syntax::lean_name_owned(&mut rt.host, c_b);
+            assert_eq!(native_const_added_gen(rt, synced1.ref_handle(), ln_b.borrow().erase()).unwrap(), 1);
+
+            // `Host::resolve` on an uncached module must not populate `exts.envs` or leak entries into
+            // `async_views`/`versions`/`checked_views`/`realizations`, and must reuse `resolve_env` across calls.
+            rt.host.exts.clear_envs();
+            let before = (
+                rt.host.exts.async_views.len(),
+                rt.host.exts.versions.len(),
+                rt.host.exts.checked_views.len(),
+                rt.host.exts.realizations.retained_contexts(),
+            );
+            let missing1 = rt.fun_id_of(Obj::<lean::Name>::of_str("NoSuchDeclForResolveTest1").borrow());
+            let _ = <H<Native> as lean_rt::interp::Host>::resolve(rt, missing1).unwrap();
+            assert!(!rt.host.exts.envs.contains_key(&mod_b.0));
+            let first_resolve_addr = rt.host.exts.resolve_env.as_ref().expect("resolve_env cached").1.addr();
+            let missing2 = rt.fun_id_of(Obj::<lean::Name>::of_str("NoSuchDeclForResolveTest2").borrow());
+            let _ = <H<Native> as lean_rt::interp::Host>::resolve(rt, missing2).unwrap();
+            assert!(!rt.host.exts.envs.contains_key(&mod_b.0));
+            assert_eq!(rt.host.exts.resolve_env.as_ref().expect("resolve_env reused").1.addr(), first_resolve_addr);
+            let after = (
+                rt.host.exts.async_views.len(),
+                rt.host.exts.versions.len(),
+                rt.host.exts.checked_views.len(),
+                rt.host.exts.realizations.retained_contexts(),
+            );
+            assert_eq!(before, after, "resolve_environment must leave no entries behind in exts");
         });
     }).unwrap().join().unwrap();
 }

@@ -1046,6 +1046,49 @@ fn a_killed_kernel_process_costs_no_module() {
     }
 }
 
+/// A workspace capture omits its root. The root's replay must survive a lost kernel
+/// so that a later module can still use its theorem after the restart.
+#[test]
+fn a_killed_kernel_recovers_a_projected_workspace_root() {
+    use std::os::unix::process::CommandExt;
+
+    let project = Project::temporary("CompPoly");
+    let dir = &project.0;
+    let write = |path: &str, body: &str| std::fs::write(dir.join(path), body).unwrap();
+    write("lean-toolchain", include_str!("../../lean-meta/lean-toolchain"));
+    write("lakefile.toml", "name = \"CompPoly\"\n[[lean_lib]]\nname = \"CompPoly\"\n");
+    for subdir in ["Bytes", "Classes", "Option"] {
+        std::fs::create_dir_all(dir.join("CompPoly/Data").join(subdir)).unwrap();
+    }
+    // A cold capture requires at least 256 installed workspace modules.
+    let mut imports = String::from("module\n");
+    for i in 0..256 {
+        write(&format!("CompPoly/Data/A{i}.lean"), &format!("module\npublic def part{i} := {i}\n"));
+        imports.push_str(&format!("public import CompPoly.Data.A{i}\n"));
+    }
+    write("CompPoly/Data/Bytes/Bias.lean", &imports);
+    write("CompPoly/Data/Classes/LawfulBEq.lean",
+        "module\npublic import CompPoly.Data.Bytes.Bias\npublic theorem checkpointFixtureUsesDup : 2 + 2 = 4 := rfl\n");
+    write("CompPoly/Data/Option/Lemmas.lean", include_str!("../fixtures/kernel_host_killed_once.lean"));
+    write("CompPoly.lean", "import CompPoly.Data.Option.Lemmas\nexample : 2 + 2 = 4 := checkpointFixtureAfterKill\n");
+
+    let build = |target: &str| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_leap-elab"));
+        cmd.arg0("leap").args(["build", "--offline", "--no-olean", "-j", "3", target]).current_dir(dir)
+            .env("HOME", dir).env("LEAP_TOOLCHAIN", toolchain_set()).env("LEAP_NATIVE", "off")
+            .env_remove("LEAP_BUILD_CACHE").env("LEAP_LOG_STARTUP", "1")
+            .env("LEAP_NO_INSTR", "1").env("LEAP_TEST_KILL_KERNEL_ONCE", dir);
+        let output = run_fixture_command(&mut cmd);
+        assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+    };
+    build("+CompPoly.Data.Classes.LawfulBEq");
+    build("+CompPoly");
+    let log = std::fs::read_to_string(dir.join(".lake/leap/build.log")).unwrap();
+    assert!(dir.join("killed").is_file(), "{log}");
+    assert!(log.contains("kernel.image: projected") && log.contains("replaying 1"), "{log}");
+    assert!(log.contains("starting one from its sources"), "{log}");
+}
+
 /// Lean metaprograms query string literals in the imported String environment.
 #[test]
 fn kernel_queries_accept_string_literals() {

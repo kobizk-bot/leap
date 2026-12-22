@@ -1332,7 +1332,7 @@ lean_rt::prim! {
             Erased,
         )?;
         if matches!(save_res.borrow().view(), EstOutView::Error(_)) {
-            return Ok(save_res.erase().downcast().map_err(Trap)?);
+            return Ok(save_res.rethrow());
         }
         Ok(Obj::<EstOut<Any, Any, LcnfDecl>>::ok(new_decl))
     }
@@ -2624,7 +2624,7 @@ lean_rt::prim! {
                 )?;
                 let final_decl = match elim.borrow().view() {
                     EstOutView::Ok(ok) => ok.field0().to_owned(),
-                    EstOutView::Error(_) => return Ok(elim.erase().downcast().map_err(Trap)?),
+                    EstOutView::Error(_) => return Ok(elim.rethrow()),
                 };
                 new_decls.push(final_decl);
             } else {
@@ -2640,7 +2640,7 @@ lean_rt::prim! {
                 Erased,
             )?;
             if matches!(save.borrow().view(), EstOutView::Error(_)) {
-                return Ok(save.erase().downcast().map_err(Trap)?);
+                return Ok(save.rethrow());
             }
             new_decls.push(bdecl);
         }

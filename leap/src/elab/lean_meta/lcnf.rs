@@ -1384,7 +1384,7 @@ fn code_decl_fvar_id(decl: Ref<'_, LcnfCodeDecl>) -> Ref<'_, FVarId> {
 static EMPTY_PHM_ADDR: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[inline]
-pub(super) fn is_phm_empty<K, V>(map: Ref<'_, PersistentHashMap<K, V>>) -> bool {
+pub(super) fn is_phm_empty<K: lean_rt::obj::Erasable, V: lean_rt::obj::Erasable>(map: Ref<'_, PersistentHashMap<K, V>>) -> bool {
     let raw = map.erase();
     if !raw.is_scalar() {
         let addr = raw.addr();

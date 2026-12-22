@@ -18,6 +18,7 @@ use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::name::NameRef;
 use lean_rt::obj::{Any, Obj, ObjId, Ref};
 use lean_rt::typed::{Erased, Value};
+use lean_rt::view::IoResult;
 use lean_rt::view::{Array, List, Opt, StRef};
 use lean_rt::views::{
     AssocList, AssocListView, CompilerMState, CoreContext, CoreState, EstOut, EstOutView, Expr,
@@ -217,14 +218,14 @@ fn is_arrow_class<C: Core>(
     ty: Ref<'_, Expr>,
     core_ctx: Ref<'_, CoreContext>,
     core_st: Ref<'_, StRef<CoreState>>,
-) -> R<Result<bool, Obj<Any>>> {
+) -> R<Result<bool, Obj<IoResult<Any>>>> {
     if let Some(b) = is_arrow_class_fast(rt, env_obj, ty)? {
         return Ok(Ok(b));
     }
     let res = lean_rt::calls::lcnf_is_arrow_class(rt, ty.to_owned(), core_ctx, core_st, Erased)?;
     match res.borrow().view() {
         EstOutView::Ok(ok) => Ok(Ok(ok.field0().get().is_some())),
-        EstOutView::Error(_) => Ok(Err(res.erase())),
+        EstOutView::Error(_) => Ok(Err(res.rethrow())),
     }
 }
 
@@ -233,11 +234,11 @@ fn is_decl_template_like<C: Core>(
     decl: Obj<LcnfDecl>,
     core_ctx: Ref<'_, CoreContext>,
     core_st: Ref<'_, StRef<CoreState>>,
-) -> R<Result<bool, Obj<Any>>> {
+) -> R<Result<bool, Obj<IoResult<Any>>>> {
     let res = lean_rt::calls::lcnf_decl_is_template_like(rt, 0, decl, core_ctx, core_st, Erased)?;
     match res.borrow().view() {
         EstOutView::Ok(ok) => Ok(Ok(ok.field0().erase().unbox() != 0)),
-        EstOutView::Error(_) => Ok(Err(res.erase())),
+        EstOutView::Error(_) => Ok(Err(res.rethrow())),
     }
 }
 
@@ -1850,7 +1851,7 @@ impl<'a> SpecializeRunner<'a> {
         &mut self,
         rt: &mut Rt<H<C>>,
         val: Ref<'_, LcnfLetValue>,
-    ) -> R<Result<Option<Obj<LcnfLetValue>>, Obj<Any>>> {
+    ) -> R<Result<Option<Obj<LcnfLetValue>>, Obj<IoResult<Any>>>> {
         let LcnfLetValueView::Const(c) = val.view() else {
             return Ok(Ok(None));
         };
@@ -1963,7 +1964,7 @@ impl<'a> SpecializeRunner<'a> {
                     ],
                 )?;
                 if mk_key_res.borrow().tag() != 0 {
-                    return Ok(Err(mk_key_res));
+                    return Ok(Err(mk_key_res.downcast().map_err(Trap)?));
                 }
                 let pair = mk_key_res.borrow().field(0);
                 let key_obj: Obj<Expr> = pair.field(0).to_owned().downcast().map_err(Trap)?;
@@ -2068,7 +2069,7 @@ impl<'a> SpecializeRunner<'a> {
             ],
         )?;
         if mk_spec_res.borrow().tag() != 0 {
-            return Ok(Err(mk_spec_res));
+            return Ok(Err(mk_spec_res.downcast().map_err(Trap)?));
         }
         let mut spec_decl: Obj<LcnfDecl> =
             mk_spec_res.borrow().field(0).to_owned().downcast().map_err(Trap)?;
@@ -2086,7 +2087,7 @@ impl<'a> SpecializeRunner<'a> {
             ],
         )?;
         if res.borrow().tag() != 0 {
-            return Ok(Err(res));
+            return Ok(Err(res.downcast().map_err(Trap)?));
         }
 
         // `specDecl.saveBase`
@@ -2100,7 +2101,7 @@ impl<'a> SpecializeRunner<'a> {
             ],
         )?;
         if res.borrow().tag() != 0 {
-            return Ok(Err(res));
+            return Ok(Err(res.downcast().map_err(Trap)?));
         }
 
         // `let specDecl ← specDecl.etaExpand; specDecl.saveBase`
@@ -2121,7 +2122,7 @@ impl<'a> SpecializeRunner<'a> {
                 ],
             )?;
             if res.borrow().tag() != 0 {
-                return Ok(Err(res));
+                return Ok(Err(res.downcast().map_err(Trap)?));
             }
             spec_decl = res.borrow().field(0).to_owned().downcast().map_err(Trap)?;
 
@@ -2136,7 +2137,7 @@ impl<'a> SpecializeRunner<'a> {
                 ],
             )?;
             if res.borrow().tag() != 0 {
-                return Ok(Err(res));
+                return Ok(Err(res.downcast().map_err(Trap)?));
             }
         }
 
@@ -2155,7 +2156,7 @@ impl<'a> SpecializeRunner<'a> {
             ],
         )?;
         if res.borrow().tag() != 0 {
-            return Ok(Err(res));
+            return Ok(Err(res.downcast().map_err(Trap)?));
         }
         spec_decl = res.borrow().field(0).to_owned().downcast().map_err(Trap)?;
 
@@ -2174,7 +2175,7 @@ impl<'a> SpecializeRunner<'a> {
             ],
         )?;
         if res.borrow().tag() != 0 {
-            return Ok(Err(res));
+            return Ok(Err(res.downcast().map_err(Trap)?));
         }
         spec_decl = res.borrow().field(0).to_owned().downcast().map_err(Trap)?;
 
@@ -2200,7 +2201,7 @@ impl<'a> SpecializeRunner<'a> {
         rt: &mut Rt<H<C>>,
         key_obj: Ref<'_, Expr>,
         mut overlay_flushed: bool,
-    ) -> R<Result<Option<Obj<Name>>, Obj<Any>>> {
+    ) -> R<Result<Option<Obj<Name>>, Obj<IoResult<Any>>>> {
         let cached_name = if !overlay_flushed
             && let Some(cached) =
                 env::compiler::lookup_spec_cache_in_env(rt, self.env_obj.borrow(), key_obj)?
@@ -2221,7 +2222,7 @@ impl<'a> SpecializeRunner<'a> {
                 ],
             )?;
             if cache_res.borrow().tag() != 0 {
-                return Ok(Err(cache_res));
+                return Ok(Err(cache_res.downcast().map_err(Trap)?));
             }
             let cached_opt = cache_res.borrow().field(0);
             if cached_opt.is_scalar() {
@@ -2240,7 +2241,7 @@ impl<'a> SpecializeRunner<'a> {
         &mut self,
         rt: &mut Rt<H<C>>,
         fun_decl: Obj<LcnfFunDecl>,
-    ) -> R<Result<Obj<LcnfFunDecl>, Obj<Any>>> {
+    ) -> R<Result<Obj<LcnfFunDecl>, Obj<IoResult<Any>>>> {
         let params: SmallVec<[Obj<FVarId>; 8]> = fun_decl
             .borrow()
             .params()
@@ -2282,7 +2283,7 @@ impl<'a> SpecializeRunner<'a> {
         &mut self,
         rt: &mut Rt<H<C>>,
         code: Obj<LcnfCode>,
-    ) -> R<Result<Obj<LcnfCode>, Obj<Any>>> {
+    ) -> R<Result<Obj<LcnfCode>, Obj<IoResult<Any>>>> {
         // Iterative spine for straight-line `.let` / `.fun` / `.jp` chains to avoid stack overflow
         // on 10,000-let unrolled functions (`PackedKoalaBear`).
         enum Frame {
@@ -2314,7 +2315,7 @@ impl<'a> SpecializeRunner<'a> {
 
         let mut frames: Vec<Frame> = Vec::new();
         let mut cur = code;
-        let tail_res: Result<Obj<LcnfCode>, Obj<Any>> = loop {
+        let tail_res: Result<Obj<LcnfCode>, Obj<IoResult<Any>>> = loop {
             match cur.borrow().view() {
                 LcnfCodeView::Let(c) => {
                     let orig_decl = c.decl().to_owned();
@@ -2439,7 +2440,7 @@ impl<'a> SpecializeRunner<'a> {
                     let n_alts = cases.alts().len();
                     let mut new_alts: Vec<Obj<LcnfAlt>> = Vec::with_capacity(n_alts);
                     let mut any_changed = false;
-                    let mut err_out: Option<Obj<Any>> = None;
+                    let mut err_out: Option<Obj<IoResult<Any>>> = None;
                     for i in 0..n_alts {
                         let alt = cases.alts().get(i).unwrap().to_owned();
                         match alt.borrow().view() {
@@ -2680,7 +2681,7 @@ impl<'a> SpecializeRunner<'a> {
                     Ok(v) => v,
                     Err(e) => {
                         self.overlay.flush(rt, self.c_st, self.core_st)?;
-                        return Ok(e.downcast().map_err(Trap)?);
+                        return Ok(e.rethrow());
                     }
                 };
                 if is_tmpl {
@@ -2724,7 +2725,7 @@ impl<'a> SpecializeRunner<'a> {
                             Ok(v) => v,
                             Err(e) => {
                                 self.overlay.flush(rt, self.c_st, self.core_st)?;
-                                return Ok(e.downcast().map_err(Trap)?);
+                                return Ok(e.rethrow());
                             }
                         }
                     };
@@ -2737,7 +2738,7 @@ impl<'a> SpecializeRunner<'a> {
                     Ok(c) => c,
                     Err(e) => {
                         self.overlay.flush(rt, self.c_st, self.core_st)?;
-                        return Ok(e.downcast().map_err(Trap)?);
+                        return Ok(e.rethrow());
                     }
                 };
 
@@ -2871,7 +2872,7 @@ lean_rt::prim! {
                 Erased,
             )?;
             if matches!(save.borrow().view(), EstOutView::Error(_)) {
-                return Ok(save.erase().downcast().map_err(Trap)?);
+                return Ok(save.rethrow());
             }
             return Ok(Obj::<EstOut<Any, Any, Array<LcnfDecl>>>::ok(decls));
         }
@@ -2894,7 +2895,7 @@ lean_rt::prim! {
             Erased,
         )?;
         if matches!(save.borrow().view(), EstOutView::Error(_)) {
-            return Ok(save.erase().downcast().map_err(Trap)?);
+            return Ok(save.rethrow());
         }
 
         let env_after_save = core_st.with_value(rt, |st| st.env().to_owned());

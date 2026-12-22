@@ -202,8 +202,8 @@ crate::prim! {
 }
 crate::prim! {
     /// `Lean.initLLVM`: the initializer of `Lean.Compiler.IR.EmitLLVM`, which has run with its module's.
-    pub(crate) fn init_llvm(rt, _w: Erased) -> Obj {
-        Ok(Obj::<crate::view::IoResult<Any>>::ok(Obj::scalar(0)).erase())
+    pub(crate) fn init_llvm(rt, _w: Erased) -> Obj<crate::view::IoResult<Any>> {
+        Ok(Obj::<crate::view::IoResult<Any>>::ok(Obj::scalar(0)))
     }
 }
 crate::prim! {
