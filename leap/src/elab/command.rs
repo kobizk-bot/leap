@@ -3491,8 +3491,7 @@ impl<C: Core> Elab<C> {
         }
         // `mkMapDeclarationExtension`'s export: the entries of the declarations the module's environment contains.
         if !self.command.branch_only_realized.is_empty() {
-            let branch = &self.command.branch_only_realized;
-            effects.entries.retain(|r| !matches!(r, crate::record::Record::FunIndInfo { name, .. } | crate::record::Record::CongrKinds { name, .. } if branch.contains(name)));
+            effects.entries.retain(|r| self.command.exports_declaration_entry(r));
         }
         effects
     }

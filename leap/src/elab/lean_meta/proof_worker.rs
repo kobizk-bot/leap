@@ -193,7 +193,11 @@ impl Realized {
         for n in &e.unlinted_realizations {
             // A backtracked attempt may still have a memo. It did not
             // contribute a declaration to this branch.
-            if e.command.dropped_realized.contains(n) { continue; }
+            if e.command.dropped_realized.contains(n)
+                || (e.command.held_realizations.contains_key(n) && !e.branch_realized.contains(n))
+            {
+                continue;
+            }
             names.push((name(*n), e.command.branch_only_realized.contains(n), e.command.private_realizations.contains(n)));
             if let Some(owner) = e.realization_owner(*n, e.m.env.index_of(*n)) {
                 owners.push((name(*n), name(owner.name)));
@@ -236,6 +240,7 @@ impl Realized {
 
     fn install_constants(&self, e: &mut Elab<Native>) -> Result<Published> {
         let mut reused = Vec::new();
+        let mut replayed = Vec::new();
         let mut made = Vec::with_capacity(self.packet.exports.len());
         if !self.packet.constants.is_empty() {
             let current = e.m.modules.as_ref().and_then(|ms| ms.current).ok_or("no current module")?;
@@ -251,6 +256,20 @@ impl Realized {
                 // the originating module. Both are one installation.
                 let held = !e.m.branch_hides(c.name) && e.m.env.index_of(c.name)
                     .and_then(|i| e.m.modules.as_ref()?.exported_form(current, i)).is_some();
+                // A discarded command can leave a memo and an installation
+                // without a module entry. A proof that restores it owns the
+                // entry at this position, just as on the command branch.
+                if held && let Some(previous) = e.command.held_realizations.get(&c.name)
+                    && previous.consts.iter().any(|d| d.name == c.name)
+                {
+                    if !e.m.adopt_const(&c, export) {
+                        return Err(format!("conflicting held proof realization {}", e.m.st.names.display(c.name)));
+                    }
+                    e.resume_realization_check(c.name);
+                    replayed.push(c.name);
+                    made.push(c);
+                    continue;
+                }
                 if held || e.m.sees_name_in_view(c.name) {
                     let other = e.m.env.get(&e.m.st, c.name).ok_or("missing installed proof realization")?;
                     let ty = e.m.current_adopted_exact_ty(c.name).unwrap_or(other.ty);
@@ -263,6 +282,12 @@ impl Realized {
                 e.publish_realized_const(c, export).map_err(|ex| e.failure_text(ex))?;
                 made.push(e.effects.consts.pop().expect("published realization"));
             }
+        }
+        if !replayed.is_empty() {
+            // compileDecls checks membership in the Lean constants map.
+            // A discarded request's binding belongs to an earlier branch.
+            let mut layer = Meta::<Native>::enter(e).ok_or("no proof runtime")?;
+            env::bind_replayed(&mut layer.rt, &replayed);
         }
         Ok(Published { constants: made, reused, no_index: Vec::new(), records: Vec::new() })
     }
@@ -281,7 +306,8 @@ impl Realized {
                 // membership. Replaying a dropped installation in a proof
                 // makes it visible on that proof's branch alone.
                 let dropped = command.dropped_realized.remove(&n).is_some();
-                let on_main = command.main_projections.remove(&n).is_some() || (!dropped
+                let held = command.held_realizations.remove(&n).is_some();
+                let on_main = command.main_projections.remove(&n).is_some() || (!dropped && !held
                     && !command.async_realized.contains(&n)
                     && (command.realized_by.contains_key(&n) || command.realized_consts.contains(&n)));
                 if on_main { continue; }
@@ -588,7 +614,7 @@ impl Effects {
             } else {
                 e.m.add_entry(&record);
             }
-            records.push(record);
+            if e.command.exports_declaration_entry(&record) { records.push(record); }
         }
         self.compilation.finish(e, lint, &terms, &constants)?;
         // The header and its attributes were indexed by the owner at

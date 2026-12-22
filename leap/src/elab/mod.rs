@@ -3142,13 +3142,17 @@ pub(in crate::elab) struct RealizationStart {
     replayed: usize,
 }
 
-/// A realization's entries in the module's lists of constants, auxiliary declarations, auxiliary lemmas and matchers.
+/// A memoized realization whose branch left the environment. Its declaration,
+/// compiler work and kernel submission return together on the first kept replay.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct HeldRealization {
     consts: Vec<crate::env::Const>,
     aux_decls: Vec<decl::AuxDecl>,
     aux_lemmas: Vec<AuxLemma>,
     matchers: Vec<matcher::ModuleMatcher>,
+    compile: Vec<CompileGroup>,
+    inlines: Vec<(Name, u8, bool)>,
+    implementations: Vec<(Name, Name)>,
 }
 
 /// The entries of `list` named `n`, taken out of it.
@@ -3186,15 +3190,22 @@ impl<C: Core> Elab<C> {
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
     /// entries leave the module's lists until a request replays them into the module's environment. The record
     /// layers leave with the selected environment independently of the constant lists.
-    pub(in crate::elab) fn hold_realizations(&mut self, held: &[Name]) {
+    pub(in crate::elab) fn hold_realizations(&mut self, held: &[Name]) -> R<()> {
+        let mut retract = Vec::new();
         for &n in held {
-            self.hold_realization(n);
+            self.hold_realization(n, &mut retract);
         }
+        if !retract.is_empty() {
+            self.m.engine().kernel_pending.retain(|n| !retract.contains(n));
+            self.m.retract_declarations(&retract)?;
+        }
+        Ok(())
     }
 
     /// Realization `n`, made on a branch the module's environment left, leaves the module's lists and stays held.
-    fn hold_realization(&mut self, n: Name) {
+    fn hold_realization(&mut self, n: Name, retract: &mut Vec<Name>) {
         if self.branch_realized.remove(&n) {
+            self.unlinted_realizations.remove(&n);
             self.realized_undo.push(RealizationUndo {
                 name: n,
                 branch: true,
@@ -3209,12 +3220,20 @@ impl<C: Core> Elab<C> {
             aux_decls: self.aux_decls.extract_from(0, |d| d.name == n).collect(),
             aux_lemmas: self.module_aux_lemmas.extract_from(0, |l| l.name == n).collect(),
             matchers: self.module_matchers.extract_from(0, |m| m.name == n).collect(),
+            compile: self.compile_queue.extract_if(.., |g| g.names.contains(&n)).collect(),
+            inlines: self.inline_marks.extract_if(.., |m| m.0 == n).collect(),
+            implementations: self.implemented_by.extract_if(.., |m| m.0 == n).collect(),
         };
+        // An imported installation adopted by this module stays checked.
+        if !held.consts.is_empty() && self.m.module_of(n).is_none() {
+            retract.push(n);
+        }
         if !held.aux_decls.is_empty() {
             self.m.retract_pending_decide(&[n]);
         }
         self.unregister_name_prefixes(n);
-        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty())
+        if !(held.consts.is_empty() && held.aux_decls.is_empty() && held.aux_lemmas.is_empty() && held.matchers.is_empty()
+            && held.compile.is_empty() && held.inlines.is_empty() && held.implementations.is_empty())
             || !self.command.held_realizations.contains_key(&n)
         {
             self.command.held_realizations.insert(n, held);
@@ -3335,13 +3354,29 @@ impl<C: Core> Elab<C> {
         }
     }
 
+    /// Re-enter the existing installation at the position of its kept request.
+    fn resume_realization_check(&mut self, n: Name) {
+        if self.m.module_of(n).is_none() && self.m.engine().kernel.is_some() {
+            self.m.engine().kernel_pending.push(n);
+        }
+    }
+
     /// Realized constant `n` is on the caller's branch, and its held entries are the module's again until a command
     /// exports them or leaves the environment again.
     pub(in crate::elab) fn restore_realization(&mut self, n: Name) {
         let was_async = self.command.async_realized.contains(&n);
         let is_held = self.command.held_realizations.contains_key(&n);
         if let Some(held) = self.command.held_realizations.get(&n).cloned() {
-            if !self.effects.consts.iter().any(|c| c.name == n) {
+            // Nested realization contexts can see different branches of
+            // the same command. Only the first insertion queues its work.
+            let restore_const = !held.consts.is_empty() && !self.effects.consts.iter().any(|c| c.name == n);
+            let restore_aux = !held.aux_decls.is_empty() && !self.aux_decls.iter().any(|d| d.name == n);
+            if restore_const || restore_aux {
+                self.compile_queue.extend(held.compile);
+                self.inline_marks.extend(held.inlines);
+                self.implemented_by.extend(held.implementations);
+            }
+            if restore_const {
                 // An earlier discarded command cannot put the realization on the main branch. If the first kept
                 // request is in a proof, a reserved name reaches the public view through `allRealizations`.
                 if self.async_proof.is_some()
@@ -3355,9 +3390,10 @@ impl<C: Core> Elab<C> {
                         self.note_realized(n);
                     }
                 }
+                self.resume_realization_check(n);
                 self.effects.consts.extend(held.consts);
             }
-            if !self.aux_decls.iter().any(|d| d.name == n) { self.aux_decls.extend(held.aux_decls); }
+            if restore_aux { self.aux_decls.extend(held.aux_decls); }
             if !self.module_aux_lemmas.iter().any(|l| l.name == n) { self.module_aux_lemmas.extend(held.aux_lemmas); }
             if !self.module_matchers.iter().any(|m| m.name == n) { self.module_matchers.extend(held.matchers); }
         }
