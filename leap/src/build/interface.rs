@@ -2496,7 +2496,7 @@ mod tests {
         let thm2_name = st.names.of("M.t2");
         let thm3_name = st.names.of("M.t3");
 
-        let mut env = Env::default();
+        let mut env = Env::new(Vec::new());
         env.add(Const { name: ext_ax, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
         env.add(Const {
             name: ext_def,
@@ -2516,7 +2516,7 @@ mod tests {
 
         // Shared subexpression reused across multiple theorems.
         let shared = st.app(e_ext_def, e_ext_ax);
-        let shared_proj = st.proj(loc_ax, ProjIndex::Small(0), shared);
+        let shared_proj = st.proj(loc_ax, 0, shared);
 
         // Local axiom whose type mentions `loc_ax_unused`: the reference walk does not traverse axiom types.
         let c_loc_ax = Const {
