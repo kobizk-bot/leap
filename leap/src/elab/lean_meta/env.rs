@@ -2237,7 +2237,11 @@ fn at_import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool, en
 }
 
 /// A fresh `Environment` (`Environment.ofKernelEnv`) of the constants `consts`, extension states `exts` and header
-/// `header` (all consumed), optionally populating `asyncConstsMap` from the constants' collections.
+/// `header` (all consumed), its `asyncConstsMap` the constants' collections.
+fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: Obj) -> R<Obj> {
+    new_environment_core(rt, consts, exts, header, true)
+}
+
 fn new_environment_core<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: Obj, with_async_consts: bool) -> R<Obj> {
     let empty_phm = lean_rt::calls::phm_empty(rt, Erased, Erased, Ref::scalar(0), Ref::scalar(0))?;
     let diag = Obj::ctor(0, [empty_phm.erase()], 1);
