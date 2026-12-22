@@ -33,10 +33,11 @@ impl Stack {
     pub fn guard(&self) -> (usize, usize) {
         (self.base as usize, self.base as usize + GUARD_BYTES)
     }
-    /// Discard a finished fiber's pages. Keep the top eight pages on the next stack to run:
-    /// short tasks touch these pages on every switch into a fresh fiber.
+    /// Discard a finished fiber's pages. Keep the top 32 KiB (a host page, where that is larger) on the next stack to
+    /// run: short tasks touch these pages on every switch into a fresh fiber.
     pub fn release(&self, keep_top: bool) {
-        let discard = if keep_top { STACK_BYTES - (32 << 10) } else { STACK_BYTES };
+        let kept = if keep_top { (32usize << 10).next_multiple_of(leap_sys::mmap::page_size()) } else { 0 };
+        let discard = STACK_BYTES - kept;
         unsafe { libc::madvise(self.base.add(GUARD_BYTES) as *mut libc::c_void, discard, libc::MADV_DONTNEED) };
     }
 }

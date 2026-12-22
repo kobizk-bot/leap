@@ -260,8 +260,8 @@ pub fn decode_ptr(region: &Region, rel: usize) -> Option<O> {
 }
 
 /// Map the region of `size` bytes at `offset` of `file` (at `path`), whose bytes hash to `content`
-/// and point into nothing outside it. `offset` need not be a host-page multiple: the mapping starts at the
-/// page that contains it.
+/// and point into nothing outside it. `offset` is a multiple of 8, as the objects' words are read in place; another is
+/// refused. It need not be a host-page multiple: the mapping starts at the page that contains it.
 pub fn map_section(path: &std::path::Path, file: &File, offset: usize, size: usize, content: &[u8; 32]) -> Result<Region, Error> {
     map_section_cached(path, file, offset, size, content, None)
 }
@@ -272,6 +272,9 @@ pub fn map_section_cached(
     path: &std::path::Path, file: &File, offset: usize, size: usize, content: &[u8; 32],
     cached: Option<CachedHeader>,
 ) -> Result<Region, Error> {
+    if !offset.is_multiple_of(8) {
+        return Err(Error::Format(format!("{}: a region at offset {offset}, not a multiple of 8", path.display())));
+    }
     let mut hash = blake3::Hasher::new();
     hash.update(content);
     hash.update(&0u64.to_le_bytes());
@@ -309,7 +312,7 @@ fn map_file_range(f: &File, offset: usize, size: usize, base: usize, readonly_sh
     let page = page_size();
     let prefix = offset % page;
     let map_off = offset - prefix;
-    let map_len = prefix + size;
+    let map_len = prefix.checked_add(size).ok_or_else(|| Error::Format(format!("a region of {size} bytes at offset {offset}")))?;
     let fixed = if prefix == 0 && base != 0 && base.is_multiple_of(page) { base } else { 0 };
     // SAFETY: `fd` is an open file descriptor; `mmap` + `MADV_RANDOM` establishes a process-lifetime mapping.
     unsafe {
@@ -1973,17 +1976,25 @@ mod tests {
         assert_eq!(direct.root, r.root);
         assert_eq!(direct.root().field(0).array_get(0).str(), "entry");
         unmap(direct);
-        // A 4 KiB boundary that is not a host page still maps, file-backed, and relocates.
-        if 8192 % page != 0 {
-            let mis_path = dir.join("misaligned.olean");
-            let mut mis_file = vec![9u8; 8192];
-            mis_file.extend_from_slice(&entries.bytes);
-            std::fs::write(&mis_path, &mis_file).unwrap();
-            let mis = map_section(&mis_path, &File::open(&mis_path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
-            assert_ne!(mis.begin, mis.base);
-            assert_eq!(mis.map_begin + 8192 % page, mis.begin);
-            assert_eq!(mis.root().field(0).array_get(0).str(), "entry");
-            unmap(mis);
+        // An offset inside a host page still maps, file-backed, and relocates (8192 is one on larger pages than 4 KiB);
+        // one that would misalign the region's words is refused. Both with and without a cached header.
+        for offset in [8, 8192, 1, 4, page + 1] {
+            let path = dir.join(format!("at-{offset}.olean"));
+            let mut file = vec![9u8; offset];
+            file.extend_from_slice(&entries.bytes);
+            std::fs::write(&path, &file).unwrap();
+            for cached in [None, Some(cached)] {
+                let r = map_section_cached(&path, &File::open(&path).unwrap(), offset, entries.bytes.len(), &content, cached);
+                if offset % 8 != 0 {
+                    assert!(matches!(r, Err(Error::Format(_))), "offset {offset}");
+                    continue;
+                }
+                let r = r.unwrap();
+                assert_eq!(r.map_begin + offset % page, r.begin);
+                assert_eq!(r.begin == r.base, offset % page == 0);
+                assert_eq!(r.root().field(0).array_get(0).str(), "entry");
+                unmap(r);
+            }
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

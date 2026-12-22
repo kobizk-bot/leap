@@ -617,8 +617,12 @@ impl PublishedStrTable {
 /// huge page, before it forks: the fork copies one entry for it where it copies 512 for small pages, and the forked
 /// process clears one when it exits. A forked process writing into a huge page it shares splits only its own mapping
 /// and copies the 4 KiB page it writes, so it holds no more memory; ranges with absent pages stay as they are, so that
-/// collapsing them does not make their holes resident.
+/// collapsing them does not make their holes resident. On a host with larger pages than 4 KiB, whose huge pages are
+/// larger too, the heap stays as it is.
 pub fn collapse_heap() {
+    if page_size() != 4096 {
+        return;
+    }
     // Once, before the first fork: a range collapsed later is copied while the children forked before map its old pages.
     static ONCE: Once = Once::new();
     if ONCE.is_completed() {
