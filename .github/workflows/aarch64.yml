@@ -11,7 +11,6 @@ on:
       - leap/lean-native/**
       - leap/lean-rt/**
       - leap/leap-sys/**
-      - leap/.cargo/**
       - leap/rust-toolchain.toml
       - leap/lean-meta/lean-toolchain
       - bench/gate/aarch64-calls.py
@@ -33,9 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: lld and Lean's toolchain manager
+      - name: Lean's toolchain manager
         run: |
-          command -v ld.lld || { sudo apt-get update -q; sudo apt-get install -y -q lld; }
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
           echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $RUNNER_TEMP/elan-init.sh" | sha256sum -c
           sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
