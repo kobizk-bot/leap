@@ -317,7 +317,7 @@ impl Artifacts {
         self.present[k].unwrap_or_else(|| panic!("{} has no artifact", self.names[k])).0
     }
 
-    fn ensure_order(&self) {
+    pub(super) fn ensure_order(&self) {
         let mut order = self.order.borrow_mut();
         if order.is_some() {
             return;
