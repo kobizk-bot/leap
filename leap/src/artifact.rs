@@ -220,6 +220,11 @@ fn directory(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]
 }
 
 fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<Entry>) {
+    let sections: Vec<(Section, &[u8], Option<Hash>)> = sections.iter().map(|&(s, b)| (s, b, None)).collect();
+    directory_refs_prehashed(header, manifest, &sections)
+}
+
+fn directory_refs_prehashed(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8], Option<Hash>)]) -> (Vec<u8>, Vec<Entry>) {
     let mut w = W(Vec::with_capacity(256 + manifest.len() * 80));
     w.bytes(MAGIC);
     w.u32(VERSION);
@@ -245,10 +250,17 @@ fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Sect
     let header_len = directory + sections.len() * 56;
     let mut offset = header_len;
     let mut entries = Vec::with_capacity(sections.len());
-    for &(section, bytes) in sections {
+    for &(section, bytes, prehashed) in sections {
         assert!(entries.iter().all(|e: &Entry| e.section != section), "section {section:?} twice");
         offset = offset.next_multiple_of(section.align());
-        entries.push(Entry { section, offset, len: bytes.len(), hash: *blake3::hash(bytes).as_bytes() });
+        let hash = match prehashed {
+            Some(h) => {
+                debug_assert_eq!(h, *blake3::hash(bytes).as_bytes(), "precomputed hash mismatch for {section:?}");
+                h
+            }
+            None => *blake3::hash(bytes).as_bytes(),
+        };
+        entries.push(Entry { section, offset, len: bytes.len(), hash });
         offset += bytes.len();
     }
     for e in &entries {
@@ -263,15 +275,20 @@ fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Sect
     (w.0, entries)
 }
 
-fn write_image(out: &mut impl Write, header: &[u8], entries: &[Entry], sections: &[(Section, &[u8])]) -> io::Result<()> {
+fn write_image_prehashed(out: &mut impl Write, header: &[u8], entries: &[Entry], sections: &[(Section, &[u8], Option<Hash>)]) -> io::Result<()> {
     out.write_all(header)?;
     let mut end = header.len();
-    for (entry, (_, bytes)) in entries.iter().zip(sections) {
+    for (entry, (_, bytes, _)) in entries.iter().zip(sections) {
         out.write_all(&[0; PAGE][..entry.offset - end])?;
         out.write_all(bytes)?;
         end = entry.offset + entry.len;
     }
     out.flush()
+}
+
+fn write_image(out: &mut impl Write, header: &[u8], entries: &[Entry], sections: &[(Section, &[u8])]) -> io::Result<()> {
+    let sections: Vec<(Section, &[u8], Option<Hash>)> = sections.iter().map(|&(s, b)| (s, b, None)).collect();
+    write_image_prehashed(out, header, entries, &sections)
 }
 
 /// The path of the artifact with hash `hash` in the store `dir`.
@@ -334,8 +351,15 @@ pub fn store(dir: &Path, header: &Header, manifest: &[Import], sections: &[(Sect
 
 /// Like [`store`], borrowing manifest module names instead of requiring owned `String`s.
 pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
-    let sections = &in_file_order(sections)[..];
-    let (header, entries) = directory_refs(header, manifest, sections);
+    let sections: Vec<(Section, &[u8], Option<Hash>)> = sections.iter().map(|&(s, b)| (s, b, None)).collect();
+    store_refs_prehashed(dir, header, manifest, &sections)
+}
+
+/// Like [`store_refs`], reusing caller-computed BLAKE3 hashes for sections that were already hashed.
+pub fn store_refs_prehashed(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8], Option<Hash>)]) -> std::io::Result<Hash> {
+    let mut ordered = sections.to_vec();
+    ordered.sort_by_key(|&(section, _, _)| file_position(section));
+    let (header, entries) = directory_refs_prehashed(header, manifest, &ordered);
     let hash = *blake3::hash(&header).as_bytes();
     let path = path(dir, &hash);
     if path.try_exists()? { return Ok(hash); }
@@ -350,7 +374,7 @@ pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], secti
             Err(e) => return Err(e),
         }
     };
-    let result = write_image(&mut io::BufWriter::with_capacity(256 << 10, file), &header, &entries, sections)
+    let result = write_image_prehashed(&mut io::BufWriter::with_capacity(256 << 10, file), &header, &entries, &ordered)
         .and_then(|()| std::fs::rename(&temp, path));
     if let Err(e) = result {
         let _ = std::fs::remove_file(&temp);
@@ -1327,5 +1351,54 @@ mod tests {
             let d = Path::new(dir);
             assert_eq!(path(d, &h), d.join(&expected_name), "dir={dir:?}");
         }
+    }
+
+    #[test]
+    fn store_refs_prehashed_matches_store_refs() {
+        let base = std::env::temp_dir().join(format!("leap-artifact-prehashed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir1 = base.join("a");
+        let dir2 = base.join("b");
+        let header = Header {
+            origin: Origin::Built,
+            base: [7u8; 32],
+            module: "Test.Prehashed".to_owned(),
+            direct: vec![DirectImport { module: "Init".to_owned(), public: true, all: false, meta: false }],
+        };
+        let manifest = [ImportRef { module: "Init", hash: [9u8; 32], stand_in: false }];
+        let c_bytes = b"constants-payload";
+        let r_bytes = b"records-payload";
+        let m_bytes = b"{\"module\":false}";
+        let k_bytes = b"kernel-payload";
+        let h1 = store_refs(
+            &dir1,
+            &header,
+            &manifest,
+            &[
+                (Section::Constants, c_bytes),
+                (Section::Records, r_bytes),
+                (Section::Module, m_bytes),
+                (Section::Kernel, k_bytes),
+            ],
+        )
+        .unwrap();
+        let h2 = store_refs_prehashed(
+            &dir2,
+            &header,
+            &manifest,
+            &[
+                (Section::Constants, c_bytes, Some(*blake3::hash(c_bytes).as_bytes())),
+                (Section::Records, r_bytes, Some(*blake3::hash(r_bytes).as_bytes())),
+                (Section::Module, m_bytes, None),
+                (Section::Kernel, k_bytes, None),
+            ],
+        )
+        .unwrap();
+        assert_eq!(h1, h2);
+        assert_eq!(
+            std::fs::read(path(&dir1, &h1)).unwrap(),
+            std::fs::read(path(&dir2, &h2)).unwrap(),
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
