@@ -2496,15 +2496,16 @@ mod tests {
         let thm2_name = st.names.of("M.t2");
         let thm3_name = st.names.of("M.t3");
 
-        let mut env = Env::new(Vec::new());
-        env.add(Const { name: ext_ax, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
-        env.add(Const {
-            name: ext_def,
-            lparams: vec![],
-            ty: prop,
-            kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false },
-            unsafe_: false,
-        });
+        let env = Env::new(vec![
+            Const { name: ext_ax, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false },
+            Const {
+                name: ext_def,
+                lparams: vec![],
+                ty: prop,
+                kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false },
+                unsafe_: false,
+            },
+        ]);
 
         let e_ext_ax = st.cnst(ext_ax, &[]);
         let e_ext_def = st.cnst(ext_def, &[]);
