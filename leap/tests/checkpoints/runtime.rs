@@ -1289,18 +1289,34 @@ fn an_unwritable_cache_folder_is_a_plain_error() {
     let refused = |(code, text): (Option<i32>, String), folder: &std::path::Path| {
         assert!(code.is_some_and(|c| c != 0 && c < 128), "exit {code:?}\n{text}");
         assert!(!text.contains("panicked"), "{text}");
-        assert_eq!(text.matches("cannot write leap's cache folder").count(), 1, "{text}");
-        assert!(text.contains(&format!("Make {} writable for your user, or remove it", folder.display())), "{text}");
+        assert_eq!(text.matches("cannot use leap's folder").count(), 1, "{text}");
+        assert!(text.contains(&format!("Make {} a folder your user can read and write, or remove it", folder.display())), "{text}");
     };
 
     let startup = cache.join("startup");
     fs::create_dir(&startup).unwrap();
-    fs::set_permissions(&startup, fs::Permissions::from_mode(0o500)).unwrap();
-    refused(run(&leap, &["build"]), &startup);
+    // One that cannot be written, and one that cannot be listed.
+    for mode in [0o500, 0o300] {
+        fs::set_permissions(&startup, fs::Permissions::from_mode(mode)).unwrap();
+        refused(run(&leap, &["build"]), &startup);
+    }
     fs::set_permissions(&startup, fs::Permissions::from_mode(0o700)).unwrap();
 
     let native = cache.join("native");
     fs::remove_file(&native).unwrap();
     symlink(root.join("missing"), &native).unwrap();
-    refused(run(std::path::Path::new(env!("CARGO_BIN_EXE_leap-elab")), &["native-env", "--cache"]), &native);
+    let native_env = || run(std::path::Path::new(env!("CARGO_BIN_EXE_leap-elab")), &["native-env", "--cache"]);
+    refused(native_env(), &native);
+    // The folders the compiler writes in, below a cache that is otherwise fine.
+    fs::remove_file(&native).unwrap();
+    for (folder, broken) in [("objects", true), ("work", false)] {
+        let dir = native.join(folder);
+        fs::create_dir_all(&native).unwrap();
+        if broken { symlink(root.join("missing"), &dir).unwrap(); } else {
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        refused(native_env(), &dir);
+        if broken { fs::remove_file(&dir).unwrap(); }
+    }
 }

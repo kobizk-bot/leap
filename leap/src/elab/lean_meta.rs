@@ -5997,7 +5997,7 @@ pub(crate) fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
         let home = home_cache_dir();
         match writable(&home) {
             Ok(writable) => Ok((!writable).then_some(home)),
-            Err(e) => Err(format!("cannot use leap's cache folder {}: {e}. Remove whatever is at that path, or make it a folder your user can write", home.display())),
+            Err(e) => Err(crate::build::output::cache_folder_message(&home, &e, &home)),
         }
     }).clone()
 }
@@ -6005,7 +6005,7 @@ pub(crate) fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
 /// Whether `dir` can be written, made if missing: `Ok(false)` only for a refusal (read-only filesystem, no permission),
 /// any other failure (a full disk) an error rather than a reason to cache elsewhere. The probe is an unnamed file
 /// (`O_TMPFILE`), so processes sharing the directory cannot collide on it.
-fn writable(dir: &std::path::Path) -> std::io::Result<bool> {
+pub(crate) fn writable(dir: &std::path::Path) -> std::io::Result<bool> {
     use std::os::unix::fs::OpenOptionsExt;
     let refused = |e: &std::io::Error| {
         matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
@@ -6295,11 +6295,11 @@ pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
         crate::build::output::create_cache_dir(&dir);
         match std::fs::File::open(&dir).and_then(|d| d.set_modified(now)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            r => r.unwrap_or_else(|e| panic!("{}: {e}", dir.display())),
+            r => r.unwrap_or_else(|e| crate::build::output::cache_folder_error(&dir, e)),
         }
         break;
     }
-    prune_startup(&root, now).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
+    prune_startup(&root, now).unwrap_or_else(|e| crate::build::output::cache_folder_error(&root, e));
     dir
 }
 
@@ -6587,7 +6587,7 @@ pub fn native_env(args: &[String]) {
     let lib = if in_cache { cached_toolchain_library_path(&cache, &key) } else { bundled_toolchain_library_path(&key) };
     hashes.save();
     let dir = lib.parent().unwrap();
-    crate::build::output::create_cache_dir(dir);
+    crate::build::output::prepare_native_folders(&cache.join("native"), &lib);
     let lock = std::fs::File::create(lib.with_extension("lock")).unwrap_or_else(|e| crate::build::output::cache_folder_error(dir, e));
     lock.lock().unwrap_or_else(|e| panic!("locking {}: {e}", dir.display()));
     if !lean_native::used(&lib) {

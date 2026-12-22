@@ -26,6 +26,10 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
     hex(&h.finalize().as_bytes()[..16])
 }
 
+/// The folders below the native cache `dir` that a compilation writes in: the object files' and the compiler's work
+/// files'. They exist before one starts.
+pub fn folders(dir: &Path) -> [PathBuf; 2] { [dir.join("objects"), dir.join("work")] }
+
 /// Compile the IR of the modules of `images` to the library `lib`, each function marking that it ran with `profile`
 /// (`Rt::native_ran`), the modules' calls of one another's
 /// functions direct (`emit::exported`). Each module's object file is kept in `dir/objects` by the hash of this compiler
@@ -33,10 +37,7 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
 /// compiled. `image_hash` names each module's image (its name and file) as the runtime loading the library does.
 pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8; 32], String>, profile: bool, indirect: rustc_hash::FxHashSet<String>,
                  dir: &Path, lib: &Path) -> Result<(), String> {
-    let objects_dir = dir.join("objects");
-    let work = dir.join("work");
-    std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let [objects_dir, work] = folders(dir);
     let id = compiler_id();
     let bin = tools();
     let modules: Vec<(String, Ref<'_, lean_rt::views::Name>, std::path::PathBuf, (usize, usize), Vec<Ref<'_, IrDecl>>)> = images.modules().iter().enumerate().filter_map(|(i, m)| {
@@ -160,10 +161,7 @@ pub fn build_exports(code: &ExportCode, dir: &Path, lib: &Path) -> Result<(), St
 /// compiled unless kept. Uses direct `llc -O1` (`LLC_FAST`) rather than `opt -O3` + `llc -O3` so build-time native
 /// compilation avoids `alwaysinline` CFG expansion while preserving register allocation and `tailcc` tail calls.
 fn object(bin: &Path, ll: &str, key: &str, dir: &Path) -> Result<PathBuf, String> {
-    let objects_dir = dir.join("objects");
-    let work = dir.join("work");
-    std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let [objects_dir, work] = folders(dir);
     let obj = objects_dir.join(format!("{key}.o"));
     if !used(&obj) {
         let file = work.join(format!("{key}-{}.ll", std::process::id()));
@@ -496,6 +494,7 @@ mod tests {
         let decl_pre = mk_decl_str_lit("ModPre.val", "precompiled-lazy");
         let pre_code = module_code(Obj::<Name>::of_str("ModPre").borrow(), &[decl_pre.borrow()], Default::default());
         let pre_lib = dir.join("test_pre.so");
+        for folder in folders(&dir.join("pre_work")) { std::fs::create_dir_all(folder).unwrap(); }
         build_module(&pre_code, &dir.join("pre_work"), &pre_lib).unwrap();
         let pre_relocs = Command::new("readelf").args(["-r", "-W"]).arg(&pre_lib).output().expect("readelf");
         assert!(String::from_utf8_lossy(&pre_relocs.stdout).contains("no relocations"));
@@ -1528,6 +1527,7 @@ mod tests {
         let mod_name = Obj::<Name>::of_str("ModFastPrecompile");
         let code = module_code(mod_name.borrow(), &[decl.borrow()], Default::default());
         let lib = dir.join("mod.so");
+        for folder in folders(&dir) { std::fs::create_dir_all(folder).unwrap(); }
         build_module(&code, &dir, &lib).unwrap();
 
         let exp_name = Obj::<Name>::of_str("T.countdown");

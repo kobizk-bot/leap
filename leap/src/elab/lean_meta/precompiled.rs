@@ -141,7 +141,7 @@ pub(super) fn stock_precompiled(olean: &std::path::Path, module: &str) -> bool {
 fn build_once(lib: &std::path::Path, build: impl FnOnce()) {
     if lean_native::used(lib) { return; }
     let dir = lib.parent().expect("the precompiled libraries' directory");
-    crate::build::output::create_cache_dir(dir);
+    crate::build::output::prepare_native_folders(dir.parent().expect("the native cache"), lib);
     let path = lib.with_extension("lock");
     let lock = std::fs::File::options().create(true).append(true).open(&path).unwrap_or_else(|e| crate::build::output::cache_folder_error(dir, e));
     lock.lock().unwrap_or_else(|e| panic!("lock {}: {e}", path.display()));
