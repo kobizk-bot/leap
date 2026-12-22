@@ -128,6 +128,54 @@ pub(crate) fn fatal(what: impl std::fmt::Display, error: io::Error) -> ! {
     stop(None, &message)
 }
 
+/// Make `dir`, a folder leap keeps files of its own in. One that cannot be made stops the process with an error that
+/// says what to do ([`cache_folder_message`]).
+pub(crate) fn create_cache_dir(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| cache_folder_error(dir, e));
+}
+
+/// [`create_cache_dir`], for a folder that files are written in next: one that cannot be written stops the process too.
+pub(crate) fn create_writable_cache_dir(dir: &Path) {
+    match crate::elab::lean_meta::writable(dir) {
+        Ok(true) => {}
+        Ok(false) => cache_folder_error(dir, io::ErrorKind::PermissionDenied.into()),
+        Err(e) => cache_folder_error(dir, e),
+    }
+}
+
+/// Make the folders a native compilation into `lib` writes in, with the native cache `native`, and check that they can
+/// be written, before it starts ([`cache_folder_error`]).
+pub(crate) fn prepare_native_folders(native: &Path, lib: &Path) {
+    let [objects, work] = lean_native::folders(native);
+    for dir in [lib.parent().expect("a library's folder"), &objects, &work] {
+        create_writable_cache_dir(dir);
+    }
+}
+
+pub(crate) fn cache_folder_error(dir: &Path, error: io::Error) -> ! {
+    let message = cache_folder_message(dir, &error, &crate::elab::lean_meta::cache_dir());
+    fail_if_supervised(&message);
+    stop(None, &message)
+}
+
+/// Why `dir` cannot be used, and what to do about what stands in the way: `dir` itself, or the nearest thing above it
+/// that exists, a broken link among them. Removing it is advised only in leap's own cache `cache`, which leap makes
+/// again: above that, or beside leap's binary, it can hold anything.
+pub(crate) fn cache_folder_message(dir: &Path, error: &io::Error, cache: &Path) -> String {
+    let at = dir.ancestors().find(|p| p.symlink_metadata().is_ok()).unwrap_or(dir);
+    let remove = if at.starts_with(cache) { ", or remove it: leap makes it again when it needs it" } else { "" };
+    format!("cannot use leap's folder {}: {error}. Make {} a folder your user can read and write{remove}", dir.display(), at.display())
+}
+
+/// Whether a child leap process ended with `status` after it reported why, as [`fatal`] and [`cache_folder_error`] do.
+/// Its error is this process's: it ends here too, without another.
+pub(crate) fn end_with_reported(status: std::process::ExitStatus) {
+    if status.code() == Some(EXIT) {
+        check();
+        leap_sys::process::exit_now(EXIT);
+    }
+}
+
 /// Abort a supervised build with a single diagnostic. An editor handles the error in its own session.
 pub(crate) fn fail_if_supervised(message: &str) {
     if let Some(s) = supervisor() {
@@ -181,6 +229,27 @@ pub(crate) fn cache_failure(path: &Path, error: impl std::fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_leaps_own_cache_is_named_for_removal() {
+        let home = std::env::temp_dir().join(format!("leap-folder-message-{}", std::process::id()));
+        let cache = home.join(".cache/leap");
+        let dir = cache.join("native/toolchain");
+        std::fs::create_dir_all(&home).unwrap();
+        let message = || cache_folder_message(&dir, &io::ErrorKind::PermissionDenied.into(), &cache);
+        let ends = |at: &Path, advice: &str| {
+            let text = message();
+            assert!(text.ends_with(&format!("Make {} a folder your user can read and write{advice}", at.display())), "{text}");
+        };
+        ends(&home, "");
+        std::fs::create_dir(home.join(".cache")).unwrap();
+        ends(&home.join(".cache"), "");
+        std::fs::create_dir(&cache).unwrap();
+        ends(&cache, ", or remove it: leap makes it again when it needs it");
+        std::os::unix::fs::symlink(home.join("missing"), cache.join("native")).unwrap();
+        ends(&cache.join("native"), ", or remove it: leap makes it again when it needs it");
+        std::fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn startup_preserves_bad_counters_across_a_lane_reset() {

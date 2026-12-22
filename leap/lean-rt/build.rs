@@ -35,11 +35,17 @@ fn main() {
     }
 
     println!("cargo:rustc-link-search=native={}", out.display());
-    println!("cargo:rustc-link-lib=static=uv");
+    // rust-lld, which links on x86-64, takes a symbol from an archive wherever the archive is. GNU ld, which links on
+    // aarch64, only from one after its use: there libuv, which leap-sys uses too, whose archive comes after lean-rt's, is
+    // linked whole, and the archives CaDiCaL's glue uses stay out of lean-rt's own, which comes before the glue, and
+    // follow the glue in this order.
+    let gnu_ld = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap() == "aarch64";
+    println!("cargo:rustc-link-lib=static{}=uv", if gnu_ld { ":+whole-archive" } else { "" });
     println!("cargo:rustc-link-lib=static:+whole-archive=cadical_glue");
-    println!("cargo:rustc-link-lib=static=cadical");
-    println!("cargo:rustc-link-lib=static=c++");
-    println!("cargo:rustc-link-lib=static=c++abi");
+    let unbundled = if gnu_ld { ":-bundle" } else { "" };
+    println!("cargo:rustc-link-lib=static{unbundled}=cadical");
+    println!("cargo:rustc-link-lib=static{unbundled}=c++");
+    println!("cargo:rustc-link-lib=static{unbundled}=c++abi");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed={}", uv.display());
     println!("cargo:rerun-if-changed={}", leanrt.display());

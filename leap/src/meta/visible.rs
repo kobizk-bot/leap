@@ -2239,4 +2239,77 @@ mod tests {
         assert_eq!(meta.seen_form::<false>(thm_name), None);
         meta.exported_lookup = false;
     }
+
+    #[test]
+    fn module_base_len_and_local_const_len_ignore_earlier_workspace_modules() {
+        use crate::core::Core;
+        use crate::modules::Modules;
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let mod_a = meta.n("ModA");
+        let mod_b = meta.n("ModB");
+        let c_a = meta.n("ModA.a");
+        let c_b = meta.n("ModB.b");
+        let prop = meta.st.prop();
+        let mk_const = |name| Const {
+            name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false,
+        };
+        let mut modules = Modules::empty();
+        let a_id = modules.add_module(mod_a, &[], false);
+        modules.add_module(mod_b, &[(a_id, true, false, false)], false);
+        meta.modules = Some(modules);
+
+        meta.enter_module(mod_a);
+        assert_eq!(meta.local_const_len(), 0);
+        meta.add_const(mk_const(c_a), Exported::AsIs);
+        assert_eq!(meta.local_const_len(), 1);
+
+        // Entering `ModB` after `ModA` added constants into the shared `Env`: `ModB` starts with 0 local constants.
+        meta.enter_module(mod_b);
+        assert_eq!(meta.module_base_len(), meta.env.len());
+        assert_eq!(meta.local_const_len(), 0);
+        meta.add_const(mk_const(c_b), Exported::AsIs);
+        assert_eq!(meta.local_const_len(), 1);
+    }
+
+    #[test]
+    fn forget_consts_keeps_earlier_workspace_module_installation() {
+        use crate::core::Core;
+        use crate::modules::Modules;
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let mod_a1 = meta.n("ModA1");
+        let mod_a2 = meta.n("ModA2");
+        let mod_b = meta.n("ModB");
+        let shared = meta.n("Shared.c");
+        let prop = meta.st.prop();
+        let mk_const = |name| Const {
+            name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false,
+        };
+        let mut modules = Modules::empty();
+        modules.add_module(mod_a1, &[], false);
+        modules.add_module(mod_a2, &[], false);
+        modules.add_module(mod_b, &[], false);
+        meta.modules = Some(modules);
+
+        // Two earlier workspace modules install `Shared.c` below `ModB`'s `module_base_len`.
+        meta.enter_module(mod_a1);
+        meta.add_const(mk_const(shared), Exported::AsIs);
+        let idx_a1 = meta.env.index_of(shared).expect("ModA1 installation");
+
+        meta.enter_module(mod_a2);
+        meta.add_const(mk_const(shared), Exported::AsIs);
+        let idx_a2 = meta.env.index_of(shared).expect("ModA2 installation");
+
+        // `ModB` installs its own `Shared.c`, then forgets it (e.g. `withoutModifyingEnv`).
+        meta.enter_module(mod_b);
+        meta.add_const(mk_const(shared), Exported::AsIs);
+        let idx_b = meta.env.index_of(shared).expect("ModB installation");
+        assert_eq!(meta.env.copies(shared), Some([idx_a1 as u32, idx_a2 as u32, idx_b as u32].as_slice()));
+
+        meta.forget_consts(&[shared]).expect("forget ModB constant");
+        assert_eq!(
+            meta.env.copies(shared),
+            Some([idx_a1 as u32, idx_a2 as u32].as_slice()),
+            "earlier workspace module installations must remain listed after forgetting ModB's copy"
+        );
+    }
 }

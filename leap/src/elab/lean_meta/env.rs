@@ -1380,6 +1380,9 @@ pub struct Exts {
     import_built: Vec<ImportBuilt>,
     /// Environment objects by module, of the current constants epoch.
     pub envs: FxHashMap<u32, State>,
+    /// Dedicated environment cache for `Host::resolve` (`Lean.IR.findInterpDecl`), kept separate from
+    /// `envs` so `import_work` cannot warm the module's command environment on cold lanes.
+    resolve_env: Option<(u32, State)>,
     /// The latest owned diagnostic base in this module and its declaration-local identity.
     diagnostic_env: Option<DiagnosticEnvironment>,
     /// The current module's scope changes in order (`section`, `namespace`, `end`, `open`, `in`), and how many of
@@ -1704,6 +1707,7 @@ impl Exts {
         self.artifacts.pending_module_ir.layer_for_lane();
         self.realizations.objects_mut().layer_for_lane();
         self.ir_decl_map_cache = None;
+        self.resolve_env = None;
         self.decl_entries_memo_key = None;
         std::mem::forget(std::mem::take(&mut self.decl_entries_memo));
         std::mem::forget(self.library_search.take());
@@ -1901,8 +1905,14 @@ impl Exts {
         }
     }
 
+    pub(super) fn clear_envs(&mut self) {
+        self.envs.clear();
+        self.resolve_env = None;
+    }
+
     pub fn forget_terms(&mut self) {
         self.ir_decl_map_cache = None;
+        self.resolve_env = None;
         self.retired_views.clear();
         if let Some(env) = &mut self.diagnostic_env {
             env.input = None;
@@ -1997,50 +2007,81 @@ pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<S
     Ok(State::from(frozen))
 }
 
+/// Build the uncached environment for `module` from either the active realization environment or a fresh
+/// kernel environment at import level. `with_async_consts` controls whether `async_consts_map` is populated.
+/// Returns `(env, fresh)` where `fresh` is true when a new kernel environment was built (and not already
+/// initialized via `realize::active_environment`).
+fn build_module_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name, with_async_consts: bool) -> R<(State, bool)> {
+    if let Some(mut env) = realize::active_environment(rt, module) {
+        if let Some(states) = rt.host.exts.forwarded_exts.clone()
+            && !Env::of(env.ref_handle()).map(|e| e.exts())?.same(states.ref_handle())
+        {
+            env = State::from(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.ref_handle(), |kernel| replace_field(kernel, 3, states.into_obj())));
+        }
+        return Ok((env, false));
+    }
+    // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
+    let own = rt.host.core_state().map(|state| {
+        state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
+    });
+    let header = header(rt, module)?.into_obj();
+    let consts = match own {
+        Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
+        _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at, header.borrow()),
+    };
+    let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
+        || rt.host.exts.version_object(0), |states| states.clone().into_obj());
+    let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
+    let env = State::from(new_environment_core(rt, consts, exts, header, with_async_consts)?);
+    Ok((at_import_level(rt, module, is_module, env)?, true))
+}
+
 /// The environment of module `module`, retained independently of the current epoch's lookup cache.
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     lean_rt::obj::mark_impure();
     sync_forwarded_declarations(rt);
     let env = if let Some(env) = rt.host.exts.envs.get(&module.0) {
         env.clone()
-    } else if let Some(mut env) = realize::active_environment(rt, module) {
-        if let Some(states) = rt.host.exts.forwarded_exts.clone() && !Env::of(env.ref_handle()).map(|e| e.exts())?.same(states.ref_handle()) {
-            env = State::from(with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), env.ref_handle(), |kernel| replace_field(kernel, 3, states.into_obj())));
-        }
-        env
     } else {
-        // A frame entered for the Lean code the native elaborator runs for shares that code's constants.
-        let own = rt.host.core_state().map(|state| {
-            state.borrow().with_value(rt, |st| Env::lean(st.env()).constants().to_owned())
-        });
-        let header = header(rt, module)?.into_obj();
-        let consts = match own {
-            Some(own) if constants_data(own.borrow()) == rt.host.exts.current_epoch => own,
-            _ => constants_object(&rt.host.exts, rt.host.exts.current_epoch, &rt.host.exts.added_at, header.borrow()),
-        };
-        let exts = rt.host.exts.forwarded_exts.as_ref().map_or_else(
-            || rt.host.exts.version_object(0), |states| states.clone().into_obj());
-        let is_module = header.borrow().scalar_field::<u8>(8, 4) != 0;
-        let env = State::from(new_environment(rt, consts, exts, header)?);
-        let initial = at_import_level(rt, module, is_module, env)?;
-        rt.host.exts.envs.insert(module.0, initial.clone());
-        State::from(realize::initialize(rt, module, initial.ref_handle())?)
+        let (initial, fresh) = build_module_environment(rt, module, true)?;
+        if fresh {
+            rt.host.exts.envs.insert(module.0, initial.clone());
+            State::from(realize::initialize(rt, module, initial.ref_handle())?)
+        } else {
+            initial
+        }
     };
     let env = sync_command_roots(rt, module, env);
     rt.host.exts.envs.insert(module.0, env.clone());
+    rt.host.exts.resolve_env = None;
+    Ok(env)
+}
+
+/// Environment for `Host::resolve` (`Lean.IR.findInterpDecl`), isolated from `exts.envs` so
+/// `import_work` cannot warm the module's command environment on cold lanes. Caches in
+/// `exts.resolve_env` so repeated resolves in one uncached window construct at most once and
+/// skips `async_consts_map` and `realize::initialize` so no state is left behind in `exts`.
+pub fn resolve_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    lean_rt::obj::mark_impure();
+    sync_forwarded_declarations(rt);
+    if let Some(env) = rt.host.exts.envs.get(&module.0) {
+        return Ok(env.clone());
+    }
+    if let Some((m, env)) = &rt.host.exts.resolve_env && *m == module.0 {
+        return Ok(env.clone());
+    }
+    let (env, _) = build_module_environment(rt, module, false)?;
+    rt.host.exts.resolve_env = Some((module.0, env.clone()));
     Ok(env)
 }
 
 /// Reconstruct both the command's realization map and `constGen` for native declarations.
 fn sync_command_roots<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: State) -> State {
-    if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 {
+    if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 || rt.elab().module != module {
         return env;
     }
-    let env = if rt.elab().module == module {
-        realize::with_declarations(&rt.host.exts.realizations, env)
-    } else { env };
-    let e = rt.elab().m.env();
-    let local_len = e.len().saturating_sub(e.imported_len());
+    let env = realize::with_declarations(&rt.host.exts.realizations, env);
+    let local_len = rt.elab().m.local_const_len();
     let cur = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().ok()
         .and_then(|n| n.to_machine::<usize>()).unwrap_or(0);
     if local_len <= cur {
@@ -2164,7 +2205,7 @@ impl BranchExtensionStates {
             let states = self.checked.into_iter().map(|(i, index)| (i, state(index))).collect();
             Some(State::from(rt.host.exts.push_version(states, 0)))
         };
-        rt.host.exts.envs.clear();
+        rt.host.exts.clear_envs();
         let module = rt.elab().module;
         let env = environment(rt, module).map_err(|Trap(message)| message)?;
         let Some(kernel) = env.ref_handle().field(2).task_result() else {
@@ -2198,6 +2239,10 @@ fn at_import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool, en
 /// A fresh `Environment` (`Environment.ofKernelEnv`) of the constants `consts`, extension states `exts` and header
 /// `header` (all consumed), its `asyncConstsMap` the constants' collections.
 fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: Obj) -> R<Obj> {
+    new_environment_core(rt, consts, exts, header, true)
+}
+
+fn new_environment_core<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: Obj, with_async_consts: bool) -> R<Obj> {
     let empty_phm = lean_rt::calls::phm_empty(rt, Erased, Erased, Ref::scalar(0), Ref::scalar(0))?;
     let diag = Obj::ctor(0, [empty_phm.erase()], 1);
     // `Kernel.Environment`: constants, diagnostics, const2ModIdx, extensions, irBaseExts, extGens, trackedGen, header; quotInit.
@@ -2215,8 +2260,10 @@ fn new_environment<C: Core>(rt: &mut Rt<H<C>>, consts: Obj, exts: Obj, header: O
     kenv.set_scalar_field::<u8>(8, 0, 1);
     let kenv = kenv.borrow().downcast::<lean::KernelEnvironment>().map_err(Trap)?.to_owned();
     let mut env = lean_rt::calls::environment_of_kernel_env(rt, kenv)?;
-    // `ofKernelEnv` leaves `asyncConstsMap` empty; this environment's collections are the module's constants.
-    env.set(3, async_consts::async_consts_map(&mut rt.host.exts, consts.borrow(), Ref::scalar(0)));
+    if with_async_consts {
+        // `ofKernelEnv` leaves `asyncConstsMap` empty; this environment's collections are the module's constants.
+        env.set(3, async_consts::async_consts_map(&mut rt.host.exts, consts.borrow(), Ref::scalar(0)));
+    }
     Ok(env)
 }
 
@@ -3410,7 +3457,7 @@ impl Exts {
             self.added_at.insert(n.0, binding, epoch);
         }
         self.set_epoch(epoch);
-        self.envs.clear();
+        self.clear_envs();
         epoch
     }
 
@@ -3426,7 +3473,7 @@ impl Exts {
     fn retract_unseen(&mut self, epoch0: usize, seen: usize, restored: &Constants, module: Name, keep: &dyn Fn(u32) -> bool) -> (Vec<(u32, Retracted)>, Vec<u32>) {
         let (changed, all_seen) = self.added_at.unseen(&self.epochs, epoch0, seen);
         if !changed.is_empty() {
-            self.envs.clear();
+            self.clear_envs();
         }
         let (kept, retract): (Vec<u32>, Vec<u32>) = changed.iter()
             .filter(|&&n| self.added_at.get(&n).is_none_or(|b| b.module == module))
@@ -3769,7 +3816,7 @@ pub(super) fn select_constants_epoch<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>) -
 fn select_epoch<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> usize {
     if rt.host.exts.current_epoch != seen {
         rt.host.exts.set_epoch(seen);
-        rt.host.exts.envs.clear();
+        rt.host.exts.clear_envs();
     }
     seen
 }
@@ -3823,7 +3870,7 @@ pub(super) fn hidden_constants<C: Core>(rt: &mut Rt<H<C>>, seen: usize) -> crate
 pub fn retract_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
     for &n in names {
         let Some(binding) = rt.host.exts.added_at.remove(n.0) else { continue };
-        rt.host.exts.envs.clear();
+        rt.host.exts.clear_envs();
         retire_binding(rt, n, &binding, None)?;
     }
     Ok(())
@@ -3835,7 +3882,7 @@ pub fn retract_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
 pub fn supersede_bindings<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R<()> {
     for &n in names {
         let Some(binding) = rt.host.exts.added_at.get(&n.0).cloned() else { continue };
-        rt.host.exts.envs.clear();
+        rt.host.exts.clear_envs();
         retire_binding(rt, n, &binding, None)?;
     }
     Ok(())
@@ -3850,7 +3897,7 @@ fn supersede_staged<C: Core>(rt: &mut Rt<H<C>>, n: Name) -> R<()> {
     let Some(index) = pending.iter().rposition(|d| d.name == n) else { return Ok(()) };
     let d = pending.extract_from(index, |d| d.name == n).next().unwrap();
     rt.elab().m.retract_pending_decide(&[n]);
-    rt.host.exts.envs.clear();
+    rt.host.exts.clear_envs();
     retire_binding(rt, n, &binding, Some(Box::new((index, d))))
 }
 
@@ -4025,10 +4072,10 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
     rt: &mut Rt<H<C>>, states: State, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<(T, State)> {
     let outer = rt.host.exts.forwarded_exts.replace(states);
-    rt.host.exts.envs.clear();
+    rt.host.exts.clear_envs();
     let result = f(rt);
     let states = std::mem::replace(&mut rt.host.exts.forwarded_exts, outer).expect("forwarded extension states");
-    rt.host.exts.envs.clear();
+    rt.host.exts.clear_envs();
     result.map(|value| (value, states))
 }
 
@@ -4097,7 +4144,7 @@ pub fn end_forwarded<C: Core>(rt: &mut Rt<H<C>>, mark: usize, env: Env<'_>) {
         exts.scope_seen = start.scope_seen;
         // A state saved before a layer the command's work took up has that work's scope changes and records.
         exts.layered_bases = start.layered_bases;
-        exts.envs.clear();
+        exts.clear_envs();
     }
 }
 
@@ -4224,7 +4271,7 @@ pub(super) fn restore_layered_states<C: Core>(rt: &mut Rt<H<C>>, removed: &[std:
         exts.base.insert(i, s);
         exts.scope_seen.insert(i, seen);
     }
-    exts.envs.clear();
+    exts.clear_envs();
 }
 
 /// The records of the layers made so far are the module's: no Lean code drops them any more.
@@ -10964,7 +11011,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     }
     ensure_import_layers(rt);
     let module = rt.elab().module;
-    let env_root = environment(rt, module)?;
+    let env_root = resolve_environment(rt, module)?;
     let opts = super::options::header(rt)?.erase();
     let ctx = Obj::ctor(0, [env_root.clone().into_obj(), opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
@@ -11299,7 +11346,7 @@ pub fn on_zygote_restore<C: Core>(rt: &mut Rt<H<C>>, module: &str, warmed_keyed:
     rt.host.exts.module_error = None;
     rt.host.grind_simprocs.clear();
     if super::file_build() { rt.host.exts.realizations.forget_imported(); }
-    rt.host.exts.envs.clear();
+    rt.host.exts.clear_envs();
     if super::file_build() {
         rt.host.exts.forget_module_headers();
     }
@@ -11396,7 +11443,7 @@ fn enter_module_resolved<C: Core>(
     // File builds advance their imported environment after every module. A corpus replay revisits
     // immutable snapshot imports, whose declaration-time contexts and realization results stay shared.
     if super::file_build() { rt.host.exts.realizations.forget_imported(); }
-    rt.host.exts.envs.clear();
+    rt.host.exts.clear_envs();
     if super::file_build() {
         rt.host.exts.forget_module_headers();
     }
@@ -11551,7 +11598,7 @@ pub fn carry<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, idxs: &[usize]) -> R<()> 
         }
         let scope = realize::extension_scope(rt, from);
         rt.host.exts.forwarded_exts = Some(State::from(rt.host.exts.push_version(states, scope)));
-        rt.host.exts.envs.clear();
+        rt.host.exts.clear_envs();
         return Ok(());
     }
     for &i in idxs {
@@ -16991,9 +17038,9 @@ fn native_const_added_gen<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_
         if hidden(rt, checked, n) {
             return Ok(0);
         }
-        let e = rt.elab().m.env();
-        let imported = e.imported_len();
-        Ok(e.index_of(n).filter(|&i| i >= imported).map_or(0, |i| i - imported + 1))
+        let m = &rt.elab().m;
+        let base = m.module_base_len();
+        Ok(m.env().index_of(n).filter(|&i| i >= base && m.module_of(n).is_none()).map_or(0, |i| i - base + 1))
     })
 }
 
@@ -17172,7 +17219,7 @@ mod import_tests {
         let saved = State::from(Obj::ctor(0, [consts], 0));
         exts.envs.insert(0, saved.clone());
         exts.module_constant_map = Some((0, 7, 0, State::from(map)));
-        exts.envs.clear();
+        exts.clear_envs();
         exts.module_constant_map = None;
         assert!(exts.retired_objects.borrow().is_empty());
         assert_eq!(constants_data(saved.ref_handle().field(0)), 7);
