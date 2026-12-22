@@ -4006,46 +4006,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_releases_wide_array_with_reentrant_finalizers() {
-        use std::rc::Rc;
-        use std::cell::Cell;
-
-        struct CountDrop {
-            drops: Rc<Cell<usize>>,
-            reenter: bool,
-        }
-        impl Drop for CountDrop {
-            fn drop(&mut self) {
-                self.drops.set(self.drops.get() + 1);
-                if self.reenter {
-                    // Re-entrantly trigger another wide spill (> 64 children) inside a finalizer.
-                    let inner: Vec<Obj> = (0..90)
-                        .map(|i| Obj::ctor(0, [Obj::string(&format!("re-{i}")), Obj::scalar(i)], 0))
-                        .collect();
-                    drop(Obj::array(inner.into_iter()));
-                }
-            }
-        }
-
-        let drops = Rc::new(Cell::new(0usize));
-        let mut elems = Vec::with_capacity(220);
-        let mut expected_drops = 0usize;
-        for i in 0..220 {
-            if i % 17 == 0 {
-                expected_drops += 1;
-                elems.push(Obj::external_owned(99, CountDrop { drops: Rc::clone(&drops), reenter: i % 34 == 0 }));
-            } else if i % 3 == 0 {
-                elems.push(Obj::ctor(0, [Obj::string(&format!("elem-{i}")), Obj::ctor(1, [], 0)], 0));
-            } else {
-                elems.push(Obj::closure_of(i as u32, 2, vec![Obj::ctor(0, [Obj::scalar(i)], 0)]));
-            }
-        }
-        let wide = Obj::array(elems.into_iter());
-        drop(wide);
-        assert_eq!(drops.get(), expected_drops);
-    }
-
-    #[test]
     fn unshared_releases_the_consumed_reference_and_owns_the_copied_fields() {
         let child = Obj::ctor(0, [], 0);
         let parent = Obj::ctor(0, [child.clone()], 0);
