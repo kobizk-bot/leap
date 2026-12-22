@@ -58,8 +58,9 @@ declare -A rc_modules=(
 source "$(dirname "$0")/validate-builds.sh"
 # guard_build P DIR [MODULE...]: the file build of project P (of MODULEs and the project modules they import) into DIR,
 # its log in DIR.log, over the same artifact toolchain set and dependency set as file_build's, but unmeasured: the page
-# cache as it is, in this process's cgroup, on every CPU, with no counters of its own window. Its setup is file_build's,
-# repeated here: validate-builds.sh is the measurement validate.sh's performance-suite hash covers.
+# cache as it is, in this process's cgroup, on every CPU, with no counters of its own window, and the native code its
+# home's cache holds kept (the guards run three at once under one home). Its setup is file_build's, repeated here:
+# validate-builds.sh is the measurement validate.sh's performance-suite hash covers.
 guard_build() {
   local p=$1 d=$2 src name deps
   shift 2
@@ -71,7 +72,6 @@ guard_build() {
     { echo "build failed: no dependency set of $p over this checkout's Lean core" >> "$d.log"; return 0; }
   LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/leap/native.sh" "$bin" > "$d.native.log" 2>&1 ||
     { { echo "build failed: the native library did not build from deps/leap/$name"; cat "$d.native.log"; } > "$d.log"; return 0; }
-  rm -rf "$HOME/.cache/leap/native/precompiled"
   LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
     "$bin" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" \
     "$s/parse/stock/$p/export.jsonl" "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
