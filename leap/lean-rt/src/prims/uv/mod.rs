@@ -84,10 +84,22 @@ pub(crate) fn resolve_with_code<H: Host>(rt: &mut Rt<H>, promise: Ref<'_, Promis
     crate::tasks::resolve(rt, promise, v)
 }
 
-/// `Some(err)` when `size` is zero: libuv reports an empty receive buffer as `UV_ENOBUFS`, which reads as a resource
-/// shortage rather than an invalid argument.
+/// `Some(err)` when `size` is zero or 4 GiB or larger: libuv's `uv_buf_t.len` takes a `u32` on Windows and Lean 4.37
+/// rejects `0` and `>= 2^32` uniformly with `invalidArgument`.
 pub(crate) fn recv_size_error(size: u64) -> Option<R<crate::obj::Obj>> {
-    (size == 0).then(|| super::io::invalid_argument("receive buffer size must be positive"))
+    if size == 0 {
+        Some(super::io::invalid_argument("receive buffer size must be positive"))
+    } else if size > u32::MAX as u64 {
+        Some(super::io::invalid_argument("receive buffer size must be less than 4 GiB"))
+    } else {
+        None
+    }
+}
+
+/// `Some(err)` when any send buffer is 4 GiB or larger.
+pub(crate) fn send_buf_size_error(data: crate::obj::Ref<'_, crate::view::Array<crate::containers::ByteArray>>) -> Option<R<crate::obj::Obj>> {
+    data.iter().any(|b| b.as_slice().len() > u32::MAX as usize)
+        .then(|| super::io::invalid_argument("send buffer size must be less than 4 GiB"))
 }
 
 crate::prim! {

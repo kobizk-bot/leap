@@ -255,7 +255,9 @@ impl<C: Core> Elab<C> {
     /// default, and the parents, come from `Inhabited`.
     fn elab_struct_inst_view(&mut self, stx: &Syntax, srcs: &[ExplicitSource], sname: Name, sty: Option<Expr>, expected: Option<Expr>, use_inhabited: bool, ellipsis: bool) -> R<Expr> {
         let header = self.ctor_header(sname, sty)?;
-        let (mut fields, mut lifted) = self.expand_struct_fields(sname, stx)?;
+        // With sources or `..` any field may be omitted; patterns only read fields.
+        let all_optional = !srcs.is_empty() || ellipsis || self.in_pattern;
+        let (mut fields, mut lifted) = self.expand_struct_fields(sname, stx, all_optional)?;
         self.add_source_fields(sname, srcs, &mut fields);
         if self.m.opts().trace_struct_inst {
             let mut expanded = Vec::with_capacity(fields.len());
@@ -459,13 +461,13 @@ impl<C: Core> Elab<C> {
         Ok(out)
     }
 
-    fn expand_struct_fields(&mut self, target: Name, stx: &Syntax) -> R<(FxHashMap<Name, Field>, Vec<Lifted>)> {
+    fn expand_struct_fields(&mut self, target: Name, stx: &Syntax, all_optional: bool) -> R<(FxHashMap<Name, Field>, Vec<Lifted>)> {
         let mut fields = FxHashMap::default();
         let mut lifted = Vec::new();
         for field in stx.arg(2).arg(0).args().iter().step_by(2) {
             let lval = field.arg(0);
             let components = self.field_components(&lval)?;
-            if let Err(ex) = self.expand_struct_field(target, field, &components, &mut fields, &mut lifted) {
+            if let Err(ex) = self.expand_struct_field(target, field, &components, &mut fields, &mut lifted, all_optional) {
                 if !self.err_to_sorry { return Err(ex); }
                 self.log_exception(ex)?;
             }
@@ -474,7 +476,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn expand_struct_field(&mut self, target: Name, field: &Syntax, components: &[Syntax],
-                           fields: &mut FxHashMap<Name, Field>, lifted: &mut Vec<Lifted>) -> R<()> {
+                           fields: &mut FxHashMap<Name, Field>, lifted: &mut Vec<Lifted>, all_optional: bool) -> R<()> {
         let val = field.arg(1).arg(2).arg(2);
         let mut structure = target;
         for (i, component) in components.iter().enumerate() {
@@ -515,13 +517,14 @@ impl<C: Core> Elab<C> {
                     fields.insert(flat, Field { ident: ident.clone(), val: FieldVal::Proj(index) });
                 }
             } else {
-                if self.find_field(structure, name).is_none() {
+                let Some(field_struct) = self.find_field(structure, name) else {
                     return self.with_ref(&ident, |me| {
                         let names = &me.m.st_ref().names;
                         let prefix = format!("`{}` is not a field of structure `", names.display(name));
                         Err(Ex::error(me.message_with_const(prefix, structure, "`")))
                     });
-                }
+                };
+                self.check_deprecated_struct_field(&ident, structure, field_struct, name, all_optional)?;
                 if let Some(prev) = fields.get_mut(&name) {
                     if !rest.is_empty() && let FieldVal::Nested { fields: sub, refs, .. } = &mut prev.val {
                         sub.push(self.nested_field_syntax(field, rest));
@@ -539,6 +542,27 @@ impl<C: Core> Elab<C> {
             break;
         }
         Ok(())
+    }
+
+    /// `normalizeField`'s report of a deprecated field `name` of `structure` (a field of `field_struct`) written at
+    /// `ident`, when the field can be omitted (`all_optional`, a default value or an autoParam in `structure`), with
+    /// the hint to the replacement field.
+    fn check_deprecated_struct_field(&mut self, ident: &Syntax, structure: Name, field_struct: Name, name: Name, all_optional: bool) -> R<()> {
+        let proj = |me: &Self, s: Name| me.m.info().structures.get(&s).and_then(|si| si.field(name)).map(|fi| fi.proj_fn);
+        let Some(proj_fn) = proj(self, field_struct) else { return Ok(()) };
+        // `getFnForFieldUsing?`: the function of `structure`'s own field, else of a default `structure` overrides.
+        let base = match proj(self, structure) {
+            Some(p) => p,
+            None => self.m.st().names.append_scoped(structure, name),
+        };
+        let has_fn = |me: &mut Self, suffix: &str| {
+            let n = me.m.st().names.str(base, suffix);
+            me.m.find(n).is_some()
+        };
+        let optional = all_optional || has_fn(self, "_default") || has_fn(self, "_inherited_default") || has_fn(self, "_autoParam");
+        if !optional { return Ok(()); }
+        let f = self.m.st().cnst(proj_fn, &[]);
+        self.check_term_deprecation(ident, f, None, super::lean_meta::DeprecationHint::Field)
     }
 
     fn nested_field_syntax(&self, field: &Syntax, path: &[Syntax]) -> Syntax {

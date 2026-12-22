@@ -1781,6 +1781,138 @@ crate::prim! {
     }
 }
 crate::prim! {
+    /// `IO.FS.renameIfNew (old new : @&)`.
+    pub(crate) fn rename_if_new(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
+        let (from_p, _) = fs_path!(rt, from);
+        let (to_p, _) = fs_path!(rt, to);
+        let (from_abs, to_abs) = (lexical_abs(&from_p), lexical_abs(&to_p));
+        observe(rt, |o| {
+            if !o.is_created_temp(&from_abs) || !o.is_created_temp(&to_abs) {
+                o.wrote_non_temp = true;
+            }
+        });
+        let Err(code) = leap_sys::fs::rename_if_new(&from_p, &to_p) else {
+            if rt.io.is_capturing_values() {
+                let cap_from = absolute_path(&from_p);
+                let cap_to = absolute_path(&to_p);
+                observe(rt, |o| {
+                    if !o.is_created_temp(&from_abs) {
+                        o.captured.changed_paths.insert(cap_from);
+                    }
+                    if !o.is_created_temp(&to_abs) {
+                        o.captured.changed_paths.insert(cap_to);
+                    }
+                });
+            }
+            rt.io.note_rename(&to_p);
+            return unit();
+        };
+        let both = Obj::string(&format!("{} and/or {}", from.str(), to.str()));
+        fail(io_error(code, Some(both.borrow())))
+    }
+}
+/// Deep-copy an object graph while preserving pointer sharing (`Runtime.deepCopy`).
+fn deep_copy_rec<H: Host>(rt: &Rt<H>, src: Ref<'_>, copies: &mut rustc_hash::FxHashMap<usize, Obj>) -> Result<Obj, &'static str> {
+    if src.is_scalar() {
+        return Ok(src.to_owned());
+    }
+    let addr = src.addr();
+    if let Some(existing) = copies.get(&addr) {
+        return Ok(existing.clone());
+    }
+    let copied = match src.object_kind() {
+        ObjKind::Scalar => unreachable!(),
+        ObjKind::Ctor(_) => {
+            let (h, objs, scalars) = src.ctor_parts().expect("constructor parts");
+            let mut new_objs = Vec::with_capacity(objs.len());
+            for &child in objs {
+                new_objs.push(deep_copy_rec(rt, child, copies)?);
+            }
+            let mut out = Obj::ctor_from_fn(h.tag, new_objs.len(), scalars.len(), |i| new_objs[i].clone());
+            if !scalars.is_empty() {
+                let (_, _, dst) = out.ctor_parts_mut().expect("fresh exclusive constructor");
+                dst[..scalars.len()].copy_from_slice(scalars);
+            }
+            out
+        }
+        ObjKind::Array => {
+            let n = src.array_size();
+            let mut elems = Vec::with_capacity(n);
+            for i in 0..n {
+                elems.push(deep_copy_rec(rt, src.array_get(i), copies)?);
+            }
+            Obj::array(elems.into_iter())
+        }
+        ObjKind::ScalarArray => {
+            let (elem_sz, bytes) = src.scalar_array();
+            if elem_sz == 1 {
+                Obj::<crate::containers::ByteArray>::of_slice(bytes).erase()
+            } else if elem_sz == 8 {
+                let vals: Vec<f64> = bytes.chunks_exact(8).map(|c| f64::from_ne_bytes(c.try_into().unwrap())).collect();
+                Obj::<crate::containers::FloatArray>::of_slice(&vals).erase()
+            } else {
+                return Err("scalar arrays with unsupported element size cannot be copied");
+            }
+        }
+        ObjKind::String => crate::prims::string::string_from_bytes(src.bytes()).erase(),
+        ObjKind::BigNum => Obj::big_int(src.big_number().expect("mpz big number")),
+        ObjKind::Closure => {
+            let c = src.closure().expect("closure view");
+            let (fun, arity, fixed) = (c.fun_id(), c.arity(), c.fixed());
+            let mut args = Vec::with_capacity(fixed);
+            for i in 0..fixed {
+                args.push(deep_copy_rec(rt, c.arg(i).expect("closure arg"), copies)?);
+            }
+            Obj::closure_of(fun, arity, args)
+        }
+        ObjKind::External => return Err("external objects cannot be copied"),
+        ObjKind::Thunk => {
+            let Some(v) = src.thunk_value_owned() else {
+                return Err("only evaluated Thunks can be copied");
+            };
+            let cv = deep_copy_rec(rt, v.borrow(), copies)?;
+            crate::prims::sys::pure_thunk(cv)
+        }
+        ObjKind::Task => {
+            let Some(v) = src.task_result_owned() else {
+                return Err("only finished Tasks can be copied");
+            };
+            let cv = deep_copy_rec(rt, v.borrow(), copies)?;
+            Obj::completed_task(cv, rt.tasks.id)
+        }
+        ObjKind::Promise => {
+            let src_t = src.promise_task_ref();
+            let new_t = if let Some(existing) = copies.get(&src_t.addr()) {
+                existing.clone()
+            } else {
+                let Some(v) = src_t.task_result_owned() else {
+                    return Err("only resolved Promises can be copied");
+                };
+                let cv = deep_copy_rec(rt, v.borrow(), copies)?;
+                let t = Obj::completed_task(cv, rt.tasks.id);
+                copies.insert(src_t.addr(), t.clone());
+                t
+            };
+            Obj::new_cell_in(PROMISE, new_t, Obj::scalar(0), 0)
+        }
+        ObjKind::Ref => return Err("Refs cannot be copied"),
+        ObjKind::StructArray => return Err("struct arrays cannot be copied"),
+    };
+    copies.insert(addr, copied.clone());
+    Ok(copied)
+}
+crate::prim! {
+    /// `Runtime.deepCopy {α : Type} (a : @& α) : IO α`.
+    pub(crate) fn runtime_deep_copy(rt, _a: Erased, o: Ref, _w: Erased) -> Obj {
+        let mut copies = rustc_hash::FxHashMap::default();
+        match deep_copy_rec(rt, o, &mut copies) {
+            Ok(v) => Ok(crate::prims::sys::io_ok(v)),
+            Err(msg) => Ok(crate::prims::sys::io_error_msg(msg)),
+        }
+    }
+}
+crate::prim! {
     /// `IO.FS.hardLink (orig link : @&)`.
     pub(crate) fn hard_link(rt, orig: Ref, link: Ref, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
@@ -2188,21 +2320,21 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `Child.kill (cfg : @&) (child : @&)`: `SIGKILL` to the child, or to its session when it leads one.
-    pub(crate) fn child_kill(rt, _cfg: Ref, child: Ref, _w: Erased) -> Obj {
+    /// `Child.kill (cfg : @&) (child : @&) (force : Bool)`: `SIGKILL` (when `force`) or `SIGTERM` to the child or its session.
+    pub(crate) fn child_kill(rt, _cfg: Ref, child: Ref, force: u8, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let pid = child_pid(child) as i32;
         let setsid = child_setsid(child) != 0;
-        match leap_sys::process::kill(pid, setsid) {
+        match leap_sys::process::kill_force(pid, setsid, force != 0) {
             Ok(()) => unit(),
             Err(e) => fail(io_error(e, None)),
         }
     }
 }
 crate::prim! {
-    /// `Child.pid (cfg : @&) (child)`.
-    pub(crate) fn child_pid_prim(rt, _cfg: Ref, child: Obj) -> u32 {
-        Ok(child_pid(child.borrow()))
+    /// `Child.pid (cfg : @&) (child : @&)`.
+    pub(crate) fn child_pid_prim(rt, _cfg: Ref, child: Ref) -> u32 {
+        Ok(child_pid(child))
     }
 }
 crate::prim! {
@@ -2485,5 +2617,50 @@ mod tests {
         // Once post-build `natives-check` / `@STOCK` starts (after_rename): overrides deactivate again.
         io.note_rename(&natives);
         assert!(io.active_post_freeze_child_env().is_empty());
+    }
+
+    #[test]
+    fn rename_if_new_checks_reader_side_effect_and_observes_paths() {
+        struct NoHost;
+        impl Host for NoHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        let dir = std::env::temp_dir().join(format!("leap-rename-if-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.txt");
+        let dst = dir.join("dst.txt");
+        std::fs::write(&src, "hello").unwrap();
+
+        let mut rt = Rt::new(NoHost);
+        let src_obj = Obj::string(src.to_str().unwrap());
+        let dst_obj = Obj::string(dst.to_str().unwrap());
+        let args = [src_obj.borrow().addr() as u64, dst_obj.borrow().addr() as u64, 1];
+
+        // Reader role must trap before renaming on disk.
+        let state = crate::interp::SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        rt.set_shared_refs(state.clone(), crate::interp::SharedRefRole::Reader);
+        let err = (rename_if_new().imp)(&mut rt, &args)
+            .err()
+            .expect("reader rename_if_new must trap");
+        assert!(err.0.contains("command reader performed external IO"), "unexpected trap: {}", err.0);
+        assert!(src.exists() && !dst.exists());
+        rt.clear_shared_refs();
+
+        // Owner/normal execution records wrote_non_temp and changed_paths.
+        rt.io.start_observing_with_values(None, None, None);
+        let word = (rename_if_new().imp)(&mut rt, &args).unwrap();
+        let res = <Obj as crate::typed::Plain>::decode(word).expect("EST.Out result");
+        assert_eq!(res.borrow().tag(), 0);
+        assert!(!src.exists() && dst.exists());
+        let obs = rt.io.take_observed().expect("observed IO");
+        assert!(obs.wrote_non_temp);
+        assert!(obs.captured.changed_paths.contains(&absolute_path(&src)));
+        assert!(obs.captured.changed_paths.contains(&absolute_path(&dst)));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

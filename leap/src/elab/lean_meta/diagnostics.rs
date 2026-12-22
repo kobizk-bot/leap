@@ -67,6 +67,19 @@ pub(super) fn collect<C: Core>(rt: &mut Rt<MetaHost<C>>, reduction: Ref<'_, lean
     Ok(())
 }
 
+/// How the deprecation warning of a use offers its replacement (Lean's `Linter.DeprecationHint` at each use).
+#[derive(Clone, Copy)]
+pub(in crate::elab) enum DeprecationHint {
+    /// No suggestion.
+    None,
+    /// The identifier's: its shortest name for the replacement (`.ident`).
+    Ident,
+    /// A field's, the replacement's last component when it is in the same namespace (`checkDeprecatedField`).
+    Field,
+    /// A leading-dot identifier's (`checkDeprecatedDotIdent`).
+    DotIdent,
+}
+
 impl<C: Core> Elab<C> {
     /// Whether `name` is marked deprecated in Lean's `deprecatedAttr` extension (`Lean.Linter.isDeprecated`).
     pub(in crate::elab) fn is_deprecated_decl(&mut self, name: Name) -> R<bool> {
@@ -84,11 +97,12 @@ impl<C: Core> Elab<C> {
     }
 
     /// Check only the resolution being elaborated, so speculative application branches own their messages.
-    pub(in crate::elab) fn check_term_deprecation(&mut self, reference: &Stx, e: Expr, component: Option<IdentComponent>, allow_suggestion: bool) -> R<()> {
-        if !self.check_deprecated { return Ok(()); }
+    pub(in crate::elab) fn check_term_deprecation(&mut self, reference: &Stx, e: Expr, component: Option<IdentComponent>, hint: DeprecationHint) -> R<()> {
         let Some(name) = self.m.st_ref().head_const(e) else { return Ok(()); };
         let (module, lctx) = (self.module, self.m.lctx());
         let reference = if reference.is_missing() { self.get_ref().clone() } else { reference.clone() };
+        // `Core.shouldCheckDeprecated`, which Lean's check asks again at the use's component.
+        if !self.check_deprecated.at(&reference) { return Ok(()); }
         let Some(mut meta) = Meta::enter(self) else { return Ok(()); };
         let rt = &mut meta.rt;
         let result = (|| -> R<()> {
@@ -106,9 +120,88 @@ impl<C: Core> Elab<C> {
             };
             messages::run_frame(rt, &reference, lctx, &[], |rt, spec| {
                 let name = syntax::lean_name_owned(&mut rt.host, native_name);
-                lean_rt::calls::check_term_deprecation(rt, spec, name, component, allow_suggestion, lean_rt::typed::Erased)
+                let hint = Obj::<lean_rt::view::Nat>::small(hint as usize);
+                lean_rt::calls::check_term_deprecation(rt, spec, name, component, hint.borrow(), lean_rt::typed::Erased)
             }).map(drop)
         })();
+        drop(meta);
+        result
+    }
+
+    /// Lean's `checkDeprecatedSyntax stx macroStack` in a frame at `stx`, under the current macro stack.
+    pub(in crate::elab) fn lean_check_deprecated_syntax(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
+        let lctx = self.m.lctx();
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, stx, lctx, &[], |rt, spec| {
+            lean_rt::calls::check_deprecated_syntax_at(rt, spec, lean_rt::typed::Erased)
+        }).map(drop);
+        drop(meta);
+        result
+    }
+
+    /// Lean's `checkDeprecatedOpenedName idStx declName` in a frame at `id_stx`: `declName` named relative to an opened
+    /// namespace (an `open`'s explicit or renamed declaration).
+    pub(in crate::elab) fn lean_check_deprecated_opened_name(&mut self, id_stx: &crate::syntax::Syntax, decl: Name) -> R<()> {
+        if !self.is_deprecated_decl(decl)? { return Ok(()); }
+        let lctx = self.m.lctx();
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, id_stx, lctx, &[], |rt, spec| {
+            let name = syntax::lean_name_owned(&mut rt.host, decl);
+            lean_rt::calls::check_deprecated_opened_name_at(rt, spec, name, lean_rt::typed::Erased)
+        }).map(drop);
+        drop(meta);
+        result
+    }
+
+    /// `applyAttributesCore`'s report of the attribute `attr` (its syntax `attr_stx`, from the declaration attributes
+    /// `attrs_stx`) on the deprecated `decl` when it is an automation attribute.
+    pub(in crate::elab) fn lean_check_decl_automation_attr(&mut self, decl: Name, attr: Name, attr_stx: &crate::syntax::Syntax, attrs_stx: &crate::syntax::Syntax) -> R<()> {
+        if !self.is_deprecated_decl(decl)? { return Ok(()); }
+        let lctx = self.m.lctx();
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, attr_stx, lctx, &[], |rt, spec| {
+            let decl = syntax::lean_name_owned(&mut rt.host, decl);
+            let attr = syntax::lean_name_owned(&mut rt.host, attr);
+            let attr_stx = syntax::to_lean_owned(&mut rt.host, attr_stx);
+            let attrs_stx = syntax::to_lean_owned(&mut rt.host, attrs_stx);
+            lean_rt::calls::check_decl_automation_attr(rt, spec, decl, attr, attr_stx, attrs_stx, lean_rt::typed::Erased)
+        }).map(drop);
+        drop(meta);
+        result
+    }
+
+    /// `elabAttr`'s deprecation check of its target `decl` at `ident`, the command adding the attributes `attrs`.
+    pub(in crate::elab) fn lean_check_attribute_target_deprecated(&mut self, ident: &crate::syntax::Syntax, decl: Name, attrs: &[Name]) -> R<()> {
+        if attrs.is_empty() || !self.check_deprecated.at(ident) || !self.is_deprecated_decl(decl)? { return Ok(()); }
+        let lctx = self.m.lctx();
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, ident, lctx, &[], |rt, spec| {
+            let decl = syntax::lean_name_owned(&mut rt.host, decl);
+            let names: Vec<_> = attrs.iter().map(|&a| syntax::lean_name_owned(&mut rt.host, a)).collect();
+            lean_rt::calls::check_attribute_target_deprecated(rt, spec, decl, Obj::array_of(names.into_iter()), lean_rt::typed::Erased)
+        }).map(drop);
+        drop(meta);
+        result
+    }
+
+    /// `elabAttr`'s report of the attribute `attr` (its syntax `attr_stx`) the `attribute` command `cmd` adds to its
+    /// `k`-th target, the deprecated `decl`, when it is an automation attribute.
+    pub(in crate::elab) fn lean_check_attribute_command_automation_attr(&mut self, cmd: &crate::syntax::Syntax, k: usize, decl: Name, attr: Name, attr_stx: &crate::syntax::Syntax, ident: &crate::syntax::Syntax) -> R<()> {
+        if !self.is_deprecated_decl(decl)? { return Ok(()); }
+        let lctx = self.m.lctx();
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = messages::run_frame(rt, ident, lctx, &[], |rt, spec| {
+            let cmd = syntax::to_lean_owned(&mut rt.host, cmd);
+            let decl = syntax::lean_name_owned(&mut rt.host, decl);
+            let attr = syntax::lean_name_owned(&mut rt.host, attr);
+            let attr_stx = syntax::to_lean_owned(&mut rt.host, attr_stx);
+            lean_rt::calls::check_attribute_command_automation_attr(rt, spec, cmd, Obj::<lean_rt::view::Nat>::small(k), decl, attr, attr_stx, lean_rt::typed::Erased)
+        }).map(drop);
         drop(meta);
         result
     }

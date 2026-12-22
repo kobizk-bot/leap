@@ -2524,7 +2524,7 @@ private theorem eval_app_singleP
 
 private noncomputable def neutralTail (self1 : nbe.Engine) (env1 : nbe.EnvId) (args : Slice U32)
     (hd : nbe.Head) :
-    MBody pureSignature (Fin 149) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   if _ : args.len ≤ 4#usize then
     MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop0.index
       (self1, env1, args, hd, args.len, Array.repeat 4#usize nbe.UNUSED, 0#usize)
@@ -2584,7 +2584,7 @@ private theorem neutral_spine_tailP
 private noncomputable def generalSpine (en : nbe.Engine) (env1 : nbe.EnvId)
     (first_f first_a : U32) (fp : scope_backend.PackedNode) (head : U32)
     (hp : scope_backend.PackedNode) (args : Slice U32) :
-    MBody pureSignature (Fin 149) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, env1, head)).bind fun res =>
     core.result.Result.rec (fun val =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
@@ -3425,10 +3425,10 @@ private noncomputable abbrev evalAppLoop3Member :=
 private theorem val_other {α : Type} {v : nbe.Val} {cc : Oracle}
     {q qs : Cursor pureSignature} {s : α}
     (ho : match v with | .Neutral .. | .Lam .. => False | _ => True)
-    {neutral : nbe.Head → U32 → MBody pureSignature (Fin 149) In Out α}
-    {lam : U32 → nbe.EnvId → U32 → MBody pureSignature (Fin 149) In Out α}
-    {fallback : MBody pureSignature (Fin 149) In Out α}
-    (h : let m := nbe.Val.rec (motive := fun _ => MBody pureSignature (Fin 149) In Out α)
+    {neutral : nbe.Head → U32 → MBody pureSignature _ In Out α}
+    {lam : U32 → nbe.EnvId → U32 → MBody pureSignature _ In Out α}
+    {fallback : MBody pureSignature _ In Out α}
+    (h : let m := nbe.Val.rec (motive := fun _ => MBody pureSignature _ In Out α)
           neutral lam (fun _ _ _ => fallback) (fun _ _ _ => fallback) (fun _ => fallback)
           (fun _ => fallback) (fun _ => fallback) fallback v
          m.evalWith cc m.entry q = ok (s, qs)) :
@@ -3557,11 +3557,11 @@ private theorem eval_app_loop3_lamP
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      (MBody.call (I := Fin 149) (In := In) (Out := Out)
+      (MBody.call (In := In) (Out := Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
         (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-        (MBody.call (I := Fin 149) (In := In) (Out := Out)
-          Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
+      (MBody.call (In := In) (Out := Out)
+        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
     fun hqRec h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>
@@ -3720,11 +3720,11 @@ private theorem eval_app_loop3_otherP {vf : CVal} (hreadF : ReadsVal (EngineRd e
       (∀ a ∈ args.val.take i'.val, HasFree W a → HasFree W e) →
       ReadsVal (EngineRd en2) f' vf' → ScopedBy σ.Below vf' →
       UsableBy (evalOrigin W Δ G2.handles env1 e) (G2.handles.val f') →
-      (MBody.call (I := Fin 149) (In := In) (Out := Out)
+      (MBody.call (In := In) (Out := Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
         (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).evalWith cc
-        (MBody.call (I := Fin 149) (In := In) (Out := Out)
-          Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
+      (MBody.call (In := In) (Out := Out)
+        Leap.Host.Twin.Body.Kernel.nbe.Engine.eval_app_loop3.index
           (en2, env1, first_f, first_a, fp, f2, a2, head, hp, args, f', i', pk, pk1, e1, c1)).entry qRec = ok (out, rest) →
       EvalAppOutOk W G2 Δ en2 env1 e args i' σ vf' out :=
     fun hqRec h1 h2 h3 h4 h5 h6 h7 h8 h9 hcall =>

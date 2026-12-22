@@ -347,7 +347,7 @@ pub(in crate::elab) fn is_lean_nat(b: &[u8]) -> bool {
     last_was_digit
 }
 
-/// Whether string leaf `s` could possibly match any of Lean 4.36's 13 builtin reserved-name predicates
+/// Whether string leaf `s` could possibly match any of Lean 4.37's 13 builtin reserved-name predicates
 /// (or `Elab::reserved_name`, which implements a subset of them).
 #[inline]
 pub(in crate::elab) fn could_match_builtin_reserved_suffix(s: &[u8]) -> bool {
@@ -421,7 +421,7 @@ fn matches_structured_name(mut name: Ref<'_, lean_rt::views::Name>, segs: &[Name
     matches!(name.view(), lean_rt::views::NameView::Anonymous)
 }
 
-/// Whether `name` is the exact structured `Lean.Name` of one of Lean 4.36.0's 13 builtin reserved-name
+/// Whether `name` is the exact structured `Lean.Name` of one of Lean 4.37.0's 13 builtin reserved-name
 /// predicates (optionally with a trailing `._boxed` component).
 fn is_builtin_reserved_pred_name(mut name: Ref<'_, lean_rt::views::Name>) -> bool {
     use NameSeg::{Num as N, Str as S};
@@ -430,28 +430,28 @@ fn is_builtin_reserved_pred_name(mut name: Ref<'_, lean_rt::views::Name>) -> boo
     }
     const BUILTINS: &[&[NameSeg]] = &[
         // Lean.Meta.Eqns
-        &[S("_private"), S("Lean"), S("Meta"), S("Eqns"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Eqns"), N(758090479), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("Eqns"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Eqns"), N(293013915), S("_hygCtx"), S("_hyg"), N(2)],
         // Lean.Meta.CongrTheorems
-        &[S("_private"), S("Lean"), S("Meta"), S("CongrTheorems"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("CongrTheorems"), N(1395845979), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("CongrTheorems"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("CongrTheorems"), N(1460259042), S("_hygCtx"), S("_hyg"), N(2)],
         // Lean.Meta.MethodSpecs
-        &[S("_private"), S("Lean"), S("Meta"), S("MethodSpecs"), N(0), S("Lean"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("MethodSpecs"), N(784571591), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("MethodSpecs"), N(0), S("Lean"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("MethodSpecs"), N(1656109947), S("_hygCtx"), S("_hyg"), N(2)],
         // Lean.Meta.Injective
-        &[S("_private"), S("Lean"), S("Meta"), S("Injective"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Injective"), N(2395338317), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("Injective"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_1"), S("_@"), S("Lean"), S("Meta"), S("Injective"), N(2160816523), S("_hygCtx"), S("_hyg"), N(2)],
         // Lean.Elab.PreDefinition.PartialFixpoint.Induction (isInductName, isPartialCorrectnessName)
         &[S("_private"), S("Lean"), S("Elab"), S("PreDefinition"), S("PartialFixpoint"), S("Induction"), N(0), S("Lean"), S("Elab"), S("PartialFixpoint"), S("isInductName")],
         &[S("_private"), S("Lean"), S("Elab"), S("PreDefinition"), S("PartialFixpoint"), S("Induction"), N(0), S("Lean"), S("Elab"), S("PartialFixpoint"), S("isPartialCorrectnessName")],
         // Lean.Meta.Constructions.SparseCasesOnEq
         &[S("_private"), S("Lean"), S("Meta"), S("Constructions"), S("SparseCasesOnEq"), N(0), S("Lean"), S("Meta"), S("isName")],
         // Lean.Meta.CtorIdxHInj
-        &[S("_private"), S("Lean"), S("Meta"), S("CtorIdxHInj"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("CtorIdxHInj"), N(3745005406), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("CtorIdxHInj"), N(0), S("Lean"), S("Meta"), S("initFn"), S("_lam_1"), S("_@"), S("Lean"), S("Meta"), S("CtorIdxHInj"), N(3092447631), S("_hygCtx"), S("_hyg"), N(2)],
         // Lean.Meta.Tactic.BVDecide.Normalize.Enums
-        &[S("_private"), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("Enums"), N(0), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("Enums"), N(4181078009), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("Enums"), N(0), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Tactic"), S("BVDecide"), S("Normalize"), S("Enums"), N(3376340694), S("_hygCtx"), S("_hyg"), N(2)],
         // Lean.Meta.Tactic.FunInd (isFunInductName, isFunCasesName)
         &[S("Lean"), S("Tactic"), S("FunInd"), S("isFunInductName")],
         &[S("_private"), S("Lean"), S("Meta"), S("Tactic"), S("FunInd"), N(0), S("Lean"), S("Tactic"), S("FunInd"), S("isFunCasesName")],
         // Lean.Meta.Match.MatchEqs (isMatchEqName?, isMatchCongrEqName?)
-        &[S("_private"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(0), S("Lean"), S("Meta"), S("Match"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(1597551399), S("_hygCtx"), S("_hyg"), N(2)],
-        &[S("_private"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(0), S("Lean"), S("Meta"), S("Match"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(136844199), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(0), S("Lean"), S("Meta"), S("Match"), S("initFn"), S("_lam_1"), S("_@"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(4022410904), S("_hygCtx"), S("_hyg"), N(2)],
+        &[S("_private"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(0), S("Lean"), S("Meta"), S("Match"), S("initFn"), S("_lam_0"), S("_@"), S("Lean"), S("Meta"), S("Match"), S("MatchEqs"), N(4292671531), S("_hygCtx"), S("_hyg"), N(2)],
     ];
     BUILTINS.iter().any(|segs| matches_structured_name(name, segs))
 }
@@ -607,7 +607,7 @@ mod tests {
         let quoted_spoof = mk_name(&[NameSeg::Str("_private.Lean.Meta.Eqns.0.custom")]);
         assert!(!is_builtin_reserved_pred_name(quoted_spoof.borrow()));
         let quoted_exact_text = mk_name(&[NameSeg::Str(
-            "_private.Lean.Meta.Eqns.0.Lean.Meta.initFn._lam_0._@.Lean.Meta.Eqns.758090479._hygCtx._hyg.2._boxed",
+            "_private.Lean.Meta.Eqns.0.Lean.Meta.initFn._lam_0._@.Lean.Meta.Eqns.293013915._hygCtx._hyg.2._boxed",
         )]);
         assert!(!is_builtin_reserved_pred_name(quoted_exact_text.borrow()));
 
@@ -623,7 +623,7 @@ mod tests {
             NameSeg::Str("_private"), NameSeg::Str("Lean"), NameSeg::Str("Meta"), NameSeg::Str("Eqns"),
             NameSeg::Num(0), NameSeg::Str("Lean"), NameSeg::Str("Meta"), NameSeg::Str("initFn"),
             NameSeg::Str("_lam_0"), NameSeg::Str("_@"), NameSeg::Str("Lean"), NameSeg::Str("Meta"),
-            NameSeg::Str("Eqns"), NameSeg::Num(758090480), NameSeg::Str("_hygCtx"), NameSeg::Str("_hyg"),
+            NameSeg::Str("Eqns"), NameSeg::Num(293013916), NameSeg::Str("_hygCtx"), NameSeg::Str("_hyg"),
             NameSeg::Num(2), NameSeg::Str("_boxed"),
         ]);
         assert!(!is_builtin_reserved_pred_name(wrong_hash.borrow()));
@@ -642,7 +642,7 @@ mod tests {
             layer.rt.with_test_elab(&mut elab, |rt| {
                 let module = rt.elab().module;
                 let env = super::super::env::environment(rt, module).unwrap();
-                // 1. All 13 Lean 4.36 builtin predicates must be recognized.
+                // 1. All 13 Lean 4.37 builtin predicates must be recognized.
                 let ref_id = super::super::fun(rt, "Lean.reservedNamePredicatesRef");
                 let ref_obj = rt.call_objs(ref_id, Vec::new()).unwrap();
                 let cell = ref_obj.borrow().as_any_ref().expect("reservedNamePredicatesRef ST.Ref");

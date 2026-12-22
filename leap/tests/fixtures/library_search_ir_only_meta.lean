@@ -1,6 +1,6 @@
 module
 
-public meta import CompPoly.Fields.Goldilocks
+public meta import CompPoly.Fields.BLS12_381
 
 public section
 

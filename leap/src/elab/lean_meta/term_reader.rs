@@ -78,7 +78,7 @@ pub(super) fn with_caller<C: Core, T>(rt: &mut Rt<MetaHost<C>>, term: Ref<'_, le
     let reader = TermReader::from_lean(rest.fst(), fixed_and_flags.fst());
     let flags = fixed_and_flags.snd().downcast::<lean_rt::view::Nat>().map_err(lean_rt::interp::Trap)?.to_machine::<u8>()
         .ok_or_else(|| lean_rt::interp::Trap("term reader flags out of range".into()))?;
-    let check = lean_rt::calls::term_checks_deprecation(rt, term)?;
+    let check = crate::elab::DeprecationCheck::of_lean_index(core.check_deprecated());
     // `Core.Context.currNamespace`: the caller's names resolve in its namespace, as its `openDecls` do.
     let ns = lean_rt::calls::core_namespace(rt, core)?;
     let ns = syntax::native_name_ref(&mut rt.host, ns.borrow());
@@ -125,21 +125,6 @@ impl MacroStacks {
     pub(super) fn clear(&mut self) {
         self.nodes.clear();
         self.base = None;
-    }
-}
-
-impl<C: Core> crate::elab::Elab<C> {
-    /// The syntax before each of the `n` latest expansions of the macro stack (`MacroStackElem.before`), the latest
-    /// first: the native expansions, then those of the interpreted caller's stack.
-    pub(in crate::elab) fn latest_macro_befores(&mut self, n: usize) -> crate::meta::R<Vec<Syntax>> {
-        let mut out: Vec<Syntax> = self.term_reader.expansions.iter().rev().take(n).map(|(before, _)| before.clone()).collect();
-        if out.len() < n && let Some(base) = self.term_reader.macros.clone() && let Some(mut meta) = super::Meta::enter(self) {
-            for entry in base.borrow().iter().take(n - out.len()) {
-                out.push(syntax::of_lean(&mut meta.rt.host, entry.before().erase())
-                    .map_err(|lean_rt::interp::Trap(t)| crate::meta::Ex::error(format!("meta layer: {t}")))?);
-            }
-        }
-        Ok(out)
     }
 }
 

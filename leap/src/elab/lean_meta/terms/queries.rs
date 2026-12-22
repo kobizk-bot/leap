@@ -763,6 +763,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
             5 => return Ok(rx.field(0).same(ry.field(0)) && rx.field(1).same(ry.field(1))),
             6 | 7 => return Ok(rx.field(1).same(ry.field(1)) && rx.field(2).same(ry.field(2))),
             8 => return Ok(rx.scalar_field::<u8>(4, 8) == ry.scalar_field::<u8>(4, 8)
+                && rx.field(1).same(ry.field(1))
                 && rx.field(2).same(ry.field(2))
                 && rx.field(3).same(ry.field(3))),
             _ => {}
@@ -772,6 +773,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
             (ExprView::Lam(a), ExprView::Lam(b)) => Ok(a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?)),
             (ExprView::ForallE(a), ExprView::ForallE(b)) => Ok(a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?)),
             (ExprView::LetE(a), ExprView::LetE(b)) => Ok(a.nondep(rt)? == b.nondep(rt)?
+                && a.type_(rt)?.same(b.type_(rt)?)
                 && a.value(rt)?.same(b.value(rt)?)
                 && a.body(rt)?.same(b.body(rt)?)),
             (ExprView::Mdata(a), ExprView::Mdata(b)) => {
@@ -842,7 +844,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
             let matches_ids = match rt.elab().m.st_ref().get(eh) {
                 crate::expr::E::App(f, a) => same_child_id(f, p_ref.field(0)) && same_child_id(a, p_ref.field(1)),
                 crate::expr::E::Lam(_, _, t, b) | crate::expr::E::Pi(_, _, t, b) => same_child_id(t, p_ref.field(1)) && same_child_id(b, p_ref.field(2)),
-                crate::expr::E::Let(_, _, v, b, nd) => nd == (p_ref.scalar_field::<u8>(4, 8) != 0) && same_child_id(v, p_ref.field(2)) && same_child_id(b, p_ref.field(3)),
+                crate::expr::E::Let(_, t, v, b, nd) => nd == (p_ref.scalar_field::<u8>(4, 8) != 0) && same_child_id(t, p_ref.field(1)) && same_child_id(v, p_ref.field(2)) && same_child_id(b, p_ref.field(3)),
                 crate::expr::E::MData(_, b) => same_child_id(b, p_ref.field(1)),
                 crate::expr::E::Proj(_, _, b) => same_child_id(b, p_ref.field(2)),
                 _ => false,
@@ -873,7 +875,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
                 (crate::expr::E::App(fx, ax), crate::expr::E::App(fy, ay)) => fx == fy && ax == ay,
                 (crate::expr::E::Lam(_, _, tx, bx), crate::expr::E::Lam(_, _, ty, by))
                 | (crate::expr::E::Pi(_, _, tx, bx), crate::expr::E::Pi(_, _, ty, by)) => tx == ty && bx == by,
-                (crate::expr::E::Let(_, _, vx, bx, ndx), crate::expr::E::Let(_, _, vy, by, ndy)) => ndx == ndy && vx == vy && bx == by,
+                (crate::expr::E::Let(_, tx, vx, bx, ndx), crate::expr::E::Let(_, ty, vy, by, ndy)) => ndx == ndy && tx == ty && vx == vy && bx == by,
                 (crate::expr::E::MData(_, bx), crate::expr::E::MData(_, by)) => bx == by,
                 (crate::expr::E::Proj(sx, ix, bx), crate::expr::E::Proj(sy, iy, by)) => sx == sy && ix == iy && bx == by,
                 _ => false,
@@ -888,7 +890,7 @@ pub(super) fn alpha_eq_of<C: Core>(rt: &mut Rt<H<C>>, x: E, y: E) -> R<bool> {
         (ExprView::App(a), ExprView::App(b)) => a.fn_(rt)?.same(b.fn_(rt)?) && a.arg(rt)?.same(b.arg(rt)?),
         (ExprView::Lam(a), ExprView::Lam(b)) => a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?),
         (ExprView::ForallE(a), ExprView::ForallE(b)) => a.binder_type(rt)?.same(b.binder_type(rt)?) && a.body(rt)?.same(b.body(rt)?),
-        (ExprView::LetE(a), ExprView::LetE(b)) => a.nondep(rt)? == b.nondep(rt)? && a.value(rt)?.same(b.value(rt)?) && a.body(rt)?.same(b.body(rt)?),
+        (ExprView::LetE(a), ExprView::LetE(b)) => a.nondep(rt)? == b.nondep(rt)? && a.type_(rt)?.same(b.type_(rt)?) && a.value(rt)?.same(b.value(rt)?) && a.body(rt)?.same(b.body(rt)?),
         (ExprView::Proj(a), ExprView::Proj(b)) => a.type_name(rt)?.eq(b.type_name(rt)?)
             && a.idx(rt)?.eq(b.idx(rt)?)
             && a.struct_(rt)?.same(b.struct_(rt)?),
@@ -980,15 +982,6 @@ lean_rt::prim! {
             list = c.tail();
         }
         Ok(Obj::none())
-    }
-}
-
-lean_rt::prim! {
-    /// `Array.binSearchAux` on a module's reducibility entries, by name.
-    fn reducibility_search[C: Core](rt: H<C>) for lean_rt::overrides::ArrayBinSearchAuxAtredArg => (entries, key, lo, hi) -> Obj<Opt<Prod<lean::Name, lean::ReducibilityStatus>>> {
-        let (Some(l), Some(h)) = (lo.borrow().small(), hi.borrow().small()) else { return rt.fallback_fn((entries, key, lo, hi)) };
-        let name = key.fst();
-        Ok(entries.bin_search(l, h, |entry| entry.fst().quick_cmp(name)).map_or_else(Obj::none, |entry| Obj::some(entry.to_owned())))
     }
 }
 
@@ -1342,7 +1335,6 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(contains_fvar::<C>());
     rt.over_sig(contains_fvar_visit::<C>());
     rt.over_sig(grind_const_info::<C>());
-    rt.over_sig(reducibility_search::<C>());
     rt.over_sig(name_to_string::<C>());
     rt.over_sig(name_quick_lt::<C>());
     rt.over_sig(name_quick_cmp::<C>());
@@ -1653,24 +1645,6 @@ mod tests {
             let mut layer = load();
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.with_test_elab(&mut elab, |rt| {
-                type Entry = Prod<lean::Name, lean::ReducibilityStatus>;
-                let search: Fun<(Ref<Array<Entry>>, Ref<Entry>, Obj<Nat>, Obj<Nat>), Obj<Opt<Entry>>> = typed(rt, "Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg");
-                let mut names: Vec<_> = (0..20).map(|i| Obj::<lean::Name>::of_str(&format!("Search.n{i}"))).collect();
-                names.sort_by(|a, b| a.borrow().quick_cmp(b.borrow()));
-                let mut entries = Vec::new();
-                for name in &names {
-                    entries.push(Obj::<Entry>::pair(name.clone(), Obj::<lean::ReducibilityStatus>::reducible()));
-                    entries.push(Obj::<Entry>::pair(name.clone(), Obj::<lean::ReducibilityStatus>::irreducible()));
-                }
-                let array = Obj::<Array<Entry>>::array_of(entries.iter().cloned());
-                for lo in [0, entries.len() / 3, entries.len() - 1] {
-                    for hi in [lo, (lo + entries.len() - 1) / 2, entries.len() - 1] {
-                        for key in &entries {
-                            let (expected, actual) = lean_and_host(rt, search, &[], (array.borrow(), key.borrow(), Obj::small(lo), Obj::small(hi))).unwrap();
-                            assert!(same_option(expected.borrow(), actual.borrow()));
-                        }
-                    }
-                }
                 let alpha: Fun<(Ref<lean::Expr>, Ref<lean::Expr>), bool> = typed(rt, "_private.Lean.Meta.Sym.AlphaShareCommon.0.Lean.Meta.Sym.alphaEq");
                 let member: Fun<(Ref<lean::Expr>, Ref<List<lean::Expr>>), bool> = typed(rt, "List.elem._at_.Lean.Meta.Grind.ParentSet.insert.spec_0");
                 let levels: Fun<(Ref<List<lean::Level>>, Ref<List<lean::Level>>), bool> = typed(rt, "List.beq._at_.Lean.Core.instantiateTypeLevelParams.spec_2");

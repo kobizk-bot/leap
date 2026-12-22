@@ -35,10 +35,13 @@ pub(crate) enum Class {
     IsDefEqOnFailure,
     IsDefEqTransparency,
     SolveByElim,
+    Check,
+    Cbv,
+    CbvRewrite,
 }
 
 impl Class {
-    const ALL: [Self; 30] = [
+    const ALL: [Self; 33] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
@@ -47,6 +50,7 @@ impl Class {
         Self::SplitDebug, Self::SplitFailure, Self::SplitIf, Self::MkIffOfInductiveProp,
         Self::IsDefEq, Self::IsDefEqFoApprox, Self::IsDefEqOnFailure, Self::IsDefEqTransparency,
         Self::SolveByElim,
+        Self::Check, Self::Cbv, Self::CbvRewrite,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -81,6 +85,9 @@ impl Class {
             Self::IsDefEqOnFailure => "Meta.isDefEq.onFailure",
             Self::IsDefEqTransparency => "Meta.isDefEq.transparency",
             Self::SolveByElim => "Meta.Tactic.solveByElim",
+            Self::Check => "Meta.check",
+            Self::Cbv => "Meta.Tactic.cbv",
+            Self::CbvRewrite => "Meta.Tactic.cbv.rewrite",
         }
     }
 
@@ -92,6 +99,7 @@ impl Class {
             Self::LevelDefEqStuck => Some(Self::LevelDefEq),
             Self::ElabStepResult => Some(Self::ElabStep),
             Self::IsDefEqFoApprox | Self::IsDefEqOnFailure | Self::IsDefEqTransparency => Some(Self::IsDefEq),
+            Self::CbvRewrite => Some(Self::Cbv),
             _ => None,
         }
     }

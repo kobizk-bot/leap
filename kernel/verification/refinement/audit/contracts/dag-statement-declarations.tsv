@@ -1964,8 +1964,6 @@ Kernel.Funs	def	Kernel.nbe.ENV_PRUNED	public
 Kernel.Funs	def	Kernel.nbe.Engine.absent_arguments	public
 Kernel.Funs	def	Kernel.nbe.Engine.absent_arguments_loop0	public
 Kernel.Funs	def	Kernel.nbe.Engine.absent_arguments_loop1	public
-Kernel.Funs	def	Kernel.nbe.Engine.absent_pair	public
-Kernel.Funs	def	Kernel.nbe.Engine.absent_pair_loop	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_many_loop0_loop0	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_many_loop0_open	public
@@ -1976,6 +1974,7 @@ Kernel.Funs	def	Kernel.nbe.Engine.apply_spine_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.apply_stuck	public
 Kernel.Funs	def	Kernel.nbe.Engine.as_nat_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.binds_unused	public
+Kernel.Funs	def	Kernel.nbe.Engine.body_type_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.cached_proj_receiver	public
 Kernel.Funs	def	Kernel.nbe.Engine.can_reclaim	public
 Kernel.Funs	def	Kernel.nbe.Engine.can_reclaim.closure.Insts.CoreOpsFunctionFnOnceTupleShared1VBool.call_once	public
@@ -2024,10 +2023,6 @@ Kernel.Funs	def	Kernel.nbe.Engine.complete_env	public
 Kernel.Funs	def	Kernel.nbe.Engine.complete_env_loop0	public
 Kernel.Funs	def	Kernel.nbe.Engine.complete_env_loop1	public
 Kernel.Funs	def	Kernel.nbe.Engine.congruent_body_open	public
-Kernel.Funs	def	Kernel.nbe.Engine.congruent_chain	public
-Kernel.Funs	def	Kernel.nbe.Engine.congruent_chain_loop0	public
-Kernel.Funs	def	Kernel.nbe.Engine.congruent_chain_loop0.mutual	public
-Kernel.Funs	def	Kernel.nbe.Engine.congruent_chain_loop0_loop0	public
 Kernel.Funs	def	Kernel.nbe.Engine.congruent_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.congruent_step_loop_open	public
@@ -2061,8 +2056,11 @@ Kernel.Funs	def	Kernel.nbe.Engine.conv_pis_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_spines_loop_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_spines_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_step_open	public
-Kernel.Funs	def	Kernel.nbe.Engine.conv_structure_eta_loop_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_structure_eta_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.conv_structure_fields_loop_open	public
+Kernel.Funs	def	Kernel.nbe.Engine.conv_structure_fields_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_types	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_types_open	public
 Kernel.Funs	def	Kernel.nbe.Engine.conv_unit_open	public
@@ -5106,6 +5104,7 @@ Kernel.Types	def	Kernel.nbe.Engine.conv_eta.closure	public
 Kernel.Types	def	Kernel.nbe.Engine.conv_inner.closure	public
 Kernel.Types	def	Kernel.nbe.Engine.conv_lambdas.closure	public
 Kernel.Types	def	Kernel.nbe.Engine.conv_pis.closure	public
+Kernel.Types	def	Kernel.nbe.Engine.conv_structure_eta.closure	public
 Kernel.Types	def	Kernel.nbe.Engine.eval_memo.closure	public
 Kernel.Types	def	Kernel.nbe.Engine.eval_memo.closure_1	public
 Kernel.Types	def	Kernel.nbe.Engine.eval_memo_keyed.closure	public
@@ -5374,6 +5373,7 @@ Kernel.Types	field	Kernel.native.Bits.f	public
 Kernel.Types	field	Kernel.native.Bits.l	public
 Kernel.Types	field	Kernel.native.Bits.modulo	public
 Kernel.Types	field	Kernel.native.Bits.proof	public
+Kernel.Types	field	Kernel.native.Bits.proof_takes_m	public
 Kernel.Types	field	Kernel.native.Bits.x	public
 Kernel.Types	field	Kernel.native.Closure.constants	public
 Kernel.Types	field	Kernel.native.Euclid.f	public
@@ -8517,7 +8517,6 @@ LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.na
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.native.Verifier.not	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.native.Verifier.pi	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.native.Verifier.prop	public
-LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.absent_pair	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_many.member	public
@@ -8525,6 +8524,7 @@ LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nb
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_spine	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.apply_spine.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.as_nat.member	public
+LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.body_type.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.check_argument.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.checked_head_type.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFail.call_once.member	public
@@ -8534,9 +8534,6 @@ LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nb
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.checked_type.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_body.member	public
-LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_chain	public
-LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_chain_loop0	public
-LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_chain_loop0_loop0	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFail.call_once.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_step.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.congruent_step_loop.member	public
@@ -8561,8 +8558,11 @@ LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nb
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_spines.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_spines_loop.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_step.member	public
+LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member	public
+LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_structure_eta.member	public
-LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_structure_eta_loop.member	public
+LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_structure_fields.member	public
+LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_structure_fields_loop.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_types	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_types.member	public
 LeapRefinement.Host.Generated.Bodies.L008	def	Leap.Host.Generated.Body.Kernel.nbe.Engine.conv_unit.member	public

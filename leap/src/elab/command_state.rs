@@ -39,28 +39,88 @@ pub(super) struct ModUses {
     /// registration can belong to a discarded environment.
     main: PersistentMap<ModUse, usize>,
     proofs: PersistentMap<ModUse, PersistentSet<Name>>,
+    /// Writes in the current command still subject to tactic backtracking
+    /// and Lean environment selection.
+    pending: Option<LocalEntries<(ModUse, Option<Name>)>>,
 }
 
 impl ModUses {
-    pub(super) fn record(&mut self, key: ModUse, proof: Option<Name>) {
-        if let Some(name) = proof {
-            // The local extension did not contain this entry at the fork.
-            self.proofs.entry(key).or_default().insert(name);
-        } else {
-            *self.main.entry(key).or_default() += 1;
-            self.proofs.remove(&key);
+    fn main_count(&self, key: ModUse) -> usize {
+        let mut count = self.main.get(&key).copied().unwrap_or(0);
+        if let Some(pending) = &self.pending {
+            for &(entry, owner) in pending.iter() {
+                if entry == key && owner.is_none() {
+                    count += 1;
+                }
+            }
         }
+        count
+    }
+
+    pub(super) fn record(&mut self, key: ModUse, proof: Option<Name>, layer: crate::record::RecordLayer) {
+        self.pending.get_or_insert_with(Default::default).push((key, proof), layer);
     }
 
     /// Preserve any main-branch registration made after this proof forked.
     pub(super) fn merge_proof(&mut self, key: ModUse, proof: Name, start: &Self) {
-        if self.main.get(&key) == start.main.get(&key) {
-            self.record(key, Some(proof));
+        if self.main_count(key) <= start.main_count(key) {
+            if let Some(pending) = &mut self.pending {
+                pending.push((key, Some(proof)), crate::record::MODULE_LAYER);
+            } else {
+                self.proofs.entry(key).or_default().insert(proof);
+            }
+        }
+    }
+
+    pub(super) fn select_layers(&mut self, visibility: &dyn Fn(crate::record::RecordLayer) -> Option<bool>) {
+        if let Some(pending) = &mut self.pending {
+            pending.select_layers(visibility);
+        }
+    }
+
+    /// Commit only the environment selected at the end of the command.
+    pub(super) fn settle(&mut self) {
+        let Some(pending) = self.pending.take() else { return };
+        for &(key, proof) in pending.iter() {
+            if let Some(name) = proof {
+                self.proofs.entry(key).or_default().insert(name);
+            } else {
+                *self.main.entry(key).or_default() += 1;
+                self.proofs.remove(&key);
+            }
         }
     }
 
     pub(super) fn hidden(&self, key: ModUse, proof: Option<Name>) -> bool {
-        self.proofs.get(&key).is_some_and(|branches| !proof.is_some_and(|n| branches.contains(&n)))
+        let mut cleared_base = false;
+        let mut pending_proof = false;
+        let mut pending_mine = false;
+        if let Some(pending) = &self.pending {
+            for &(entry, owner) in pending.iter() {
+                if entry != key { continue; }
+                match owner {
+                    None => {
+                        cleared_base = true;
+                        pending_proof = false;
+                        pending_mine = false;
+                    }
+                    Some(name) => {
+                        pending_proof = true;
+                        if Some(name) == proof {
+                            pending_mine = true;
+                        }
+                    }
+                }
+            }
+        }
+        let base_branches = if cleared_base { None } else { self.proofs.get(&key) };
+        if !pending_proof && base_branches.is_none() {
+            return false;
+        }
+        if pending_mine || base_branches.is_some_and(|b| proof.is_some_and(|n| b.contains(&n))) {
+            return false;
+        }
+        true
     }
 }
 
@@ -291,12 +351,12 @@ mod tests {
     fn a_late_proof_does_not_hide_the_owners_module_use() {
         let mut uses = super::ModUses::default();
         let key = (Name(1), false, false);
-        uses.record(key, Some(Name(2)));
+        uses.record(key, Some(Name(2)), crate::record::MODULE_LAYER);
         let snapshot = uses.clone();
         assert!(uses.hidden(key, None));
         assert!(uses.hidden(key, Some(Name(3))));
         assert!(!uses.hidden(key, Some(Name(2))));
-        uses.record(key, None);
+        uses.record(key, None, crate::record::MODULE_LAYER);
         uses.merge_proof(key, Name(3), &snapshot);
         assert!(!uses.hidden(key, None));
         assert!(snapshot.hidden(key, Some(Name(3))));
@@ -306,21 +366,40 @@ mod tests {
     fn a_discarded_module_use_does_not_make_a_proof_use_visible() {
         let mut uses = super::ModUses::default();
         let key = (Name(1), false, false);
-        uses.record(key, None);
+        uses.record(key, None, crate::record::MODULE_LAYER);
         // A temporary Lean environment registered the key and was
         // discarded. The next proof sees it absent and adds it again.
         let start = uses.clone();
         let mut inline = start.clone();
-        inline.record(key, Some(Name(2)));
+        inline.record(key, Some(Name(2)), crate::record::MODULE_LAYER);
         uses.merge_proof(key, Name(2), &start);
         for state in [&inline, &uses] {
             assert!(state.hidden(key, None));
             assert!(state.hidden(key, Some(Name(3))));
             assert!(!state.hidden(key, Some(Name(2))));
         }
-        uses.record(key, None);
+        uses.record(key, None, crate::record::MODULE_LAYER);
         uses.merge_proof(key, Name(3), &start);
         assert!(!uses.hidden(key, None));
+    }
+
+    #[test]
+    fn hidden_record_layer_does_not_expose_proof_mod_use_on_main_branch() {
+        let mut uses = super::ModUses::default();
+        let key = (Name(1), false, false);
+        uses.record(key, Some(Name(2)), crate::record::MODULE_LAYER);
+        uses.settle();
+        assert!(uses.hidden(key, None));
+        uses.record(key, None, 7);
+        let at_fork = uses.clone();
+        assert!(!uses.hidden(key, None));
+        uses.select_layers(&|layer| (layer == 7).then_some(false));
+        assert!(uses.hidden(key, None));
+        uses.merge_proof(key, Name(3), &at_fork);
+        uses.settle();
+        assert!(uses.hidden(key, None));
+        assert!(!uses.hidden(key, Some(Name(2))));
+        assert!(!uses.hidden(key, Some(Name(3))));
     }
 
     #[test]
@@ -406,7 +485,7 @@ mod tests {
         assert!(lint.proof_branches.is_empty());
 
         live.realization_offsets.insert(inner, (7, 9));
-        live.mod_uses.record((outer, false, false), Some(inner));
+        live.mod_uses.record((outer, false, false), Some(inner), crate::record::MODULE_LAYER);
         elab.unlinted_realizations.insert(inner);
         elab.realizations_off.insert(inner, vec![inner].into());
         elab.realized_undo.push(crate::elab::RealizationUndo {

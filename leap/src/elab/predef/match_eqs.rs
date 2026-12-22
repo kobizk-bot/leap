@@ -258,11 +258,11 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let us: Vec<crate::level::Level> = c.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
         let (types, alt_infos) = self.match_eqns_types_and_infos(m, &mi)?;
-        for (n, t) in eqn_names.iter().zip(types) {
+        for (i, (n, t)) in eqn_names.iter().zip(types).enumerate() {
             if self.m.find(*n).is_some() {
                 continue;
             }
-            self.add_match_eqn(m, *n, c.lparams.clone(), t)?;
+            self.add_match_eqn(m, i, mi.num_discrs as usize, alt_infos[i].num_overlaps as usize, *n, c.lparams.clone(), t)?;
         }
         // Without overlaps or named patterns the matcher is its own splitter.
         let np = self.m.n("namedPattern");
@@ -378,32 +378,46 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    /// Lean's `genMatchCongrEqns`: the generalized equations `m.congr_eq_i : ∀ params motive discrs alts ys heqs,
-    /// hs → m params motive discrs alts ≍ alt_i args`, the discriminants related to the patterns by `heqs`
-    /// (`HEq` across types), with proofs retained for file builds.
-    pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
-        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else { return err("not a matcher") };
-        let n_alts = mi.alt_num_params.len();
-        let names: Vec<Name> = (1..=n_alts).map(|i| self.m.st().names.str(m, &format!("congr_eq_{i}"))).collect();
-        if self.m.find(names[0]).is_some() {
-            if !self.contains_on_branch(names[0]) {
-                self.replay_found_realization(names[0]);
-            }
-            return Ok(names);
+    /// Lean 4.37 `genMatchCongrEqnImpl`: realize the congruence equation `m.congr_eq_{alt_idx+1}` for a single
+    /// alternative `alt_idx`.
+    pub fn match_congr_eqn(&mut self, m: Name, alt_idx: usize) -> R<Name> {
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else {
+            return err(format!("`{}` is not a matcher function", self.m.st_ref().names.display(m)));
+        };
+        if alt_idx >= mi.alt_num_params.len() {
+            return err(format!("`{}` does not have alternative {}", self.m.st_ref().names.display(m), alt_idx + 1));
         }
-        // `genMatchCongrEqns` works with `etaStruct := .none`, as `getEquationsFor` does: a structure discriminant
-        // stays a variable that `casesOnStuckLHS` splits, not projections of it.
-        self.realize_const(m, names[0], |me| {
+        let thm_name = self.m.st().names.str(m, &format!("congr_eq_{}", alt_idx + 1));
+        if self.m.find(thm_name).is_some() {
+            if !self.contains_on_branch(thm_name) {
+                self.replay_found_realization(thm_name);
+            }
+            return Ok(thm_name);
+        }
+        self.realize_const(m, thm_name, |me| {
             let eta = me.m.enter_eta_struct(false);
-            let r = me.match_congr_eqns_realize(m, mi, &names);
+            let r = me.match_congr_eqn_realize(m, mi, alt_idx, thm_name);
             me.m.exit_eta_struct(eta);
             r
         })?;
+        Ok(thm_name)
+    }
+
+    /// Lean 4.37 `genMatchCongrEqnsImpl`: realize all congruence equations `m.congr_eq_1 .. m.congr_eq_n`.
+    pub fn match_congr_eqns(&mut self, m: Name) -> R<Vec<Name>> {
+        let Some(mi) = self.m.info().matchers.get(&m).map(|m| m.to_owned()) else {
+            return err(format!("`{}` is not a matcher function", self.m.st_ref().names.display(m)));
+        };
+        let n_alts = mi.alt_num_params.len();
+        let mut names = Vec::with_capacity(n_alts);
+        for i in 0..n_alts {
+            names.push(self.match_congr_eqn(m, i)?);
+        }
         Ok(names)
     }
 
-    /// `genMatchCongrEqns`'s realization: the equations `names` of the matcher `m`.
-    fn match_congr_eqns_realize(&mut self, m: Name, mi: MatcherInfo, names: &[Name]) -> R<()> {
+    /// `realizeMatchCongrEqn`: the congruence equation `thm_name` for alternative `alt_idx` of matcher `m`.
+    fn match_congr_eqn_realize(&mut self, m: Name, mi: MatcherInfo, alt_idx: usize, thm_name: Name) -> R<()> {
         let n_alts = mi.alt_num_params.len();
         let Some(c) = self.m.find(m).cloned() else { return err("unknown matcher") };
         let num_discr_eqs = mi.discr_hnames.iter().filter(|h| h.is_some()).count();
@@ -417,85 +431,93 @@ impl<C: Core> Elab<C> {
             let motive = xs[np];
             let discrs = xs[np + 1..np + 1 + nd].to_vec();
             let alts = xs[xs.len() - n_alts..].to_vec();
-            let mut types = Vec::new();
-            let mut not_alts: Vec<Expr> = Vec::new();
-            for i in 0..n_alts {
-                let ai = &mi.alt_infos[i];
-                let alt_ty = self.m.fdecl(self.m.fvar_id(alts[i])).ty;
-                let overlapping: Vec<usize> = mi.overlaps.iter().filter(|(k, _)| *k as usize == i).flat_map(|(_, v)| v.iter().map(|&j| j as usize)).collect();
-                let saved2 = self.m.lctx();
-                let r = (|| {
-                    // `forallAltVarsTelescope`: the pattern variables, the discriminant equations left in the type.
-                    let (ys, _, args, alt_result) = self.forall_alt_telescope(alt_ty, ai.num_fields as usize, ai.has_unit_thunk, 0)?;
-                    let saved3 = self.m.lctx();
-                    let (_, res_body) = self.m.forall_telescope(alt_result);
-                    let patterns = self.m.st_ref().app_args(res_body).1.to_vec();
-                    self.m.set_lctx(saved3);
-                    if patterns.len() != nd {
-                        return err("unexpected alternative type");
-                    }
-                    let mut heqs = Vec::new();
-                    for (k, (&d, &p)) in discrs.iter().zip(&patterns).enumerate() {
-                        let t = self.mk_eq_heq(d, p)?;
-                        let n = self.m.st().names.of(&format!("heq_{}", k + 1));
-                        heqs.push(self.m.push_local(n, t, None, BI::Default, false));
-                    }
-                    let rhs = self.m.st().apps(alts[i], &args);
-                    let rhs = self.mk_app_discr_eqs(rhs, &heqs, num_discr_eqs)?;
-                    let mut hs = Vec::new();
-                    for j in overlapping {
-                        let h = self.instantiate_forall(not_alts[j], &patterns)?;
-                        if let Some(h) = self.simp_h(h, patterns.len())? {
-                            hs.push(h);
-                        }
-                    }
-                    let fls = self.m.n("False");
-                    let mut not_alt = self.cnst(fls, &[]);
+            let mk_not_alt = |me: &mut Self, j: usize| -> R<Expr> {
+                let aj = &mi.alt_infos[j];
+                let aj_ty = me.m.fdecl(me.m.fvar_id(alts[j])).ty;
+                let saved_j = me.m.lctx();
+                let res = (|| {
+                    let (ys, _, _, alt_result) = me.forall_alt_telescope(aj_ty, aj.num_fields as usize, aj.has_unit_thunk, 0)?;
+                    let saved3 = me.m.lctx();
+                    let (_, res_body) = me.m.forall_telescope(alt_result);
+                    let patterns = me.m.st_ref().app_args(res_body).1.to_vec();
+                    me.m.set_lctx(saved3);
+                    let fls = me.m.n("False");
+                    let mut not_alt = me.cnst(fls, &[]);
                     for (&d, &p) in discrs.iter().zip(&patterns).rev() {
-                        let e = self.mk_eq_heq(d, p)?;
-                        not_alt = self.mk_arrow(e, not_alt)?;
+                        let e = me.mk_eq_heq(d, p)?;
+                        not_alt = me.mk_arrow(e, not_alt)?;
                     }
                     let mut bs = discrs.clone();
                     bs.extend(ys.iter().copied());
-                    let not_alt = self.m.mk_forall(&bs, not_alt)?;
-                    let f = self.cnst(m, &us);
-                    let mut lhs_args = params.clone();
-                    lhs_args.push(motive);
-                    lhs_args.extend(discrs.iter().copied());
-                    lhs_args.extend(alts.iter().copied());
-                    let lhs = self.m.st().apps(f, &lhs_args);
-                    let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
-                    let u = self.m.get_level(lt)?;
-                    let mut t = self.mk_const_app("HEq", &[u], &[lt, lhs, rt, rhs]);
-                    for &h in hs.iter().rev() {
-                        t = self.mk_arrow(h, t)?;
-                    }
-                    let mut bs = params.clone();
-                    bs.push(motive);
-                    bs.extend(discrs.iter().copied());
-                    bs.extend(alts.iter().copied());
-                    bs.extend(ys.iter().copied());
-                    let heq_pos = bs.len();
-                    bs.extend(heqs.iter().copied());
-                    let t = self.m.mk_forall(&bs, t)?;
-                    Ok::<_, crate::meta::Ex>(((self.unfold_named_pattern(t), heq_pos), not_alt))
+                    me.m.mk_forall(&bs, not_alt)
                 })();
-                self.m.set_lctx(saved2);
-                let (t, na) = r?;
-                types.push(t);
-                not_alts.push(na);
-            }
-            Ok::<_, crate::meta::Ex>(types)
+                me.m.set_lctx(saved_j);
+                res
+            };
+            let ai = &mi.alt_infos[alt_idx];
+            let alt_ty = self.m.fdecl(self.m.fvar_id(alts[alt_idx])).ty;
+            let overlapping: Vec<usize> = mi.overlaps.iter().filter(|(k, _)| *k as usize == alt_idx).flat_map(|(_, v)| v.iter().map(|&j| j as usize)).collect();
+            let saved2 = self.m.lctx();
+            let r = (|| {
+                // `forallAltVarsTelescope`: the pattern variables, the discriminant equations left in the type.
+                let (ys, _, args, alt_result) = self.forall_alt_telescope(alt_ty, ai.num_fields as usize, ai.has_unit_thunk, 0)?;
+                let saved3 = self.m.lctx();
+                let (_, res_body) = self.m.forall_telescope(alt_result);
+                let patterns = self.m.st_ref().app_args(res_body).1.to_vec();
+                self.m.set_lctx(saved3);
+                if patterns.len() != nd {
+                    return err("unexpected alternative type");
+                }
+                let mut heqs = Vec::new();
+                for (k, (&d, &p)) in discrs.iter().zip(&patterns).enumerate() {
+                    let t = self.mk_eq_heq(d, p)?;
+                    let n = self.m.st().names.of(&format!("heq_{}", k + 1));
+                    heqs.push(self.m.push_local(n, t, None, BI::Default, false));
+                }
+                let rhs = self.m.st().apps(alts[alt_idx], &args);
+                let rhs = self.mk_app_discr_eqs(rhs, &heqs, num_discr_eqs)?;
+                let mut hs = Vec::new();
+                for j in overlapping {
+                    let not_alt = mk_not_alt(self, j)?;
+                    let h = self.instantiate_forall(not_alt, &patterns)?;
+                    if let Some(h) = self.simp_h(h, patterns.len())? {
+                        hs.push(h);
+                    }
+                }
+                let f = self.cnst(m, &us);
+                let mut lhs_args = params.clone();
+                lhs_args.push(motive);
+                lhs_args.extend(discrs.iter().copied());
+                lhs_args.extend(alts.iter().copied());
+                let lhs = self.m.st().apps(f, &lhs_args);
+                let (lt, rt) = (self.m.infer(lhs)?, self.m.infer(rhs)?);
+                let u = self.m.get_level(lt)?;
+                let mut t = self.mk_const_app("HEq", &[u], &[lt, lhs, rt, rhs]);
+                for &h in hs.iter().rev() {
+                    t = self.mk_arrow(h, t)?;
+                }
+                let mut bs = params.clone();
+                bs.push(motive);
+                bs.extend(discrs.iter().copied());
+                bs.extend(alts.iter().copied());
+                bs.extend(ys.iter().copied());
+                let heq_pos = bs.len();
+                bs.extend(heqs.iter().copied());
+                let t = self.m.mk_forall(&bs, t)?;
+                Ok::<_, crate::meta::Ex>((self.unfold_named_pattern(t), heq_pos))
+            })();
+            self.m.set_lctx(saved2);
+            r
         })();
         self.m.set_lctx(saved);
-        for (n, (ty, heq_pos)) in names.iter().zip(r?) {
-            if self.in_file {
-                let value = self.prove_cond_eq_thm(m, ty, heq_pos, mi.num_discrs as usize)?;
-                self.add_realized_const(m, Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
-                self.fork_on_add(super::super::decl::AuxKind::Thm, false);
-            } else {
-                self.add_realized(Const { name: *n, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
-            }
+        let (ty, heq_pos) = r?;
+        if self.in_file {
+            let priv_name = self.mk_private_name(thm_name);
+            let value = self.with_aux_name_base(priv_name, |me| me.prove_cond_eq_thm(m, ty, heq_pos, mi.num_discrs as usize))?;
+            self.add_realized_const(m, Const { name: thm_name, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
+            self.fork_on_add(super::super::decl::AuxKind::Thm, false);
+        } else {
+            self.add_realized(Const { name: thm_name, lparams: c.lparams.clone(), ty, kind: Kind::Axiom, unsafe_: false });
         }
         Ok(())
     }
@@ -541,51 +563,64 @@ impl<C: Core> Elab<C> {
         // after the others, so the statement's binders follow it, not the order the equations are processed in.
         let mut next = 0u64;
         let mut stamp = || { next += 1; next };
-        let mut xs: Vec<(Expr, u64)> = xs0.iter().map(|&x| (x, stamp())).collect();
-        let mut eqs: std::collections::VecDeque<(Expr, u64)> =
-            eqs0.iter().map(|&e| (self.m.fdecl(self.m.fvar_id(e)).ty, stamp())).collect();
-        let mut eqs_new: Vec<(Expr, u64)> = Vec::new();
+        // `simpH` introduces `xs` then `eqs` via `mvarId.introN` (adding one fresh macro scope to each binder's
+        // existing name) and reverts the surviving hypotheses by those fvars, preserving their names.
+        let mut xs: Vec<(Expr, Name, u64)> = xs0.iter().map(|&x| {
+            let name = self.m.fdecl(self.m.fvar_id(x)).name;
+            let k = self.fresh_macro_scope();
+            (x, self.add_scope(name, k), stamp())
+        }).collect();
+        let mut eqs: std::collections::VecDeque<(Name, Expr, u64)> = eqs0.iter().map(|&e| {
+            let d = self.m.fdecl(self.m.fvar_id(e));
+            let (name, ty) = (d.name, d.ty);
+            let k = self.fresh_macro_scope();
+            (self.add_scope(name, k), ty, stamp())
+        }).collect();
+        let mut eqs_new: Vec<(Name, Expr, u64)> = Vec::new();
         let heq = self.m.n("HEq");
-        while let Some((t, at)) = eqs.pop_front() {
+        while let Some((name, t, at)) = eqs.pop_front() {
             if let Some((_, lhs, rhs)) = self.match_eq(t)? {
                 if self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(lhs, rhs))? {
                     continue;
                 }
-                if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _)| x == rhs) {
+                if self.m.float_lit_values_eq(lhs, rhs)? == Some(false) {
+                    return Ok(None);
+                }
+                if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _, _)| x == rhs) {
                     // `substCore`: the hypotheses that depend on `rhs` are reverted and reintroduced with `lhs` for
-                    // it, in their order, after the others.
+                    // it, in their order, after the others, keeping their names.
                     let ri = self.m.fvar_id(rhs);
-                    xs.retain(|&(x, _)| x != rhs);
+                    xs.retain(|&(x, _, _)| x != rhs);
                     let mut moved: Vec<(u64, usize, usize)> = Vec::new();
-                    for (i, (e, s)) in eqs.iter_mut().enumerate() {
+                    for (i, (_, e, s)) in eqs.iter_mut().enumerate() {
                         if self.has_local(*e, rhs) {
                             *e = self.replace_fvar(*e, ri, lhs);
                             moved.push((*s, 0, i));
                         }
                     }
-                    for (i, (e, s)) in eqs_new.iter_mut().enumerate() {
+                    for (i, (_, e, s)) in eqs_new.iter_mut().enumerate() {
                         if self.has_local(*e, rhs) {
                             *e = self.replace_fvar(*e, ri, lhs);
                             moved.push((*s, 1, i));
                         }
                     }
                     for i in 0..xs.len() {
-                        let (x, s) = xs[i];
+                        let (x, xname, s) = xs[i];
                         let d = self.m.fdecl(self.m.fvar_id(x)).clone();
                         if self.has_local(d.ty, rhs) {
                             let t = self.replace_fvar(d.ty, ri, lhs);
                             let y = self.m.push_local(d.name, t, None, d.bi, false);
                             let xi = self.m.fvar_id(x);
-                            for (e, _) in eqs.iter_mut().chain(eqs_new.iter_mut()) {
+                            for (_, e, _) in eqs.iter_mut().chain(eqs_new.iter_mut()) {
                                 *e = self.replace_fvar(*e, xi, y);
                             }
-                            xs[i] = (y, s);
+                            xs[i] = (y, xname, s);
                             moved.push((s, 2, i));
                         }
                     }
                     moved.sort();
                     for (_, list, i) in moved {
-                        let s = match list { 0 => &mut eqs[i].1, 1 => &mut eqs_new[i].1, _ => &mut xs[i].1 };
+                        let s = match list { 0 => &mut eqs[i].2, 1 => &mut eqs_new[i].2, _ => &mut xs[i].2 };
                         *s = stamp();
                     }
                     continue;
@@ -595,10 +630,11 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().const_name(f) == Some(heq) && args.len() == 4 {
                 if self.m.is_def_eq(args[0], args[2])? {
                     let e = self.mk_eq(args[1], args[3])?;
-                    eqs.push_front((e, stamp()));
+                    // `heqToEq` asserts with `decl.userName` and reintroduces with `intro1P`, keeping `name`.
+                    eqs.push_front((name, e, stamp()));
                     continue;
                 }
-                eqs_new.push((t, at));
+                eqs_new.push((name, t, at));
                 continue;
             }
             // `injection`: an equation between constructor applications.
@@ -608,57 +644,65 @@ impl<C: Core> Elab<C> {
                 if ca != cb {
                     return Ok(None);
                 }
-                let Some(crate::env::Const { kind: Kind::Ctor { nparams, .. }, .. }) = self.m.find(ca).cloned() else { return err("injection: not a constructor") };
+                let Some(crate::env::Const { ty: ctor_ty, kind: Kind::Ctor { nparams, .. }, .. }) = self.m.find(ca).cloned() else { return err("injection: not a constructor") };
                 let np = nparams as usize;
+                // Match `mkNoConfusionCtorArg` (`Meta/Constructions/NoConfusion.lean:43`) and `injectionIntro`
+                // (`Meta/Tactic/Injection.lean:93`): each non-Prop field equality is named `<field>_eq` + one scope.
+                let saved_lctx = self.m.lctx();
+                let field_names = (|| -> R<Vec<Name>> {
+                    let (_, t1) = self.telescope_n(ctor_ty, np, false)?;
+                    let (fields, _) = self.telescope_reducing_primed(t1, false)?;
+                    Ok(fields.iter().map(|&f| self.m.fdecl(self.m.fvar_id(f)).name).collect())
+                })();
+                self.m.set_lctx(saved_lctx);
+                let field_names = field_names?;
                 let mut new = Vec::new();
-                for (&x, &y) in aa[np..].iter().zip(&ba[np..]) {
+                for (idx, (&x, &y)) in aa[np..].iter().zip(&ba[np..]).enumerate() {
                     let xt = self.m.infer(x)?;
                     if self.m.is_prop(xt)? {
                         continue;
                     }
-                    new.push((self.mk_eq_heq(x, y)?, stamp()));
+                    let k = self.fresh_macro_scope();
+                    let field = field_names.get(idx).copied().unwrap_or_else(|| self.m.n("a"));
+                    let base = self.m.st().names.append_after(field, "_eq");
+                    let n = self.add_scope(base, k);
+                    new.push((n, self.mk_eq_heq(x, y)?, stamp()));
                 }
                 for e in new.into_iter().rev() {
                     eqs.push_front(e);
                 }
                 continue;
             }
-            eqs_new.push((t, at));
+            eqs_new.push((name, t, at));
         }
-        eqs_new.sort_by_key(|&(_, s)| s);
-        xs.sort_by_key(|&(_, s)| s);
+        eqs_new.sort_by_key(|&(_, _, s)| s);
+        xs.sort_by_key(|&(_, _, s)| s);
         let fls = self.m.n("False");
         let mut r = self.cnst(fls, &[]);
-        for &(e, _) in eqs_new.iter().rev() {
-            r = self.mk_arrow(e, r)?;
+        for &(name, e, _) in eqs_new.iter().rev() {
+            let b = self.m.st().lift_loose(r, 0, 1);
+            r = self.m.st().pi(name, BI::Default, e, b);
         }
-        let used: Vec<Expr> = xs.iter().map(|&(x, _)| x).filter(|&x| self.has_local(r, x)).collect();
-        let r = self.m.mk_forall(&used, r)?;
-        // `simpH` introduces the variables and equations with `introN` (hygienic) and reverts them: each binder takes
-        // a fresh macro scope.
-        Ok(Some(self.scope_binders(r, used.len() + eqs_new.len())))
+        let used: Vec<(Expr, Name)> = xs.iter().filter(|&&(x, _, _)| self.has_local(r, x)).map(|&(x, n, _)| (x, n)).collect();
+        let used_exprs: Vec<Expr> = used.iter().map(|&(x, _)| x).collect();
+        let used_names: Vec<Name> = used.iter().map(|&(_, n)| n).collect();
+        let r = self.m.mk_forall(&used_exprs, r)?;
+        Ok(Some(Self::rename_pi_binders(self.m.st(), r, &used_names)))
     }
 
-    /// The first `n` binders of the `∀` `e`, each named with a fresh macro scope added.
-    fn scope_binders(&mut self, e: Expr, n: usize) -> Expr {
-        if n == 0 {
-            return e;
-        }
-        let E::Pi(x, bi, d, b) = self.m.st_ref().get(e) else { return e };
-        let k = self.fresh_macro_scope();
-        let x = self.add_scope(x, k);
-        let b = self.scope_binders(b, n - 1);
-        self.m.st().pi(x, bi, d, b)
+    /// Rename the first `names.len()` `Pi` binders of `e` to `names`.
+    fn rename_pi_binders(st: &mut crate::env::Store, e: Expr, names: &[Name]) -> Expr {
+        let Some((&first, rest)) = names.split_first() else { return e };
+        let E::Pi(_, bi, d, b) = st.get(e) else { return e };
+        let b = Self::rename_pi_binders(st, b, rest);
+        st.pi(first, bi, d, b)
     }
 
     /// Lean's `constructorApp'?`: the constructor and arguments of `e`, a `Nat` offset `x + k` as
     /// `Nat.succ (x + (k-1))`, a numeral `n` as `Nat.succ (n-1)` (`litToCtor`), otherwise after `whnf`, where an error
     /// means none.
     pub(in crate::elab) fn ctor_args(&mut self, e: Expr) -> R<Option<(Name, Vec<Expr>)>> {
-        if let Some((base, k)) = self.is_offset(e)? {
-            if k == 0 {
-                return Ok(None);
-            }
+        if let Some((base, k)) = self.is_offset(e)? && k != 0 {
             let arg = if k == 1 { base } else { let kk = self.mk_nat_lit_of(k - 1); self.m.mk_nat_add(base, kk) };
             return Ok(Some((self.m.k().nat_succ, vec![arg])));
         }
@@ -741,5 +785,127 @@ impl<C: Core> Elab<C> {
             }
             _ => None,
         })
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::meta::Meta;
+
+    /// `simp_h` preserves input equation binder names (adding one `introN` scope) and names
+    /// equalities introduced by constructor injection `<field>_eq` + one scope.
+    #[test]
+    fn simp_h_preserves_not_alt_binder_scopes() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let one = e.m.st.lv.succ(crate::level::LevelStore::ZERO);
+        let type1 = e.m.st.sort(one);
+        for (decl, ty) in [("Nat", type1), ("False", prop)] {
+            let name = e.m.n(decl);
+            e.m.env.push(Const { name, ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
+        }
+        let nat = e.m.st.cnst(e.m.k.nat, &[]);
+        let zero_n = e.m.n("Nat.zero");
+        e.m.env.push(Const {
+            name: zero_n, ty: nat, lparams: Vec::new(), unsafe_: false,
+            kind: Kind::Ctor { induct: e.m.k.nat, cidx: 0, nparams: 0, nfields: 0 },
+        });
+        // `Eq : ∀ {α : Sort u}, α → α → Prop`
+        let u = e.m.n("u");
+        let u_lv = e.m.st.lv.param(u);
+        let sort_u = e.m.st.sort(u_lv);
+        let a_n = e.m.n("α");
+        let x_n = e.m.n("x");
+        let b0 = e.m.st.bvar(0);
+        let b1 = e.m.st.bvar(1);
+        let eq_ty = e.m.st.pi(x_n, BI::Default, b1, prop);
+        let eq_ty = e.m.st.pi(x_n, BI::Default, b0, eq_ty);
+        let eq_ty = e.m.st.pi(a_n, BI::Implicit, sort_u, eq_ty);
+        let eq_name = e.m.n("Eq");
+        e.m.env.push(Const { name: eq_name, ty: eq_ty, lparams: vec![u], unsafe_: false, kind: Kind::Axiom });
+
+        // `Option : Type u → Type u`, `Option.some : ∀ {α : Type u} (val : α), Option α`
+        let opt_n = e.m.n("Option");
+        let opt_some_n = e.m.n("Option.some");
+        let val_n = e.m.n("val");
+        let opt_u = e.m.st.lv.succ(u_lv);
+        let type_u = e.m.st.sort(opt_u);
+        let opt_ty = e.m.st.pi(a_n, BI::Default, type_u, type_u);
+        e.m.env.push(Const {
+            name: opt_n, ty: opt_ty, lparams: vec![u], unsafe_: false,
+            kind: Kind::Induct { nparams: 1, nindices: 0, all: vec![opt_n], ctors: vec![opt_some_n], is_rec: false, reflexive: false, nnested: 0 },
+        });
+        let opt_c = e.m.st.cnst(opt_n, &[u_lv]);
+        let opt_a = e.m.st.app(opt_c, b1);
+        let some_ty = e.m.st.pi(val_n, BI::Default, b0, opt_a);
+        let some_ty = e.m.st.pi(a_n, BI::Implicit, type_u, some_ty);
+        e.m.env.push(Const {
+            name: opt_some_n, ty: some_ty, lparams: vec![u], unsafe_: false,
+            kind: Kind::Ctor { induct: opt_n, cidx: 0, nparams: 1, nfields: 1 },
+        });
+
+        let fls_n = e.m.n("False");
+        let fls = e.cnst(fls_n, &[]);
+        let dn = e.m.n("d");
+        let discr = e.m.push_local(dn, nat, None, BI::Default, false);
+        let fn1 = e.m.n("f");
+        let f_ty = e.m.st.pi(x_n, BI::Default, nat, nat);
+        e.m.env.push(Const { name: fn1, ty: f_ty, lparams: Vec::new(), unsafe_: false, kind: Kind::Axiom });
+        let f_expr = e.m.st.cnst(fn1, &[]);
+
+        // 1. Two `notAlt` hypotheses whose surviving equation binders retain their original hygienic names.
+        let mut not_alts = Vec::new();
+        let mut orig_eq_binders = Vec::new();
+        for tag in ["a", "b"] {
+            let saved = e.m.lctx();
+            let vn = e.m.n(tag);
+            let v = e.m.push_local(vn, nat, None, BI::Default, false);
+            let fv = e.m.st.app(f_expr, v);
+            let eq = e.mk_eq(discr, fv).unwrap();
+            let na = e.mk_arrow(eq, fls).unwrap();
+            let E::Pi(eq_bn, _, _, _) = e.m.st.get(na) else { panic!("arrow binder") };
+            orig_eq_binders.push(eq_bn);
+            let na = e.m.mk_forall(&[v], na).unwrap();
+            e.m.set_lctx(saved);
+            not_alts.push(na);
+        }
+
+        let mut out_eq_binders = Vec::new();
+        for &na in &not_alts {
+            let h = e.simp_h(na, 1).unwrap().expect("non-trivial hypothesis");
+            let E::Pi(_, _, _, body) = e.m.st.get(h) else { panic!("var binder") };
+            let E::Pi(eq_bn, _, _, _) = e.m.st.get(body) else { panic!("eq binder") };
+            out_eq_binders.push(eq_bn);
+        }
+
+        for (orig, out) in orig_eq_binders.iter().zip(&out_eq_binders) {
+            let orig_s = e.m.st.names.display(*orig);
+            let out_s = e.m.st.names.display(*out);
+            assert!(out_s.starts_with(&format!("{orig_s}.")), "expected {out_s} to extend {orig_s}");
+        }
+
+        // 2. Injection: `Option.some (f n) = Option.some 0 → False` simplifies to `f n = 0 → False`
+        // with binder `val_eq._@._hyg.<scope>` (matching `mkNoConfusionCtorArg` + `injectionIntro`).
+        let saved = e.m.lctx();
+        let nn = e.m.n("n");
+        let n_var = e.m.push_local(nn, nat, None, BI::Default, false);
+        let some_const = e.m.st.cnst(opt_some_n, &[crate::level::LevelStore::ZERO]);
+        let fn_app = e.m.st.app(f_expr, n_var);
+        let zero_expr = e.m.st.cnst(zero_n, &[]);
+        let lhs = e.m.st.apps(some_const, &[nat, fn_app]);
+        let rhs = e.m.st.apps(some_const, &[nat, zero_expr]);
+        let inj_eq = e.mk_eq(lhs, rhs).unwrap();
+        let inj_na = e.mk_arrow(inj_eq, fls).unwrap();
+        let inj_na = e.m.mk_forall(&[n_var], inj_na).unwrap();
+        e.m.set_lctx(saved);
+
+        let inj_out = e.simp_h(inj_na, 1).unwrap().expect("non-trivial injected hypothesis");
+        let E::Pi(_, _, _, inj_body) = e.m.st.get(inj_out) else { panic!("injected var binder") };
+        let E::Pi(inj_bn, _, _, _) = e.m.st.get(inj_body) else { panic!("injected eq binder") };
+        let inj_bn_s = e.m.st.names.display(inj_bn);
+        assert!(inj_bn_s.starts_with("val_eq._@."), "expected val_eq hygienic binder, got {inj_bn_s}");
     }
 }

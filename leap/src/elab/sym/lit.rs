@@ -6,7 +6,7 @@ use crate::core::Core;
 use crate::elab::Elab;
 use crate::expr::{E, Expr};
 use num_bigint::{BigInt, BigUint};
-use num_traits::Zero;
+use num_traits::{ToPrimitive, Zero};
 
 /// Lean's `Offset`: the literal `k`, or `e + k`.
 #[derive(Clone, Debug)]
@@ -55,30 +55,33 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `getBitVecValue?`: the width and the value modulo `2^width`.
+    /// Returns `None` if the width is not safe to evaluate (`isSafeBitVecWidth`: `< 2^32`).
     pub(in crate::elab) fn sym_bitvec_value(&mut self, s: &SymState, e: Expr) -> Option<(BigUint, BigUint)> {
-        let modulo = |n: &BigUint, v: BigUint| -> BigUint {
-            match u32::try_from(n.clone()) {
-                Ok(w) => v % (BigUint::from(1u32) << w),
-                Err(_) => v,
+        let modulo = |n: &BigUint, v: BigUint| -> Option<BigUint> {
+            let w = n.to_u32()?;
+            if v.bits() <= u64::from(w) {
+                Some(v)
+            } else {
+                Some(v % (BigUint::from(1u32) << w))
             }
         };
         if let Some(args) = self.match_app(e, s.ns.bitvec_of_nat, 2) {
             let n = self.sym_nat_value(s, args[0])?;
             let v = self.sym_nat_value(s, args[1])?;
-            let v = modulo(&n, v);
+            let v = modulo(&n, v)?;
             return Some((n, v));
         }
         if let Some(args) = self.match_app(e, s.ns.bitvec_of_nat_lt, 3) {
             let n = self.sym_nat_value(s, args[0])?;
             let v = self.sym_nat_value(s, args[1])?;
-            let v = modulo(&n, v);
+            let v = modulo(&n, v)?;
             return Some((n, v));
         }
         if let Some(args) = self.match_app(e, s.ns.of_nat, 3) {
             let ty = self.match_app(args[0], s.ns.bitvec, 1)?;
             let n = self.sym_nat_value(s, ty[0])?;
             let v = self.sym_raw_nat(args[1])?;
-            let v = modulo(&n, v);
+            let v = modulo(&n, v)?;
             return Some((n, v));
         }
         None
@@ -279,5 +282,72 @@ impl<C: Core> Elab<C> {
         let hadd = self.m.n("HAdd.hAdd");
         let hadd = self.m.st().cnst(hadd, &[zero, zero, zero]);
         self.m.st().apps(hadd, &[nat, nat, nat, inst, a, b])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::SymConfig;
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::level::Level;
+    use crate::meta::Meta;
+
+    #[test]
+    fn sym_bitvec_value_rejects_unsafe_widths() {
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let s = el.sym_new(SymConfig::default());
+
+        let mk_of_nat_bv = |el: &mut Elab<crate::meta::Meta>, w: u64, v: u64| {
+            let bv = el.m.st().cnst(s.ns.bitvec, &[]);
+            let w_lit = el.sym_mk_nat_lit(BigUint::from(w));
+            let ty = el.m.st().app(bv, w_lit);
+            let raw_v = el.mk_raw_nat(BigUint::from(v));
+            let inst_c = el.m.n("BitVec.instOfNat");
+            let inst = el.m.st().cnst(inst_c, &[]);
+            let of_nat = el.m.st().cnst(s.ns.of_nat, &[Level(0)]);
+            el.m.st().apps(of_nat, &[ty, raw_v, inst])
+        };
+        let mk_bv_of_nat = |el: &mut Elab<crate::meta::Meta>, w: u64, v: u64| {
+            let w_lit = el.sym_mk_nat_lit(BigUint::from(w));
+            let v_lit = el.sym_mk_nat_lit(BigUint::from(v));
+            let f = el.m.st().cnst(s.ns.bitvec_of_nat, &[]);
+            el.m.st().apps(f, &[w_lit, v_lit])
+        };
+        let mk_bv_of_nat_lt = |el: &mut Elab<crate::meta::Meta>, w: u64, v: u64| {
+            let w_lit = el.sym_mk_nat_lit(BigUint::from(w));
+            let v_lit = el.sym_mk_nat_lit(BigUint::from(v));
+            let prf = el.m.st().cnst(s.ns.bool_true, &[]);
+            let f = el.m.st().cnst(s.ns.bitvec_of_nat_lt, &[]);
+            el.m.st().apps(f, &[w_lit, v_lit, prf])
+        };
+
+        // Width 8 wraps modulo 256.
+        let small = mk_of_nat_bv(&mut el, 8, 257);
+        assert_eq!(el.sym_bitvec_value(&s, small), Some((BigUint::from(8u32), BigUint::from(1u32))));
+        assert!(el.sym_is_val(&s, small));
+
+        // Width u32::MAX (2^32 - 1) is the maximum safe width.
+        let max_safe = mk_of_nat_bv(&mut el, u64::from(u32::MAX), 1);
+        assert_eq!(
+            el.sym_bitvec_value(&s, max_safe),
+            Some((BigUint::from(u32::MAX), BigUint::from(1u32)))
+        );
+        assert!(el.sym_is_val(&s, max_safe));
+
+        // Width 2^32 (4294967296) is unsafe across all three forms.
+        // `sym_is_val` short-circuits on `sym_nat_value`, which matches any `OfNat.ofNat _ <raw> _`
+        // (matching Lean 4.37's `Sym.isNatValue`/`Cbv.Util.isVal`), while the two explicit `BitVec`
+        // forms are no longer treated as values once `sym_bitvec_value` rejects the width.
+        let unsafe_w = 1u64 << 32;
+        let unsafe_of_nat = mk_of_nat_bv(&mut el, unsafe_w, 1);
+        let unsafe_bv_of_nat = mk_bv_of_nat(&mut el, unsafe_w, 1);
+        let unsafe_bv_of_nat_lt = mk_bv_of_nat_lt(&mut el, unsafe_w, 1);
+        assert_eq!(el.sym_bitvec_value(&s, unsafe_of_nat), None);
+        assert!(el.sym_is_val(&s, unsafe_of_nat));
+        for e in [unsafe_bv_of_nat, unsafe_bv_of_nat_lt] {
+            assert_eq!(el.sym_bitvec_value(&s, e), None);
+            assert!(!el.sym_is_val(&s, e));
+        }
     }
 }

@@ -518,6 +518,8 @@ noncomputable def maskForm (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat
   | .etaConv x y => .etaConv (maskVal W₀ S_new F_ok x) (maskVal W₀ S_new F_ok y)
   | .etaConvFields x ind f args =>
       .etaConvFields (maskVal W₀ S_new F_ok x) ind f (maskSpine W₀ S_new F_ok args)
+  | .etaConvUnder x y t =>
+      .etaConvUnder (maskVal W₀ S_new F_ok x) (maskVal W₀ S_new F_ok y) (maskVal W₀ S_new F_ok t)
   | .dom v D => .dom (maskVal W₀ S_new F_ok v) (maskVal W₀ S_new F_ok D)
   | .constType n us T => .constType n us (maskVal W₀ S_new F_ok T)
   | .headTy g h τ => .headTy g (maskHead W₀ S_new F_ok h) (maskVal W₀ S_new F_ok τ)
@@ -1000,6 +1002,7 @@ def CleanInputs (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop) 
   | .teleArg T _ _ => CleanVal W₀ S_new F_ok T
   | .etaConv x y => CleanVal W₀ S_new F_ok x ∧ CleanVal W₀ S_new F_ok y
   | .etaConvFields x ind _ args => CleanVal W₀ S_new F_ok x ∧ S_new ind = false ∧ CleanSpine W₀ S_new F_ok args
+  | .etaConvUnder x y t => CleanVal W₀ S_new F_ok x ∧ CleanVal W₀ S_new F_ok y ∧ CleanVal W₀ S_new F_ok t
   | .dom v _ => CleanVal W₀ S_new F_ok v
   | .constType n _ _ => S_new n = false
   | .headTy _ h _ => CleanHead W₀ S_new F_ok h
@@ -1053,6 +1056,7 @@ def CleanOutputs (W₀ : World) (S_new : Std.U32 → Bool) (F_ok : Nat → Prop)
   | .teleArg .. => True
   | .etaConv .. => True
   | .etaConvFields .. => True
+  | .etaConvUnder .. => True
   | .dom _ D => CleanVal W₀ S_new F_ok D
   | .constType _ _ T => CleanVal W₀ S_new F_ok T
   | .headTy _ _ τ => CleanVal W₀ S_new F_ok τ
@@ -2524,7 +2528,14 @@ private theorem strengthen_convEta
     {k : Nat}
     {bl : CVal}
     {bo : CVal}
+    {ps : List U32}
+    {sc : Nat}
+    {u : Bool}
+    {pa : Bool}
+    {tl : CVal}
+    {tb : CVal}
     {dirD : Bool}
+    {dirT : Bool}
     {dirB : Bool}
     (h3 : IsPi P)
     (h8 : CEnv.Below k σ)
@@ -2570,13 +2581,35 @@ private theorem strengthen_convEta
         CleanInputs W₀ S_new F_ok (Form.apply (CVal.neutral h args) (CVal.rigidVar k dl) bo) →
           CleanOutputs W₀ S_new F_ok (Form.apply (CVal.neutral h args) (CVal.rigidVar k dl) bo) ∧
             Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.apply (CVal.neutral h args) (CVal.rigidVar k dl) bo)))
-    (ih9 : dirB = true →
+    (ih9 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ (Δ.rescope ps sc u pa) →
+        CleanInputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (CVal.rigidVar k dl)) b tl) →
+          CleanOutputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (CVal.rigidVar k dl)) b tl) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.infer Grade.full (σ.push (CVal.rigidVar k dl)) b tl)))
+    (ih10 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ (Δ.rescope ps sc u pa) →
+        CleanInputs W₀ S_new F_ok (Form.vtype Grade.full bo tb) →
+          CleanOutputs W₀ S_new F_ok (Form.vtype Grade.full bo tb) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.vtype Grade.full bo tb)))
+    (ih11 : dirT = true →
+      ∀ {Δ₀ : Ctx},
+        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+          CleanInputs W₀ S_new F_ok (Form.conv tl tb) →
+            CleanOutputs W₀ S_new F_ok (Form.conv tl tb) ∧
+              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv tl tb)))
+    (ih12 : dirT = false →
+      ∀ {Δ₀ : Ctx},
+        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+          CleanInputs W₀ S_new F_ok (Form.conv tb tl) →
+            CleanOutputs W₀ S_new F_ok (Form.conv tb tl) ∧
+              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv tb tl)))
+    (ih13 : dirB = true →
       ∀ {Δ₀ : Ctx},
         LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
           CleanInputs W₀ S_new F_ok (Form.conv bl bo) →
             CleanOutputs W₀ S_new F_ok (Form.conv bl bo) ∧
               Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv bl bo)))
-    (ih10 : dirB = false →
+    (ih14 : dirB = false →
       ∀ {Δ₀ : Ctx},
         LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
           CleanInputs W₀ S_new F_ok (Form.conv bo bl) →
@@ -2593,11 +2626,15 @@ private theorem strengthen_convEta
   obtain ⟨cdt, d4⟩ := ih4 hLoc cP
   obtain ⟨cbl, d7⟩ := ih7 hLoc ⟨hin.1, ⟨cdl, trivial⟩⟩
   obtain ⟨cbo, d8⟩ := ih8 hLoc ⟨hin.2, ⟨cdl, trivial⟩⟩
+  obtain ⟨ctl, d9⟩ := ih9 (hLoc.rescope _ _ _ _) ⟨cleanEnvFor_push hin.1.2.2.2 ⟨cdl, trivial⟩, hin.1.2.1⟩
+  obtain ⟨ctb, d10⟩ := ih10 (hLoc.rescope _ _ _ _) cbo
+  rw [maskForm, maskEnv_push_clean (a := .rigidVar _ _) ⟨cdl, trivial⟩] at d9
   exact ⟨trivial, .convEta d1 d2 (mask_isPi h3) d3 d4
     (fun hd => (ih5 hd hLoc ⟨cdl, cdt⟩).2) (fun hd => (ih6 hd hLoc ⟨cdt, cdl⟩).2)
     (mask_below.2.2 h8) (mask_below.1 h9) (mask_below.1 h10) (mask_below.1 h11)
-    (mask_below.1 h12) d7 d8
-    (fun hd => (ih9 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih10 hd hLoc ⟨cbo, cbl⟩).2)⟩
+    (mask_below.1 h12) d7 d8 d9 d10
+    (fun hd => (ih11 hd hLoc ⟨ctl, ctb⟩).2) (fun hd => (ih12 hd hLoc ⟨ctb, ctl⟩).2)
+    (fun hd => (ih13 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih14 hd hLoc ⟨cbo, cbl⟩).2)⟩
 
 private theorem strengthen_convEtaR
     {W₀ : World}
@@ -2616,7 +2653,14 @@ private theorem strengthen_convEtaR
     {k : Nat}
     {bl : CVal}
     {bo : CVal}
+    {ps : List U32}
+    {sc : Nat}
+    {u : Bool}
+    {pa : Bool}
+    {tl : CVal}
+    {tb : CVal}
     {dirD : Bool}
+    {dirT : Bool}
     {dirB : Bool}
     (h3 : IsPi P)
     (h8 : CEnv.Below k σ)
@@ -2662,13 +2706,35 @@ private theorem strengthen_convEtaR
         CleanInputs W₀ S_new F_ok (Form.apply (CVal.neutral h args) (CVal.rigidVar k dl) bo) →
           CleanOutputs W₀ S_new F_ok (Form.apply (CVal.neutral h args) (CVal.rigidVar k dl) bo) ∧
             Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.apply (CVal.neutral h args) (CVal.rigidVar k dl) bo)))
-    (ih9 : dirB = true →
+    (ih9 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ (Δ.rescope ps sc u pa) →
+        CleanInputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (CVal.rigidVar k dl)) b tl) →
+          CleanOutputs W₀ S_new F_ok (Form.infer Grade.full (σ.push (CVal.rigidVar k dl)) b tl) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.infer Grade.full (σ.push (CVal.rigidVar k dl)) b tl)))
+    (ih10 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ (Δ.rescope ps sc u pa) →
+        CleanInputs W₀ S_new F_ok (Form.vtype Grade.full bo tb) →
+          CleanOutputs W₀ S_new F_ok (Form.vtype Grade.full bo tb) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.vtype Grade.full bo tb)))
+    (ih11 : dirT = true →
+      ∀ {Δ₀ : Ctx},
+        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+          CleanInputs W₀ S_new F_ok (Form.conv tl tb) →
+            CleanOutputs W₀ S_new F_ok (Form.conv tl tb) ∧
+              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv tl tb)))
+    (ih12 : dirT = false →
+      ∀ {Δ₀ : Ctx},
+        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+          CleanInputs W₀ S_new F_ok (Form.conv tb tl) →
+            CleanOutputs W₀ S_new F_ok (Form.conv tb tl) ∧
+              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv tb tl)))
+    (ih13 : dirB = true →
       ∀ {Δ₀ : Ctx},
         LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
           CleanInputs W₀ S_new F_ok (Form.conv bl bo) →
             CleanOutputs W₀ S_new F_ok (Form.conv bl bo) ∧
               Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv bl bo)))
-    (ih10 : dirB = false →
+    (ih14 : dirB = false →
       ∀ {Δ₀ : Ctx},
         LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
           CleanInputs W₀ S_new F_ok (Form.conv bo bl) →
@@ -2685,11 +2751,15 @@ private theorem strengthen_convEtaR
   obtain ⟨cdt, d4⟩ := ih4 hLoc cP
   obtain ⟨cbl, d7⟩ := ih7 hLoc ⟨hin.2, ⟨cdl, trivial⟩⟩
   obtain ⟨cbo, d8⟩ := ih8 hLoc ⟨hin.1, ⟨cdl, trivial⟩⟩
+  obtain ⟨ctl, d9⟩ := ih9 (hLoc.rescope _ _ _ _) ⟨cleanEnvFor_push hin.2.2.2.2 ⟨cdl, trivial⟩, hin.2.2.1⟩
+  obtain ⟨ctb, d10⟩ := ih10 (hLoc.rescope _ _ _ _) cbo
+  rw [maskForm, maskEnv_push_clean (a := .rigidVar _ _) ⟨cdl, trivial⟩] at d9
   exact ⟨trivial, .convEtaR d1 d2 (mask_isPi h3) d3 d4
     (fun hd => (ih5 hd hLoc ⟨cdl, cdt⟩).2) (fun hd => (ih6 hd hLoc ⟨cdt, cdl⟩).2)
     (mask_below.2.2 h8) (mask_below.1 h9) (mask_below.1 h10) (mask_below.1 h11)
-    (mask_below.1 h12) d7 d8
-    (fun hd => (ih9 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih10 hd hLoc ⟨cbo, cbl⟩).2)⟩
+    (mask_below.1 h12) d7 d8 d9 d10
+    (fun hd => (ih11 hd hLoc ⟨ctl, ctb⟩).2) (fun hd => (ih12 hd hLoc ⟨ctb, ctl⟩).2)
+    (fun hd => (ih13 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih14 hd hLoc ⟨cbo, cbl⟩).2)⟩
 
 private theorem strengthen_convUnit
     {W₀ : World}
@@ -2849,6 +2919,82 @@ private theorem strengthen_etaConv
   have d5 := (ih5 hLoc ⟨hin.1, hfi, cleanSpine_drop hin.2.2 _⟩).2
   rw [maskForm, maskSpine_drop] at d5
   exact ⟨trivial, .etaConv (mask_not_isTypeV h1) hcd0 h3
+    (by obtain ⟨d, p, cts, rfl_, ns, al, rs, ix, hd, hk_, hlen⟩ := h4
+        exact ⟨d, p, cts, rfl_, ns, al, rs, ix, (hSub.decl_clean _ hfi).trans hd, hk_, hlen⟩)
+    (by rw [maskSpine_length]; exact h5) d1 d2
+    (fun hd => (ih3 hd hLoc ⟨ctx, cty⟩).2) (fun hd => (ih4 hd hLoc ⟨cty, ctx⟩).2) d5⟩
+
+private theorem strengthen_etaConvPartial
+    {W₀ : World}
+    {W : World}
+    {S_new : U32 → Bool}
+    {F_ok : Nat → Prop}
+    (hSub : WorldSubClosed W₀ W S_new)
+    {Δ : Ctx}
+    {x : CVal}
+    {c : U32}
+    {cus : List Lvl}
+    {yargs : List CVal}
+    {cd : DeclInfo}
+    {induct : U32}
+    {params : Usize}
+    {fields : Usize}
+    {tx : CVal}
+    {ty : CVal}
+    {dir : Bool}
+    (h1 : ¬IsTypeV x)
+    (h2 : W.decl c = some cd)
+    (h3 : cd.kind = env.Kind.Constructor induct params fields)
+    (h4 : NonrecStructure W induct)
+    (h5 : yargs.length < UScalar.val params + UScalar.val fields)
+    (ih1 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+        CleanInputs W₀ S_new F_ok (Form.vtype Grade.io x tx) →
+          CleanOutputs W₀ S_new F_ok (Form.vtype Grade.io x tx) ∧
+            Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.vtype Grade.io x tx)))
+    (ih2 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+        CleanInputs W₀ S_new F_ok
+            (Form.vtype Grade.io (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs) ty) →
+          CleanOutputs W₀ S_new F_ok
+              (Form.vtype Grade.io (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs) ty) ∧
+            Derives W₀ Δ₀
+              (maskForm W₀ S_new F_ok
+                (Form.vtype Grade.io (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs) ty)))
+    (ih3 : dir = true →
+      ∀ {Δ₀ : Ctx},
+        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+          CleanInputs W₀ S_new F_ok (Form.conv tx ty) →
+            CleanOutputs W₀ S_new F_ok (Form.conv tx ty) ∧
+              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv tx ty)))
+    (ih4 : dir = false →
+      ∀ {Δ₀ : Ctx},
+        LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+          CleanInputs W₀ S_new F_ok (Form.conv ty tx) →
+            CleanOutputs W₀ S_new F_ok (Form.conv ty tx) ∧
+              Derives W₀ Δ₀ (maskForm W₀ S_new F_ok (Form.conv ty tx)))
+    (ih5 : ∀ {Δ₀ : Ctx},
+      LocalsSubClosed W₀ S_new F_ok Δ₀ Δ →
+        CleanInputs W₀ S_new F_ok
+            (Form.etaConvUnder x (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs) ty) →
+          CleanOutputs W₀ S_new F_ok
+              (Form.etaConvUnder x (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs) ty) ∧
+            Derives W₀ Δ₀
+              (maskForm W₀ S_new F_ok
+                (Form.etaConvUnder x (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs) ty)))
+    {Δ₀ : Ctx}
+    (hLoc : LocalsSubClosed W₀ S_new F_ok Δ₀ Δ)
+    (hin : CleanInputs W₀ S_new F_ok (Form.etaConv x (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs))) :
+    CleanOutputs W₀ S_new F_ok (Form.etaConv x (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs)) ∧
+      Derives W₀ Δ₀
+        (maskForm W₀ S_new F_ok (Form.etaConv x (CVal.neutral (CHead.const c cus nbe.Class.Constructor) yargs))) := by
+  have hfc : S_new _ = false := hin.2.1
+  have hcd0 := (hSub.decl_clean _ hfc).trans h2
+  have hfi := hSub.row_closed _ _ _ hcd0 (.ctorInduct hcd0 h3)
+  obtain ⟨ctx, d1⟩ := ih1 hLoc hin.1
+  obtain ⟨cty, d2⟩ := ih2 hLoc hin.2
+  have d5 := (ih5 hLoc ⟨hin.1, hin.2, cty⟩).2
+  exact ⟨trivial, .etaConvPartial (mask_not_isTypeV h1) hcd0 h3
     (by obtain ⟨d, p, cts, rfl_, ns, al, rs, ix, hd, hk_, hlen⟩ := h4
         exact ⟨d, p, cts, rfl_, ns, al, rs, ix, (hSub.decl_clean _ hfi).trans hd, hk_, hlen⟩)
     (by rw [maskSpine_length]; exact h5) d1 d2
@@ -4475,12 +4621,14 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
     obtain ⟨cty, d3⟩ := ih3 hLoc hin.2
     exact ⟨trivial, .convProof (mask_not_isTypeOrLit h1) (mask_not_isTypeOrLit h2)
       d1 d2 d3 (fun hd => (ih4 hd hLoc ⟨ctx, cty⟩).2) (fun hd => (ih5 hd hLoc ⟨cty, ctx⟩).2)⟩
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
-    exact strengthen_convEta h3 h8 h9 h10 h11 h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 hLoc hin
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
-    exact strengthen_convEtaR h3 h8 h9 h10 h11 h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 hLoc hin
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    exact strengthen_convEta h3 h8 h9 h10 h11 h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12
+      ih13 ih14 hLoc hin
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    exact strengthen_convEtaR h3 h8 h9 h10 h11 h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11
+      ih12 ih13 ih14 hLoc hin
   | convNatL h1 _ ih =>
     have hc := natCtor_of_clean (F_ok := F_ok) hSub hKnown h1
     exact ⟨trivial, .convNatL hc.1 (ih hLoc ⟨hc.2, hin.2⟩).2⟩
@@ -4508,6 +4656,26 @@ theorem derives_strengthen_stage1 {W₀ W : World} {S_new : Std.U32 → Bool} {F
       (fun hd => (ih2 hd hLoc ⟨cp, hin.2.2.1⟩).2)
       (fun hd => (ih3 hd hLoc ⟨hin.2.2.1, cp⟩).2)
       (ih4 hLoc ⟨hin.1, hin.2.1, hin.2.2.2⟩).2⟩
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    exact strengthen_etaConvPartial hSub h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5 hLoc hin
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    obtain ⟨cP, d1⟩ := ih1 hLoc hin.2.2
+    obtain ⟨cD, d2⟩ := ih2 hLoc cP
+    obtain ⟨cx, d3⟩ := ih3 hLoc ⟨hin.1, ⟨cD, trivial⟩⟩
+    obtain ⟨cy, d4⟩ := ih4 hLoc ⟨hin.2.1, ⟨cD, trivial⟩⟩
+    obtain ⟨ct, d5⟩ := ih5 hLoc ⟨cP, ⟨cD, trivial⟩⟩
+    exact ⟨trivial, .etaConvUnderStep d1 (mask_isPi h2) d2 (mask_below.1 h4) (mask_below.1 h5)
+      (mask_below.1 h6) (mask_below.1 h7) (mask_below.1 h8) d3 d4 d5 (ih6 hLoc ⟨cx, cy, ct⟩).2⟩
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    have hfc : S_new _ = false := hin.2.1.1
+    have hcd0 := (hSub.decl_clean _ hfc).trans h1
+    have hfi := hSub.row_closed _ _ _ hcd0 (.ctorInduct hcd0 h2)
+    have d1 := (ih1 hLoc ⟨hin.1, hfi, cleanSpine_drop hin.2.1.2 _⟩).2
+    rw [maskForm, maskSpine_drop] at d1
+    exact ⟨trivial, .etaConvUnderDone hcd0 h2
+      (by obtain ⟨d, p, cts, rfl_, ns, al, rs, ix, hd, hk_, hlen⟩ := h3
+          exact ⟨d, p, cts, rfl_, ns, al, rs, ix, (hSub.decl_clean _ hfi).trans hd, hk_, hlen⟩)
+      (by rw [maskSpine_length]; exact h4) d1⟩
   | spinesNil => exact ⟨trivial, .spinesNil⟩
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     refine ⟨trivial, ?_⟩

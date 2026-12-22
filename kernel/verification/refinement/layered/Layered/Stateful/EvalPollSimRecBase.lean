@@ -76,6 +76,9 @@ instance : RecModeFrame nbe.Engine.conv_pis.closure where
 instance : RecModeFrame nbe.Engine.conv_lambdas.closure where
   holds := fun nv₀ wn₀ ab₀ pr₀ c => RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ c.2.2.1
 
+instance : RecModeFrame nbe.Engine.conv_structure_eta.closure where
+  holds := fun nv₀ wn₀ ab₀ pr₀ c => RecModeFrame.holds nv₀ wn₀ ab₀ pr₀ c.2.2.2.2.2.1
+
 instance : RecModeFrame nbe.Native where
   holds := fun nv₀ _ _ _ n => n = nv₀
 
@@ -180,7 +183,8 @@ meta def recThmName (fnName : Name) : Name :=
 meta def mentionsRecTy (ty : Expr) : Bool :=
   ty.foldConsts false fun c acc =>
     acc || c == ``nbe.Engine || c == ``nbe.Native ||
-      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure
+      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure ||
+      c == ``nbe.Engine.conv_structure_eta.closure
 
 private meta def unfoldRec (e : Expr) : MetaM Expr := do
   let e := e.consumeMData.headBeta
@@ -601,11 +605,6 @@ derive_rec_mode Kernel.nbe.Engine.never_zero
 derive_rec_mode Kernel.nbe.Engine.pi_uses_binder
 derive_rec_mode Kernel.nbe.Engine.same_closure
 derive_rec_mode Kernel.nbe.Engine.same_head
-derive_rec_mode Kernel.nbe.Engine.absent_pair_loop
-derive_rec_mode Kernel.nbe.Engine.absent_pair
-derive_rec_mode Kernel.nbe.Engine.congruent_chain_loop0_loop0
-derive_rec_mode Kernel.nbe.Engine.congruent_chain_loop0
-derive_rec_mode Kernel.nbe.Engine.congruent_chain
 derive_rec_mode Kernel.nbe.Engine.apply_stuck
 derive_rec_mode Kernel.nbe.Engine.check_proj_opaque
 private noncomputable def sameOpaqueRecBody (en0 : nbe.Engine) (x y : nbe.V)

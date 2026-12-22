@@ -423,4 +423,5 @@ kinds! {
     solve_by_elim_star = "Lean.Parser.Tactic.SolveByElim.star",
     solve_by_elim_erase = "Lean.Parser.Tactic.SolveByElim.erase",
     solve_by_elim_using = "Lean.Parser.Tactic.SolveByElim.using_",
+    list_tree_lit = "listTreeLit",
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bench/ci/job.sh needs JOB | run JOB OUT: a pull request's CI job (bench/ci/pr.json's), in this checkout of the PR's merge
-# with main on a VM of its own or a container of leap-ax102's, which runs it as an unprivileged user with no credentials.
+# with main on a VM of its own or in a container, which runs it as an unprivileged user with no credentials.
 #   needs JOB     the job's Lean toolchain and the shared data it reads, as JSON: {"toolchain", "native": whether it
 #                 links the native library (then the host's native objects come along), "inputs": paths relative to
 #                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
@@ -10,7 +10,7 @@
 #                 compared with: its first parent (main), or for a merge group whose check stands for the groups ahead of
 #                 it, the first parent of the earliest of them.
 # BASELINE, when set (empty included): bench/ci/baseline.sh choose's answer for the merge's toolchain set, which the
-# runner asked for it, where the job has no network (leap-ax102's CI containers); core-tests asks itself otherwise.
+# runner asked for it, where the job has no network (a CI container); core-tests asks itself otherwise.
 # The jobs:
 #   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD) and the lowered unsafe budgets the merge
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests

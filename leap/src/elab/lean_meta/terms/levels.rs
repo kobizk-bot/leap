@@ -10,13 +10,36 @@ pub(in crate::elab::lean_meta) fn instantiate_frozen_level<C: Core>(
 }
 
 pub(in crate::elab::lean_meta) fn instantiate_frozen_level_compress<C: Core>(
-    rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, u: Ref<lean::Level>,
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    u: Ref<lean::Level>,
+    compress: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>>,
+) -> R<Obj<lean::Level>> {
+    instantiate_level_compress_go(rt, mctx, u, compress, None)
+}
+
+pub(in crate::elab::lean_meta) fn instantiate_unsynced_level_compress<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    u: Ref<lean::Level>,
+    compress: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>>,
+    needs_sync: &mut bool,
+) -> R<Obj<lean::Level>> {
+    instantiate_level_compress_go(rt, mctx, u, compress, Some(needs_sync))
+}
+
+fn instantiate_level_compress_go<C: Core>(
+    rt: &mut Rt<H<C>>,
+    mctx: Ref<lean::MetavarContext>,
+    u: Ref<lean::Level>,
     mut compress: Option<&mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>>,
+    mut needs_sync: Option<&mut bool>,
 ) -> R<Obj<lean::Level>> {
     fn visit<C: Core>(
         rt: &mut Rt<H<C>>, mctx: Ref<lean::MetavarContext>, u: Ref<lean::Level>,
         cache: &mut FxHashMap<usize, Obj<lean::Level>>,
         compress: &mut Option<&mut Vec<(Obj<lean::Name>, Obj<lean::Level>)>>,
+        needs_sync: &mut Option<&mut bool>,
     ) -> R<Obj<lean::Level>> {
         if constructors::level_bits(rt, u)? & (1 << 32) == 0 {
             return Ok(u.to_owned());
@@ -27,20 +50,27 @@ pub(in crate::elab::lean_meta) fn instantiate_frozen_level_compress<C: Core>(
                 let id = inspect_level_id(rt, v)?;
                 let value = match crate::elab::lean_meta::phm::id_value(mctx.l_assignment(), id) {
                     Some(level) => {
-                        let new = visit(rt, mctx, level, cache, compress)?;
+                        let new = visit(rt, mctx, level, cache, compress, needs_sync)?;
                         if !new.borrow().same(level) && let Some(out) = compress.as_deref_mut() {
                             out.push((id.to_owned(), new.clone()));
                         }
                         new
                     }
-                    None => u.to_owned(),
+                    None => {
+                        if let Some(flag) = needs_sync.as_deref_mut()
+                            && crate::elab::lean_meta::phm::id_value(mctx.l_decls(), id).is_none()
+                        {
+                            *flag = true;
+                        }
+                        u.to_owned()
+                    }
                 };
                 cache.insert(u.addr(), value.clone());
                 return Ok(value);
             }
             LevelView::Succ(v) => {
                 let old = v.field0(rt)?;
-                let new = visit(rt, mctx, old, cache, compress)?;
+                let new = visit(rt, mctx, old, cache, compress, needs_sync)?;
                 let value = if new.borrow().same(old) { u.to_owned() }
                     else { constructors::mk_level_succ(rt, new)? };
                 cache.insert(u.addr(), value.clone());
@@ -50,14 +80,14 @@ pub(in crate::elab::lean_meta) fn instantiate_frozen_level_compress<C: Core>(
             LevelView::Imax(v) => (true, v.field0(rt)?, v.field1(rt)?),
             LevelView::Zero | LevelView::Param(_) => unreachable!("a level containing a metavariable"),
         };
-        let a = visit(rt, mctx, lhs, cache, compress)?;
-        let b = visit(rt, mctx, rhs, cache, compress)?;
+        let a = visit(rt, mctx, lhs, cache, compress, needs_sync)?;
+        let b = visit(rt, mctx, rhs, cache, compress, needs_sync)?;
         let value = if a.borrow().same(lhs) && b.borrow().same(rhs) { u.to_owned() }
             else if imax { mk_imax(rt, a, b)? } else { mk_max(rt, a, b)? };
         cache.insert(u.addr(), value.clone());
         Ok(value)
     }
-    visit(rt, mctx, u, &mut FxHashMap::default(), &mut compress)
+    visit(rt, mctx, u, &mut FxHashMap::default(), &mut compress, &mut needs_sync)
 }
 
 /// `l = base + k`.
@@ -385,7 +415,13 @@ pub(super) fn constant_val(info: Ref<lean::ConstantInfo>) -> Ref<lean::ConstantV
 
 lean_rt::prim! {
     fn list[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateLevelParams => (e, ps, us) -> Obj<lean::Expr> {
-        instantiate_list::<C, true>(rt, e, ps.borrow(), us.borrow())
+        instantiate_list::<C, true>(rt, e, ps, us)
+    }
+}
+lean_rt::prim! {
+    /// `@[extern "lean_expr_instantiate_level_params"]`: `Expr.instantiateLevelParamsImpl`.
+    pub(in crate::elab::lean_meta) fn instantiate_level_params_ext[C: Core](rt: H<C>) for lean_rt::overrides::ExprInstantiateLevelParamsImpl => (e, ps, us) -> Obj<lean::Expr> {
+        instantiate_list::<C, true>(rt, e, ps, us)
     }
 }
 lean_rt::prim! {
@@ -396,12 +432,7 @@ lean_rt::prim! {
 lean_rt::prim! {
     fn constant_type[C: Core](rt: H<C>) for lean_rt::overrides::ConstantInfoInstantiateTypeLevelParams => (info, us) -> Obj<lean::Expr> {
         let value = constant_val(info);
-        instantiate_list::<C, true>(rt, value.type_(), value.level_params(), us.borrow())
-    }
-}
-lean_rt::prim! {
-    fn list_core[C: Core](rt: H<C>) for lean_rt::overrides::InstantiateLevelParamsCoreList => (ps, us, e) -> Obj<lean::Expr> {
-        instantiate_list::<C, true>(rt, e, ps.borrow(), us.borrow())
+        instantiate_list::<C, true>(rt, value.type_(), value.level_params(), us)
     }
 }
 lean_rt::prim! {
@@ -426,7 +457,6 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_sig(list_core_no_cache::<C>());
     rt.over_sig(constant_type::<C>());
     rt.over_sig(array::<C>());
-    rt.over_sig(list_core::<C>());
     rt.over_sig(array_core::<C>());
 }
 
@@ -447,15 +477,15 @@ mod tests {
             let mut elab = crate::elab::Elab::new(Native::new(crate::env::Store::empty(), crate::env::Env::new(Vec::new()), crate::info::Info::default()));
             layer.rt.with_test_elab(&mut elab, |rt| {
                 // Lean's own substitution throughout, for the expected terms.
-                for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_0", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParams.spec_0", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
+                for name in ["Lean.Expr.replaceNoCache._at_.Lean.Expr.instantiateLevelParamsNoCache.spec_1", "Lean.Expr.instantiateLevelParamsNoCache", "Lean.ConstantInfo.instantiateTypeLevelParams", "Lean.Expr.instantiateLevelParams", "Lean.Expr.instantiateLevelParamsArray", "Lean.Expr.instantiateLevelParamsCore._at_.Lean.Expr.instantiateLevelParamsArray.spec_0"] {
                     let f = super::super::super::fun(rt, name);
                     rt.fns[f as usize].kind = lean_rt::interp::Kind::Ir;
                     rt.fns[f as usize].host = false;
                 }
-                let fl: Fun<(Ref<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParams"); rt.typed_fn(f) };
+                let fl: Fun<(Ref<lean::Expr>, Ref<List<lean::Name>>, Ref<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParams"); rt.typed_fn(f) };
                 let fa: Fun<(Ref<lean::Expr>, Obj<Array<lean::Name>>, Obj<Array<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsArray"); rt.typed_fn(f) };
                 let fnc: Fun<(Obj<lean::Expr>, Obj<List<lean::Name>>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.Expr.instantiateLevelParamsNoCache"); rt.typed_fn(f) };
-                let fc: Fun<(Ref<lean::ConstantInfo>, Obj<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"); rt.typed_fn(f) };
+                let fc: Fun<(Ref<lean::ConstantInfo>, Ref<List<lean::Level>>), Obj<lean::Expr>> = { let f = super::super::super::fun(rt, "Lean.ConstantInfo.instantiateTypeLevelParams"); rt.typed_fn(f) };
                 let names = ["u", "v", "w"].map(Obj::<lean::Name>::of_str);
                 let mut levels = vec![Obj::<lean::Level>::zero_impl()];
                 for n in &names { levels.push(constructors::mk_level_param(n.clone())); }
@@ -493,12 +523,12 @@ mod tests {
                                 Obj::<lean::ConstantInfo>::opaque_info(Obj::<lean::OpaqueVal>::new(cv(), e.clone(), false, Obj::list_of(std::iter::empty()))),
                                 Obj::<lean::ConstantInfo>::quot_info(Obj::<lean::QuotVal>::new(cv(), 0)),
                             ] {
-                                let expected = rt.call_fn(fc, (info.borrow(), ul.clone())).unwrap();
+                                let expected = rt.call_fn(fc, (info.borrow(), ul.borrow())).unwrap();
                                 let value = constant_val(info.borrow());
                                 let actual = instantiate_list::<Native, true>(rt, value.type_(), value.level_params(), ul.borrow()).unwrap();
                                 assert!(eq(rt, actual.borrow(), expected.borrow(), true).unwrap());
                             }
-                            let expected = rt.call_fn(fl, (e.borrow(), pl.clone(), ul.clone())).unwrap();
+                            let expected = rt.call_fn(fl, (e.borrow(), pl.borrow(), ul.borrow())).unwrap();
                             let actual = instantiate_list::<Native, true>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();
                             let expected_nc = rt.call_fn(fnc, (e.clone(), pl.clone(), ul.clone())).unwrap();
                             let actual_nc = instantiate_list::<Native, false>(rt, e.borrow(), pl.borrow(), ul.borrow()).unwrap();

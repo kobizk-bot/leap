@@ -160,4 +160,27 @@ error: Expected application headed by a function constant
 example (f : Nat → Nat) (n : Nat) : f n = f n := by
   fun_induction f n
 
+@[deprecated "use countdown" (since := "2026-01-01")]
+def depCountdown : Nat → Nat → Nat
+  | 0, acc => acc
+  | n + 1, acc => depCountdown n (acc + 1)
+
+/--
+warning: `FunIndFixture.depCountdown` has been deprecated: use countdown
+-/
+#guard_msgs in
+theorem depCountdown_no_extra_warning (n acc : Nat) : depCountdown n acc = n + acc := by
+  fun_induction depCountdown n acc with
+  | case1 acc => simp
+  | case2 n acc ih => rw [ih]; omega
+
+/--
+warning: `FunIndFixture.depCountdown` has been deprecated: use countdown
+-/
+#guard_msgs in
+theorem depCountdown_cases_no_extra_warning (n acc : Nat) : depCountdown n acc ≤ n + acc := by
+  fun_cases depCountdown n acc with
+  | case1 acc => omega
+  | case2 n acc => simp [depCountdown_no_extra_warning]; omega
+
 end FunIndFixture

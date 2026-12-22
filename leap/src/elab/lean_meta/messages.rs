@@ -948,9 +948,10 @@ impl<C: Core> Elab<C> {
     }
 
     fn append_with(
-        &mut self, branch: MessageLog,
+        &mut self, mut branch: MessageLog,
         append: fn(&mut Rt<MetaHost<C>>, Obj<lean::MessageLog>, Obj<lean::MessageLog>) -> RuntimeResult<Obj<lean::MessageLog>>,
     ) -> R<()> {
+        self.messages.suppressed_kernel_refusals.append(std::mem::take(&mut branch.suppressed_kernel_refusals));
         if branch.len() == 0 && branch.lean.is_none() {
             return Ok(());
         }

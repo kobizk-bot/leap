@@ -49,7 +49,7 @@ pub unsafe extern "C" fn lean_alloc_object(sz: usize) -> O {
     let sz = sz.next_multiple_of(8);
     unsafe {
         let o = raw_alloc(sz);
-        (*o).cs_sz = u16::try_from(sz).unwrap_or(0);
+        (*o).cs_sz = std::sync::atomic::AtomicU16::new(u16::try_from(sz).unwrap_or(0));
         o
     }
 }

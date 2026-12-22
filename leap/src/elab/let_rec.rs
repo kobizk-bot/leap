@@ -191,7 +191,7 @@ impl<C: Core> Elab<C> {
                 continue;
             }
             let doc = (d.arg(0).nargs() > 0).then(|| d.arg(0).arg(0));
-            let attrs = self.elab_attr_instances(d.arg(1).arg(0).arg(1).args())?;
+            let attrs = self.elab_decl_attrs(&d.arg(1).arg(0))?;
             let decl = d.arg(2).arg(0);
             if decl.kind() == self.k.let_pat_decl {
                 return err("patterns are not allowed in 'let rec' expressions");

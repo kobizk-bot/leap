@@ -41,6 +41,14 @@ pub enum SimpArgResult {
     None,
 }
 
+/// Ordered simproc-table operation emitted by `elabSimpArgs` (`Elab/Tactic/Simp.lean:444–471`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SimprocArg {
+    Add { name: Name, post: bool },
+    Erase(Name),
+    Ext(Name),
+}
+
 /// Lean's `MkSimpContextResult`: the call's context and its arguments with what each gives.
 pub struct MkSimpContextResult {
     pub ctx: SimpCtx,
@@ -58,10 +66,10 @@ enum ResolveSimpId {
 impl<C: Core> Elab<C> {
     /// Lean's `elabSimpArgs`: the arguments `items` (`simpStar`, `simpErase`, `simpLemma` syntax) elaborated in
     /// order, a `*` enabling the erasure of hypotheses after it (`eraseLocal` from the start), then applied to `ctx`;
-    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The Lean simp and
-    /// simproc sets the arguments name are pushed on `lean_sets`, their simprocs on `lean_listed`.
+    /// unless `ignore_star`, a `*` adds the propositional hypotheses not erased (`applyStarArg`). The ordered simproc
+    /// additions, erasures, and extension pushes are recorded in `simproc_args`.
     pub(crate) fn elab_simp_args(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
-        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        simproc_args: &mut Vec<SimprocArg>) -> R<Vec<(Syntax, SimpArgResult)>> {
         // `toZetaDeltaSet`: without `zetaDelta`, the let-variables given as plain arguments, which the arguments'
         // theorems are indexed through (`withTrackingZetaDeltaSet`).
         if !ctx.cfg.zeta_delta {
@@ -87,7 +95,7 @@ impl<C: Core> Elab<C> {
             let delta = self.m.enter_zeta_delta(on, ctx.index_zeta_set.clone());
             Some((tracking, delta))
         };
-        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, lean_sets, lean_listed);
+        let result = self.elab_simp_args_core(ctx, items, erase_local, kind, ignore_star, simproc_args);
         if let Some((tracking, delta)) = zeta {
             self.m.exit_zeta_delta(delta);
             self.m.exit_zeta_tracking(tracking);
@@ -96,7 +104,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn elab_simp_args_core(&mut self, ctx: &mut SimpCtx, items: &[Syntax], erase_local: bool, kind: SimpKind, ignore_star: bool,
-        lean_sets: &mut Vec<Name>, lean_listed: &mut Vec<(Name, bool)>) -> R<Vec<(Syntax, SimpArgResult)>> {
+        simproc_args: &mut Vec<SimprocArg>) -> R<Vec<(Syntax, SimpArgResult)>> {
         let mut star = false;
         let mut args = Vec::with_capacity(items.len());
         for it in items {
@@ -139,7 +147,7 @@ impl<C: Core> Elab<C> {
                     ctx.erased_simprocs.remove(&name);
                     ctx.listed_simprocs.insert(name);
                     ctx.native_phases.insert((name, post));
-                    lean_listed.push((name, post));
+                    simproc_args.push(SimprocArg::Add { name, post });
                 }
                 SimpArgResult::Erase(o) => {
                     // A hypothesis is erased without a check (its theorem is added later, by `*`), and so is
@@ -152,13 +160,14 @@ impl<C: Core> Elab<C> {
                 }
                 &SimpArgResult::EraseSimproc(n) => {
                     ctx.erased_simprocs.insert(n);
+                    simproc_args.push(SimprocArg::Erase(n));
                 }
                 &SimpArgResult::Ext(n) => {
                     if self.m.simp_set(n).is_some() {
                         ctx.sets.push(n);
                         self.add_set_state(ctx, n);
                     }
-                    lean_sets.push(n);
+                    simproc_args.push(SimprocArg::Ext(n));
                 }
                 SimpArgResult::Star | SimpArgResult::None => {}
             }
@@ -273,11 +282,17 @@ impl<C: Core> Elab<C> {
             Ok(cs) if cs.len() == 1 && cs[0].1.is_empty() => {
                 let e = cs[0].0;
                 self.add_term_info(term, e, None, None, super::info_tree::Elaborator::Anonymous, false);
-                self.check_term_deprecation(term, e, None, true)?;
-                if let Some(c) = self.m.st_ref().const_name(e)
-                    && self.is_simproc_decl(c)?
-                {
-                    return Ok(ResolveSimpId::Simproc(c));
+                if let Some(c) = self.m.st_ref().const_name(e) {
+                    if self.is_simproc_decl(c)? {
+                        self.check_term_deprecation(term, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
+                        return Ok(ResolveSimpId::Simproc(c));
+                    }
+                    // Lean 4.37 `resolveSimpIdTheorem?`: unfolding a definition by name does not emit a deprecation warning.
+                    if !matches!(self.m.find(c).map(|ci| &ci.kind), Some(crate::env::Kind::Def { .. })) {
+                        self.check_term_deprecation(term, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
+                    }
+                } else {
+                    self.check_term_deprecation(term, e, None, crate::elab::lean_meta::DeprecationHint::Ident)?;
                 }
                 return Ok(ResolveSimpId::Expr(e));
             }
@@ -487,6 +502,9 @@ impl<C: Core> Elab<C> {
                     None
                 });
                 if let Some(i) = slot {
+                    // Lean 4.37's `DiscrTree.insertAux` forces a `.suffix` path into `.chain`/`.node`
+                    // before `insertVal` replaces an equal entry in place.
+                    trie.mark_forced(&thm.keys);
                     ctx.local[i] = thm;
                 } else {
                     ctx.local.push(thm);
@@ -603,5 +621,73 @@ mod tests {
         assert_eq!(ctx.local_post.vals(ctx.local_post.star(0).unwrap()), &[0, 1, 4]);
         assert_eq!(ctx.local_pre.vals(ctx.local_pre.star(0).unwrap()), &[3]);
         assert_eq!(ctx.local_post.vals(ctx.local_post.child(0, Key::Other).unwrap()), &[2]);
+    }
+
+    #[test]
+    fn duplicate_local_simp_proof_forces_wildcard_reduction() {
+        let mut st = Store::empty();
+        let u1 = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(u1);
+        let nat_n = st.names.of("Nat");
+        let f_n = st.names.of("f");
+        let g_n = st.names.of("g");
+        let h_n = st.names.of("h");
+        let x_n = st.names.of("x");
+        let y_n = st.names.of("y");
+        let nat_ty = st.cnst(nat_n, &[]);
+        let inner = st.pi(y_n, crate::expr::BI::Default, nat_ty, nat_ty);
+        let f_ty = st.pi(x_n, crate::expr::BI::Default, nat_ty, inner);
+        let axiom = |name, ty| crate::env::Const { name, lparams: vec![], ty, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let env = Env::new(vec![
+            axiom(nat_n, type0),
+            axiom(f_n, f_ty),
+            axiom(g_n, nat_ty),
+            axiom(h_n, nat_ty),
+        ]);
+        let mut el = Elab::new(Meta::new(st, env, Default::default()));
+        let nat_ty = el.m.st.cnst(nat_n, &[]);
+        let f_c = el.m.st.cnst(f_n, &[]);
+        let g_c = el.m.st.cnst(g_n, &[]);
+        let h_c = el.m.st.cnst(h_n, &[]);
+        let s_n = el.m.st.names.of("s");
+        let s_e = el.m.push_local(s_n, nat_ty, Some(h_c), crate::expr::BI::Default, false);
+        let s_id = el.m.fvar_id(s_e);
+        let term = el.m.st.apps(f_c, &[s_e, g_c]);
+
+        let mut ctx = SimpCtx::new(Vec::new(), Default::default());
+        let keys = vec![Key::Const(f_n, 2), Key::Star, Key::Star];
+        let mk_entry = |origin: u32| SimpEntry::Thm(LocalThm {
+            proof: LocalProof::Const(Name(1)), post: true, perm: false, rfl: false, backward_rfl: false,
+            origin: Origin::Fvar(origin), keys: keys.clone(), prio: 1000,
+        });
+
+        // First insertion: single-value `.suffix`, skips reducing `s`.
+        el.apply_simp_entry(&mut ctx, mk_entry(10));
+        let mut zset = rustc_hash::FxHashSet::default();
+        zset.insert(s_id);
+        let (res, used) = el.m.with_zeta_delta(false, zset.clone(), |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match(&ctx.local_post, term))
+        });
+        assert_eq!(res.unwrap(), vec![0]);
+        assert!(!used.contains(&s_id));
+
+        // Second insertion of the same proof replaces the single slot in place, forcing the path out of `.suffix`.
+        el.apply_simp_entry(&mut ctx, mk_entry(11));
+        assert_eq!(ctx.local.len(), 1);
+        let (res, used) = el.m.with_zeta_delta(false, zset.clone(), |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match(&ctx.local_post, term))
+        });
+        assert_eq!(res.unwrap(), vec![0]);
+        assert!(used.contains(&s_id), "forced single-slot leaf must reduce star argument");
+
+        // Same behavior through SimpMatchTree.
+        let tree = crate::meta::discr::SimpMatchTree {
+            mapped: None, added: None, local: Some(&ctx.local_post), post: true, active: &[],
+        };
+        let (res, used) = el.m.with_zeta_delta(false, zset, |m| {
+            m.with_zeta_delta_tracking(|m| m.dt_get_match_with_extra(&tree, term))
+        });
+        assert_eq!(res.unwrap().len(), 1);
+        assert!(used.contains(&s_id), "SimpMatchTree must honor forced local leaf");
     }
 }
