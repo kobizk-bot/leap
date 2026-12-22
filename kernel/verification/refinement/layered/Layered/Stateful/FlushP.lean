@@ -6764,7 +6764,7 @@ private theorem dispatch_loop1_phys_frameP
     (hreg : ∀ d ∈ dispatched.val, (∃ w, (d.handle, w) ∈ σ.handles) ∧
       ∀ w, (d.handle, w) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch w)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
+    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1
       iter s work dispatched) used rest (r, s')) :
     (∀ dVec, r = .Ok dVec →
       ActiveBatch s₀ k g batch s' dVec.val.length ∧
@@ -6791,7 +6791,7 @@ private theorem dispatch_loop1_phys_frameP
     have hu := List.append_cancel_right hcur
     subst consumed
     exact post σ σ' hq hact hwork hreg
-  erw [Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hrun
+  erw [Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1.eq_body] at hrun
   refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hrun
   intro _ args calls ih start out tail run
   rcases args with ⟨it, cur, wClos, disp⟩
@@ -6898,7 +6898,7 @@ private theorem dispatch_loop3_phys_frameP
     (hreg : ∀ d ∈ dispatched.val, (∃ w, (d.handle, w) ∈ σ.handles) ∧
       ∀ w, (d.handle, w) ∈ σ.handles → WorkRunsOK o s₀ g.rows batch w)
     (hq : SimpleReplies pureSessionProgram.closures o σ used σ')
-    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
+    (hrun : BodyRun (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1
       iter s work dispatched) used rest (r, s')) :
     (∀ dVec, r = .Ok dVec →
       ActiveBatch s₀ k g batch s' dVec.val.length ∧
@@ -6925,7 +6925,7 @@ private theorem dispatch_loop3_phys_frameP
     have hu := List.append_cancel_right hcur
     subst consumed
     exact post σ σ' hq hact hwork hreg
-  erw [Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0.eq_body] at hrun
+  erw [Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1.eq_body] at hrun
   refine Body.mutual_spec (spec := spec) _ ?_ () _ _ _ _ hrun
   intro _ args calls ih start out tail run
   rcases args with ⟨it, cur, wClos, disp⟩
@@ -7105,7 +7105,7 @@ theorem dispatch_batch_phys_frameP
     · have hD : BodyRun _ _ _ _ := (body_dite_pos hOne).symm.trans dispRun
       obtain ⟨⟨dRes, s2⟩, loopRun, retLift⟩ := hD.bind_lift
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective retLift)
-      unfold Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0 at loopRun
+      unfold Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_1 at loopRun
       exact dispatch_loop1_phys_frameP (batch := batch)
         (by simpa [alloc.vec.Vec.with_capacity] using hAct0)
         ⟨rfl, rfl, rfl⟩ (by simp [alloc.vec.Vec.with_capacity]) afterSnapLegal loopRun
@@ -7116,7 +7116,7 @@ theorem dispatch_batch_phys_frameP
       obtain ⟨_, _, hD⟩ := hD.lift_bind
       obtain ⟨⟨dRes, s2⟩, loopRun, retLift⟩ := hD.bind_lift
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective retLift)
-      unfold Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0 at loopRun
+      unfold Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_1 at loopRun
       exact dispatch_loop3_phys_frameP (batch := batch)
         (by simpa [alloc.vec.Vec.with_capacity] using hAct0)
         ⟨rfl, rfl, rfl⟩ (by simp [alloc.vec.Vec.with_capacity]) afterColLegal loopRun

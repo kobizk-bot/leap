@@ -472,9 +472,9 @@ private theorem vec_push_val {α : Type} {v v' : alloc.vec.Vec α} {x : α}
 private theorem dispatch_loop1_spec (iter : core.ops.range.Range Usize) (self : parse.Input)
     (work : parse.Input.dispatch_batch.closure_1) (dispatched : alloc.vec.Vec parse.Dispatched) :
     CoreSpec (DispatchSpec dispatched)
-      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).eval
-        (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).entry) := by
-  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_0
+      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1 iter self work dispatched).eval
+        (Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1 iter self work dispatched).entry) := by
+  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i2535383966.LeapRefinement.Host.Twin.Bodies.L009_1
   apply Body.mutual_spec (spec := fun (_ : Unit)
       (p : core.ops.range.Range Usize × parse.Input × parse.Input.dispatch_batch.closure_1 × alloc.vec.Vec parse.Dispatched) =>
       DispatchSpec p.2.2.2)
@@ -514,9 +514,9 @@ private theorem dispatch_loop1_spec (iter : core.ops.range.Range Usize) (self : 
 private theorem dispatch_loop3_spec (iter : core.ops.range.Range Usize) (self : parse.Input)
     (work : parse.Input.dispatch_batch.closure_3) (dispatched : alloc.vec.Vec parse.Dispatched) :
     CoreSpec (DispatchSpec dispatched)
-      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).eval
-        (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0 iter self work dispatched).entry) := by
-  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_0
+      ((Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1 iter self work dispatched).eval
+        (Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1 iter self work dispatched).entry) := by
+  unfold Twin.Body.Kernel.parse.Input.dispatch_loop.i777748072.LeapRefinement.Host.Twin.Bodies.L009_1
   apply Body.mutual_spec (spec := fun (_ : Unit)
       (p : core.ops.range.Range Usize × parse.Input × parse.Input.dispatch_batch.closure_3 × alloc.vec.Vec parse.Dispatched) =>
       DispatchSpec p.2.2.2)
@@ -616,7 +616,7 @@ private theorem dispatch_batch_spec (self : parse.Input) (p : Usize × Usize) (u
         obtain ⟨_, hok, hpr⟩ := bind_eq_ok hd2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpr)
         obtain ⟨rfl⟩ := Result.ok_injective hok
-        unfold Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_0 at hd1
+        unfold Twin.Body.Kernel.parse.Input.dispatch.i957972759.LeapRefinement.Host.Twin.Bodies.L009_1 at hd1
         exact dispatch_loop1_spec _ _ _ _ q a_d mid_d hd1 [] .nil
       · refine CoreSpec.lift_bind fun _ _ =>
           CoreSpec.noPool_bind (by reads_within)
@@ -629,7 +629,7 @@ private theorem dispatch_batch_spec (self : parse.Input) (p : Usize × Usize) (u
         obtain ⟨_, hok, hpr⟩ := bind_eq_ok hd2
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpr)
         obtain ⟨rfl⟩ := Result.ok_injective hok
-        unfold Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_0 at hd1
+        unfold Twin.Body.Kernel.parse.Input.dispatch.i3750508433.LeapRefinement.Host.Twin.Bodies.L009_1 at hd1
         exact dispatch_loop3_spec _ _ _ _ q a_d mid_d hd1 [] .nil
     · intro ⟨self1, dispatched⟩ mid1 out rest h2
       cases dispatched with

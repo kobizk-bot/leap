@@ -49,6 +49,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.indu
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.ind_app
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.may_have_nested_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.zero_rank_scan_ctor
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.absent_pair
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.fast_key_env_inline
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.same_opaque_atom_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.string_schema.matches_schema.closure_12.closure_1.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
@@ -65,6 +66,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.indu
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.add_typed_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.may_have_nested
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.zero_rank_scan_family_loop0_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.congruent_chain_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.same_opaque_atom
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.string_schema.matches_schema.closure_12.Insts.CoreOpsFunctionFnOnceTupleU32Bool.call_once
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.parse.Input.params_within_fast
@@ -79,6 +81,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.snap
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.declaration.identical.Input.identical_block_loop0_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.Nested.group_order
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.inductive.zero_rank_scan_family_loop0
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.congruent_chain_loop0
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.string_schema.matches_schema
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.parse.artifact.arena.read_terms_loop
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.parse.artifact.decls.read_directory
@@ -99,6 +102,7 @@ derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nati
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.native.Verifier.konst
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.native.Verifier.lit
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.native.Verifier.prop
+derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.Engine.congruent_chain
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.nbe.string_schema.supported
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.parse.Input.node
 derive_reads_for Generated LeapRefinement.Host.Generated.Bodies.L008 Kernel.parse.artifact.arena.read_terms
