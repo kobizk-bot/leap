@@ -371,7 +371,7 @@ fn of_module_roots_extend<C: Core, V: Value>(
 /// Certify every uncertified internal `PhmNode` (and its `entries` array, `PhmEntry::Ref` children,
 /// and `Trie::lazy` leaves) bottom-up into `Objects::escaped` (or `Published` if `pure`), so
 /// subsequent `ScopeOp` / attribute `copy_delta` walks stop in O(1) on every untouched HAMT subtree.
-fn certify_phm_spine<C: Core, V>(rt: &mut Rt<H<C>>, node: Ref<'_, lean::DiscrTree<V>>, pure: bool) {
+fn certify_phm_spine<C: Core, V: lean_rt::obj::Erasable>(rt: &mut Rt<H<C>>, node: Ref<'_, lean::DiscrTree<V>>, pure: bool) {
     let r = node.erase();
     if r.is_scalar() || r.is_persistent() || realize::is_certified(rt, r) {
         return;
@@ -738,8 +738,8 @@ fn build_scoped_entries<C: Core>(
             descr.to_owned(),
             lean_rt::typed::Erased,
         )?;
-        let init = env::est_value_obj(rt, out.erase(), "scoped summary initial state")?;
-        let scoped = init.borrow().field(1).to_owned();
+        let init = crate::elab::lean_meta::io_value(rt, out, "scoped summary initial state")?;
+        let scoped = init.borrow().erase().field(1).to_owned();
         if !lean_rt::obj::global_has_impure() {
             realize::certify_pure_root(rt, scoped.borrow());
         }
@@ -958,7 +958,7 @@ fn build_cached_discr_tree<C: Core, V: Value>(
 /// Register every `PhmNode`, `entries` array, `PhmEntry::Ref`, and `Trie::lazy` in a persistent
 /// (`lasting`) zygote `DiscrTree` in `Objects::persistent`, so forked lanes short-circuit every
 /// shared subtree in O(1) during `copy_graph` / `copy_delta` / `certify_escaped`.
-fn certify_persistent_phm_spine<C: Core, V>(rt: &mut Rt<H<C>>, node: Ref<'_, lean::DiscrTree<V>>) {
+fn certify_persistent_phm_spine<C: Core, V: lean_rt::obj::Erasable>(rt: &mut Rt<H<C>>, node: Ref<'_, lean::DiscrTree<V>>) {
     let r = node.erase();
     if r.is_scalar() || realize::is_certified(rt, r) {
         return;

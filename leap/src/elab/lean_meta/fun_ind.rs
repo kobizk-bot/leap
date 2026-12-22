@@ -104,6 +104,23 @@ fn decode_fun_ind_info<C: Core>(rt: &mut Rt<MetaHost<C>>, opt: Ref<'_>) -> R<Opt
     Ok(Some(FunIndInfo { fun_name, induct_name, level_mask, params }))
 }
 
+fn fun_ind_info_lean_fallback<C: Core>(
+    rt: &mut Rt<MetaHost<C>>,
+    ext_ref: Ref<'_>,
+    env: Obj,
+    lean_name: Obj<lean::Name>,
+) -> R<Option<Obj>> {
+    let Some(find_fn) = rt.find_str("Lean.MapDeclarationExtension.find?._redArg") else { return Ok(None) };
+    let async_mode = ext_ref.field(0).field(2).to_owned();
+    rt.call_ir_values(find_fn, vec![
+        Value::Obj(ext_ref.to_owned()),
+        Value::Obj(env),
+        Value::Obj(lean_name.erase()),
+        Value::Obj(async_mode),
+        Value::Scalar(0),
+    ]).map(Some)
+}
+
 impl<C: Core> crate::elab::Elab<C> {
     /// Look up `induct_name` in Lean's `Lean.Meta.funIndInfoExt` (`getFunIndInfoForInduct?`),
     /// reading imported `.olean` entries natively without entering Lean bytecode where possible.
@@ -127,15 +144,10 @@ impl<C: Core> crate::elab::Elab<C> {
             let opt = match env::map_decl_ext_find(rt, ext_ref, checked, lean_name.borrow().erase())? {
                 Some(opt) => opt,
                 None => {
-                    let Some(find_fn) = rt.find_str("Lean.MapDeclarationExtension.find?._redArg") else { return Ok(None) };
-                    let async_mode = ext_ref.field(0).field(2).to_owned();
-                    rt.call_ir_values(find_fn, vec![
-                        Value::Obj(ext_ref.to_owned()),
-                        Value::Obj(env.into_obj()),
-                        Value::Obj(lean_name.erase()),
-                        Value::Obj(async_mode),
-                        Value::Scalar(0),
-                    ])?
+                    let Some(opt) = fun_ind_info_lean_fallback(rt, ext_ref, env.into_obj(), lean_name)? else {
+                        return Ok(None);
+                    };
+                    opt
                 }
             };
             decode_fun_ind_info(rt, opt.borrow())
@@ -186,6 +198,9 @@ impl<C: Core> crate::elab::Elab<C> {
             super::boundary::decl_ngen_from_core(&mut rt.host, csref.borrow())?;
             let final_state = csref.borrow().get_owned();
             super::advance_macro_scope(final_state.borrow().next_macro_scope())?;
+            if let Some(cell) = rt.host.core_state() {
+                super::frame::give_macro_scope(rt, cell.borrow())?;
+            }
             super::frame::finish_environment(rt, &env0, final_state.borrow().env(), epoch0)?;
             super::messages::finish_core(rt, initial, csref.borrow())?;
             let res = match out.borrow().view() {
@@ -204,5 +219,74 @@ impl<C: Core> crate::elab::Elab<C> {
         super::state::resume(rt, caller);
         drop(meta);
         result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::elab::Elab;
+    use crate::env::{Env, Store};
+    use crate::info::Info;
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+    fn lean_fallback_finds_and_decodes_fun_ind_info() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            type Native = crate::meta::Meta;
+            super::super::set_imports(&["Lean".into()]);
+            let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+            let mut elab = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+            layer.rt.with_test_elab(&mut elab, |rt| {
+                let f = rt.find_str("Lean.Meta.funIndInfoExt").expect("funIndInfoExt");
+                let ext_ref = rt.call_values(f, Vec::new()).unwrap().persist();
+                // Construct a non-engine Lean environment so `env::map_decl_ext_find` hits `Lookup::Lean` (`Ok(None)`),
+                // then insert a `FunIndInfo` entry into `funIndInfoExt` via Lean's `MapDeclarationExtension.insert`
+                // and verify `fun_ind_info_lean_fallback` + `decode_fun_ind_info` round-trips both present and absent entries.
+                let mk_empty = rt.find_str("Lean.mkEmptyEnvironment").expect("mkEmptyEnvironment");
+                let out = rt.call_ir_values(mk_empty, vec![Value::Scalar(0), Value::Scalar(0)]).unwrap();
+                let lean_env = out.borrow().field(0).to_owned();
+                let fun_name = Obj::<lean::Name>::of_str("FunIndFallbackTest.f");
+                let induct_name = Obj::<lean::Name>::of_str("FunIndFallbackTest.f.induct");
+                let absent = Obj::<lean::Name>::of_str("FunIndFallbackTest.absent");
+                assert!(
+                    env::map_decl_ext_find(rt, ext_ref, env::Env::of(lean_env.borrow()).unwrap(), induct_name.borrow().erase())
+                        .unwrap()
+                        .is_none(),
+                    "non-engine env must take the Lookup::Lean fallback"
+                );
+                let fb_absent = fun_ind_info_lean_fallback(rt, ext_ref, lean_env.clone(), absent)
+                    .unwrap()
+                    .expect("find?._redArg present");
+                assert!(decode_fun_ind_info(rt, fb_absent.borrow()).unwrap().is_none());
+
+                let mask = Obj::array([Obj::scalar(1), Obj::scalar(0)].into_iter());
+                let params = Obj::array([Obj::scalar(0), Obj::scalar(1), Obj::scalar(2)].into_iter());
+                let info_obj = Obj::ctor(0, [fun_name.erase(), induct_name.clone().erase(), mask, params], 0);
+                let insert_fn = rt.find_str("Lean.MapDeclarationExtension.insert._redArg").expect("MapDeclarationExtension.insert._redArg");
+                let lean_env = rt.call_ir_values(insert_fn, vec![
+                    Value::Obj(ext_ref.to_owned()),
+                    Value::Obj(lean_env),
+                    Value::Obj(induct_name.clone().erase()),
+                    Value::Obj(info_obj),
+                    Value::Scalar(0),
+                ]).unwrap();
+                assert!(
+                    env::map_decl_ext_find(rt, ext_ref, env::Env::of(lean_env.borrow()).unwrap(), induct_name.borrow().erase())
+                        .unwrap()
+                        .is_none(),
+                    "populated non-engine env must still take the Lookup::Lean fallback"
+                );
+                let fb_hit = fun_ind_info_lean_fallback(rt, ext_ref, lean_env, induct_name)
+                    .unwrap()
+                    .expect("find?._redArg present");
+                let decoded = decode_fun_ind_info(rt, fb_hit.borrow()).unwrap().expect("decoded FunIndInfo");
+                let names = &rt.elab().m.st_ref().names;
+                assert_eq!(names.display(decoded.fun_name), "FunIndFallbackTest.f");
+                assert_eq!(names.display(decoded.induct_name), "FunIndFallbackTest.f.induct");
+                assert_eq!(decoded.level_mask, vec![true, false]);
+                assert_eq!(decoded.params, vec!["dropped", "param", "target"]);
+            });
+        }).unwrap().join().unwrap();
     }
 }

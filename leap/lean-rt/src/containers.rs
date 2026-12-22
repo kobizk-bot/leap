@@ -33,8 +33,8 @@ impl<'a, C: Container> Ref<'a, C> {
     /// Whether `markLinear` marked the value (or the value it was copied from).
     #[inline(always)]
     pub fn is_marked_linear(self) -> bool {
-        checked(self.erase(), C::KIND);
-        self.erase().linear_mark_set()
+        checked(self.erase_any(), C::KIND);
+        self.erase_any().linear_mark_set()
     }
 }
 
@@ -65,7 +65,7 @@ impl<T> Obj<Array<T>> {
     /// check reports.
     #[inline]
     pub fn reserve(self, extra: usize) -> Self {
-        checked(self.borrow().erase(), ARRAY);
+        checked(self.borrow().erase_any(), ARRAY);
         self.array_reserve(extra)
     }
     /// The elements of the array, made exclusive, to update in place.
@@ -210,6 +210,8 @@ pub struct ScalarArray<E>(PhantomData<fn() -> E>);
 pub type ByteArray = ScalarArray<u8>;
 pub type FloatArray = ScalarArray<f64>;
 
+impl<E> Erasable for ScalarArray<E> {}
+
 impl<E: Elem> Container for ScalarArray<E> {
     const KIND: u8 = SCALAR_ARRAY;
     fn unshared(a: Obj<Self>) -> Obj<Self> {
@@ -293,6 +295,8 @@ impl<E: Elem> Obj<ScalarArray<E>> {
 /// `Int`: a boxed `i32` when small, else a big number.
 pub enum Int {}
 
+impl Erasable for Int {}
+
 impl<'a> Ref<'a, Int> {
     /// The number when it is small (a boxed scalar).
     #[inline(always)]
@@ -326,6 +330,9 @@ impl Obj<Int> {
 pub enum Float {}
 /// A `Float32` in a boxed position: a constructor with no object fields and 4 scalar bytes.
 pub enum Float32 {}
+
+impl Erasable for Float {}
+impl Erasable for Float32 {}
 
 /// Under `rc-check`, that `o` is a boxed scalar of `n` bytes.
 #[inline(always)]
@@ -396,6 +403,8 @@ pub trait ExternalKind: Sized + 'static {
 /// A Lean external object owning a `T`, which is dropped when the object is released.
 pub struct External<T>(PhantomData<T>);
 
+impl<T> Erasable for External<T> {}
+
 impl<T: ExternalKind> Obj<External<T>> {
     /// A new object owning `value`.
     pub fn new(value: T) -> Self {
@@ -457,7 +466,7 @@ impl<'a, U> Ref<'a, U> {
     /// The value as an external object of `T`'s kind, if it is one.
     #[inline(always)]
     pub fn external<T: ExternalKind>(self) -> Option<Ref<'a, External<T>>> {
-        let (kind, _) = self.erase().external_word()?;
+        let (kind, _) = self.erase_any().external_word()?;
         // SAFETY: an external object whose kind word matches `T::KIND`.
         (kind == T::KIND).then(|| unsafe { self.cast() })
     }
