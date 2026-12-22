@@ -73,11 +73,12 @@ needs() {
       # another Lean core than theirs the sets of its core. Until the toolchain set has arrived (the first round) none.
       local set=$scratch/deps/leap/$(lmkey) choice=
       mapfile -t paths < <(printf '%s\n' "${paths[@]}" | grep -vx 'deps/comppoly\|deps/compstark\|deps/aeneas')
-      rm -f "$HOME/.ci/baseline"
+      rm -f "$HOME/.ci/baseline" || { echo "job.sh: removing ~/.ci/baseline failed" >&2; exit 1; }
       if [ -s "$set/modules.txt" ]; then
-        choice=$(bash bench/ci/baseline.sh choose "$set")
+        choice=$(bash bench/ci/baseline.sh choose "$set") ||
+          { echo "job.sh: choosing the projects' baseline failed (bench/ci/baseline.sh choose)" >&2; exit 1; }
         if [ -n "$choice" ]; then
-          echo "$choice" > "$HOME/.ci/baseline"
+          echo "$choice" > "$HOME/.ci/baseline" || { echo "job.sh: recording the baseline in ~/.ci/baseline failed" >&2; exit 1; }
         else
           paths+=(deps/comppoly deps/compstark deps/aeneas)
           mapfile -t -O "${#paths[@]}" paths < <(by_core comppoly compstark aeneas)
