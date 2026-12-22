@@ -1278,8 +1278,8 @@ fn an_unwritable_cache_folder_is_a_plain_error() {
     fs::write(app.join("lean-toolchain"), concat!(env!("LEAN_TOOLCHAIN"), "\n")).unwrap();
     fs::write(app.join("lakefile.toml"), "name = \"app\"\ndefaultTargets = [\"App\"]\n[[lean_lib]]\nname = \"App\"\n").unwrap();
     fs::write(app.join("App.lean"), "def one := 1\n").unwrap();
-    let run = |args: &[&str]| {
-        let mut command = Command::new(&leap);
+    let run = |program: &std::path::Path, args: &[&str]| {
+        let mut command = Command::new(program);
         command.env("HOME", &leap_home).env("ELAN_HOME", &elan).env("LEAP_TOOLCHAIN", toolchain_set())
             .env("LEAP_BUILD_CACHE", run_cache()).env("LAKE_NO_CACHE", "1").env_remove("XDG_CACHE_HOME")
             .env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH").current_dir(&app).args(args);
@@ -1296,11 +1296,11 @@ fn an_unwritable_cache_folder_is_a_plain_error() {
     let startup = cache.join("startup");
     fs::create_dir(&startup).unwrap();
     fs::set_permissions(&startup, fs::Permissions::from_mode(0o500)).unwrap();
-    refused(run(&["build"]), &startup);
+    refused(run(&leap, &["build"]), &startup);
     fs::set_permissions(&startup, fs::Permissions::from_mode(0o700)).unwrap();
 
     let native = cache.join("native");
     fs::remove_file(&native).unwrap();
     symlink(root.join("missing"), &native).unwrap();
-    refused(run(&["native-env", "--cache"]), &native);
+    refused(run(std::path::Path::new(env!("CARGO_BIN_EXE_leap-elab")), &["native-env", "--cache"]), &native);
 }
