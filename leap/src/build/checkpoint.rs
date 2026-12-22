@@ -1591,13 +1591,17 @@ struct PendingKernelRestage {
     ws_staging: Option<super::cache::WsKernelStaging>,
 }
 
-fn staged_tmp_path(dest: &Path, worker_pid: u32) -> PathBuf {
+pub(super) fn staged_tmp_path(dest: &Path, worker_pid: u32) -> PathBuf {
     let mut s = dest.as_os_str().to_os_string();
     s.push(format!(".{worker_pid}.tmp"));
     PathBuf::from(s)
 }
 
 impl PendingKernelRestage {
+    fn progress(&self) -> super::driver::ImageWrite<'_> {
+        super::driver::ImageWrite { image: &self.image, worker_pid: self.worker_pid }
+    }
+
     fn cleanup(&self) {
         let _ = fs::remove_file(staged_tmp_path(&self.image, self.worker_pid));
         let _ = fs::remove_file(self.image.with_extension("err"));
@@ -1605,29 +1609,27 @@ impl PendingKernelRestage {
     }
 }
 
-/// Detached workspace-prefix `StartWriteImage` handle that overlaps with single-module in-process elaboration.
-pub(super) struct DetachedWsKernelRestage(Option<PendingKernelRestage>);
+/// Keep the staging directory and its lease alive until the writer finishes or the kernel exits.
+pub(super) struct DetachedKernelRestage(PendingKernelRestage);
 
-impl DetachedWsKernelRestage {
-    pub(super) fn finish(
-        mut self,
+impl DetachedKernelRestage {
+    pub(super) fn finish_workspace(
+        self,
         kernel: &mut Option<crate::kernel::worker::BuildKernel>,
         artifacts: &super::artifacts::Artifacts,
-    ) {
-        let Some(pending) = self.0.take() else { return };
-        let err_path = pending.image.with_extension("err");
-        loop {
-            output::check();
-            if output::skip_cache_writes() { break; }
-            let alive = kernel.as_mut()
-                .is_some_and(|k| k.worker_pid() == Some(pending.worker_pid) && k.alive());
-            if pending.image.exists() || err_path.exists() || !alive {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        out: &Path,
+    ) -> Option<Self> {
+        let pending = &self.0;
+        // A temporary write or a stalled dependency write only needs cleanup after shutdown.
+        let Some(KernelCacheTarget::Workspace { cache_source, cache_key, dep_end, prefix_artifacts, manifest }) = &pending.cache_target else {
+            return Some(self);
+        };
+        if !pending.progress().wait(kernel, out) {
+            return Some(self);
         }
+        let err_path = pending.image.with_extension("err");
         if pending.image.exists() {
-            if !output::skip_cache_writes() && let Some(KernelCacheTarget::Workspace { cache_source, cache_key, dep_end, prefix_artifacts, manifest }) = &pending.cache_target
+            if !output::skip_cache_writes()
                 && validate_ws_sections_for_capture(&pending.snapshot_sections, *dep_end, prefix_artifacts, manifest, artifacts)
             {
                 if let Err(e) = publish_ws_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections, manifest) {
@@ -1638,15 +1640,13 @@ impl DetachedWsKernelRestage {
             let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
             output::cache_failure(&pending.image, msg);
         }
-        pending.cleanup();
+        None
     }
 }
 
-impl Drop for DetachedWsKernelRestage {
+impl Drop for DetachedKernelRestage {
     fn drop(&mut self) {
-        if let Some(k) = self.0.take() {
-            k.cleanup();
-        }
+        self.0.cleanup();
     }
 }
 
@@ -1661,11 +1661,7 @@ struct PendingFileRestage {
 
 impl Drop for Zygote<'_> {
     fn drop(&mut self) {
-        for helper in [self.pending_simp_restage.take(), self.pending_inst_restage.take()].into_iter().flatten() {
-            leap_sys::process::kill_and_reap(helper.pid);
-            let _ = fs::remove_file(helper.path.with_extension("tmp"));
-            let _ = fs::remove_file(&helper.path);
-        }
+        self.stop_file_restages();
         if let Some(k) = self.pending_kernel_restage.take() {
             k.cleanup();
         }
@@ -3982,7 +3978,7 @@ impl<'a> Zygote<'a> {
         if let Some(res) = self.cx.e.m.with_live_kernel(|kernel| kernel.drain_ready()) {
             res.unwrap_or_else(|e| panic!("zygote kernel import failed: {e}"));
         }
-        if self.pending_dep_write.as_ref().is_some_and(|w| w.is_done(&mut self.cx.e.m.kernel)) {
+        if self.pending_dep_write.as_ref().is_some_and(|w| w.progress().is_done(&mut self.cx.e.m.kernel)) {
             let dep_write = self.pending_dep_write.take().unwrap();
             dep_write.finish(&mut self.cx.e.m.kernel);
         }
@@ -4676,10 +4672,12 @@ impl<'a> Zygote<'a> {
         if !at_shutdown && self.dep_kernel_cache.is_some() && !self.dep_kernel_boundary_done {
             return;
         }
-        if self.cx.e.m.kernel.as_mut().is_some_and(|k| k.has_retired_alive()) {
+        // A retiring worker only limits concurrent lane dispatch and worker swaps.
+        // At shutdown the current worker writes its own snapshot without a swap.
+        if !ws_capture_worker_ready(at_shutdown, || self.cx.e.m.kernel.as_mut().unwrap().has_retired_alive()) {
             return;
         }
-        if self.pending_dep_write.as_ref().is_some_and(|w| w.is_done(&mut self.cx.e.m.kernel)) {
+        if self.pending_dep_write.as_ref().is_some_and(|w| w.progress().is_done(&mut self.cx.e.m.kernel)) {
             let dep_write = self.pending_dep_write.take().unwrap();
             dep_write.finish(&mut self.cx.e.m.kernel);
         }
@@ -4832,76 +4830,58 @@ impl<'a> Zygote<'a> {
     /// Wait for an in-flight dependency-boundary `StartWriteImage` at build shutdown and publish it directly
     /// without spawning a replacement kernel worker.
     fn finish_pending_dep_kernel_restage(&mut self) -> bool {
-        if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Dep { .. }))) {
-            return false;
+        let Some(pending) = &self.pending_kernel_restage else { return false };
+        let Some(KernelCacheTarget::Dep { cache_source, cache_key, manifest }) = &pending.cache_target else { return false };
+        if !pending.progress().wait(&mut self.cx.e.m.kernel, &self.cx.out) {
+            return true;
         }
-        self.finish_pending_cached_kernel_restage();
-        true
-    }
-
-    /// Start (if eligible) and detach an in-flight workspace-prefix `StartWriteImage` so single-module
-    /// in-process elaboration runs concurrently with the kernel worker's background write thread and publishes
-    /// the image once elaboration finishes.
-    pub(super) fn start_and_detach_ws_kernel_restage(&mut self) -> Option<DetachedWsKernelRestage> {
-        if self.pending_kernel_restage.is_none() {
-            self.try_capture_ws_kernel_image_inner(true, false);
-        }
-        if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
-            return None;
-        }
-        self.pending_kernel_restage.take().map(|p| DetachedWsKernelRestage(Some(p)))
-    }
-
-    /// Wait for an in-flight workspace-prefix `StartWriteImage` at build shutdown (or start one if enough
-    /// workspace modules settled without an earlier trigger) and publish it.
-    pub(super) fn finish_pending_ws_kernel_restage(&mut self) {
-        if self.pending_kernel_restage.is_none() {
-            self.try_capture_ws_kernel_image_inner(true, false);
-        }
-        if !self.pending_kernel_restage.as_ref().is_some_and(|p| matches!(p.cache_target, Some(KernelCacheTarget::Workspace { .. }))) {
-            return;
-        }
-        self.finish_pending_cached_kernel_restage();
-    }
-
-    fn finish_pending_cached_kernel_restage(&mut self) {
-        while let Some(pending) = &self.pending_kernel_restage {
-            output::check();
-            if output::skip_cache_writes() { break; }
-            let err_path = pending.image.with_extension("err");
-            let alive = self.cx.e.m.kernel.as_mut()
-                .is_some_and(|k| k.worker_pid() == Some(pending.worker_pid) && k.alive());
-            if pending.image.exists() || err_path.exists() || !alive {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        let pending = self.pending_kernel_restage.take().unwrap();
         let err_path = pending.image.with_extension("err");
         if pending.image.exists() {
-            match &pending.cache_target {
-                _ if output::skip_cache_writes() => {}
-                Some(KernelCacheTarget::Dep { cache_source, cache_key, manifest }) => {
-                    if validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
-                        if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections, manifest.as_ref()) {
-                            output::cache_failure(&super::cache::cache_root(cache_source).join(cache_key), e);
-                        }
-                    }
+            if !output::skip_cache_writes() && validate_dep_sections(&pending.snapshot_sections, self.layout.dep_end, &self.cx.artifacts) {
+                if let Err(e) = publish_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections, manifest.as_ref()) {
+                    output::cache_failure(&super::cache::cache_root(cache_source).join(cache_key), e);
                 }
-                Some(KernelCacheTarget::Workspace { cache_source, cache_key, dep_end, prefix_artifacts, manifest }) => {
-                    if validate_ws_sections_for_capture(&pending.snapshot_sections, *dep_end, prefix_artifacts, manifest, &self.cx.artifacts) {
-                        if let Err(e) = publish_ws_kernel_image_file(cache_source, cache_key, &pending.image, &pending.snapshot_sections, manifest) {
-                            output::cache_failure(&super::cache::ws_kernel_root(cache_source).join(cache_key), e);
-                        }
-                    }
-                }
-                None => {}
             }
         } else if err_path.exists() {
             let msg = fs::read_to_string(&err_path).unwrap_or_else(|_| "unknown error".into());
             output::cache_failure(&pending.image, msg);
         }
-        pending.cleanup();
+        self.pending_kernel_restage.take().unwrap().cleanup();
+        true
+    }
+
+    /// The caller can overlap a workspace write with single-module elaboration. Any
+    /// unfinished write stays with the caller across zygote teardown.
+    pub(super) fn detach_kernel_restage(&mut self, allow_capture: bool) -> Option<DetachedKernelRestage> {
+        if allow_capture && self.pending_kernel_restage.is_none() {
+            self.try_capture_ws_kernel_image_inner(true, false);
+        }
+        self.pending_kernel_restage.take().map(DetachedKernelRestage)
+    }
+
+    fn stop_file_restages(&mut self) {
+        for helper in [self.pending_simp_restage.take(), self.pending_inst_restage.take()].into_iter().flatten() {
+            leap_sys::process::kill_and_reap(helper.pid);
+            let _ = fs::remove_file(helper.path.with_extension("tmp"));
+            let _ = fs::remove_file(&helper.path);
+        }
+    }
+
+    /// Once the last lane has exited, the zygote will never use another compacted table
+    /// or switch kernel workers. Free the writer for a final workspace capture without
+    /// promoting a temporary restage that can omit the last modules.
+    pub(super) fn prepare_final_capture(&mut self) {
+        if output::skip_cache_writes() || self.exact_all || self.ws_kernel_capture.as_ref().is_none_or(|c| c.started) {
+            return;
+        }
+        self.stop_file_restages();
+        if let Some(p) = &self.pending_kernel_restage
+            && p.cache_target.is_none()
+        {
+            if p.progress().wait(&mut self.cx.e.m.kernel, &self.cx.out) && p.image.exists() {
+                self.pending_kernel_restage.take().unwrap().cleanup();
+            }
+        }
     }
 
     /// When this build completed a contiguous canonical-order dependency set (`layout.deps..dep_end`),
@@ -8717,6 +8697,13 @@ mod stand_in_validation_tests {
     }
 
     #[test]
+    fn ws_capture_waits_for_retirement_only_during_dispatch() {
+        assert!(!ws_capture_worker_ready(false, || true));
+        assert!(ws_capture_worker_ready(false, || false));
+        assert!(ws_capture_worker_ready(true, || panic!("final capture does not swap workers")));
+    }
+
+    #[test]
     fn ws_capture_refuses_worker_swap_while_preinstalled_modules_remain_unverified() {
         let large_replayed = 256 << 20;
         // Partial-image capture with unverified preinstalled modules still pending must never swap workers
@@ -9056,7 +9043,7 @@ mod stand_in_validation_tests {
     }
 
     #[test]
-    fn pending_kernel_restage_cleanup_removes_nested_staged_tmp_files() {
+    fn ws_capture_defers_staging_cleanup_until_the_writer_stops() {
         let dir = std::env::temp_dir().join(format!("leap-pending-restage-clean-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -9079,7 +9066,9 @@ mod stand_in_validation_tests {
             swap_worker: false,
             ws_staging: None,
         };
-        pending.cleanup();
+        let guard = DetachedKernelRestage(pending);
+        assert!(nested_image_tmp.exists());
+        drop(guard);
         for p in [&image, &nested_image_tmp, &err_file] {
             assert!(!p.exists(), "cleanup must remove {}", p.display());
         }
@@ -9412,6 +9401,10 @@ fn module_on_stand_ins_with(
     }
     memo[j] = Some(v);
     v
+}
+
+fn ws_capture_worker_ready(at_shutdown: bool, retiring: impl FnOnce() -> bool) -> bool {
+    at_shutdown || !retiring()
 }
 
 /// Whether an asynchronous workspace-prefix image capture may swap the live kernel worker (draining
