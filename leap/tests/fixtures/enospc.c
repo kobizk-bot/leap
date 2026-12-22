@@ -66,6 +66,15 @@ int link(const char *from, const char *to) {
     return syscall(SYS_link, from, to);
 }
 
+// Rust's std::fs::hard_link calls linkat.
+int linkat(int from_dir, const char *from, int to_dir, const char *to, int flags) {
+    if (bundle_artifact(to)) {
+        errno = EXDEV;
+        return -1;
+    }
+    return syscall(SYS_linkat, from_dir, from, to_dir, to, flags);
+}
+
 static int full_fd(int fd) {
     char link[64], path[4096];
     snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
