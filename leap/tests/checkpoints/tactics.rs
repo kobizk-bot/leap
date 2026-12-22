@@ -814,3 +814,10 @@ fn match_cond_eq_simp_if_state_matches_stock() {
 fn fun_induction_cases_matches_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/fun_induction_cases.lean"))]);
 }
+
+/// Realizing functional induction and cases principles for imported `.olean` recursive definitions
+/// via `Lean.Meta.getFunInduct?` matches stock Lean.
+#[test]
+fn fun_induction_imported_realize_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/fun_induction_imported_realize.lean"))]);
+}
