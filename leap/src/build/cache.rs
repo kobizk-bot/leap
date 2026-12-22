@@ -247,6 +247,11 @@ impl Lease {
         Self { path, file: Some(file), writer: None, maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() }
     }
 
+    /// Whether this lease points at an immutable bundled/read-only snapshot (`file` is `None`).
+    pub(crate) fn is_bundled(&self) -> bool {
+        self.file.is_none()
+    }
+
     /// Acquire a read-only lease on a complete snapshot bundled in `<root>/programs/snapshots` or
     /// `$LEAP_TOOLCHAIN/snapshots`, without writing into `~/.cache/leap/snapshots`.
     /// Skipped when `LEAP_BUILD_CACHE` isolates a test run's cache.
