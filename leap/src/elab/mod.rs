@@ -3190,20 +3190,14 @@ impl<C: Core> Elab<C> {
     /// The realizations among the module's constants that the environment Lean code goes on with left (`held`): their
     /// entries leave the module's lists until a request replays them into the module's environment. The record
     /// layers leave with the selected environment independently of the constant lists.
-    pub(in crate::elab) fn hold_realizations(&mut self, held: &[Name]) -> R<()> {
-        let mut retract = Vec::new();
+    pub(in crate::elab) fn hold_realizations(&mut self, held: &[Name]) {
         for &n in held {
-            self.hold_realization(n, &mut retract);
+            self.hold_realization(n);
         }
-        if !retract.is_empty() {
-            self.m.engine().kernel_pending.retain(|n| !retract.contains(n));
-            self.m.retract_declarations(&retract)?;
-        }
-        Ok(())
     }
 
     /// Realization `n`, made on a branch the module's environment left, leaves the module's lists and stays held.
-    fn hold_realization(&mut self, n: Name, retract: &mut Vec<Name>) {
+    fn hold_realization(&mut self, n: Name) {
         if self.branch_realized.remove(&n) {
             self.unlinted_realizations.remove(&n);
             self.realized_undo.push(RealizationUndo {
@@ -3224,10 +3218,6 @@ impl<C: Core> Elab<C> {
             inlines: self.inline_marks.extract_if(.., |m| m.0 == n).collect(),
             implementations: self.implemented_by.extract_if(.., |m| m.0 == n).collect(),
         };
-        // An imported installation adopted by this module stays checked.
-        if !held.consts.is_empty() && self.m.module_of(n).is_none() {
-            retract.push(n);
-        }
         if !held.aux_decls.is_empty() {
             self.m.retract_pending_decide(&[n]);
         }
