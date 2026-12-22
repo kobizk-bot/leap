@@ -1051,7 +1051,7 @@ fn build_with(
     let mut learned_prefix = None;
     let mut in_process_single = false;
     let mut single_failed = false;
-    let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
+    let mut deferred_restage: Option<super::checkpoint::DetachedKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         let dep_toolchain_len = set.layers.map_or(layout.deps, |l| l.toolchain);
@@ -1145,7 +1145,7 @@ fn build_with(
             if only_k >= layout.dep_end && can_save_dep_kernel {
                 zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
             }
-            deferred_ws_restage = zygote.start_and_detach_ws_kernel_restage();
+            deferred_restage = zygote.detach_kernel_restage(true);
             deferred_dep_write = zygote.take_pending_dep_write();
             _fallback_dep_lease = zygote.take_fallback_dep_lease();
             drop(zygote);
@@ -1189,21 +1189,21 @@ fn build_with(
                 if code == 0 && can_save_dep_kernel {
                     zygote.save_dependency_kernel_image(&set_hashes, dep_toolchain_len, cache_source, layout.dep_end);
                 }
-                if code == 0 {
-                    deferred_dep_write = zygote.finish_pending_dep_write();
-                    if deferred_dep_write.is_none() {
-                        zygote.finish_pending_ws_kernel_restage();
-                    }
+                deferred_dep_write = if code == 0 {
+                    zygote.finish_pending_dep_write()
                 } else {
-                    deferred_dep_write = zygote.take_pending_dep_write();
-                    if deferred_dep_write.is_none() {
-                        zygote.finish_pending_ws_kernel_restage();
-                    }
+                    zygote.take_pending_dep_write()
+                };
+                if code == 0 && deferred_dep_write.is_none() {
+                    zygote.prepare_final_capture();
                 }
+                let restage = zygote.detach_kernel_restage(deferred_dep_write.is_none());
                 crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
                 _fallback_dep_lease = zygote.take_fallback_dep_lease();
                 drop(zygote);
+                let unsettled = restage.and_then(|write| write.finish_workspace(&mut cx.e.m.kernel, &cx.artifacts, top_out));
                 drop(cx.e.m.kernel.take());
+                drop(unsettled);
                 drop(deferred_dep_write.take());
                 std::mem::forget(cx);
                 return Some(code);
@@ -1823,9 +1823,8 @@ fn build_with(
     if recovery::in_lane() && let (Some(path), Some(m)) = (super::census::file(), &built_module) {
         super::census::append(&path, &cx.e.m, &cx.ps, "lane", m);
     }
-    if let Some(restage) = deferred_ws_restage.take() {
-        restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
-    }
+    let unsettled_restage = deferred_restage.take()
+        .and_then(|write| write.finish_workspace(&mut cx.e.m.kernel, &cx.artifacts, top_out));
     let unsettled_dep_write = if single_failed {
         deferred_dep_write.take()
     } else {
@@ -1836,13 +1835,15 @@ fn build_with(
         std::mem::forget(cx);
     } else if !profiling {
         // The process ends here and the OS reclaims its memory: only shut its kernel worker down rather than walk
-        // and free the loaded environment. Shut the worker down before dropping any still-staging dep write so no
+        // and free the loaded environment. Shut the worker down before dropping any unfinished image write so no
         // background thread races with staging directory removal.
         drop(cx.e.m.kernel.take());
+        drop(unsettled_restage);
         drop(unsettled_dep_write);
         std::mem::forget(cx);
     } else {
         drop(cx);
+        drop(unsettled_restage);
         drop(unsettled_dep_write);
     }
     drop(memory);
@@ -3057,9 +3058,14 @@ pub(super) struct DetachedDepKernelWrite {
 }
 
 /// Allow for in-memory encoding and the final sync of a multi-gigabyte file between visible writes.
-const DEP_WRITE_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+const IMAGE_WRITE_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-impl DetachedDepKernelWrite {
+pub(super) struct ImageWrite<'a> {
+    pub(super) image: &'a Path,
+    pub(super) worker_pid: u32,
+}
+
+impl ImageWrite<'_> {
     fn is_done_with_alive(&self, alive: bool) -> bool {
         self.image.exists() || self.image.with_extension("err").exists() || !alive
     }
@@ -3075,9 +3081,7 @@ impl DetachedDepKernelWrite {
         mut is_done: impl FnMut(&Self) -> bool,
         mut poll: impl FnMut() -> std::time::Duration,
     ) -> bool {
-        // snapshot::write_bootstrap streams into <destination>.<worker pid>.tmp before renaming.
-        let mut tmp = self.image.as_os_str().to_owned();
-        tmp.push(format!(".{}.tmp", self.worker_pid));
+        let tmp = super::checkpoint::staged_tmp_path(self.image, self.worker_pid);
         let mut bytes = 0;
         let mut last_growth = std::time::Duration::ZERO;
         loop {
@@ -3088,22 +3092,17 @@ impl DetachedDepKernelWrite {
             if let Ok(meta) = std::fs::metadata(&tmp) && meta.len() > bytes {
                 bytes = meta.len();
                 last_growth = elapsed;
-            } else if elapsed.saturating_sub(last_growth) >= DEP_WRITE_IDLE_LIMIT {
+            } else if elapsed.saturating_sub(last_growth) >= IMAGE_WRITE_IDLE_LIMIT {
                 // A rename between the completion check and stat also removes the temporary file.
                 return is_done(self);
             }
         }
     }
 
-    /// Keep a stalled write's staging directory alive until the caller stops its kernel worker.
-    pub(super) fn finish_bounded(
-        self,
-        kernel: &mut Option<crate::kernel::worker::BuildKernel>,
-        out: &Path,
-    ) -> Option<Self> {
+    pub(super) fn wait(&self, kernel: &mut Option<crate::kernel::worker::BuildKernel>, out: &Path) -> bool {
         let start = std::time::Instant::now();
         let mut notified = false;
-        let ready = self.wait_while_growing(|w| w.is_done(kernel), || {
+        self.wait_while_growing(|w| w.is_done(kernel), || {
             std::thread::sleep(std::time::Duration::from_millis(5));
             let elapsed = start.elapsed();
             if !notified && elapsed >= std::time::Duration::from_millis(250) {
@@ -3113,8 +3112,22 @@ impl DetachedDepKernelWrite {
                 }
             }
             elapsed
-        });
-        if !ready {
+        })
+    }
+}
+
+impl DetachedDepKernelWrite {
+    pub(super) fn progress(&self) -> ImageWrite<'_> {
+        ImageWrite { image: &self.image, worker_pid: self.worker_pid }
+    }
+
+    /// Keep a stalled write's staging directory alive until the caller stops its kernel worker.
+    pub(super) fn finish_bounded(
+        self,
+        kernel: &mut Option<crate::kernel::worker::BuildKernel>,
+        out: &Path,
+    ) -> Option<Self> {
+        if !self.progress().wait(kernel, out) {
             return Some(self);
         }
         self.finish(kernel);
@@ -7615,7 +7628,7 @@ mod tests {
         let tmp = staging_dir.join(format!("kernel.image.{}.tmp", std::process::id()));
         // Slow encoding, several idle limits of streaming, then a long sync before rename.
         let mut seconds = 0;
-        assert!(write.wait_while_growing(|w| w.is_done_with_alive(true), || {
+        assert!(write.progress().wait_while_growing(|w| w.is_done_with_alive(true), || {
             seconds += 5;
             if seconds == 100 {
                 std::fs::rename(&tmp, &write.image).unwrap();
@@ -7629,16 +7642,16 @@ mod tests {
 
         // A live but stalled writer cannot hold up exit. Rewriting the same length is not growth.
         seconds = 0;
-        assert!(!write.wait_while_growing(|w| w.is_done_with_alive(true), || {
+        assert!(!write.progress().wait_while_growing(|w| w.is_done_with_alive(true), || {
             seconds += 1;
             assert!(seconds <= 31);
             std::fs::write(&tmp, b"x").unwrap();
             std::time::Duration::from_secs(seconds)
         }));
         assert_eq!(seconds, 31);
-        assert!(write.wait_while_growing(|w| w.is_done_with_alive(false), || unreachable!()));
+        assert!(write.progress().wait_while_growing(|w| w.is_done_with_alive(false), || unreachable!()));
         std::fs::write(write.image.with_extension("err"), b"write failed").unwrap();
-        assert!(write.wait_while_growing(|w| w.is_done_with_alive(true), || unreachable!()));
+        assert!(write.progress().wait_while_growing(|w| w.is_done_with_alive(true), || unreachable!()));
         assert!(staging_dir.exists(), "staging dir stays alive until caller shuts down kernel worker");
         assert!(!cache_root.join(&key).exists(), "delayed write must not publish partial snapshot");
         assert!(!cache_root.join(format!("{key}.tmp")).exists(), "delayed write must not leave temp snapshot");
