@@ -23,6 +23,8 @@ const CACHED: usize = 16;
 
 /// Environment records and scoped extension views in force for a callback.
 pub(super) struct Additions {
+    /// Highest mode whose relevant extensions were inspected to produce this entry.
+    computed: Mode,
     /// `None` when computed for a mode (`Synth` / `DefEq`) that does not use simp sets.
     simp_records: Option<Rc<[crate::record::Record]>>,
     /// Newly erased declaration origins `(set, decl, inv)` in simp sets (`None` for `Synth` / `DefEq`).
@@ -36,23 +38,25 @@ pub(super) struct Additions {
     reducibility: Vec<(Name, Red)>,
 }
 
-impl Default for Additions {
-    fn default() -> Self {
-        Self {
-            simp_records: None,
-            simp_erased: None,
-            defeq_tags: Rc::from([]),
-            defeq_records: Vec::new(),
-            synth_records: Vec::new(),
-            other_records: Vec::new(),
-            instances: None,
-            hints: None,
-            reducibility: Vec::new(),
-        }
+impl Additions {
+    #[inline]
+    fn is_empty_for(&self, mode: Mode) -> bool {
+        let simp_empty = mode != Mode::All || (
+            self.simp_records.as_deref().is_none_or(<[_]>::is_empty)
+            && self.simp_erased.as_deref().is_none_or(<[_]>::is_empty)
+            && self.defeq_tags.is_empty()
+        );
+        let other_empty = match mode {
+            Mode::DefEq => self.defeq_records.is_empty(),
+            Mode::Synth => self.synth_records.is_empty(),
+            Mode::All => self.other_records.is_empty(),
+        };
+        let inst_empty = mode == Mode::DefEq || self.instances.is_none();
+        simp_empty && other_empty && inst_empty && self.hints.is_none() && self.reducibility.is_empty()
     }
 }
 
-type StateKey = (Vec<(usize, Option<State>)>, Vec<(usize, Option<State>)>, usize, usize, bool);
+type StateKey = (Vec<(usize, Option<State>)>, Vec<(usize, Option<State>)>, usize, usize, Mode);
 
 #[derive(Clone, Copy)]
 struct ActiveOverlay {
@@ -72,8 +76,10 @@ pub(super) struct Cache {
     /// Cached `persistentEnvExtensionsRef` length and `ext_idx -> (name_text, name_obj)`.
     pext_len: usize,
     pext_names: FxHashMap<usize, (String, State)>,
+    /// `pext_len` at which `simp_set_*` and `simproc_idx_set` were last refreshed.
+    simp_catalog_len: usize,
     /// Cached simp-set extension indices, `attr_name -> ext_idx`, and `ext_idx -> (attr_name, PersistentEnvExtension)`,
-    /// refreshed whenever `pext_len` grows.
+    /// refreshed lazily on `Mode::All` whenever `pext_len` has grown since `simp_catalog_len`.
     simp_set_indices: Vec<usize>,
     simp_set_idx_set: FxHashSet<usize>,
     simp_set_by_name: FxHashMap<Name, usize>,
@@ -89,7 +95,7 @@ pub(super) struct Cache {
 /// The native elaborator's state an `enter` replaced, and how many auxiliary registrations it had, for `leave`.
 pub(super) struct Entered(Option<(EntriesSaved, usize)>);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Mode {
     All,
     /// Instance synthesis and application building: needs instances/defeq/hints/reducibility/other, never simp sets.
@@ -147,7 +153,10 @@ fn enter_mode<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, mode: Mode) -> R<Entered
         return Ok(Entered(None));
     }
     let need_simp = mode == Mode::All;
-    let additions = additions(rt, env0, env, checked, has_retired, need_simp)?;
+    let additions = additions(rt, env0, env, checked, has_retired, mode)?;
+    if additions.is_empty_for(mode) {
+        return Ok(Entered(None));
+    }
     let empty_simp: Rc<[crate::record::Record]> = Rc::from([]);
     let empty_defeq_tags: Rc<[(bool, Name)]> = Rc::from([]);
     let simp = if need_simp { additions.simp_records.as_ref().unwrap_or(&empty_simp) } else { &empty_simp };
@@ -163,11 +172,6 @@ fn enter_mode<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, mode: Mode) -> R<Entered
         Mode::All => &additions.other_records,
     };
     let instances = if mode == Mode::DefEq { None } else { additions.instances.as_ref() };
-    if simp.is_empty() && simp_erased.is_empty() && defeq_tags.is_empty() && other.is_empty()
-        && instances.is_none() && additions.hints.is_none() && additions.reducibility.is_empty()
-    {
-        return Ok(Entered(None));
-    }
     let e = rt.elab();
     let aux = e.aux_restore.len();
     let saved = e.m.enter_entries(simp, defeq_tags, simp_erased, other,
@@ -204,13 +208,20 @@ fn unchanged_or_covered<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CoreS
             return true;
         }
         let epoch = if has_retired { checked.epoch() } else { 0 };
-        rt.host.overlays.active_stack.last().is_some_and(|top| {
+        if rt.host.overlays.active_stack.last().is_some_and(|top| {
             top.env0_addr == env0_ref.addr()
                 && top.exts_addr == checked.exts().addr()
                 && top.epoch == epoch
                 && top.mode.covers(mode)
                 && rt.host.elab_ref().m.overlay_stamp() == top.stamp
-        })
+        }) {
+            return true;
+        }
+        rt.host.overlays.module_env.as_ref().is_some_and(|m| m.ref_handle().same(env0_ref))
+            && rt.host.overlays.entries.iter().any(|(ex, ep, a)| {
+                *ep == epoch && ex.ref_handle().same(checked.exts())
+                    && a.computed.covers(mode) && a.is_empty_for(mode)
+            })
     })
 }
 
@@ -274,47 +285,74 @@ fn with_mode<C: Core, T>(rt: &mut Rt<H<C>>, env: Obj, mode: Mode, f: impl FnOnce
     r
 }
 
-/// Extensions that `Leap.envOverlay` / `overlay::additions` read and that have an effect in `Meta::apply_entry` or
-/// scoped views (excluding simp sets, which `compare` handles, and dynamic simproc sets, which `simproc_idx_set` tracks).
-fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
+/// Extensions that `Mode::DefEq` (`whnf`, `inferType`, `isDefEq`, `isProp`, `isProof`) can observe.
+fn is_defeq_overlay_ext(name: &str) -> bool {
+    matches!(name,
+        "Lean.classExtension"
+        | "Lean.Elab.Structural.eqnInfoExt"
+        | "Lean.Elab.WF.eqnInfoExt"
+        | "Lean.Elab.PartialFixpoint.eqnInfoExt"
+        | "Lean.Meta.unificationHintExtension"
+        | "reducibilityExtra"
+        | "reducibilityCore"
+        | "Lean.matchPatternAttr"
+        | "Lean.Meta.Match.Extension.extension"
+        | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
+        | "recExt"
+        | "Lean.auxRecExt"
+    )
+}
+
+/// Extensions that `Mode::Synth` (`synthInstance`, `synthPending`, `mkAppM`) can observe.
+fn is_synth_overlay_ext(name: &str, file_build: bool) -> bool {
+    if is_defeq_overlay_ext(name) {
+        return true;
+    }
     if file_build && name == "_private.Lean.ExtraModUses.0.Lean.extraModUses" {
         return false;
     }
     matches!(name,
-        "Lean.classExtension"
-        | "Lean.Meta.Rfl.reflExt"
-        | "Lean.Meta.Monotonicity.monotoneExt"
-        | "Lean.Meta.congrExtension"
+        "Lean.Meta.instanceExtension"
         | "Lean.Meta.defaultInstanceExtension"
-        | "Lean.Elab.Structural.eqnInfoExt"
-        | "Lean.Elab.WF.eqnInfoExt"
-        | "Lean.Elab.PartialFixpoint.eqnInfoExt"
-        | "Lean.aliasExtension"
         | "_private.Lean.ExtraModUses.0.Lean.extraModUses"
         | "Lean.indirectModUseExt"
-        | "Lean.Meta.instanceExtension"
+        | "Lean.Meta.coeExt"
+        | "Lean.Meta.coeDeclAttr"
+    )
+}
+
+/// Extensions that `Leap.envOverlay` / `overlay::additions` read and that have an effect in `Meta::apply_entry` or
+/// scoped views (excluding simp sets, which `compare` handles, and dynamic simproc sets, which `simproc_idx_set` tracks).
+fn is_overlay_relevant_ext(name: &str, file_build: bool) -> bool {
+    if is_synth_overlay_ext(name, file_build) {
+        return true;
+    }
+    matches!(name,
+        "Lean.Meta.Rfl.reflExt"
+        | "Lean.Meta.Monotonicity.monotoneExt"
+        | "Lean.Meta.congrExtension"
+        | "Lean.aliasExtension"
         | "Lean.Meta.customEliminatorExt"
         | "Lean.Meta.Ext.extExtension"
-        | "Lean.Meta.unificationHintExtension"
         | "Lean.Elab.Term.termElabAttribute"
-        | "reducibilityExtra"
-        | "reducibilityCore"
         | "_private.Lean.Namespace.0.Lean.namespacesExt"
         | "Lean.protectedExt"
         | "Lean.Meta.congrKindsExt"
         | "_private.Lean.Meta.MethodSpecs.0.Lean.methodSpecsAttr"
         | "Lean.defeqAttr"
         | "Lean.backwardDefeqAttr"
-        | "Lean.Meta.coeExt"
-        | "Lean.matchPatternAttr"
-        | "Lean.Meta.Match.Extension.extension"
-        | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "Lean.Elab.Term.elabAsElim"
         | "Lean.Elab.Term.elabWithoutExpectedTypeAttr"
-        | "Lean.Meta.coeDeclAttr"
-        | "recExt"
-        | "Lean.auxRecExt"
     )
+}
+
+#[inline]
+fn is_mode_relevant_ext(mode: Mode, name: &str, file_build: bool) -> bool {
+    match mode {
+        Mode::DefEq => is_defeq_overlay_ext(name),
+        Mode::Synth => is_synth_overlay_ext(name, file_build),
+        Mode::All => is_overlay_relevant_ext(name, file_build),
+    }
 }
 
 /// Whether `r` can be observed by `Mode::DefEq` (`is_def_eq`, `whnf`, `infer_type`).
@@ -361,13 +399,13 @@ fn is_noop_overlay_record(r: &crate::record::Record) -> bool {
     }
 }
 
-fn sync_catalog<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
+fn sync_catalog<C: Core>(rt: &mut Rt<H<C>>, need_simp: bool) -> R<()> {
     let mut len = rt.host.overlays.pext_len;
     let mut map = std::mem::take(&mut rt.host.overlays.pext_names);
-    let grew = super::env::sync_pext_names(rt, &mut len, &mut map)?;
+    let _grew = super::env::sync_pext_names(rt, &mut len, &mut map)?;
     rt.host.overlays.pext_len = len;
     rt.host.overlays.pext_names = map;
-    if grew || rt.host.overlays.simp_set_indices.is_empty() {
+    if need_simp && (rt.host.overlays.simp_catalog_len != len || rt.host.overlays.simp_set_indices.is_empty()) {
         let sets = calls::simp_sets(rt, Erased)?;
         let sets = super::io_value(rt, sets, "Leap.simpSets")?;
         let mut indices = Vec::with_capacity(sets.borrow().len());
@@ -392,6 +430,7 @@ fn sync_catalog<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
             simproc_idx_set.insert(idx);
         }
         let cache = &mut rt.host.overlays;
+        cache.simp_catalog_len = len;
         cache.simp_set_indices = indices;
         cache.simp_set_idx_set = idx_set;
         cache.simp_set_by_name = by_name;
@@ -457,8 +496,9 @@ fn simp_record_set(r: &crate::record::Record) -> Option<Name> {
 }
 
 /// The additions of `env` (borrowed) to `env0`, the module environment: cached while the module environment stays.
-/// When `need_simp` is false (`Mode::Synth` / `Mode::DefEq`), skips diffing simp sets.
-fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: super::env::Env<'_>, has_retired: bool, need_simp: bool) -> R<Rc<Additions>> {
+/// Inspects only extensions observable under `mode`, skipping `Leap.simpSets` and `Leap.envOverlay` when none changed.
+fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: super::env::Env<'_>, has_retired: bool, mode: Mode) -> R<Rc<Additions>> {
+    let need_simp = mode == Mode::All;
     let exts_ref = checked.exts();
     let epoch = if has_retired { checked.epoch() } else { 0 };
     let cache = &mut rt.host.overlays;
@@ -469,11 +509,11 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
         cache.module_env = Some(env0.clone());
     }
     if let Some((_, _, a)) = cache.entries.iter().find(|(ex, ep, a)| {
-        *ep == epoch && ex.ref_handle().same(exts_ref) && (!need_simp || a.simp_records.is_some())
+        *ep == epoch && ex.ref_handle().same(exts_ref) && a.computed.covers(mode)
     }) {
         return Ok(a.clone());
     }
-    sync_catalog(rt)?;
+    sync_catalog(rt, need_simp)?;
     let diff = if need_simp {
         let simp_indices = std::mem::take(&mut rt.host.overlays.simp_set_indices);
         let diff = super::env::overlay_diff(rt, env0.ref_handle(), checked, &simp_indices);
@@ -492,12 +532,12 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
     {
         let cache = &rt.host.overlays;
         for (idx, state) in diff.changed {
-            if cache.simp_set_idx_set.contains(&idx) {
+            if need_simp && cache.simp_set_idx_set.contains(&idx) {
                 continue;
             }
-            let is_sp = cache.simproc_idx_set.contains(&idx);
+            let is_sp = need_simp && cache.simproc_idx_set.contains(&idx);
             if let Some((name, name_obj)) = cache.pext_names.get(&idx) {
-                if !is_sp && !is_overlay_relevant_ext(name, is_file_build) {
+                if !is_sp && !is_mode_relevant_ext(mode, name, is_file_build) {
                     continue;
                 }
                 if is_sp { has_simproc = true; }
@@ -516,15 +556,19 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
     let can_cache_by_states = diff.ordinary && (changed_states.is_empty() || !diff.has_retired);
     let state_key = if can_cache_by_states {
         changed_states.sort_unstable_by_key(|&(idx, _)| idx);
-        let key = (changed_states, diff.compare.clone(), since_key, rec_rev, need_simp);
+        let key = (changed_states, diff.compare.clone(), since_key, rec_rev, mode);
         if let Some(cached) = rt.host.overlays.by_states.get(&key) {
             let a = cached.clone();
             let exts_state = State::of(exts_ref);
             let cache = &mut rt.host.overlays;
-            if cache.entries.len() == CACHED {
-                cache.entries.remove(0);
+            if let Some(slot) = cache.entries.iter_mut().find(|(ex, ep, _)| *ep == epoch && ex.ref_handle().same(exts_ref)) {
+                slot.2 = a.clone();
+            } else {
+                if cache.entries.len() == CACHED {
+                    cache.entries.remove(0);
+                }
+                cache.entries.push((exts_state, epoch, a.clone()));
             }
-            cache.entries.push((exts_state, epoch, a.clone()));
             return Ok(a);
         }
         Some(key)
@@ -669,7 +713,7 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
     };
     let defeq_records: Vec<_> = other_records.iter().filter(|r| is_defeq_overlay_record(r)).cloned().collect();
     let synth_records: Vec<_> = other_records.iter().filter(|r| is_synth_overlay_record(r)).cloned().collect();
-    let a = Rc::new(Additions { simp_records, simp_erased, defeq_tags, defeq_records, synth_records, other_records, instances, hints, reducibility });
+    let a = Rc::new(Additions { computed: mode, simp_records, simp_erased, defeq_tags, defeq_records, synth_records, other_records, instances, hints, reducibility });
     let cache = &mut rt.host.overlays;
     if let Some(key) = state_key {
         if cache.by_states.len() >= 16 {
@@ -678,10 +722,14 @@ fn additions<C: Core>(rt: &mut Rt<H<C>>, env0: State, env: Ref<'_>, checked: sup
         cache.by_states.insert(key, a.clone());
     }
     let exts_state = State::of(exts_ref);
-    if cache.entries.len() == CACHED {
-        cache.entries.remove(0);
+    if let Some(slot) = cache.entries.iter_mut().find(|(ex, ep, _)| *ep == epoch && ex.ref_handle().same(exts_ref)) {
+        slot.2 = a.clone();
+    } else {
+        if cache.entries.len() == CACHED {
+            cache.entries.remove(0);
+        }
+        cache.entries.push((exts_state, epoch, a.clone()));
     }
-    cache.entries.push((exts_state, epoch, a.clone()));
     Ok(a)
 }
 
