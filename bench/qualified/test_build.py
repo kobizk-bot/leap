@@ -68,14 +68,61 @@ sys.exit({exit})
             self.assertTrue(records and not any(r['ok'] for r in records), name)
             self.assertIn('exited 2', records[0]['why'])
 
+    EDITED = {'edit': "info: U/Basic.lean:7:0: 'editN' depends on axioms: [propext]\n[1/2] Built U.Basic (1s)\n[2/2] Built U (1s)",
+              'project-edit': 'info: CompPoly/A.lean:7:0: editN (a b : ℕ) : a + b = b + a\n[1/3] Built CompPoly.A (1s)\n[2/3] Built CompPoly.B (1s)\n[3/3] Built CompPoly (1s)'}
+    WINDOWS = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
+
+    PHASE = 'run.sh: phase\n'
+    FRESH = PHASE + 'downloaded mathlib (8713 modules, 400 MB) from the leap cache\n' + PHASE + "completed 3 artifacts from the leap cache's deferred packs\n[1/2] Built U.Basic\n"
+
+    def mathlib(self, name, shape, outputs={}, log=FRESH, **result):
+        """unit()'s records of Mathlib's unit NAME, whose run.sh, given SHAPE for a timed build, leaves RESULT and its rebuilds'
+        outputs, those of OUTPUTS ({(reading, N): text}) instead of EDITED's, and LOG, the build's output."""
+        windows = self.WINDOWS if shape == 'user' else []
+        result = {'exit': 0, 'cacheDownloads': 0, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
+                  'peakCgroup': 1, 'downloadSeconds': None, 'edits': windows, 'projectEdits': windows, **result}
+        left = ''.join(f"cat > $3/{k}-{i}.out <<'X'\n{outputs.get((k, i), t).replace('N', str(i))}\nX\n" for k, t in self.EDITED.items() for i in (1, 2, 3))
+        return self.unit('leap', name, 'bench/memory-milestone/run.sh',
+                         f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n{left}cat > $3/build.out <<'X'\n{log}\nX\n")[0]
+
     def test_a_mathlib_build_from_source_that_took_from_the_cache_is_no_measurement(self):
         for name, shape, downloads, ok in (('mathlib-dependency', 'user', 0, True), ('mathlib-dependency', 'user', 7, False),
                                            ('mathlib-workspace', 'root', 0, True), ('new-project', 'cached', 7, True)):
-            result = {'exit': 0, 'cacheDownloads': downloads, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
-                      'peakCgroup': 1, 'downloadSeconds': None}
-            records, _ = self.unit('leap', name, 'bench/memory-milestone/run.sh',
-                                   f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
-            self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])
+            records = self.mathlib(name, shape, cacheDownloads=downloads)
+            self.assertEqual([(r['cache'], r['ok']) for r in records],
+                             [(c, ok) for c in (('cold', 'edit', 'project-edit') if shape == 'user' else ('cold',))])
+
+    def test_a_new_project_is_one_only_over_mathlib_s_downloaded_cache(self):
+        P = self.PHASE
+        for log, why in ((self.FRESH, None), (P + 'Decompressing 8713 file(s)\n' + P + '[2/2] Built U\n', None),
+                         (P + 'downloaded batteries (187 modules, 9 MB) from the leap cache\n' + P + 'downloaded mathlib (8713 modules, 400 MB) from the leap cache\nBuilt U\n',
+                          'after the download the build built 0 modules of Mathlib and downloaded 1 packages'),
+                         (P + 'warning: some files were not found in the cache\n' + P + 'Built Mathlib.Logic.Basic\nBuilt Mathlib\nBuilt U\n',
+                          'after the download the build built 2 modules of Mathlib and downloaded 0 packages'),
+                         (P + 'downloaded mathlib (8713 modules, 400 MB) from the leap cache\n', '1 of 2 phases')):
+            [r] = self.mathlib('new-project', 'cached', cacheDownloads=2, log=log)
+            self.assertEqual((r['ok'], r['why']), (why is None, why))
+
+    def test_the_rebuild_after_an_edit_is_the_middle_of_three(self):
+        _, edit, project = self.mathlib('mathlib-dependency', 'user')
+        self.assertEqual((edit['window']['wallSeconds'], edit['wallSeconds'], edit['rebuilt'], edit['lanes']), (4.0, [3.0, 9.0, 4.0], 2, None))
+        self.assertEqual((project['window']['wallSeconds'], project['rebuilt']), (4.0, 3))
+
+    def test_a_rebuild_that_failed_or_did_not_build_its_edit_is_no_measurement_and_the_others_stay(self):
+        failed = [self.WINDOWS[0], {**WINDOW, 'exit': 1}, self.WINDOWS[2]]
+        for reading, why, left in (
+                ('edit', '2 of 3 rebuilds', {'edits': self.WINDOWS[:2]}),
+                ('project-edit', '0 of 3 rebuilds', {'projectEdits': []}),
+                ('edit', 'rebuild 2 exited 1', {'edits': failed}),
+                ('project-edit', 'rebuild 2 exited 1', {'projectEdits': failed}),
+                ('edit', 'rebuild 2 did not build its edit', {'outputs': {('edit', 2): "warning: U/Basic.lean:7:0: declaration 'edit2' uses an old instance"}}),
+                ('edit', 'rebuild 3 did not build its edit', {'outputs': {('edit', 3): self.EDITED['edit'].replace('N', '2')}}),
+                ('project-edit', 'rebuild 1 did not build its edit', {'outputs': {('project-edit', 1): 'Built CompPoly.A\nBuilt CompPoly.B'}}),
+                ('project-edit', 'a rebuild built no module that imports the edited one',
+                 {'outputs': {('project-edit', 1): 'editN (a b : ℕ) : a + b = b + a\nBuilt CompPoly.A'}})):
+            records = self.mathlib('mathlib-dependency', 'user', **left)
+            self.assertEqual({r['cache']: r['why'] for r in records}, {'cold': None, 'edit': None, 'project-edit': None, reading: why})
+            self.assertEqual([r['cache'] for r in records if not r['ok']], [reading])
 
     def test_a_project_s_sources_are_its_files_but_no_build(self):
         with tempfile.TemporaryDirectory() as tmp:

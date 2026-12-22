@@ -142,7 +142,7 @@ pub trait Plain: Param {
 pub(crate) fn lent_as<'a, T>(w: u64, is: impl FnOnce(Ref<'a>) -> bool, what: &'static str) -> crate::interp::R<Ref<'a, T>> {
     // SAFETY: the word of an object the call lends for its duration, used as a `T` only once `is` checked it is one.
     let o = unsafe { <Ref<'a, T> as Param>::take(w) };
-    if is(o.erase()) { Ok(o) } else { not_a(what) }
+    if is(o.erase_any()) { Ok(o) } else { not_a(what) }
 }
 
 /// The trap of a plain primitive's argument that is not `what`.
@@ -157,7 +157,7 @@ fn not_a<T>(what: &'static str) -> crate::interp::R<T> {
 pub(crate) fn given_as<T>(w: u64, is: impl FnOnce(Ref<'_>) -> bool, what: &'static str) -> crate::interp::R<Obj<T>> {
     // SAFETY: the word of an object the call gives, used as a `T` only once `is` checked it is one.
     let o = unsafe { <Obj<T> as Param>::take(w) };
-    if is(o.borrow().erase()) { Ok(o) } else { not_a(what) }
+    if is(o.borrow().erase_any()) { Ok(o) } else { not_a(what) }
 }
 
 impl<'a> Plain for Ref<'a> {
@@ -274,7 +274,7 @@ impl<T> Give for Obj<T> {
     const PASS: Pass = Pass::Owned;
     #[inline(always)]
     fn give(self) -> u64 {
-        self.into_raw() as u64
+        self.into_raw_any() as u64
     }
 }
 
@@ -345,17 +345,17 @@ pub trait Arg: Param {
     fn word(self) -> u64;
 }
 
-impl<T> Arg for Ref<'_, T> {
+impl<T: Erasable> Arg for Ref<'_, T> {
     #[inline(always)]
     fn word(self) -> u64 {
         self.addr() as u64
     }
 }
 
-impl<T> Arg for Obj<T> {
+impl<T: Erasable> Arg for Obj<T> {
     #[inline(always)]
     fn word(self) -> u64 {
-        self.into_raw() as u64
+        self.into_raw_any() as u64
     }
 }
 

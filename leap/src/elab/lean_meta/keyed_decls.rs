@@ -316,7 +316,7 @@ mod tests {
             let descr = descr.expect("macroAttribute descr");
             let add = descr.borrow().field(4).to_owned();
             let out = lean_rt::calls::scoped_env_extension_mk_initial(rt, Erased, Erased, Erased, descr.clone(), Erased).unwrap();
-            let template = out.erase().borrow().field(0).to_owned();
+            let template = out.into_result().unwrap_or_else(|_| panic!("mkInitial")).erase();
             let init_state = template.borrow().field(0).field(0).field(0).to_owned();
 
             // Stage 1: test 40 inserts across unique keys, repeated keys, and DHashMap expansions.

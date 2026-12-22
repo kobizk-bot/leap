@@ -28,7 +28,52 @@ pub enum Bool {}
 /// `ST.Ref σ T` (`IO.Ref T`): a cell.
 pub struct StRef<T>(PhantomData<fn() -> T>);
 /// The result of an `IO` (`EIO`, `BaseIO`, `ST`) action of value `T`, `EST.Out`: `ok` (tag 0) or `error` (tag 1).
+///
+/// `IoResult` (`EstOut`) does not implement [`Erasable`], so an unwrapped IO result cannot be erased or passed as a
+/// Lean call argument:
+///
+/// ```compile_fail
+/// use lean_rt::obj::{Any, Obj};
+/// use lean_rt::view::IoResult;
+/// fn bad(out: Obj<IoResult<Any>>) -> Obj { out.erase() }
+/// ```
+///
+/// ```compile_fail
+/// use lean_rt::obj::{Any, Ref};
+/// use lean_rt::view::IoResult;
+/// fn bad(out: Ref<'_, IoResult<Any>>) -> Ref<'_> { out.erase() }
+/// ```
+///
+/// ```compile_fail
+/// use lean_rt::obj::{Any, Ref};
+/// use lean_rt::view::IoResult;
+/// fn bad(out: Ref<'_, IoResult<Any>>) -> Result<Ref<'_>, String> { out.check_shape::<Any>() }
+/// ```
+///
+/// ```compile_fail
+/// use lean_rt::obj::{Any, Obj};
+/// use lean_rt::typed::Arg;
+/// use lean_rt::view::IoResult;
+/// fn need_arg<A: Arg>(_: A) {}
+/// fn bad(out: Obj<IoResult<Any>>) { need_arg(out); }
+/// ```
+///
+/// ```compile_fail
+/// use lean_rt::obj::{Any, Obj};
+/// use lean_rt::views::{FrameOut, StateResult};
+/// fn bad_state(out: Obj<StateResult<Any, Any, Any>>) -> Obj { out.erase() }
+/// fn bad_frame(out: Obj<FrameOut<Any>>) -> Obj { out.erase() }
+/// ```
 pub type IoResult<T> = crate::views::EstOut<Any, Any, T>;
+
+impl<T: Erasable> Erasable for Array<T> {}
+impl<T: Erasable> Erasable for List<T> {}
+impl<T: Erasable> Erasable for Opt<T> {}
+impl<A: Erasable, B: Erasable> Erasable for Prod<A, B> {}
+impl Erasable for Nat {}
+impl Erasable for Str {}
+impl Erasable for Bool {}
+impl<T: Erasable> Erasable for StRef<T> {}
 
 /// A scalar field's Rust type, read from the word a host's scalar projection gives.
 pub trait Scalar: Copy {
@@ -69,32 +114,32 @@ impl<'a, T> Ref<'a, T> {
     /// Object field `i` of a value built by constructor `cidx` of `size` object fields.
     #[inline(always)]
     pub(crate) unsafe fn obj_field<F>(self, cidx: u8, size: usize, i: usize) -> Ref<'a, F> {
-        checked(self.erase(), cidx, size);
+        checked(self.erase_any(), cidx, size);
         // SAFETY: caller guarantees `self` is a constructor of `cidx` with `i < size` object fields of type `F`.
-        unsafe { self.erase().ctor_field_unchecked(i).cast() }
+        unsafe { self.erase_any().ctor_field_unchecked(i).cast() }
     }
     /// Word `i` (counting the object fields) of a value built by constructor `cidx`: a `USize` field.
     #[inline(always)]
     pub(crate) fn usize_field(self, cidx: u8, size: usize, i: usize) -> usize {
-        checked(self.erase(), cidx, size);
-        self.erase().scalar_field::<usize>(i, 0)
+        checked(self.erase_any(), cidx, size);
+        self.erase_any().scalar_field::<usize>(i, 0)
     }
     /// The scalar at byte `off` past the first `n` words of a value built by constructor `cidx`.
     #[inline(always)]
     pub(crate) fn scalar_at<S: Copy>(self, cidx: u8, size: usize, n: usize, off: usize) -> S {
-        checked(self.erase(), cidx, size);
-        self.erase().scalar_field::<S>(n, off)
+        checked(self.erase_any(), cidx, size);
+        self.erase_any().scalar_field::<S>(n, off)
     }
     /// The constructor index of a value of a hosted type (the interpreter's `case`).
     #[inline(always)]
     pub(crate) fn hosted_tag<H: Host>(self, rt: &mut Rt<H>) -> R<usize> {
-        if self.is_external() { H::ext_tag(rt, self.erase()) } else { Ok(self.obj_tag()) }
+        if self.is_external() { H::ext_tag(rt, self.erase_any()) } else { Ok(self.obj_tag()) }
     }
     /// [`Ref::obj_field`] of a value of a hosted type.
     #[inline(always)]
     pub(crate) unsafe fn hosted_field<F, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, i: usize) -> R<Ref<'a, F>> {
         if self.is_external() {
-            return H::ext_proj(rt, self.erase(), i).map(|f| unsafe { f.cast() });
+            return H::ext_proj(rt, self.erase_any(), i).map(|f| unsafe { f.cast() });
         }
         Ok(unsafe { self.obj_field(cidx, size, i) })
     }
@@ -102,7 +147,7 @@ impl<'a, T> Ref<'a, T> {
     #[inline(always)]
     pub(crate) fn hosted_scalar<S: Scalar, H: Host>(self, rt: &mut Rt<H>, cidx: u8, size: usize, n: usize, off: usize) -> R<S> {
         if self.is_external() {
-            return H::ext_sproj(rt, self.erase(), n, off).map(S::from_word);
+            return H::ext_sproj(rt, self.erase_any(), n, off).map(S::from_word);
         }
         Ok(self.scalar_at(cidx, size, n, off))
     }
@@ -169,7 +214,7 @@ impl<'a, T: 'a> Ref<'a, Array<T>> {
 impl<'a, T> Ref<'a, Array<T>> {
     #[inline(always)]
     pub fn len(self) -> usize {
-        self.erase().array_size()
+        self.erase_any().array_size()
     }
     #[inline(always)]
     pub fn is_empty(self) -> bool {
@@ -361,7 +406,7 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// owned snapshot, since another thread may replace its value while `f` runs.
     #[inline(always)]
     pub fn with_value<H: Host, U>(self, rt: &Rt<H>, f: impl for<'b> FnOnce(Ref<'b, T>) -> U) -> U {
-        let cell = self.erase();
+        let cell = self.erase_any();
         if cell.is_shared_cell() {
             let value = self.get_owned();
             f(value.borrow())
@@ -375,25 +420,25 @@ impl<'a, T> Ref<'a, StRef<T>> {
     #[inline(always)]
     pub fn get_owned(self) -> Obj<T> {
         // SAFETY: a `StRef<T>` cell holds values of type `T`.
-        unsafe { self.erase().read_ref_cell(false).cast() }
+        unsafe { self.erase_any().read_ref_cell(false).cast() }
     }
 
     /// The value of a thread-local reference, borrowed while its runtime is.
     #[inline(always)]
     pub fn get<'r, H: Host>(self, _rt: &'r Rt<H>) -> Ref<'r, T> where 'a: 'r {
         // SAFETY: a local `StRef<T>` cell holds values of type `T`.
-        unsafe { self.erase().local_ref_borrow().cast() }
+        unsafe { self.erase_any().local_ref_borrow().cast() }
     }
 
     /// The native context the cell belongs to ([`crate::interp::Host::cell_context`]).
     pub fn cell_context(self) -> usize {
-        self.erase().cell_context()
+        self.erase_any().cell_context()
     }
 
     /// Replace the cell's value, taking ownership of the reference the cell held.
     #[inline(always)]
     pub fn swap<H: Host>(self, rt: &mut Rt<H>, value: Obj<T>) -> R<Obj<T>> {
-        crate::prims::sys::swap_ref(rt, self.erase(), value.erase()).map(|v| unsafe { v.cast() })
+        crate::prims::sys::swap_ref(rt, self.erase_any(), value.erase_any()).map(|v| unsafe { v.cast() })
     }
 
     /// Move the value out of a local cell the host keeps its own state in, give it to `f`, and put back what `f` gives
@@ -401,11 +446,11 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// host's (a Core state its frames thread through). The cell is empty while `f` runs, which reads no Lean state
     /// through it; an error of `f` leaves it empty.
     pub fn update_in_place<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
-        let cell = self.erase();
+        let cell = self.erase_any();
         // SAFETY: a local `StRef<T>` cell's value, moved out.
         let value: Obj<T> = unsafe { cell.take_local_ref().cast() };
         let (value, result) = f(rt, value)?;
-        cell.restore_local_ref(value.erase());
+        cell.restore_local_ref(value.erase_any());
         Ok(result)
     }
 
@@ -419,7 +464,7 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// (it is empty meanwhile), and put back what `f` gives through `ST.Ref.set`: Lean's `ST.Ref.take` then `set`. An
     /// error of `f` leaves it empty.
     pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
-        let cell = self.erase();
+        let cell = self.erase_any();
         rt.check_shared_ref_write(cell)?;
         let value = cell.read_ref_cell(true);
         if cell.is_shared_cell() || cell.cell_context() == ESCAPED_CONTEXT {
@@ -434,7 +479,7 @@ impl<'a, T> Ref<'a, StRef<T>> {
                 return Err(e);
             }
         };
-        crate::prims::sys::ref_set(rt, cell, value.erase())?;
+        crate::prims::sys::ref_set(rt, cell, value.erase_any())?;
         Ok(result)
     }
 }
@@ -465,7 +510,7 @@ impl<'a, E, S, T> Ref<'a, crate::views::EstOut<E, S, T>> {
     /// The exception of an `error` result.
     #[inline(always)]
     pub fn error(self) -> Option<Ref<'a>> {
-        if self.tag() == 1 { Some(self.erase().field(0)) } else { None }
+        if self.tag() == 1 { Some(self.erase_any().field(0)) } else { None }
     }
 }
 
@@ -475,7 +520,7 @@ impl<E, S, T> Obj<crate::views::EstOut<E, S, T>> {
         let tag = self.borrow().tag();
         assert!(tag <= 1, "an IO result constructor");
         if self.is_exclusive() {
-            let mut cell = self.erase();
+            let mut cell = self.erase_any();
             // The result is released right after, with the scalar in its place.
             let field = cell.replace(0, Obj::scalar(0));
             if tag == 0 { Ok(unsafe { field.cast() }) } else { Err(field) }
@@ -526,29 +571,29 @@ impl<A, B> ProdMut<A, B> {
     #[inline(always)]
     fn replace_at<X>(&mut self, i: usize, v: Obj<X>) -> Obj<X> {
         // SAFETY: field `i` of `Prod<A, B>` holds type `X`.
-        unsafe { self.0.replace_field(i, v.erase()).cast() }
+        unsafe { self.0.replace_field(i, v.erase_any()).cast() }
     }
     #[inline(always)]
     fn update_at<X>(&mut self, i: usize, f: impl FnOnce(Obj<X>) -> Obj<X>) {
         // SAFETY: field `i` of `Prod<A, B>` holds type `X`.
-        self.0.update_field(i, |old| f(unsafe { old.cast() }).erase());
+        self.0.update_field(i, |old| f(unsafe { old.cast() }).erase_any());
     }
     #[inline(always)]
     fn try_update_at<X, E>(mut self, i: usize, f: impl FnOnce(Obj<X>) -> Result<Obj<X>, E>) -> Result<Self, E> {
         // SAFETY: field `i` of `Prod<A, B>` holds type `X`; on `Err`, `self` is dropped whole.
-        self.0.try_update_field(i, |old| f(unsafe { old.cast() }).map(Obj::erase))?;
+        self.0.try_update_field(i, |old| f(unsafe { old.cast() }).map(Obj::erase_any))?;
         Ok(self)
     }
     pub fn replace_fst(&mut self, v: Obj<A>) -> Obj<A> { self.replace_at(0, v) }
     pub fn update_fst(&mut self, f: impl FnOnce(Obj<A>) -> Obj<A>) { self.update_at(0, f) }
-    pub fn set_fst(&mut self, v: Obj<A>) { self.0.set_field(0, v.erase()) }
+    pub fn set_fst(&mut self, v: Obj<A>) { self.0.set_field(0, v.erase_any()) }
     pub fn replace_snd(&mut self, v: Obj<B>) -> Obj<B> { self.replace_at(1, v) }
     pub fn update_snd(&mut self, f: impl FnOnce(Obj<B>) -> Obj<B>) { self.update_at(1, f) }
     /// The first component, given to `f`, which gives the new value or an error, which drops the whole pair.
     pub fn try_update_fst<E>(self, f: impl FnOnce(Obj<A>) -> Result<Obj<A>, E>) -> Result<Self, E> { self.try_update_at(0, f) }
     /// The second component, given to `f`, which gives the new value or an error, which drops the whole pair.
     pub fn try_update_snd<E>(self, f: impl FnOnce(Obj<B>) -> Result<Obj<B>, E>) -> Result<Self, E> { self.try_update_at(1, f) }
-    pub fn set_snd(&mut self, v: Obj<B>) { self.0.set_field(1, v.erase()) }
+    pub fn set_snd(&mut self, v: Obj<B>) { self.0.set_field(1, v.erase_any()) }
 }
 
 impl<T> Obj<List<T>> {

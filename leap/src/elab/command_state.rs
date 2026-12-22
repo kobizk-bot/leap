@@ -277,6 +277,14 @@ impl PublishedCommand {
 }
 
 impl CommandState {
+    /// An entry of a map declaration extension is exported only if its
+    /// declaration belongs to the module's environment.
+    pub(super) fn exports_declaration_entry(&self, record: &crate::record::Record) -> bool {
+        use crate::record::Record;
+        !matches!(record, Record::FunIndInfo { name, .. } | Record::CongrKinds { name, .. }
+            if self.branch_only_realized.contains(name))
+    }
+
     /// A snapshot task has to be replayed by the runtime that created it.
     pub(super) fn publish(&self) -> Option<PublishedCommand> {
         self.realized_by.tasks.is_empty().then(|| PublishedCommand {

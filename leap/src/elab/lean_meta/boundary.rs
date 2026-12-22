@@ -848,8 +848,8 @@ pub(super) fn to_expr_here<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_, lean::Expr>) -
 
 
 /// The error `throwError msg` raises: `Exception.error ref (MessageData.ofFormat (format msg))`.
-pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj> {
-    meta_result::<C, Any>(rt, msg).map(Obj::erase)
+pub(super) fn meta_error<C: Core>(rt: &mut Rt<H<C>>, msg: &str) -> R<Obj<IoResult<Any>>> {
+    meta_result::<C, Any>(rt, msg)
 }
 
 /// The `IO` error result of Lean's `throwError msg`.
@@ -2975,9 +2975,9 @@ pub(super) fn meta_action<C: Core>(rt: &mut Rt<H<C>>, name: &str, fixed: &mut Ve
     Ok(super::env::State::from(lean_rt::obj::Obj::closure_of(f, arity, args)))
 }
 
-/// [`ex_result`] at the erased object type.
-pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj> {
-    ex_result::<C, Any>(rt, e).map(Obj::erase)
+/// [`ex_result`] at the `Any` value type.
+pub(super) fn ex_error<C: Core>(rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<Any>>> {
+    ex_result::<C, Any>(rt, e)
 }
 
 /// The result `r` (owned) of an override whose native code swallowed a runtime exception: that exception instead.

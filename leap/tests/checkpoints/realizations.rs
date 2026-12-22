@@ -1297,3 +1297,103 @@ theorem depEven_mutual_unfold_self :
     }
     assert!(found_lsdt2, "expected an LSDT0002 set-data.bin snapshot under {}", snaps.display());
 }
+
+/// `#check` requests the induction principle and discards its environment.
+/// Both proofs replay the same realizations. Only the first kept request
+/// contributes the splitters and their generated code to the module.
+#[test]
+fn proof_replay_compiles_a_held_splitter_once() {
+    let definition = r#"def pairLists {α β} : List α → List β → List (α × β)
+  | [], _ => []
+  | _, [] => []
+  | x::xs, y::ys => (x, y) :: pairLists xs ys
+termination_by structural x => x
+
+#guard_msgs (drop info) in
+#check pairLists.induct
+"#;
+    let discarded = check_project(&[("Aeneas", definition)]);
+    let splitter = |name: &&String| name.ends_with(".pairLists.match_1.splitter");
+    assert_eq!(ir_names(&discarded, "Aeneas").iter().filter(splitter).count(), 0);
+
+    let proofs = r#"
+theorem pairLength {α β} (xs : List α) (ys : List β) :
+    (pairLists xs ys).length = xs.length.min ys.length := by
+  induction xs, ys using pairLists.induct <;> simp [pairLists, *]
+
+theorem pairBound {α β} (xs : List α) (ys : List β) :
+    (pairLists xs ys).length ≤ xs.length := by
+  induction xs, ys using pairLists.induct <;> simp [pairLists, *]
+"#;
+    let project = check_project(&[("Aeneas", &[definition, proofs].concat())]);
+    let ir = ir_names(&project, "Aeneas");
+    assert_eq!(ir.iter().filter(splitter).count(), 1, "{ir:?}");
+    let reference = rows(&project.0.join("out")).remove(0);
+    for mode in ["1", "2", "3"] {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "Aeneas", &[("LEAP_TEST_PROOF_WORKERS", mode.into())]);
+        assert_eq!(statuses(&out, &log), ["Aeneas"], "{log}");
+        let actual = rows(&out).remove(0);
+        assert!(log.contains("proof reader: completed=2 "), "{mode}: {log}");
+        assert_eq!(actual["artifact"], reference["artifact"], "{mode}: {log}");
+    }
+}
+
+/// A guarded check realizes an equation on a discarded environment. A later command can use its equations.
+#[test]
+fn guarded_equations_keep_their_kernel_dependencies() {
+    check_project(&[("Aeneas", r#"def find42 : Nat → Bool
+  | 42 => true
+  | n => find42 (n + 1)
+partial_fixpoint
+
+#guard_msgs (drop info) in
+#check find42.eq_def
+
+#guard_msgs (drop info) in
+#print equations find42
+"#)]);
+}
+
+/// The equations a check realizes and discards depend on each other. The module keeps none of them, and the kernel
+/// still checks the theorem that was layered above them.
+#[test]
+fn a_discarded_equation_leaves_with_its_splitter() {
+    let project = check_project(&[("Aeneas", r#"def fact : Nat → Nat
+  | 0 => 1
+  | n+1 => (n+1) * fact n
+
+#guard_msgs (drop info) in
+#check fact.eq_def
+
+#guard_msgs (drop info) in
+#check fact.eq_2
+
+theorem factZero : fact 0 = 1 := rfl
+"#)]);
+    let names = ir_names(&project, "Aeneas");
+    assert!(!names.iter().any(|n| n.ends_with(".splitter")), "{names:?}");
+}
+
+/// Two proofs realize a theorem whose name is not reserved. It stays on their branches, so the extensions keyed by the
+/// module's declarations export no entry of it, for the proof that made it or for the one that found it.
+#[test]
+fn proofs_sharing_a_branch_realization_export_no_entries() {
+    let project = check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/branch_realization_entries_a.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/branch_realization_entries_b.lean")),
+        ("CompPoly", include_str!("../fixtures/branch_realization_entries_root.lean")),
+    ]);
+    let expected = "constant true, congruence entries 0, induction entries 0";
+    for width in ["0", "1", "2"] {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        assert_eq!(log.contains("proof reader: completed=2 resumed=0 "), width != "0", "{log}");
+        let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+        assert!(messages.contains(expected), "{width}: {messages}");
+        let records = std::fs::read_to_string(out.join("CompPoly.Data.Bytes.Bias.jsonl")).unwrap();
+        let entries: Vec<_> = records.lines()
+            .filter(|line| (line.contains("congrKinds") || line.contains("funIndInfo")) && line.contains(r#"["base","entry"]"#)).collect();
+        assert!(entries.is_empty(), "{width}: {entries:?}");
+    }
+}

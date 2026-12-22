@@ -386,7 +386,7 @@ fn alpha_hash_of<C: Core>(rt: &mut Rt<H<C>>, e: E) -> R<u64> {
     })
 }
 
-trait ShareState: Sized + 'static {
+trait ShareState: Sized + lean_rt::obj::Erasable + 'static {
     /// The error type of the traversal's monad.
     type Error: 'static;
     const CACHED: bool;
