@@ -2584,15 +2584,15 @@ impl<'a, T: Erasable> Ref<'a, T> {
         crate::verified::Shapes::outermost::<U>(self.erase())?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
-}
-
-impl<'a, T> Ref<'a, T> {
     /// The value as a `U`, checked to be one with all it holds, as far as their types are known: for values leap did
     /// not make (images it did not write).
     pub fn check_shape<U: crate::verified::Shape>(self) -> Result<Ref<'a, U>, String> {
-        crate::verified::Shapes::check::<U>(self.erase_any())?;
+        crate::verified::Shapes::check::<U>(self.erase())?;
         Ok(Ref(self.0, std::marker::PhantomData))
     }
+}
+
+impl<'a, T> Ref<'a, T> {
     /// The raw header tag of a heap object, `None` for a scalar.
     #[inline(always)]
     fn heap_tag(self) -> Option<u8> {

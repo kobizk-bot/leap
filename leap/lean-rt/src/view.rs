@@ -45,6 +45,12 @@ pub struct StRef<T>(PhantomData<fn() -> T>);
 /// ```
 ///
 /// ```compile_fail
+/// use lean_rt::obj::{Any, Ref};
+/// use lean_rt::view::IoResult;
+/// fn bad(out: Ref<'_, IoResult<Any>>) -> Result<Ref<'_>, String> { out.check_shape::<Any>() }
+/// ```
+///
+/// ```compile_fail
 /// use lean_rt::obj::{Any, Obj};
 /// use lean_rt::typed::Arg;
 /// use lean_rt::view::IoResult;
