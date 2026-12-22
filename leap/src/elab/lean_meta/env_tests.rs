@@ -251,7 +251,7 @@ fn check_attribute_declarations() {
             lctx: crate::meta::Ctx(0), roots: &[], ref_stx: Obj::<lean_rt::views::Syntax>::missing(), command: true,
         }).unwrap();
         let out = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased).unwrap();
-        let core_ctx: Obj<lean::CoreContext> = est_value_obj(rt, out.erase(), "core context").unwrap().downcast().unwrap();
+        let core_ctx: Obj<lean::CoreContext> = super::super::io_value(rt, out, "core context").unwrap();
         let mut core = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased).unwrap().erase().unshared();
         let env_root = environment(rt, Name(0)).unwrap();
         core.set(0, env_root.ref_handle().to_owned());

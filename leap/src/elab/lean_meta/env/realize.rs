@@ -335,7 +335,7 @@ pub(in crate::elab::lean_meta) fn retain_cell_value<C: Core>(rt: &mut Rt<H<C>>, 
 
 /// `o` (borrowed) made lasting with its immutable compound values published, so that later values sharing them
 /// convert only what they add.
-pub(in crate::elab::lean_meta) fn published<C: Core, T: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, o: Ref<'_, T>) -> R<Obj<T>> {
+pub(in crate::elab::lean_meta) fn published<C: Core, T: lean_rt::verified::Shape + lean_rt::obj::Erasable>(rt: &mut Rt<H<C>>, o: Ref<'_, T>) -> R<Obj<T>> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
     let r = objects.copy_published(rt, o.erase());
     rt.host.exts.realizations.objects = objects;
@@ -352,7 +352,7 @@ pub(super) fn version_state_value<C: Core>(rt: &mut Rt<H<C>>, v: usize, o: Obj) 
 }
 
 /// Make a borrowed value lasting, preserving immutable or persistent objects and copying shared mutable objects.
-pub(in crate::elab::lean_meta) fn owned<C: Core, T: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
+pub(in crate::elab::lean_meta) fn owned<C: Core, T: lean_rt::verified::Shape + lean_rt::obj::Erasable>(rt: &mut Rt<H<C>>, value: Ref<'_, T>) -> R<Obj<T>> {
     owned_state(rt, value.erase())?.0.downcast::<T>().map_err(Trap)
 }
 
@@ -1392,7 +1392,7 @@ pub(super) fn with_environment<C: Core, T>(rt: &mut Rt<H<C>>, env: super::Env<'_
 }
 
 /// A write to a saved environment creates a new branch, leaving its declaration-time context intact.
-pub(super) fn with_core_environment<C: Core>(rt: &mut Rt<H<C>>, state: super::CoreRef<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<Obj>) -> R<Obj> {
+pub(super) fn with_core_environment<C: Core, T>(rt: &mut Rt<H<C>>, state: super::CoreRef<'_>, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>) -> R<T> {
     let id = state.with_value(rt, |st| super::Env::lean(st.env()).scope());
     if id == 0 || rt.host.exts.realizations.active == id { return f(rt); }
     isolated_scope(rt, id, false, |rt| {

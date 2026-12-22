@@ -56,7 +56,7 @@ pub(crate) fn poll_nowait<H: Host>(rt: &mut Rt<H>) -> R<()> {
 
 /// `EST.Out.ok v`.
 pub(crate) fn ok_value<T>(v: Obj<T>) -> R<Obj> {
-    Ok(Obj::<crate::view::IoResult<T>>::ok(v).erase())
+    Ok(Obj::<crate::view::IoResult<T>>::ok(v).erase_any())
 }
 /// `Except.ok v`.
 pub(crate) fn except_ok(v: Obj) -> Obj {
