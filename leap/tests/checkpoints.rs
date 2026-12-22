@@ -76,14 +76,18 @@ impl Drop for Project {
     }
 }
 
-fn extra_mod_use_modules(source: &str) -> Vec<String> {
+fn exported_mod_uses(source: &str) -> Vec<String> {
     let project = check_project(&[("CompPoly", source)]);
     let metadata = std::fs::read_to_string(project.0.join("out/CompPoly.jsonl")).unwrap();
-    let mut modules: Vec<String> = metadata.lines()
+    metadata.lines()
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter_map(|record| record["extraModUse"].as_array().map(|name| {
             name.iter().map(|part| part.as_str().unwrap()).collect::<Vec<_>>().join(".")
-        })).collect();
+        })).collect()
+}
+
+fn extra_mod_use_modules(source: &str) -> Vec<String> {
+    let mut modules = exported_mod_uses(source);
     modules.sort_unstable();
     modules
 }
@@ -241,12 +245,14 @@ fn replace(path: &std::path::Path, bytes: &[u8]) {
 }
 
 /// The key of stock's export of the fixture modules `modules` (in import order, each with its source) on `project`'s
-/// pinned data: what the export depends on, the sources and the export formats of the pinned data.
+/// pinned data: what the export depends on, the Lean toolchain, the sources, and the export formats of the pinned data.
 fn stock_key(project: &Project, modules: &[(&str, &str)]) -> String {
     let env = scratch().join(format!("verif-elab/{}-env", project.1));
     let mut h = blake3::Hasher::new();
     h.update(b"fixture-stock\0");
     h.update(project.1.as_bytes());
+    h.update(b"\0");
+    h.update(include_str!("../lean-meta/lean-toolchain").trim().as_bytes());
     for stamp in [env.join("modules/export-format"), env.join("meta/export-format")] {
         h.update(b"\0");
         h.update(&std::fs::read(&stamp).unwrap_or_else(|e| panic!("{}: {e}", stamp.display())));

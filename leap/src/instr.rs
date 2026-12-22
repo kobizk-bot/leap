@@ -279,6 +279,16 @@ impl Counter {
 mod tests {
     use super::*;
 
+    use std::fs::File;
+    use std::io::Read;
+
+    /// Kernel perf read format: count, time enabled and time running.
+    fn read_counter(mut file: &File) -> [u64; 3] {
+        let mut buf = [0u8; 24];
+        file.read_exact(&mut buf).unwrap();
+        std::array::from_fn(|i| u64::from_ne_bytes(buf[8 * i..8 * i + 8].try_into().unwrap()))
+    }
+
     fn counter() -> Counter {
         Counter { fd: std::fs::File::open("/dev/null").unwrap().into(), last: Cell::new(0) }
     }
@@ -322,33 +332,33 @@ mod tests {
     fn process_tree_counts_a_child_after_exec() {
         let tree = ProcessTree::start();
         let Some(start) = tree.count() else { return };
-        let parent = raw();
+        let Some(fd) = open(Scope::Thread) else { return };
+        let thread = File::from(fd.fd.try_clone().unwrap());
+        let parent = fd.read();
         let status = std::process::Command::new("/bin/sh")
             .args(["-c", "i=0; while [ \"$i\" -lt 10000 ]; do i=$((i + 1)); done"])
             .status().unwrap();
         assert!(status.success());
-        let end = tree.count().unwrap();
-        // A counter the kernel time-shared counted only while it was scheduled, and its reads are not scaled: such a
-        // count can fall short of the tree's instructions, so only a full count is checked.
-        let (_, multiplexed) = leap_sys::perf::read_event_fd(tree.0.as_ref().unwrap().fd.as_raw_fd()).expect("the tree counter");
-        if multiplexed { return; }
-        assert!(end - start > raw() - parent + 100_000);
+        let own = fd.read() - parent;
+        let total = tree.count().unwrap() - start;
+        // Only these two counters matter. Other tests can set the global multiplexed flag.
+        let tree_sample = read_counter(&File::from(tree.0.unwrap().fd));
+        let thread_sample = read_counter(&thread);
+        if tree_sample[2] < tree_sample[1] || thread_sample[2] < thread_sample[1] {
+            eprintln!("time-shared counters: tree {tree_sample:?}, thread {thread_sample:?}");
+            return;
+        }
+        assert!(total > own + 100_000, "{total} vs {own}, tree {tree_sample:?}, thread {thread_sample:?}");
     }
 
     #[test]
     fn counter_reads_match_libc_across_scheduling() {
-        use std::io::Read;
         let Some(fd) = open(Scope::Thread) else { return };
-        let mut file = std::fs::File::from(fd.fd.try_clone().unwrap());
-        let read_counter = |f: &mut std::fs::File| -> [u64; 3] {
-            let mut buf = [0u8; 24];
-            f.read_exact(&mut buf).unwrap();
-            std::array::from_fn(|i| u64::from_ne_bytes(buf[8 * i..8 * i + 8].try_into().unwrap()))
-        };
+        let file = File::from(fd.fd.try_clone().unwrap());
         for i in 0..1000 {
-            let before = read_counter(&mut file);
+            let before = read_counter(&file);
             let current = fd.read();
-            let after = read_counter(&mut file);
+            let after = read_counter(&file);
             assert!(before[0] <= current && current <= after[0], "{before:?} <= {current} <= {after:?}");
             if i % 10 == 0 { std::thread::yield_now(); }
         }

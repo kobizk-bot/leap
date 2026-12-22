@@ -694,8 +694,17 @@ fn duplicate_extension_registration_leaves_the_registry_unchanged() {
     ]);
 }
 
+/// Shared thunks retain heartbeat isolation through reference writes, task and promise results, and in-place updates.
 #[test]
-fn slice_trim_ascii_preserves_offsets() {
+fn task_thunk_sharing() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/task_thunk_edits.lean")),
+        ("CompPoly", include_str!("../fixtures/task_thunk_sharing.lean")),
+    ]);
+}
+
+#[test]
+fn trim_ascii_preserves_slice_offsets_and_shared_input() {
     check_project(&[("Aeneas", include_str!("../fixtures/slice_trim_ascii.lean"))]);
 }
 
@@ -1058,7 +1067,7 @@ run_cmd do
         "compiler generator _private.AeneasMeta.0 1 [32]",
         "compiler generator _private.AeneasMeta.0.distinct.match_1.splitter 1 [5]",
         "compiler generator _private.AeneasMeta.0 1 [35]",
-        "compiler generator _private.AeneasMeta.0.overlap.match_1.splitter 1 [4]",
+        "compiler generator _private.AeneasMeta.0.overlap.match_1.splitter 1 [5]",
         "compiler generator _private.AeneasMeta.0 1 [38]",
         "command generator _private.AeneasMeta.0 40 []",
         "compiler generator _private.AeneasMeta.0._eval 1 [2]",

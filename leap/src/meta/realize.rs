@@ -9,6 +9,9 @@ pub(super) struct Parent {
     /// The import roots (`RootKernels::key`) of the caller's environment and of this one, when their kernels differ:
     /// the caller's kernel waits while this one's is `Meta::kernel`.
     kernels: Option<(Option<u32>, Option<u32>)>,
+    /// The installed modules behind shared, lazy ModuleData projections. A realization's
+    /// own module view can predate the installation of the module being inspected.
+    installed: Option<crate::modules::Modules>,
     walk: crate::env::Walk,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
@@ -97,7 +100,7 @@ pub struct Environment {
     revision: usize,
     constants: usize,
     registrations: super::xcache::Registrations,
-    parameters: crate::shared::Shared<Vec<u32>>,
+    parameters: crate::shared::AppendVec<u32>,
     local: super::localinst::LocalInsts,
     info: Info,
     modules: Option<crate::modules::Modules>,
@@ -116,6 +119,8 @@ pub struct Environment {
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
     hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
+    overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+    overlay_red_hash: u64,
     local_instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
 }
@@ -156,14 +161,14 @@ impl EnvironmentReader {
     pub(crate) fn release(&mut self, inner: Meta) {
         self.buffers = Some(inner.st.into_buffers());
         self.index = Some(inner.env.into_reader());
-        self.memos = Some(super::RealizationMemos {
-            imv_memo: inner.imv_memo,
-            imv_epoch: inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch),
-            assign_epoch: inner.assign_epoch,
-            undo_epoch: inner.undo_epoch,
-            whnf_memo: inner.whnf_memo,
-            infer_memo: inner.infer_memo,
-        });
+        self.memos = Some(super::RealizationMemos::recycle(
+            inner.imv_memo,
+            inner.assign_epoch,
+            inner.delayed_wb_epoch,
+            inner.undo_epoch,
+            inner.whnf_memo,
+            inner.infer_memo,
+        ));
     }
 }
 
@@ -175,11 +180,13 @@ pub struct Checkpoint {
     generation: u64,
     entries_version: u64,
     tables: std::sync::Arc<Tables>,
-    /// Searches can populate the answer index between checkpoints that share their tables.
+    /// Searches can populate both answer indexes between checkpoints that share their tables.
     xcache_stored: u64,
     active: Vec<Name>,
     unification_hint_scope: UnificationHintScopes,
     hint_overlay: Option<std::sync::Arc<super::unification_hint::Overlay>>,
+    overlay_red_changes: smallvec::SmallVec<[(Name, crate::info::Red); 4]>,
+    overlay_red_hash: u64,
     instances: Vec<(Name, crate::record::InstancePriority)>,
     erased: Vec<Name>,
     pending: crate::shared::Shared<Vec<Name>>,
@@ -207,7 +214,7 @@ pub(super) struct Tables {
     trie: super::discr::InstTrie,
     local: super::localinst::LocalInsts,
     registrations: super::xcache::Registrations,
-    parameters: crate::shared::Shared<Vec<u32>>,
+    parameters: crate::shared::AppendVec<u32>,
 }
 
 /// What the tables depend on: the constants' branch, the metadata generation, the exporting view, the entries
@@ -288,8 +295,10 @@ impl Meta {
             active: self.active_ns.clone(), instances: self.local_insts.clone(), erased: self.erased_insts.clone(),
             unification_hint_scope: self.unification_hint_scope.clone(),
             hint_overlay: self.hint_overlay.clone(),
+            overlay_red_changes: self.overlay_red_changes.clone(),
+            overlay_red_hash: self.overlay_red_hash,
             pending: self.kernel_pending.clone(), aux: self.aux.len(), limit: self.environment_limit,
-            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision },
+            branch: super::BranchState { view: self.branch_view.clone(), aux_revision: self.branch_aux_revision, found: None },
             overlay: self.overlay_entries.iter().map(Vec::len).collect(),
             journals: self.entry_journals.clone(),
         }
@@ -370,6 +379,9 @@ impl Meta {
         self.active_ns = saved.active.clone();
         self.unification_hint_scope.clone_from(&saved.unification_hint_scope);
         self.hint_overlay.clone_from(&saved.hint_overlay);
+        self.overlay_hints_sig = Self::compute_overlay_hints_sig(self.hint_overlay.as_deref());
+        self.overlay_red_changes.clone_from(&saved.overlay_red_changes);
+        self.overlay_red_hash = saved.overlay_red_hash;
         self.local_insts = saved.instances.clone();
         self.erased_insts = saved.erased.clone();
         self.environment_limit = saved.limit;
@@ -437,6 +449,8 @@ impl Meta {
             active: if imported { Vec::new() } else { self.active_ns.clone() },
             unification_hint_scope: if imported { Default::default() } else { self.unification_hint_scope.clone() },
             hint_overlay: if imported { None } else { self.hint_overlay.clone() },
+            overlay_red_changes: if imported { smallvec::SmallVec::new() } else { self.overlay_red_changes.clone() },
+            overlay_red_hash: if imported { 0 } else { self.overlay_red_hash },
             local_instances: if imported { Vec::new() } else { self.local_insts.clone() },
             erased: if imported { Vec::new() } else { self.erased_insts.clone() },
         }
@@ -470,7 +484,8 @@ impl Meta {
             visible: Some(visible), loaded: Some(loaded),
             hidden: Vec::new(), hidden_instances: Default::default(), import_all_modules,
             aux: super::aux::Snapshot::default(), opts: self.project_opts, active: Vec::new(),
-            unification_hint_scope: Default::default(), hint_overlay: None, local_instances: Vec::new(), erased: Vec::new(),
+            unification_hint_scope: Default::default(), hint_overlay: None,
+            overlay_red_changes: smallvec::SmallVec::new(), overlay_red_hash: 0, local_instances: Vec::new(), erased: Vec::new(),
         }
     }
 
@@ -478,6 +493,22 @@ impl Meta {
     /// Swap-only placeholder shell: skips allocating the 1.15 MiB reduction memo tables.
     pub fn vacant(&self) -> Meta {
         Meta::with_known_memos(Store::empty(), Env::new(Vec::new()), crate::info::Info::default(), self.k.clone(), None, true)
+    }
+
+    /// Like the immutable declaration store, the build's module directory travels with
+    /// the running engine through nested realizations. A fork only borrows it.
+    pub(crate) fn installed_modules(&self) -> Option<&crate::modules::Modules> {
+        match &self.realization_parent {
+            Some(parent) => parent.installed.as_ref(),
+            None => self.modules.as_ref(),
+        }
+    }
+
+    fn installed_slot(&mut self) -> &mut Option<crate::modules::Modules> {
+        match &mut self.realization_parent {
+            Some(parent) => &mut parent.installed,
+            None => &mut self.modules,
+        }
     }
 
     /// Publish at the same instant as the frozen environment. Its local
@@ -506,6 +537,9 @@ impl Meta {
         self.active_ns = env.active.clone();
         self.unification_hint_scope.clone_from(&env.unification_hint_scope);
         self.hint_overlay.clone_from(&env.hint_overlay);
+        self.overlay_hints_sig = Self::compute_overlay_hints_sig(self.hint_overlay.as_deref());
+        self.overlay_red_changes.clone_from(&env.overlay_red_changes);
+        self.overlay_red_hash = env.overlay_red_hash;
         self.local_insts = env.local_instances.clone();
         self.erased_insts = env.erased.clone();
         self.modules = env.modules.clone();
@@ -549,7 +583,8 @@ impl Meta {
         let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.tables.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.tables.structural, env.structural.clone());
-        inner.realization_parent = Some(Parent { independent_locals: false, kernels, walk, wf, structural });
+        let installed = self.installed_slot().take();
+        inner.realization_parent = Some(Parent { independent_locals: false, installed, kernels, walk, wf, structural });
         inner.hb.units = self.hb.units;
         inner.hb.remainder = self.hb.remainder;
         inner.hb.core_init = lean_rt::obj::heartbeats();
@@ -560,7 +595,8 @@ impl Meta {
         let origin = inner.origin();
         inner.go_to_trail(origin);
         self.kernel_missed |= inner.kernel_missed;
-        let Parent { independent_locals, kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        let Parent { independent_locals, installed, kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        *self.installed_slot() = installed;
         if independent_locals { Self::swap_variables(self, &mut inner); }
         if let Some((from, to)) = kernels {
             let own = inner.kernel.take().expect("the realization's kernel");
@@ -582,15 +618,14 @@ impl Meta {
         self.realization_stores.push(inner.st);
         self.realization_envs.push(inner.env);
         if self.realization_memos.len() < 2 {
-            let imv_epoch = inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch);
-            self.realization_memos.push(super::RealizationMemos {
-                imv_memo: inner.imv_memo,
-                imv_epoch,
-                assign_epoch: inner.assign_epoch,
-                undo_epoch: inner.undo_epoch,
-                whnf_memo: inner.whnf_memo,
-                infer_memo: inner.infer_memo,
-            });
+            self.realization_memos.push(super::RealizationMemos::recycle(
+                inner.imv_memo,
+                inner.assign_epoch,
+                inner.delayed_wb_epoch,
+                inner.undo_epoch,
+                inner.whnf_memo,
+                inner.infer_memo,
+            ));
         }
     }
 
@@ -607,7 +642,7 @@ impl Meta {
     fn swap_variables(a: &mut Meta, b: &mut Meta) {
         macro_rules! swap { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         swap!(
-            fvars, ctx_nodes, mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
+            fvars, ctx_nodes, custom_inst_ctxs, mvars, massign, massign_epoch, dassign, lmvars, lassign, lassign_epoch,
             delayed_wb_epoch, delayed_wb_prev, wb_prev_undo, compressed_from,
         );
     }
@@ -667,12 +702,16 @@ mod tests {
         let write = |m: &mut Meta, class: Name| {
             let goal = m.st.cnst(class, &[]);
             let key = m.xkey(goal, &[], true).unwrap();
-            m.xcache_put(key, &None);
+            let mut deps = crate::meta::synth::SynthDeps::default();
+            deps.classes.push(class);
+            m.xcache_put_sized(key, &None, 1, 0, &deps);
+            m.xcache_put_relevant(goal, &[], &None, 1, 0, &deps).unwrap();
             goal
         };
         let check = |m: &mut Meta, goal, present| {
             let key = m.xkey(goal, &[], true).unwrap();
             assert_eq!(m.xcache_get(&key).is_some(), present);
+            assert_eq!(m.xcache_get_relevant(goal, &[]).unwrap().is_some(), present);
         };
         let (a, b) = (m.n("A"), m.n("B"));
         let before = m.environment_checkpoint();
@@ -792,6 +831,83 @@ mod tests {
         reader.join().unwrap();
         assert!(m.find(private).is_none());
         assert_eq!(m.find(later).unwrap().ty, prop);
+    }
+
+    #[test]
+    fn environment_reader_release_invalidates_evaluator_memos() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let ty_a = m.st.names.of("A");
+        let ty_b = m.st.names.of("B");
+        let val_a = m.st.names.of("a");
+        let val_b = m.st.names.of("b");
+        let id_a = m.st.names.of("idA");
+        let id_b = m.st.names.of("idB");
+        let x = m.st.names.of("x");
+        let prop = m.st.prop();
+        let prop = m.st.persist(prop).unwrap();
+        let one = m.st.lv.succ(crate::level::Level(0));
+        let type0 = m.st.sort(one);
+        let type0 = m.st.persist(type0).unwrap();
+        let a_ty = m.st.cnst(ty_a, &[]);
+        let a_ty = m.st.persist(a_ty).unwrap();
+        let b_ty = m.st.cnst(ty_b, &[]);
+        let b_ty = m.st.persist(b_ty).unwrap();
+        let a_val = m.st.cnst(val_a, &[]);
+        let a_val = m.st.persist(a_val).unwrap();
+        let b_val = m.st.cnst(val_b, &[]);
+        let b_val = m.st.persist(b_val).unwrap();
+        let id_a_ty = m.st.pi(x, BI::Default, a_ty, a_ty);
+        let id_a_ty = m.st.persist(id_a_ty).unwrap();
+        let bvar0 = m.st.bvar(0);
+        let id_a_val = m.st.lam(x, BI::Default, a_ty, bvar0);
+        let id_a_val = m.st.persist(id_a_val).unwrap();
+        let id_b_ty = m.st.pi(x, BI::Default, b_ty, b_ty);
+        let id_b_ty = m.st.persist(id_b_ty).unwrap();
+        let id_b_val = m.st.lam(x, BI::Default, b_ty, bvar0);
+        let id_b_val = m.st.persist(id_b_val).unwrap();
+        let id_a_const = m.st.cnst(id_a, &[]);
+        let id_a_const = m.st.persist(id_a_const).unwrap();
+        let id_b_const = m.st.cnst(id_b, &[]);
+        let id_b_const = m.st.persist(id_b_const).unwrap();
+        let axiom = |name, ty| Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let defn = |name, ty, value| Const {
+            name, lparams: vec![], ty,
+            kind: Kind::Def { value, hints: crate::env::Hints::Regular(1), all: crate::env::Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        m.env.push(axiom(ty_a, prop));
+        m.env.push(axiom(ty_b, type0));
+        m.env.push(axiom(val_a, a_ty));
+        m.env.push(axiom(val_b, b_ty));
+        m.env.push(defn(id_a, id_a_ty, id_a_val));
+        m.env.push(defn(id_b, id_b_ty, id_b_val));
+        let state = std::sync::Arc::new(m.realization_environment(false));
+        let first = m.publish_environment(state.clone()).unwrap();
+        let second = m.publish_environment(state).unwrap();
+
+        let mut reader = EnvironmentReader::default();
+        let mut job1 = reader.enter(first);
+        let e1 = job1.st.app(id_a_const, a_val);
+        let mv1 = job1.new_mvar(a_ty, super::super::MKind::Natural);
+        let mv1_id = match job1.st.get(mv1) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+        job1.assign(mv1_id, a_val);
+        let app_mv1 = job1.st.app(id_a_const, mv1);
+        assert_eq!(job1.whnf(e1).unwrap(), a_val);
+        assert_eq!(job1.infer(e1).unwrap(), a_ty);
+        assert_eq!(job1.instantiate_mvars(app_mv1), e1);
+        reader.release(job1);
+
+        let mut job2 = reader.enter(second);
+        let e2 = job2.st.app(id_b_const, b_val);
+        // Same scratch Expr ID as job1's `e1` because the store restarts at the published boundary.
+        assert_eq!(e2, e1);
+        let mv2 = job2.new_mvar(b_ty, super::super::MKind::Natural);
+        let app_mv2 = job2.st.app(id_b_const, mv2);
+        assert_eq!(app_mv2, app_mv1);
+        assert_eq!(job2.whnf(e2).unwrap(), b_val);
+        assert_eq!(job2.infer(e2).unwrap(), b_ty);
+        assert_eq!(job2.instantiate_mvars(app_mv2), app_mv2);
+        reader.release(job2);
     }
 
     #[test]
@@ -993,5 +1109,29 @@ mod tests {
         assert_eq!(inner2.infer_memo.slots_ptr(), infer_ptr);
         assert_eq!(inner2.instantiate_mvars(mv), prop);
         m.restore_realization(inner2);
+    }
+
+    #[test]
+    fn restore_realization_releases_oversized_memos_immediately() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let env = m.realization_environment(false);
+        let mut inner = m.fork_realization(&env);
+        for k in 0..5000u64 {
+            inner.whnf_memo.put(k, Default::default());
+            inner.infer_memo.put(k, Default::default());
+        }
+        let imv_ep = inner.assign_epoch;
+        let uep = inner.undo_epoch;
+        for k in 0..9000u32 {
+            inner.imv_memo.put(k, k, imv_ep, uep, false);
+        }
+        assert!(inner.whnf_memo.slots_len() > (1 << 12));
+        assert!(inner.infer_memo.slots_len() > (1 << 12));
+        assert!(inner.imv_memo.slots_len() > (1 << 13));
+        m.restore_realization(inner);
+        let pooled = &m.realization_memos[0];
+        assert_eq!(pooled.whnf_memo.slots_len(), 0);
+        assert_eq!(pooled.infer_memo.slots_len(), 0);
+        assert_eq!(pooled.imv_memo.slots_len(), 0);
     }
 }

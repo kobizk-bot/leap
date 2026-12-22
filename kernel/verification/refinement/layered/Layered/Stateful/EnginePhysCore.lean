@@ -18,6 +18,7 @@ open Leap.EndStatement Leap.Refinement.Terms Layered.Terms Layered.Check Layered
 
 instance : KeepsPhys nbe.Engine.conv_lambdas.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.1⟩
 instance : KeepsPhys nbe.Engine.conv_pis.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.1⟩
+instance : KeepsPhys nbe.Engine.conv_structure_eta.closure := ⟨fun t c => KeepsPhys.keeps t c.2.2.2.2.2.1⟩
 instance : KeepsPhys nbe.Engine.eval_memo.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.Engine.eval_memo.closure_1 := ⟨fun t c => KeepsPhys.keeps t c.2⟩
 instance : KeepsPhys nbe.Engine.eval_memo_keyed.closure := ⟨fun t c => KeepsPhys.keeps t c.2⟩

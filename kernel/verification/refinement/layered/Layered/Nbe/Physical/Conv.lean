@@ -1,4 +1,3 @@
-import Layered.Nbe.Physical.SpineChain
 import Layered.Nbe.Physical.SlotShapes
 import Layered.Nbe.Physical.Contracts
 import Layered.Nbe.Physical.CoreBodiesE
@@ -609,8 +608,16 @@ private noncomputable def convColdTail (fs : Proof.Core.Functions) (self : nbe.E
           match v3 with
           | nbe.Val.Lam _ _ _ =>
             let (r1, self2) ← Proof.Core.conv_eta fs self1 y x
-            let r2 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            Result.ok (Sum.inr (r2, self2))
+            match r1 with
+            | core.result.Result.Ok val1 =>
+              if val1 = true then
+                Result.ok (Sum.inr (core.result.Result.Ok (nbe.Step.Done true), self2))
+              else
+                let (r2, self3) ← Proof.Core.conv_structure_eta fs self2 y x
+                let r3 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r2 ()
+                Result.ok (Sum.inr (r3, self3))
+            | core.result.Result.Err e1 =>
+              Result.ok (Sum.inr (core.result.Result.Err e1, self2))
           | nbe.Val.Nat _ =>
             let (r1, self2) ← nbe.Engine.nat_constructor self1 y
             match r1 with
@@ -638,8 +645,16 @@ private noncomputable def convColdTail (fs : Proof.Core.Functions) (self : nbe.E
           match v3 with
           | nbe.Val.Neutral _ _ =>
             let (r1, self2) ← Proof.Core.conv_eta fs self1 x y
-            let r2 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
-            Result.ok (Sum.inr (r2, self2))
+            match r1 with
+            | core.result.Result.Ok val1 =>
+              if val1 = true then
+                Result.ok (Sum.inr (core.result.Result.Ok (nbe.Step.Done true), self2))
+              else
+                let (r2, self3) ← Proof.Core.conv_structure_eta fs self2 x y
+                let r3 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r2 ()
+                Result.ok (Sum.inr (r3, self3))
+            | core.result.Result.Err e1 =>
+              Result.ok (Sum.inr (core.result.Result.Err e1, self2))
           | nbe.Val.Lam _ _ _ =>
             let (r1, self2) ← Proof.Core.conv_lambdas fs self1 x y
             let r2 ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r1 ()
@@ -751,20 +766,42 @@ private theorem convColdTail_spec {W : World} {fs : Proof.Core.Functions}
             obtain ⟨ch1, args1, rfl⟩ := hxR1.neutral_shape hslotX
             obtain ⟨σ2, rfl⟩ := hyR1.lam_shape hslotY
             obtain ⟨⟨r1, e2⟩, heta, hs⟩ := bind_eq_ok hs
-            obtain ⟨r2, hmap, hs⟩ := bind_eq_ok hs
-            cases Result.ok_injective hs
             obtain ⟨G2, hp2, hetaPost⟩ := ih.conv_eta hp1.inv hyR1 hxR1
               (hp1.sameD.symm ▸ hayB) (hp1.sameD.symm ▸ haxB)
               (hG1y.symm ▸ hyA) (hG1x.symm ▸ hxA) heta
-            have hmapS := result_map_done_spec hmap
-            refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
-            cases hc
-            refine ⟨G2, hp2, ?_⟩
             cases r1 with
-            | Err _ => rw [hmapS]; exact hetaPost
+            | Err _ =>
+              cases Result.ok_injective hs
+              refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+              cases hc
+              exact ⟨G2, hp2, hetaPost⟩
             | Ok b1 =>
-              rw [hmapS]; intro hb1
-              exact conv_evidence_comm (hG1y.symm ▸ hyA) (hG1x.symm ▸ hxA) (hetaPost hb1)
+              cases b1 with
+              | true =>
+                cases Result.ok_injective hs
+                refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+                cases hc
+                exact ⟨G2, hp2, fun _ =>
+                  conv_evidence_comm (hG1y.symm ▸ hyA) (hG1x.symm ▸ hxA) (hetaPost rfl)⟩
+              | false =>
+                obtain ⟨⟨r3, e3⟩, hse, hs⟩ := bind_eq_ok hs
+                obtain ⟨r4, hmap, hs⟩ := bind_eq_ok hs
+                cases Result.ok_injective hs
+                have hG2x : G2.handles.val x = G1.handles.val x := hp2.ghost.valOrigin hxR1
+                have hG2y : G2.handles.val y = G1.handles.val y := hp2.ghost.valOrigin hyR1
+                obtain ⟨G3, hp3, hsePost⟩ := ih.conv_structure_eta hp2.inv (hyR1.mono hp2.ext) (hxR1.mono hp2.ext)
+                  (by rw [hp2.sameD, hp1.sameD]; exact hayB) (by rw [hp2.sameD, hp1.sameD]; exact haxB)
+                  (by rw [hG2y, hG1y]; exact hyA) (by rw [hG2x, hG1x]; exact hxA) hse
+                have hmapS := result_map_done_spec hmap
+                refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+                cases hc
+                refine ⟨G3, hp2.trans hp3, ?_⟩
+                rw [hG2x, hG2y] at hsePost
+                cases r3 with
+                | Err _ => rw [hmapS]; exact hsePost
+                | Ok b3 =>
+                  rw [hmapS]; intro hb3
+                  exact conv_evidence_comm (hG1y.symm ▸ hyA) (hG1x.symm ▸ hxA) (hsePost hb3)
           | Nat _ =>
             obtain ⟨ch1, args1, rfl⟩ := hxR1.neutral_shape hslotX
             obtain ⟨k, rfl, -⟩ := hyR1.nat_shape hslotY
@@ -844,18 +881,39 @@ private theorem convColdTail_spec {W : World} {fs : Proof.Core.Functions}
           | Neutral _ _ =>
             obtain ⟨ch2, args2, rfl⟩ := hyR1.neutral_shape hslotY
             obtain ⟨⟨r1, e2⟩, heta, hs⟩ := bind_eq_ok hs
-            obtain ⟨r2, hmap, hs⟩ := bind_eq_ok hs
-            cases Result.ok_injective hs
             obtain ⟨G2, hp2, hetaPost⟩ := ih.conv_eta hp1.inv hxR1 hyR1
               (hp1.sameD.symm ▸ haxB) (hp1.sameD.symm ▸ hayB)
               (hG1x.symm ▸ hxA) (hG1y.symm ▸ hyA) heta
-            have hmapS := result_map_done_spec hmap
-            refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
-            cases hc
-            refine ⟨G2, hp2, ?_⟩
             cases r1 with
-            | Err _ => rw [hmapS]; exact hetaPost
-            | Ok b1 => rw [hmapS]; exact hetaPost
+            | Err _ =>
+              cases Result.ok_injective hs
+              refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+              cases hc
+              exact ⟨G2, hp2, hetaPost⟩
+            | Ok b1 =>
+              cases b1 with
+              | true =>
+                cases Result.ok_injective hs
+                refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+                cases hc
+                exact ⟨G2, hp2, fun _ => hetaPost rfl⟩
+              | false =>
+                obtain ⟨⟨r3, e3⟩, hse, hs⟩ := bind_eq_ok hs
+                obtain ⟨r4, hmap, hs⟩ := bind_eq_ok hs
+                cases Result.ok_injective hs
+                have hG2x : G2.handles.val x = G1.handles.val x := hp2.ghost.valOrigin hxR1
+                have hG2y : G2.handles.val y = G1.handles.val y := hp2.ghost.valOrigin hyR1
+                obtain ⟨G3, hp3, hsePost⟩ := ih.conv_structure_eta hp2.inv (hxR1.mono hp2.ext) (hyR1.mono hp2.ext)
+                  (by rw [hp2.sameD, hp1.sameD]; exact haxB) (by rw [hp2.sameD, hp1.sameD]; exact hayB)
+                  (by rw [hG2x, hG1x]; exact hxA) (by rw [hG2y, hG1y]; exact hyA) hse
+                have hmapS := result_map_done_spec hmap
+                refine ⟨(fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+                cases hc
+                refine ⟨G3, hp2.trans hp3, ?_⟩
+                rw [hG2x, hG2y] at hsePost
+                cases r3 with
+                | Err _ => rw [hmapS]; exact hsePost
+                | Ok b3 => rw [hmapS]; exact hsePost
           | Lam d2 env2 body2 =>
             obtain ⟨σ2, rfl⟩ := hyR1.lam_shape hslotY
             obtain ⟨⟨r1, e2⟩, hlam, hs⟩ := bind_eq_ok hs
@@ -2223,166 +2281,6 @@ private theorem deltaOptStep_R {W : World} {fs : Proof.Core.Functions}
         cases Result.ok_injective hs4
         exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G7, hp7, hP⟩)⟩
 
-
-
-private noncomputable def chainAttempt (en : nbe.Engine) (x y : nbe.V) (budget : U32)
-    (unfolded : Bool) : Result (Sum nbe.Engine ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) :=
-  if budget = 0#u32 then
-    if unfolded then ok (.inl en)
-    else
-      let inactive := core.option.Option.is_none en.probe
-      if inactive then do
-        let (hit, e) ← nbe.Engine.congruent_chain en x y
-        if hit then ok (.inr (.Ok (.Done true), e)) else ok (.inl e)
-      else ok (.inl en)
-  else ok (.inl en)
-
-private theorem chainAttempt_spec {W G Δ} {en : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
-    {budget : U32} {unfolded : Bool} {out}
-    (hinv : Inv W G Δ en) (hx : ReadsVal (EngineRd en) x ax) (hy : ReadsVal (EngineRd en) y ay)
-    (h : chainAttempt en x y budget unfolded = ok out) :
-    match out with
-    | .inl e => EnginePost W G Δ en e G
-    | .inr (r, e) => EnginePost W G Δ en e G ∧ r = .Ok (.Done true) ∧
-        ∀ Δ', Derives W Δ' (.conv ax ay) := by
-  unfold chainAttempt at h
-  split at h
-  · split at h
-    · cases Result.ok_injective h; exact EnginePost.refl hinv
-    dsimp only at h
-    split at h
-    · obtain ⟨⟨b, e⟩, hchain, hend⟩ := bind_eq_ok h
-      obtain ⟨hp, arg⟩ := hinv.of_congruent_chain hx hy hchain
-      cases b
-      · cases Result.ok_injective hend; exact hp
-      · cases Result.ok_injective hend; exact ⟨hp, rfl, arg rfl⟩
-    · cases Result.ok_injective h; exact EnginePost.refl hinv
-  · cases Result.ok_injective h; exact EnginePost.refl hinv
-
-private noncomputable def deltaSpineCheck (fs : Proof.Core.Functions) (en : nbe.Engine)
-    (x y : nbe.V) (same unfolded : Bool) (rank : U8) :
-    Result (Sum nbe.Engine ((core.result.Result nbe.Step nbe.Fail) × nbe.Engine)) :=
-  if same
-  then
-    if rank > 0#u8
-    then
-      do
-      let (r, self4, budget) ←
-        Proof.Core.congruent fs en x y nbe.PROBE_BUDGET
-      match r with
-      | core.result.Result.Ok val =>
-        if val
-        then
-          ok (Sum.inr (core.result.Result.Ok (nbe.Step.Done true),
-            self4))
-        else
-          let s3 : _root_.Sum _ ((core.result.Result nbe.Step nbe.Fail) ×
-            _) ←
-            chainAttempt self4 x y budget unfolded
-          match s3 with
-          | Sum.inl self5 =>
-            let (r1, self6) ← Proof.Core.probe_spines fs self5 x y
-            match r1 with
-            | core.result.Result.Ok val1 =>
-              if val1
-              then
-                ok (Sum.inr (core.result.Result.Ok (nbe.Step.Done true),
-                  self6))
-              else ok (Sum.inl self6)
-            | core.result.Result.Err e =>
-              ok (Sum.inr (core.result.Result.Err e, self6))
-          | Sum.inr _ => ok s3
-      | core.result.Result.Err e =>
-        ok (Sum.inr (core.result.Result.Err e, self4))
-    else ok (Sum.inl en)
-  else ok (Sum.inl en)
-
-private theorem deltaSpineCheck_spec {W : World} {fs : Proof.Core.Functions}
-    (ih : CoreContract W fs) {G G2 Δ en e3 x y ax ay same s2}
-    (hp3 : EnginePost W G Δ en e3 G2)
-    (hxR : ReadsVal (EngineRd en) x ax) (hyR : ReadsVal (EngineRd en) y ay)
-    (haxB : ax.Below en.d.val) (hayB : ay.Below en.d.val)
-    (hxA : (G.handles.val x).Allows Δ) (hyA : (G.handles.val y).Allows Δ)
-    (hsameSound : same = true → ∃ hx hy xs ys, ax = .neutral hx xs ∧ ay = .neutral hy ys ∧ SameHead W hx hy)
-    (unfolded : Bool) (rank : U8)
-    (hs2 : deltaSpineCheck fs e3 x y same unfolded rank = ok s2) :
-    (∀ e4, s2 = .inl e4 → ∃ G4, EnginePost W G Δ en e4 G4) ∧
-    (∀ r' e4, s2 = .inr (r', e4) →
-      ∃ G4, EnginePost W G Δ en e4 G4 ∧
-        match r' with
-        | .Err f => FailureIn W G4 Δ e4 f
-        | .Ok (.Done b) =>
-          b = true → ConversionEvidence W G4.locals ((G.handles.val x).join (G.handles.val y)) ax ay
-        | .Ok (.Next _ _) | .Ok (.Unfolded _ _) => False) := by
-  unfold deltaSpineCheck at hs2
-  cases same with
-  | false =>
-    cases Result.ok_injective hs2
-    exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp3⟩), (fun _ _ hc => by cases hc)⟩
-  | true =>
-    change (if rank > 0#u8 then _ else _) = _ at hs2
-    split at hs2
-    · obtain ⟨⟨rC, e4, budget⟩, hcong, hs2⟩ := bind_eq_ok hs2
-      have hG2x : G2.handles.val x = G.handles.val x := hp3.ghost.valOrigin hxR
-      have hG2y : G2.handles.val y = G.handles.val y := hp3.ghost.valOrigin hyR
-      obtain ⟨G4, hp4, hcongPost⟩ := ih.congruent hp3.inv (hxR.mono hp3.ext) (hyR.mono hp3.ext)
-        (hp3.sameD.symm ▸ haxB) (hp3.sameD.symm ▸ hayB)
-        (hG2x.symm ▸ hxA) (hG2y.symm ▸ hyA) hcong
-      have hp34 := hp3.trans hp4
-      cases rC with
-      | Err _ =>
-        cases Result.ok_injective hs2
-        exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G4, hp34, (by assumption)⟩)⟩
-      | Ok bC =>
-        cases bC with
-        | true =>
-          cases Result.ok_injective hs2
-          have hcev := hcongPost rfl
-          rw [hG2x, hG2y] at hcev
-          exact ⟨(fun _ hc => by cases hc),
-            (fun _ _ hc => by cases hc; exact ⟨G4, hp34, fun _ Δ' hcur hal' => (hcev Δ' hcur hal').imp .convCong .convCong⟩)⟩
-        | false =>
-          obtain ⟨attempt, ha, hs2⟩ := bind_eq_ok hs2
-          have hsound := chainAttempt_spec (budget := budget) (unfolded := unfolded)
-            hp34.inv (hxR.mono hp34.ext) (hyR.mono hp34.ext) ha
-          cases attempt with
-          | inr p =>
-            obtain ⟨r, e⟩ := p
-            obtain ⟨hp, rfl, arg⟩ := hsound
-            cases Result.ok_injective hs2
-            exact ⟨(fun _ hc => by cases hc), fun _ _ hc => by
-              cases hc
-              exact ⟨G4, hp34.trans hp, fun _ Δ' _ _ => .inl (arg Δ')⟩⟩
-          | inl e =>
-            have hp34 := hp34.trans hsound
-            obtain ⟨chx, chy, xs, ys, haxN, hayN, hSH⟩ := hsameSound rfl
-            subst haxN; subst hayN
-            have hG4x : G4.handles.val x = G.handles.val x := hp34.ghost.valOrigin hxR
-            have hG4y : G4.handles.val y = G.handles.val y := hp34.ghost.valOrigin hyR
-            obtain ⟨⟨rP, e5⟩, hps, hs2⟩ := bind_eq_ok hs2
-            obtain ⟨G5, hp5, hpsPost⟩ := ih.probe_spines hp34.inv
-              (hxR.mono hp34.ext) (hyR.mono hp34.ext)
-              (hp34.sameD.symm ▸ haxB) (hp34.sameD.symm ▸ hayB)
-              (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) hps
-            have hp35 := hp34.trans hp5
-            cases rP with
-            | Err _ =>
-              cases Result.ok_injective hs2
-              exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G5, hp35, (by assumption)⟩)⟩
-            | Ok bP =>
-              cases bP with
-              | false =>
-                cases Result.ok_injective hs2
-                exact ⟨(fun _ hc => by cases hc; exact ⟨G5, hp35⟩), (fun _ _ hc => by cases hc)⟩
-              | true =>
-                cases Result.ok_injective hs2
-                have hspEv := hpsPost rfl
-                rw [hG4x, hG4y] at hspEv
-                exact ⟨(fun _ hc => by cases hc),
-                  (fun _ _ hc => by cases hc; exact ⟨G5, hp35, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
-    · cases Result.ok_injective hs2
-      exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp3⟩), (fun _ _ hc => by cases hc)⟩
-
 theorem conv_delta_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
     ConvStepSpec W (Proof.Core.conv_delta (Proof.Core.body fs)) := by
@@ -2469,8 +2367,69 @@ theorem conv_delta_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨vw2, _, h⟩ := bind_eq_ok h
       obtain ⟨⟨rank, _⟩, _, h⟩ := bind_eq_ok h
       obtain ⟨s2, hs2, h⟩ := bind_eq_ok h
-      have hs2Spec := deltaSpineCheck_spec ih hp3 hxR hyR haxB hayB hxA hyA
-        hsameSound unfolded rank (s2 := s2) hs2
+      have hs2Spec :
+          (∀ e4, s2 = .inl e4 → ∃ G4, EnginePost W G Δ en e4 G4) ∧
+          (∀ r' e4, s2 = .inr (r', e4) →
+            ∃ G4, EnginePost W G Δ en e4 G4 ∧
+              match r' with
+              | .Err f => FailureIn W G4 Δ e4 f
+              | .Ok (.Done b) =>
+                b = true → ConversionEvidence W G4.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+              | .Ok (.Next _ _) | .Ok (.Unfolded _ _) => False) := by
+        cases same with
+        | false =>
+          cases Result.ok_injective hs2
+          exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp3⟩), (fun _ _ hc => by cases hc)⟩
+        | true =>
+          change (if rank > 0#u8 then _ else _) = _ at hs2
+          split at hs2
+          · obtain ⟨⟨rC, e4, _⟩, hcong, hs2⟩ := bind_eq_ok hs2
+            have hG2x : G2.handles.val x = G.handles.val x := hp3.ghost.valOrigin hxR
+            have hG2y : G2.handles.val y = G.handles.val y := hp3.ghost.valOrigin hyR
+            obtain ⟨G4, hp4, hcongPost⟩ := ih.congruent hp3.inv (hxR.mono hp3.ext) (hyR.mono hp3.ext)
+              (hp3.sameD.symm ▸ haxB) (hp3.sameD.symm ▸ hayB)
+              (hG2x.symm ▸ hxA) (hG2y.symm ▸ hyA) hcong
+            have hp34 := hp3.trans hp4
+            cases rC with
+            | Err _ =>
+              cases Result.ok_injective hs2
+              exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G4, hp34, (by assumption)⟩)⟩
+            | Ok bC =>
+              cases bC with
+              | true =>
+                cases Result.ok_injective hs2
+                have hcev := hcongPost rfl
+                rw [hG2x, hG2y] at hcev
+                exact ⟨(fun _ hc => by cases hc),
+                  (fun _ _ hc => by cases hc; exact ⟨G4, hp34, fun _ Δ' hcur hal' => (hcev Δ' hcur hal').imp .convCong .convCong⟩)⟩
+              | false =>
+                obtain ⟨chx, chy, xs, ys, haxN, hayN, hSH⟩ := hsameSound rfl
+                subst haxN; subst hayN
+                have hG4x : G4.handles.val x = G.handles.val x := hp34.ghost.valOrigin hxR
+                have hG4y : G4.handles.val y = G.handles.val y := hp34.ghost.valOrigin hyR
+                obtain ⟨⟨rP, e5⟩, hps, hs2⟩ := bind_eq_ok hs2
+                obtain ⟨G5, hp5, hpsPost⟩ := ih.probe_spines hp34.inv
+                  (hxR.mono hp34.ext) (hyR.mono hp34.ext)
+                  (hp34.sameD.symm ▸ haxB) (hp34.sameD.symm ▸ hayB)
+                  (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) hps
+                have hp35 := hp34.trans hp5
+                cases rP with
+                | Err _ =>
+                  cases Result.ok_injective hs2
+                  exact ⟨(fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G5, hp35, (by assumption)⟩)⟩
+                | Ok bP =>
+                  cases bP with
+                  | false =>
+                    cases Result.ok_injective hs2
+                    exact ⟨(fun _ hc => by cases hc; exact ⟨G5, hp35⟩), (fun _ _ hc => by cases hc)⟩
+                  | true =>
+                    cases Result.ok_injective hs2
+                    have hspEv := hpsPost rfl
+                    rw [hG4x, hG4y] at hspEv
+                    exact ⟨(fun _ hc => by cases hc),
+                      (fun _ _ hc => by cases hc; exact ⟨G5, hp35, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
+          · cases Result.ok_injective hs2
+            exact ⟨(fun _ hc => by cases hc; exact ⟨G2, hp3⟩), (fun _ _ hc => by cases hc)⟩
       cases s2 with
       | inr p =>
         rcases p with ⟨r', e4⟩
@@ -3147,7 +3106,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 149, In i → Core pureSignature (Out i)
+  ∀ i, In i → Core pureSignature (Out i)
 
 /-! #### 1. `conv_cold` -/
 
@@ -3157,7 +3116,7 @@ private noncomputable abbrev convColdMember :=
 private abbrev ColdStage := nbe.Engine ⊕ (core.result.Result nbe.Step nbe.Fail × nbe.Engine)
 
 private noncomputable def coldString (en : nbe.Engine) (v : nbe.V) (next : nbe.V → nbe.Step) :
-    MBody pureSignature (Fin 149) In Out ColdStage :=
+    MBody pureSignature _ In Out ColdStage :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.index (en, v)).bind fun a =>
     core.result.Result.casesOn a.1
       (fun opt => Option.casesOn opt (MBody.lift (ok (.inl a.2))) fun val =>
@@ -3229,19 +3188,27 @@ private theorem coldString_spec {W : World} {cl : PureClosures} {own : Option In
         exact ⟨G3, hp23, val2, vc, vc', rfl, hvc'R, hvc'Sc _ (hvcCl _), hvc'Us,
           Evidence.mono_locals hp3.ghost.locals hscEv, hwhEv⟩
 
-private abbrev ColdRun := MBody pureSignature (Fin 149) In Out ColdStage
+private abbrev ColdRun := MBody pureSignature _ In Out ColdStage
 
-private noncomputable def coldDone (test : MBody pureSignature (Fin 149) In Out
+private noncomputable def coldDone (test : MBody pureSignature _ In Out
     (core.result.Result Bool nbe.Fail × nbe.Engine)) : ColdRun :=
   test.bind fun a => MBody.lift (let (r, en) := a
     do
       let step ← core.result.Result.map nbe.Step.Done.Insts.CoreOpsFunctionFnOnceTupleBoolStep r ()
       ok (.inr (step, en)))
 
+/-- Function eta for a lambda against a neutral, and structure eta when it fails. -/
+private noncomputable def coldEta (en : nbe.Engine) (lam other : nbe.V) : ColdRun :=
+  (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.index (en, lam, other)).bind fun a =>
+    core.result.Result.casesOn (motive := fun _ => ColdRun) a.1
+      (fun b => if _ : b = true then MBody.lift (ok (.inr (.Ok (.Done true), a.2)))
+        else coldDone (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.index (a.2, lam, other)))
+      (fun e => MBody.lift (ok (.inr (.Err e, a.2))))
+
 private noncomputable def coldNeutral (en : nbe.Engine) (x y : nbe.V) (other : nbe.Val) : ColdRun :=
   let skip : ColdRun := MBody.lift (ok (.inl en))
   nbe.Val.casesOn other (fun _ _ => skip)
-    (fun _ _ _ => coldDone (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.index (en, y, x)))
+    (fun _ _ _ => coldEta en y x)
     (fun _ _ _ => skip) (fun _ _ _ => skip) (fun _ => skip)
     (fun _ => (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.Engine.nat_constructor en y)).bind fun a =>
       MBody.lift (let (r, en') := a
@@ -3253,7 +3220,7 @@ private noncomputable def coldNeutral (en : nbe.Engine) (x y : nbe.V) (other : n
 private noncomputable def coldLam (en : nbe.Engine) (x y : nbe.V) (other : nbe.Val) : ColdRun :=
   let skip : ColdRun := MBody.lift (ok (.inl en))
   nbe.Val.casesOn other
-    (fun _ _ => coldDone (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.index (en, x, y)))
+    (fun _ _ => coldEta en x y)
     (fun _ _ _ => coldDone (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.index (en, x, y)))
     (fun _ _ _ => skip) (fun _ _ _ => skip) (fun _ => skip) (fun _ => skip) (fun _ => skip) skip
 
@@ -3272,6 +3239,69 @@ private theorem cold_skip {W cl own G Δ en x y ax ay q qS s} {cc : Oracle}
   cases Result.ok_injective eq
   exact ⟨mid ▸ hq, (fun _ hc => by cases hc; exact ⟨G, EnginePost.refl hinv⟩), (fun _ _ hc => by cases hc)⟩
 
+private theorem coldEta_spec {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hConvEta : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvEtaSpec W (fun en lam other =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.index) q (en, lam, other)))
+    (hConvStructEta : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvTypesSpec W (fun en x y =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.index) q (en, x, y)))
+    {G1 Δ e1 lam other} {d : U32} {σ : CEnv} {b : U32} {h : CHead} {args : List CVal}
+    {s : ColdStage} {qPi qS : Cursor pureSignature}
+    (hinv : Inv W G1 Δ e1) (hqPi : AllReplies (LegalReply cl own) qPi)
+    (hlR : ReadsVal (EngineRd e1) lam (.lam d σ b)) (hoR : ReadsVal (EngineRd e1) other (.neutral h args))
+    (hlB : (CVal.lam d σ b).Below e1.d.val) (hoB : (CVal.neutral h args).Below e1.d.val)
+    (hlA : (G1.handles.val lam).Allows Δ) (hoA : (G1.handles.val other).Allows Δ)
+    (hs : (coldEta e1 lam other).evalWith cc (coldEta e1 lam other).entry qPi = ok (s, qS)) :
+    AllReplies (LegalReply cl own) qS ∧ ∃ r e2, s = .inr (r, e2) ∧ ∃ G2, EnginePost W G1 Δ e1 e2 G2 ∧
+      (∀ f, r = .Err f → FailureIn W G2 Δ e2 f) ∧
+      (∀ step, r = .Ok step → ∃ bRes, step = .Done bRes ∧ (bRes = true →
+        ConversionEvidence W G2.locals ((G1.handles.val lam).join (G1.handles.val other))
+          (.lam d σ b) (.neutral h args))) := by
+  unfold coldEta at hs
+  obtain ⟨⟨r1, e2⟩, qE, heta, hs⟩ := bind_call_ok hs
+  have hqE : AllReplies (LegalReply cl own) qE := by
+    obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ heta; exact allReplies_suffix hqPi
+  obtain ⟨G2, hp2, hetaPost⟩ := hConvEta qPi hqPi hinv hlR hoR hlB hoB hlA hoA (atCursor_of heta)
+  cases r1 with
+  | Err _ =>
+    obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
+    cases Result.ok_injective hs'
+    exact ⟨hqSEq ▸ hqE, _, _, rfl, G2, hp2, fun _ hf => (by cases hf; exact hetaPost),
+      fun _ hc => (by cases hc)⟩
+  | Ok b1 =>
+    cases b1 with
+    | true =>
+      replace hs := (evalWith_dite_pos (rfl : true = true)).symm.trans hs
+      obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
+      cases Result.ok_injective hs'
+      exact ⟨hqSEq ▸ hqE, _, _, rfl, G2, hp2, fun _ hc => (by cases hc),
+        fun _ hc => (by cases hc; exact ⟨true, rfl, fun _ => hetaPost rfl⟩)⟩
+    | false =>
+      replace hs := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans hs
+      unfold coldDone at hs
+      obtain ⟨⟨r3, e3⟩, qT, hse, hs⟩ := bind_call_ok hs
+      have hqT : AllReplies (LegalReply cl own) qT := by
+        obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hse; exact allReplies_suffix hqE
+      have hG2l : G2.handles.val lam = G1.handles.val lam := hp2.ghost.valOrigin hlR
+      have hG2o : G2.handles.val other = G1.handles.val other := hp2.ghost.valOrigin hoR
+      obtain ⟨G3, hp3, hsePost⟩ := hConvStructEta qE hqE hp2.inv (hlR.mono hp2.ext) (hoR.mono hp2.ext)
+        (by rw [hp2.sameD]; exact hlB) (by rw [hp2.sameD]; exact hoB)
+        (by rw [hG2l]; exact hlA) (by rw [hG2o]; exact hoA) (atCursor_of hse)
+      obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
+      obtain ⟨r4, hmap, hs'⟩ := bind_eq_ok hs'
+      cases Result.ok_injective hs'
+      have hmapS := result_map_done_spec hmap
+      rw [hG2l, hG2o] at hsePost
+      refine ⟨hqSEq ▸ hqT, _, _, rfl, G3, hp2.trans hp3, fun f hf => ?_, fun step hst => ?_⟩
+      · cases r3 with
+        | Err _ => rw [hmapS] at hf; cases hf; exact hsePost
+        | Ok _ => rw [hmapS] at hf; cases hf
+      · cases r3 with
+        | Err _ => rw [hmapS] at hst; cases hst
+        | Ok b3 => rw [hmapS] at hst; cases hst; exact ⟨b3, rfl, hsePost⟩
+
 private theorem coldNeutral_spec {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
     (hNatCtorSrc : ∀ {G Δ} q en v, Inv W G Δ en → AllReplies (LegalReply cl own) q →
@@ -3281,6 +3311,9 @@ private theorem coldNeutral_spec {W : World} {cl : PureClosures} {own : Option I
     (hConvEta : ∀ q, AllReplies (LegalReply cl own) q →
       ConvEtaSpec W (fun en lam other =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.index) q (en, lam, other)))
+    (hConvStructEta : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvTypesSpec W (fun en x y =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.index) q (en, x, y)))
     (hStrCtor : ∀ q, AllReplies (LegalReply cl own) q →
       StringCtorSpec W (fun en v =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.string_constructor.index) q (en, v)))
@@ -3301,24 +3334,17 @@ private theorem coldNeutral_spec {W : World} {cl : PureClosures} {own : Option I
   | Lam d2 env2 body2 =>
     obtain ⟨ch1, args1, rfl⟩ := hxR1.neutral_shape hslotX
     obtain ⟨σ2, rfl⟩ := hyR1.lam_shape hslotY
-    obtain ⟨⟨r1, e2⟩, qE, heta, hs⟩ := bind_call_ok hs
-    have hqE : AllReplies (LegalReply cl own) qE := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ heta; exact allReplies_suffix hqPi
-    obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
-    obtain ⟨r2, hmap, hs'⟩ := bind_eq_ok hs'
-    cases Result.ok_injective hs'
-    obtain ⟨G2, hp2, hetaPost⟩ := hConvEta qPi hqPi hinv hyR1 hxR1
-      (hayB) (haxB)
-      (hyA) (hxA) (atCursor_of heta)
-    have hmapS := result_map_done_spec hmap
-    refine ⟨hqSEq ▸ hqE, (fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+    obtain ⟨hqS, r', e2', rfl, G2, hp2, hErr, hOk⟩ :=
+      coldEta_spec hpre hConvEta hConvStructEta hinv hqPi hyR1 hxR1 hayB haxB hyA hxA hs
+    refine ⟨hqS, (fun _ hc => by cases hc), fun r e2 hc => ?_⟩
     cases hc
     refine ⟨G2, hp2, ?_⟩
-    cases r1 with
-    | Err _ => rw [hmapS]; exact hetaPost
-    | Ok b1 =>
-      rw [hmapS]; intro hb1
-      exact conv_evidence_comm (hyA) (hxA) (hetaPost hb1)
+    cases r' with
+    | Err f => exact hErr f rfl
+    | Ok step =>
+      obtain ⟨bRes, rfl, hb⟩ := hOk step rfl
+      intro hbt
+      exact conv_evidence_comm hyA hxA (hb hbt)
   | Nat _ =>
     obtain ⟨ch1, args1, rfl⟩ := hxR1.neutral_shape hslotX
     obtain ⟨k, rfl, -⟩ := hyR1.nat_shape hslotY
@@ -3381,6 +3407,9 @@ private theorem coldLam_spec {W : World} {cl : PureClosures} {own : Option Input
     (hConvEta : ∀ q, AllReplies (LegalReply cl own) q →
       ConvEtaSpec W (fun en lam other =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.index) q (en, lam, other)))
+    (hConvStructEta : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvTypesSpec W (fun en x y =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.index) q (en, x, y)))
     (hConvLams : ∀ q, AllReplies (LegalReply cl own) q →
       ConvLambdasSpec W (fun en x y =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.index) q (en, x, y)))
@@ -3398,22 +3427,16 @@ private theorem coldLam_spec {W : World} {cl : PureClosures} {own : Option Input
   cases v2 with
   | Neutral _ _ =>
     obtain ⟨ch2, args2, rfl⟩ := hyR1.neutral_shape hslotY
-    obtain ⟨⟨r1, e2⟩, qE, heta, hs⟩ := bind_call_ok hs
-    have hqE : AllReplies (LegalReply cl own) qE := by
-      obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ heta; exact allReplies_suffix hqPi
-    obtain ⟨hs', hqSEq⟩ := MBody.evalWith_lift_ok hs
-    obtain ⟨r2, hmap, hs'⟩ := bind_eq_ok hs'
-    cases Result.ok_injective hs'
-    obtain ⟨G2, hp2, hetaPost⟩ := hConvEta qPi hqPi hinv hxR1 hyR1
-      (haxB) (hayB)
-      (hxA) (hyA) (atCursor_of heta)
-    have hmapS := result_map_done_spec hmap
-    refine ⟨hqSEq ▸ hqE, (fun _ hc => by cases hc), fun r' e2' hc => ?_⟩
+    obtain ⟨hqS, r', e2', rfl, G2, hp2, hErr, hOk⟩ :=
+      coldEta_spec hpre hConvEta hConvStructEta hinv hqPi hxR1 hyR1 haxB hayB hxA hyA hs
+    refine ⟨hqS, (fun _ hc => by cases hc), fun r e2 hc => ?_⟩
     cases hc
     refine ⟨G2, hp2, ?_⟩
-    cases r1 with
-    | Err _ => rw [hmapS]; exact hetaPost
-    | Ok b1 => rw [hmapS]; exact hetaPost
+    cases r' with
+    | Err f => exact hErr f rfl
+    | Ok step =>
+      obtain ⟨bRes, rfl, hb⟩ := hOk step rfl
+      exact hb
   | Lam d2 env2 body2 =>
     obtain ⟨σ2, rfl⟩ := hyR1.lam_shape hslotY
     obtain ⟨⟨r1, e2⟩, qL, hlam, hs⟩ := bind_call_ok hs
@@ -3466,6 +3489,9 @@ private theorem coldCases_spec {W : World} {cl : PureClosures} {own : Option Inp
     (hConvLams : ∀ q, AllReplies (LegalReply cl own) q →
       ConvLambdasSpec W (fun en x y =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.index) q (en, x, y)))
+    (hConvStructEta : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvTypesSpec W (fun en x y =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.index) q (en, x, y)))
     {G1 Δ e1 x y ax ay v1 v2} {s : ColdStage} {qPi qS : Cursor pureSignature}
     (hinv : Inv W G1 Δ e1) (hqPi : AllReplies (LegalReply cl own) qPi)
     (hxR1 : ReadsVal (EngineRd e1) x ax) (hyR1 : ReadsVal (EngineRd e1) y ay)
@@ -3478,11 +3504,11 @@ private theorem coldCases_spec {W : World} {cl : PureClosures} {own : Option Inp
   unfold coldCases at hs
   cases v1 with
   | Neutral hx1 spx1 =>
-    exact coldNeutral_spec hpre hNatCtorSrc hConvEta hStrCtor hWhnf hinv hqPi hxR1 hyR1
+    exact coldNeutral_spec hpre hNatCtorSrc hConvEta hConvStructEta hStrCtor hWhnf hinv hqPi hxR1 hyR1
       (haxB) (hayB) (hxA) (hyA)
       hslotX hslotY hs
   | Lam d1 env1 body1 =>
-    exact coldLam_spec hpre hConvEta hConvLams hinv hqPi hxR1 hyR1
+    exact coldLam_spec hpre hConvEta hConvStructEta hConvLams hinv hqPi hxR1 hyR1
       (haxB) (hayB) (hxA) (hyA)
       hslotX hslotY hs
   | Nat _ =>
@@ -3548,7 +3574,7 @@ private theorem coldCases_spec {W : World} {cl : PureClosures} {own : Option Inp
     | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | «Sort» _ | Nat _ | Str _ | Unused => exact cold_skip hinv hqPi hs
   | Pi _ _ _ | LamType _ _ _ | «Sort» _ | Unused => exact cold_skip hinv hqPi hs
 
-private abbrev StepRun := MBody pureSignature (Fin 149) In Out
+private abbrev StepRun := MBody pureSignature _ In Out
   (core.result.Result nbe.Step nbe.Fail × nbe.Engine)
 
 private noncomputable def coldFallback (en : nbe.Engine) (x y : nbe.V) : StepRun :=
@@ -3725,7 +3751,7 @@ private theorem coldAfterPi_spec {W : World} {cl : PureClosures} {own : Option I
   have hyR4 : ReadsVal (EngineRd e4) y ay := hyR.mono hp34.ext
   have hG4x : G4.handles.val x = G.handles.val x := hp34.ghost.valOrigin hxR
   have hG4y : G4.handles.val y = G.handles.val y := hp34.ghost.valOrigin hyR
-  have hsSpec := coldCases_spec hpre hNatCtorSrc hConvEta hStrCtor hWhnf hConvLams
+  have hsSpec := coldCases_spec hpre hNatCtorSrc hConvEta hStrCtor hWhnf hConvLams hConvStructEta
     hp34.inv hqPi hxR4 hyR4 (hp34.sameD.symm ▸ haxB) (hp34.sameD.symm ▸ hayB)
     (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) hslotX hslotY (qS := qS) (s := s) hs
   obtain ⟨hqS, hsSpec1, hsSpec2⟩ := hsSpec
@@ -4221,7 +4247,7 @@ private theorem deltaTryR {W : World} {cl : PureClosures} {own : Option InputId}
 private abbrev DeltaPair := nbe.Engine × Option nbe.V × Option nbe.V
 private abbrev DeltaResult := core.result.Result nbe.Step nbe.Fail × nbe.Engine
 private abbrev DeltaChoice := nbe.Engine ⊕ (DeltaResult ⊕ DeltaPair)
-private abbrev DeltaRun := MBody pureSignature (Fin 149) In Out
+private abbrev DeltaRun := MBody pureSignature _ In Out
 
 private noncomputable def deltaOne (en : nbe.Engine) (v : nbe.V)
     (pair : nbe.Engine → Option nbe.V → DeltaPair) : DeltaRun DeltaChoice :=
@@ -4685,9 +4711,9 @@ private theorem deltaProjection_spec {W : World} {cl : PureClosures} {own : Opti
   -- Stage 7: `Proj` congruence or fallback `conv_cold`
   have hCold : ∀ {GCur eCur qCur} (hqCur : AllReplies (LegalReply cl own) qCur)
       (hpCur : EnginePost W G Δ en eCur GCur),
-      (MBody.call (I := Fin 149) (In := In) (Out := Out)
+      (MBody.call (In := In) (Out := Out)
         Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_cold.index (eCur, x, y, unfolded)).evalWith cc
-        (MBody.call (I := Fin 149) (In := In) (Out := Out)
+        (MBody.call (In := In) (Out := Out)
           Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_cold.index (eCur, x, y, unfolded)).entry qCur = ok ((r, en'), rest) →
       ∃ G', EnginePost W G Δ en en' G' ∧
         ConvStepPost W G Δ en' x y ax ay r G' := by
@@ -5122,75 +5148,18 @@ private theorem deltaProof_spec {W : World} {cl : PureClosures} {own : Option In
             exact deltaLast_spec hpre hSameHeadSrc hConvSpines hConvCold hConv hp8 hq5 hxR hyR haxB hayB hxA hyA
               hsameSound (rest := rest) h
 
-private noncomputable def deltaChain (en : nbe.Engine) (x y : nbe.V) (unfolded : Bool) (budget : U32) : ColdRun :=
-  let skip : ColdRun := MBody.lift (ok (.inl en))
-  if _ : budget = 0#u32 then
-    if _ : unfolded = true then skip
-    else if _ : core.option.Option.is_none en.probe = true then
-      (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y)).bind fun a =>
-        MBody.lift (let (hit, e) := a
-          if hit then ok (.inr (.Ok (.Done true), e)) else ok (.inl e))
-    else skip
-  else skip
-
-private theorem deltaChain_spec {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
-    (hChainSrc : ∀ {G Δ} q en x y, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
-        (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = ok (res, mid) →
-        nbe.Engine.congruent_chain en x y = ok res)
-    {G Δ en x y ax ay q rest out}
-    (hinv : Inv W G Δ en) (hq : AllReplies (LegalReply cl own) q)
-    (hx : ReadsVal (EngineRd en) x ax) (hy : ReadsVal (EngineRd en) y ay)
-    (unfolded : Bool) (budget : U32)
-    (h : let body := deltaChain en x y unfolded budget
-         body.evalWith cc body.entry q = ok (out, rest)) :
-    AllReplies (LegalReply cl own) rest ∧
-      match out with
-      | .inl e => EnginePost W G Δ en e G
-      | .inr (r, e) => EnginePost W G Δ en e G ∧ r = .Ok (.Done true) ∧
-          ∀ Δ', Derives W Δ' (.conv ax ay) := by
-  dsimp only [deltaChain] at h
-  by_cases hz : budget = 0#u32
-  case neg =>
-    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg hz).symm.trans h)
-    cases Result.ok_injective eq
-    exact ⟨hq, EnginePost.refl hinv⟩
-  replace h := (evalWith_dite_pos hz).symm.trans h
-  by_cases hu : unfolded = true
-  · obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_pos hu).symm.trans h)
-    cases Result.ok_injective eq
-    exact ⟨hq, EnginePost.refl hinv⟩
-  replace h := (evalWith_dite_neg hu).symm.trans h
-  by_cases hn : core.option.Option.is_none en.probe = true
-  case neg =>
-    obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok ((evalWith_dite_neg hn).symm.trans h)
-    cases Result.ok_injective eq
-    exact ⟨hq, EnginePost.refl hinv⟩
-  replace h := (evalWith_dite_pos hn).symm.trans h
-  obtain ⟨⟨b, e⟩, mid, run, tail⟩ := bind_body_ok h
-  have src := hChainSrc _ _ _ _ hinv hq _ _ run
-  obtain ⟨post, arg⟩ := hinv.of_congruent_chain hx hy src
-  obtain ⟨eq, rfl⟩ := MBody.evalWith_lift_ok tail
-  obtain ⟨_, hu⟩ := body_prefix _ _ run
-  refine ⟨allReplies_suffix (hu ▸ hq), ?_⟩
-  cases b <;> cases Result.ok_injective eq
-  · exact post
-  · exact ⟨post, rfl, arg rfl⟩
-
-private noncomputable def deltaProbe (en : nbe.Engine) (x y : nbe.V) (same unfolded : Bool) (rank : U8) : ColdRun :=
+private noncomputable def deltaProbe (en : nbe.Engine) (x y : nbe.V) (same : Bool) (rank : U8) : ColdRun :=
   let skip : ColdRun := MBody.lift (ok (.inl en))
   if _ : same = true then
     if _ : rank > 0#u8 then
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent.index (en, x, y, nbe.PROBE_BUDGET)).bind fun a =>
         core.result.Result.casesOn a.1
           (fun b => if _ : b = true then MBody.lift (ok (.inr (.Ok (.Done true), a.2.1)))
-            else (deltaChain a.2.1 x y unfolded a.2.2).bind fun attempt =>
-              Sum.casesOn attempt (fun e =>
-                (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.probe_spines.index (e, x, y)).bind fun p =>
-                  MBody.lift (let (r, e) := p
-                    match r with
-                    | .Ok b => if b = true then ok (.inr (.Ok (.Done true), e)) else ok (.inl e)
-                    | .Err f => ok (.inr (.Err f, e)))) (fun val => MBody.lift (ok (.inr val))))
+            else (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.probe_spines.index (a.2.1, x, y)).bind fun p =>
+              MBody.lift (let (r, e) := p
+                match r with
+                | .Ok b => if b = true then ok (.inr (.Ok (.Done true), e)) else ok (.inl e)
+                | .Err f => ok (.inr (.Err f, e))))
           (fun f => MBody.lift (ok (.inr (.Err f, a.2.1))))
     else skip
   else skip
@@ -5205,7 +5174,7 @@ private noncomputable def deltaBody (en : nbe.Engine) (x y : nbe.V) (unfolded : 
               (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head e x y)).bind fun sh =>
                 (MBody.lift sh.2.view).bind fun view =>
                   (MBody.ofBody (Leap.Host.Twin.Body.Kernel.nbe.View.delta_rank view sh.2.context x)).bind fun rank =>
-                    deltaContinue (deltaProbe sh.2 x y sh.1 unfolded rank.1) fun e => deltaProof e x y unfolded sh.1
+                    deltaContinue (deltaProbe sh.2 x y sh.1 rank.1) fun e => deltaProof e x y unfolded sh.1
 
 private theorem deltaBody_eq (en : nbe.Engine) (x y : nbe.V) (unfolded : Bool) :
     convDeltaMember (en, x, y, unfolded) = deltaBody en x y unfolded := by
@@ -5213,10 +5182,6 @@ private theorem deltaBody_eq (en : nbe.Engine) (x y : nbe.V) (unfolded : Bool) :
 
 private theorem deltaProbe_spec {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
-    (hChainSrc : ∀ {G Δ} q en x y, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
-        (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = ok (res, mid) →
-        nbe.Engine.congruent_chain en x y = ok res)
     (hCong : ∀ q, AllReplies (LegalReply cl own) q →
       CongruentSpec W (fun en x y budget =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent.index) q (en, x, y, budget)))
@@ -5229,8 +5194,8 @@ private theorem deltaProbe_spec {W : World} {cl : PureClosures} {own : Option In
     (haxB : ax.Below en.d.val) (hayB : ay.Below en.d.val)
     (hxA : (G.handles.val x).Allows Δ) (hyA : (G.handles.val y).Allows Δ)
     (hsameSound : same = true → ∃ hx hy xs ys, ax = .neutral hx xs ∧ ay = .neutral hy ys ∧ SameHead W hx hy)
-    (unfolded : Bool) (rank : U8)
-    (hs2 : let body := deltaProbe e3 x y same unfolded rank
+    (rank : U8)
+    (hs2 : let body := deltaProbe e3 x y same rank
            body.evalWith cc body.entry qDr = ok (s2, q2)) :
     AllReplies (LegalReply cl own) q2 ∧
     (∀ e4, s2 = .inl e4 → ∃ G4, EnginePost W G Δ en e4 G4) ∧
@@ -5250,7 +5215,7 @@ private theorem deltaProbe_spec {W : World} {cl : PureClosures} {own : Option In
   | true =>
     by_cases hrk : rank > 0#u8
     · replace hs2 := (evalWith_dite_pos hrk).symm.trans hs2
-      obtain ⟨⟨rC, e4, budget⟩, qC, hcong, hs2⟩ := bind_call_ok hs2
+      obtain ⟨⟨rC, e4, _⟩, qC, hcong, hs2⟩ := bind_call_ok hs2
       have hqC : AllReplies (LegalReply cl own) qC := by
         obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hcong; exact allReplies_suffix hqDr
       have hG2x : G2.handles.val x = G.handles.val x := hp3.ghost.valOrigin hxR
@@ -5274,48 +5239,34 @@ private theorem deltaProbe_spec {W : World} {cl : PureClosures} {own : Option In
           exact ⟨hq2Eq ▸ hqC, (fun _ hc => by cases hc),
             (fun _ _ hc => by cases hc; exact ⟨G4, hp34, fun _ Δ' hcur hal' => (hcev Δ' hcur hal').imp .convCong .convCong⟩)⟩
         | false =>
-          obtain ⟨attempt, qA, ha, hs2⟩ := MBody.evalWith_bind_ok hs2
-          obtain ⟨hqA, stage⟩ := deltaChain_spec hChainSrc hp34.inv hqC
-            (hxR.mono hp34.ext) (hyR.mono hp34.ext) unfolded budget ha
-          cases attempt with
-          | inr p =>
-            obtain ⟨r, e⟩ := p
-            obtain ⟨hp, rfl, arg⟩ := stage
-            obtain ⟨eq, hq⟩ := MBody.evalWith_lift_ok hs2
-            cases Result.ok_injective eq
-            exact ⟨hq ▸ hqA, (fun _ hc => by cases hc), fun _ _ hc => by
-              cases hc
-              exact ⟨G4, hp34.trans hp, fun _ Δ' _ _ => .inl (arg Δ')⟩⟩
-          | inl e =>
-            have hp34 := hp34.trans stage
-            obtain ⟨chx, chy, xs, ys, haxN, hayN, hSH⟩ := hsameSound rfl
-            subst haxN; subst hayN
-            have hG4x : G4.handles.val x = G.handles.val x := hp34.ghost.valOrigin hxR
-            have hG4y : G4.handles.val y = G.handles.val y := hp34.ghost.valOrigin hyR
-            obtain ⟨⟨rP, e5⟩, qP, hps, hs2⟩ := bind_call_ok hs2
-            have hqP : AllReplies (LegalReply cl own) qP := by
-              obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hps; exact allReplies_suffix hqA
-            obtain ⟨G5, hp5, hpsPost⟩ := hProbeSpines qA hqA hp34.inv
-              (hxR.mono hp34.ext) (hyR.mono hp34.ext)
-              (hp34.sameD.symm ▸ haxB) (hp34.sameD.symm ▸ hayB)
-              (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) (atCursor_of hps)
-            have hp35 := hp34.trans hp5
-            obtain ⟨hs2', hq2Eq⟩ := MBody.evalWith_lift_ok hs2
-            cases rP with
-            | Err _ =>
+          obtain ⟨chx, chy, xs, ys, haxN, hayN, hSH⟩ := hsameSound rfl
+          subst haxN; subst hayN
+          have hG4x : G4.handles.val x = G.handles.val x := hp34.ghost.valOrigin hxR
+          have hG4y : G4.handles.val y = G.handles.val y := hp34.ghost.valOrigin hyR
+          obtain ⟨⟨rP, e5⟩, qP, hps, hs2⟩ := bind_call_ok hs2
+          have hqP : AllReplies (LegalReply cl own) qP := by
+            obtain ⟨u, rfl⟩ := hpre _ _ _ _ _ hps; exact allReplies_suffix hqC
+          obtain ⟨G5, hp5, hpsPost⟩ := hProbeSpines qC hqC hp34.inv
+            (hxR.mono hp34.ext) (hyR.mono hp34.ext)
+            (hp34.sameD.symm ▸ haxB) (hp34.sameD.symm ▸ hayB)
+            (hG4x.symm ▸ hxA) (hG4y.symm ▸ hyA) (atCursor_of hps)
+          have hp35 := hp34.trans hp5
+          obtain ⟨hs2', hq2Eq⟩ := MBody.evalWith_lift_ok hs2
+          cases rP with
+          | Err _ =>
+            cases Result.ok_injective hs2'
+            exact ⟨hq2Eq ▸ hqP, (fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G5, hp35, (by assumption)⟩)⟩
+          | Ok bP =>
+            cases bP with
+            | false =>
               cases Result.ok_injective hs2'
-              exact ⟨hq2Eq ▸ hqP, (fun _ hc => by cases hc), (fun _ _ hc => by cases hc; exact ⟨G5, hp35, (by assumption)⟩)⟩
-            | Ok bP =>
-              cases bP with
-              | false =>
-                cases Result.ok_injective hs2'
-                exact ⟨hq2Eq ▸ hqP, (fun _ hc => by cases hc; exact ⟨G5, hp35⟩), (fun _ _ hc => by cases hc)⟩
-              | true =>
-                cases Result.ok_injective hs2'
-                have hspEv := hpsPost rfl
-                rw [hG4x, hG4y] at hspEv
-                exact ⟨hq2Eq ▸ hqP, (fun _ hc => by cases hc),
-                  (fun _ _ hc => by cases hc; exact ⟨G5, hp35, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
+              exact ⟨hq2Eq ▸ hqP, (fun _ hc => by cases hc; exact ⟨G5, hp35⟩), (fun _ _ hc => by cases hc)⟩
+            | true =>
+              cases Result.ok_injective hs2'
+              have hspEv := hpsPost rfl
+              rw [hG4x, hG4y] at hspEv
+              exact ⟨hq2Eq ▸ hqP, (fun _ hc => by cases hc),
+                (fun _ _ hc => by cases hc; exact ⟨G5, hp35, fun _ Δ' hcur hal' => .inl (.convNeutral hSH (hspEv Δ' hcur hal'))⟩)⟩
     · replace hs2 := (evalWith_dite_neg hrk).symm.trans hs2
       obtain ⟨hs2', hq2Eq⟩ := MBody.evalWith_lift_ok hs2
       cases Result.ok_injective hs2'
@@ -5328,10 +5279,6 @@ theorem conv_delta_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
       ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head en x y).eval
         (Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head en x y).entry q = ok (res, mid) →
         nbe.Engine.same_head en x y = ok res)
-    (hChainSrc : ∀ {G Δ} q en x y, Inv W G Δ en → AllReplies (LegalReply cl own) q →
-      ∀ res mid, (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
-        (Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = ok (res, mid) →
-        nbe.Engine.congruent_chain en x y = ok res)
     (hStep : ∀ q, AllReplies (LegalReply cl own) q →
       StepSpec W (fun en v all =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.step.index) q (en, v, all)))
@@ -5403,8 +5350,8 @@ theorem conv_delta_stepP {W : World} {cl : PureClosures} {own : Option InputId} 
       have hqDr : AllReplies (LegalReply cl own) qDr := by
         obtain ⟨u, rfl⟩ := body_prefix _ _ hdrB; exact allReplies_suffix hqSh
       obtain ⟨s2, q2, hs2, h⟩ := MBody.evalWith_bind_ok h
-      have hs2Spec := deltaProbe_spec hpre hChainSrc hCong hProbeSpines hp3 hqDr hxR hyR haxB hayB hxA hyA
-        hsameSound unfolded rank (s2 := s2) (q2 := q2) hs2
+      have hs2Spec := deltaProbe_spec hpre hCong hProbeSpines hp3 hqDr hxR hyR haxB hayB hxA hyA
+        hsameSound rank (s2 := s2) (q2 := q2) hs2
       obtain ⟨hq2, hs2Spec1, hs2Spec2⟩ := hs2Spec
       cases s2 with
       | inr p =>

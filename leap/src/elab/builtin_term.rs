@@ -41,9 +41,72 @@ impl<C: Core> Elab<C> {
             self.elab_show_term(stx, expected)
         } else if k == kk.by_elab {
             self.elab_by_elab(stx, expected)
+        } else if k == kk.list_tree_lit {
+            self.elab_list_tree_lit(stx, expected)
         } else {
             return self.elab_checked_named_error(stx, expected);
         })
+    }
+
+    /// Lean's `elabListLitAux` (`Lean/Elab/Extra.lean:80-106`): elaborate `%[ e₁, …, eₙ ]`
+    /// (`listTreeLit`) as a balanced tree of `let x : List α := …` bindings.
+    fn elab_list_tree_lit(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
+        let mut u = self.m.new_lmvar();
+        let sort = {
+            let s = self.m.st();
+            let su = s.lv.succ(u);
+            s.sort(su)
+        };
+        let mut alpha = self.m.new_mvar(sort, MKind::Natural);
+        let list_c = self.m.n("List");
+        let mut list_ty = {
+            let s = self.m.st();
+            let c = s.cnst(list_c, &[u]);
+            s.app(c, alpha)
+        };
+        if let Some(exp) = expected {
+            let _ = self.m.is_def_eq(exp, list_ty)?;
+            u = self.m.instantiate_level(u);
+            alpha = self.m.instantiate_mvars(alpha);
+            list_ty = self.m.instantiate_mvars(list_ty);
+        }
+        let nil = {
+            let nc = self.m.n("List.nil");
+            let s = self.m.st();
+            let c = s.cnst(nc, &[u]);
+            s.app(c, alpha)
+        };
+        let cons = {
+            let cc = self.m.n("List.cons");
+            let s = self.m.st();
+            let c = s.cnst(cc, &[u]);
+            s.app(c, alpha)
+        };
+        let elem_stxs: Vec<Syntax> = stx.arg(1).args().iter().step_by(2).cloned().collect();
+        let mut elems = Vec::with_capacity(elem_stxs.len());
+        for s in &elem_stxs {
+            elems.push(self.elab_ensuring(s, Some(alpha))?);
+        }
+        let x = self.m.n("x");
+        Ok(self.mk_list_tree(cons, list_ty, &elems, 0, elems.len(), nil, x))
+    }
+
+    fn mk_list_tree(&mut self, cons: Expr, list_ty: Expr, elems: &[Expr], lo: usize, hi: usize, tail: Expr, x: Name) -> Expr {
+        if hi - lo < 8 {
+            let s = self.m.st();
+            let mut acc = tail;
+            for &e in elems[lo..hi].iter().rev() {
+                let app1 = s.app(cons, e);
+                acc = s.app(app1, acc);
+            }
+            acc
+        } else {
+            let mid = lo + (hi - lo) / 2;
+            let val = self.mk_list_tree(cons, list_ty, elems, mid, hi, tail, x);
+            let b0 = self.m.st().bvar(0);
+            let body = self.mk_list_tree(cons, list_ty, elems, lo, mid, b0, x);
+            self.m.st().mk(E::Let(x, list_ty, val, body, false))
+        }
     }
 
     /// Lean's `elabRunElab`: compile and run a term elaborator.

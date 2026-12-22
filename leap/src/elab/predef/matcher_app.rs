@@ -308,7 +308,9 @@ impl<C: Core> Elab<C> {
                 let r = (|| {
                     let (ys, _, args, _) = self.forall_alt_telescope(orig_alt_types[i], info.num_fields as usize, info.has_unit_thunk, 0)?;
                     let mut alt_type = self.instantiate_forall(alt_types[i], &ys)?;
-                    if info.has_unit_thunk {
+                    // Look past the splitter's thunking unit parameter, if present. The splitter can have one
+                    // even if the matcher has none, e.g. when it eliminates the variables of `n@5`.
+                    if sinfo.has_unit_thunk {
                         let unit = self.m.n("Unit.unit");
                         let unit = self.cnst(unit, &[]);
                         alt_type = self.instantiate_forall(alt_type, &[unit])?;

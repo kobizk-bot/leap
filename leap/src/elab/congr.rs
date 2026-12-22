@@ -104,7 +104,7 @@ impl<C: Core> Elab<C> {
 
     /// Apply a constant for a congruence step, committing only when it leaves
     /// the expected number of subgoals.
-    fn try_congr_const(&mut self, goal: u32, name: &str, accept: impl FnOnce(&Goals) -> bool) -> R<Option<Goals>> {
+    pub(super) fn try_congr_const(&mut self, goal: u32, name: &str, accept: impl FnOnce(&Goals) -> bool) -> R<Option<Goals>> {
         let saved = self.save_elab();
         let ctx = self.m.lctx();
         let constant = self.m.n(name);

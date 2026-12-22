@@ -57,7 +57,7 @@ fn fun_cc(map: Ref<nodes::NodeMap>, expr: Term) -> bool {
 
 lean_rt::prim! {
     fn congr_hash[C: Core](rt: H<C>) for lean_rt::overrides::TacticGrindTypesGrindCongrHash => (map, expr) -> u64 {
-        congr_hash_of(rt, map, expr.borrow())
+        congr_hash_of(rt, map, expr)
     }
 }
 

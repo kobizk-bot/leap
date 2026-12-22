@@ -783,10 +783,12 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
   | convNatPred h1 h2 _ _ ih1 ih2 =>
     exact .convNatPred (natPredV_mono_known hExt h1) (natPredV_mono_known hExt h2) ih1 ih2
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 => exact .convProof h1 h2 ih1 ih2 ih3 ih4 ih5
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
-    exact .convEta ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
-    exact .convEtaR ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    exact .convEta ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12
+      ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    exact .convEtaR ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12
+      ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14
   | convNatL h1 _ ih => exact .convNatL (natCtor_mono_known hExt h1) ih
   | convNatR h1 _ ih => exact .convNatR (natCtor_mono_known hExt h1) ih
   | convStrL _ _ _ ih1 ih2 ih3 => exact .convStrL ih1 ih2 ih3
@@ -799,6 +801,11 @@ theorem derives_mono_known {W : Layered.Nbe.World} {knW : nbe.Known}
     exact .etaConv h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5
   | etaConvFieldsNil => exact .etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 => exact .etaConvFieldsCons ih1 ih2 ih3 ih4
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    exact .etaConvPartial h1 h2 h3 h4 h5 ih1 ih2 ih3 ih4 ih5
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    exact .etaConvUnderStep ih1 h2 ih2 h4 h5 h6 h7 h8 ih3 ih4 ih5 ih6
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 => exact .etaConvUnderDone h1 h2 h3 h4 ih1
   | spinesNil => exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 => exact .spinesApp ih1 ih2 ih3
   | spinesProof _ h2 _ ih1 ih2 => exact .spinesProof ih1 h2 ih2

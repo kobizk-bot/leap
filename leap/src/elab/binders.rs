@@ -567,9 +567,7 @@ impl<C: Core> Elab<C> {
                         if cur_body.head_pos().is_some() {
                             self.replace_ref(cur_body.clone());
                         }
-                        if self.check_deprecated {
-                            self.check_deprecated_syntax(&cur_body)?;
-                        }
+                        self.check_deprecated_syntax(&cur_body)?;
                         self.record_term_macro(&cur_body)?;
                         if !self.m.tick() {
                             return Err(self.m.limit_error("elaborator"));

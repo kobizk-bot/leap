@@ -298,15 +298,6 @@ impl Reducibility {
         if old != Some(value) { self.changed(); }
         old
     }
-    /// Insert `n -> value` only when the current visible status differs. Safe for temporary native
-    /// overlays (`enter_entries`) that never call `import_source` before restoring `self`.
-    pub fn insert_if_changed(&mut self, n: Name, value: Red) {
-        if self.get(&n).copied() == Some(value) {
-            return;
-        }
-        self.entries.insert(n, Some(value));
-        self.changed();
-    }
     pub fn remove(&mut self, n: &Name) -> Option<Red> {
         let old = self.get(n).copied();
         if self.imported.contains_key(n) { self.entries.insert(*n, None); }
@@ -665,22 +656,31 @@ pub struct SimpSet {
     /// more records.
     chains: im::Vector<Vec<u32>>,
     /// The chains of `chains` that mapped theorems are in, by their index.
-    flat_chains: im::HashMap<u32, u32, rustc_hash::FxBuildHasher>,
+    flat_chains: crate::shared::LayeredCopyMap<u32, u32>,
     /// The last record of each declaration in `thms`, which starts its list through `SetSlot::prev`, and the
     /// directions of its records (bit `inv`).
-    last_of: im::HashMap<Name, (u32, u8), rustc_hash::FxBuildHasher>,
+    last_of: crate::shared::LayeredCopyMap<Name, (u32, u8)>,
     /// The adds and erasures, in load order and the mapped set's included, of the declarations added in both
     /// directions or erased: what their `lemmaNames` and `erased` are folded from (`fold_events`).
-    events: im::HashMap<Name, Vec<DirEvent>, rustc_hash::FxBuildHasher>,
+    events: crate::shared::LayeredMap<Name, Vec<DirEvent>>,
     /// How many of `events` are erasures.
     erase_events: u32,
     /// The declarations to unfold added and erased, in load order.
     unfold: im::Vector<UnfoldEntry>,
     /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order.
-    pub(crate) unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, UnfoldSource)>, rustc_hash::FxBuildHasher>,
+    pub(crate) unfold_thms: crate::shared::LayeredMap<Name, Vec<(Vec<Name>, UnfoldSource)>>,
 }
 
 impl SimpSet {
+    pub(crate) fn freeze_for_lane(&mut self) {
+        self.pre.freeze_for_lane();
+        self.post.freeze_for_lane();
+        self.flat_chains.freeze_for_lane();
+        self.last_of.freeze_for_lane();
+        self.events.freeze_for_lane();
+        self.unfold_thms.freeze_for_lane();
+    }
+
     pub(crate) fn thm(&self, i: u32) -> SetThm {
         let t = &self.thms[i as usize].thm;
         SetThm {
@@ -2611,6 +2611,10 @@ impl Info {
         self.backward_defeq.freeze_for_lane();
         self.wf_rec.freeze_for_lane();
         self.partial_fixpoint.freeze_for_lane();
+        self.inst_trie.freeze_for_lane();
+        for set in self.simp_data.values_mut() {
+            set.freeze_for_lane();
+        }
     }
 
     /// Number of in-memory simp theorem records accumulated in `simp_data` (not yet flushed to a mapped `simp.bin`).
@@ -2685,7 +2689,7 @@ impl Info {
                     self.simp_data.entry(set).or_default().unfold.push_back(entry);
                 }
                 SimpDelta::UnfoldThms(set, unfold, thms, source) => {
-                    self.simp_data.entry(set).or_default().unfold_thms.entry(unfold).or_default().push((thms, source));
+                    self.simp_data.entry(set).or_default().unfold_thms.entry_or_default_mut(unfold).push((thms, source));
                 }
             }
         }

@@ -19,20 +19,20 @@ def realizationVisibilityK (x : Option Nat) (h : x ≠ none) : Nat :=
   | none => by contradiction
   | some a => a
 
-#check realizationVisibilityG.eq_2
-#check realizationVisibilityK.eq_2
+#check realizationVisibilityG.eq_1
+#check realizationVisibilityK.eq_1
 
 open Lean Meta in
 run_meta do
-  guard !((← getEnv).contains `realizationVisibilityG.eq_2)
-  guard ((← getEnv).find? `realizationVisibilityG.eq_2).isNone
+  guard !((← getEnv).contains `realizationVisibilityG.eq_1)
+  guard ((← getEnv).find? `realizationVisibilityG.eq_1).isNone
   withoutModifyingEnv do
     let some _ ← getEqnsFor? `realizationVisibilityG | failure
     guard (backwardDefeqAttr.hasTag (← getEnv) `realizationVisibilityG.eq_1)
-  guard !((← getEnv).contains `realizationVisibilityG.eq_2)
-  guard !((← getEnv).contains `realizationVisibilityK.eq_2)
+  guard !((← getEnv).contains `realizationVisibilityG.eq_1)
+  guard !((← getEnv).contains `realizationVisibilityK.eq_1)
   let some eqs ← getEqnsFor? `realizationVisibilityK | failure
-  guard (eqs.size == 2)
+  guard (eqs.size == 1)
   for n in eqs do
     guard ((← getEnv).contains n)
     guard ((← getEnv).find? n).isSome
@@ -40,6 +40,6 @@ run_meta do
 
 open Lean Meta in
 run_meta do
-  guard ((← getEnv).contains `realizationVisibilityK.eq_2)
+  guard ((← getEnv).contains `realizationVisibilityK.eq_1)
   guard ((← getEnv).find? `realizationVisibilityK.eq_1).isSome
   guard (backwardDefeqAttr.hasTag (← getEnv) `realizationVisibilityK.eq_1)

@@ -626,7 +626,6 @@ impl LspBase {
         // The server's own module initializes at startup with stock `lean`'s, outside the file's import closure.
         let startup = lean_meta::STOCK_STARTUP_ROOTS.iter().map(|r| r.to_string()).chain(["LeapServer".to_string()]).collect();
         lean_meta::set_build_imports(&roots, startup, &build_modules, images);
-        lean_meta::set_parser_ft_cache_dir(Some(snap.clone()));
 
         let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
         lsp_phase("open: load snapshot");
@@ -1589,6 +1588,7 @@ impl LspSession {
                     } else {
                         Vec::new()
                     };
+                    let own_refusals = self.cx.e.filter_realized_kernel_refusals(own_refusals);
                     if !own_refusals.is_empty() {
                         self.cx.e.apply_refusal_fallbacks(&own_refusals, &mut self.consts);
                     }
