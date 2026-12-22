@@ -5767,6 +5767,8 @@ impl Workspace {
         let include = sysroot.join("include/lean");
         std::fs::create_dir_all(&include).unwrap_or_else(|e| fail(&format!("{}: {e}", include.display())));
         for (name, text) in LEAN_HEADERS {
+            // `version.h` names stock's x86-64 platform (`LEAN_PLATFORM_TARGET`): C code gets the host's.
+            let text = &*text.replace("x86_64-unknown-linux-gnu", lean_rt::TARGET_TRIPLE);
             let dest = include.join(name);
             if std::fs::read_to_string(&dest).ok().as_deref() != Some(text) {
                 write_atomic(&dest, text.as_bytes()).unwrap_or_else(|e| fail(&format!("{}: {e}", dest.display())));

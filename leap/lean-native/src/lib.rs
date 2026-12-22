@@ -278,7 +278,7 @@ fn resolve_tools(exe: Option<&Path>, build_tools: &Path) -> PathBuf {
 }
 
 /// Where the toolchain's LLVM tools are, found once per process.
-/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin`
+/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/` [`RUSTLIB_BIN`]
 /// beside `bin/leap-elab`; development builds use the sysroot of the `rustc` that compiled the binary,
 /// independent of `cwd`, `PATH`, `HOME`, or `rustup` state.
 pub fn tools() -> PathBuf {

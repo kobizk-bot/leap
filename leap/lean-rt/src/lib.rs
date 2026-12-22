@@ -1,5 +1,6 @@
 //! Lean 4.35's runtime for leap: the object model, compacted `.olean`/`.ir` images, and an interpreter
 //! of the IR stock Lean compiles meta code to (see `leap/META.md`).
+
 /// The host's target triple: what `System.Platform.getTarget` reports and native code is compiled for.
 #[cfg(target_arch = "x86_64")]
 pub const TARGET_TRIPLE: &str = "x86_64-unknown-linux-gnu";

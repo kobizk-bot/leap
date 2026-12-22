@@ -52,11 +52,15 @@ pub type Sp = *mut u8;
 
 /// Suspend the running fiber, saving its stack pointer at `save`, and resume the one suspended at `to`.
 ///
+/// x86-64 pushes rbp, rbx, r12..r15 and a word of MXCSR and the x87 control word. AArch64 stores a 176-byte frame, 16-byte
+/// aligned as `sp` must be: x19..x28, the frame pointer x29 and the link register x30 at 0..96, the low halves d8..d15 of
+/// v8..v15 at 96..160, and FPCR at 160.
+///
 /// # Safety
 /// `to` is a stack pointer [`switch`] saved or [`prepare`] made, of a fiber not running.
-#[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
 pub unsafe extern "C" fn switch(save: *mut Sp, to: Sp) {
+    #[cfg(target_arch = "x86_64")]
     naked_asm!(
         "push rbp",
         "push rbx",
@@ -79,51 +83,8 @@ pub unsafe extern "C" fn switch(save: *mut Sp, to: Sp) {
         "pop rbx",
         "pop rbp",
         "ret",
-    )
-}
-
-/// A new fiber's first code: its entry (`r13`) with its argument (`r12`). The entry never returns.
-#[cfg(target_arch = "x86_64")]
-#[unsafe(naked)]
-unsafe extern "C" fn trampoline() {
-    naked_asm!("mov rdi, r12", "call r13", "ud2")
-}
-
-/// The stack pointer of a fiber on `stack` that, switched to, runs `entry(arg)`.
-#[cfg(target_arch = "x86_64")]
-pub fn prepare(stack: &Stack, entry: extern "C" fn(usize) -> !, arg: usize) -> Sp {
-    // From the stack pointer up: the control words, r15, r14, r13, r12, rbx, rbp, the return address.
-    let top = stack.top() & !15;
-    let sp = (top - 64) as *mut u64;
-    unsafe {
-        // MXCSR's and the x87 control word's defaults.
-        *sp = 0x1f80 | (0x037f << 32);
-        *sp.add(1) = 0;
-        *sp.add(2) = 0;
-        *sp.add(3) = entry as usize as u64;
-        *sp.add(4) = arg as u64;
-        *sp.add(5) = 0;
-        *sp.add(6) = 0;
-        *sp.add(7) = trampoline as *const () as usize as u64;
-    }
-    sp as Sp
-}
-
-// AArch64 (AAPCS64): the callee-saved x19..x28, the frame pointer x29, the link register x30, the low halves d8..d15
-// of v8..v15, and FPCR, in a 176-byte frame (16-byte aligned):
-//   [sp+0]   x19 x20   [sp+16]  x21 x22   [sp+32]  x23 x24   [sp+48] x25 x26   [sp+64] x27 x28
-//   [sp+80]  x29 x30   [sp+96]  d8  d9    [sp+112] d10 d11   [sp+128] d12 d13  [sp+144] d14 d15
-//   [sp+160] fpcr, padding
-#[cfg(target_arch = "aarch64")]
-const FRAME: usize = 176;
-
-/// Suspend the running fiber, saving its stack pointer at `save`, and resume the one suspended at `to`.
-///
-/// # Safety
-/// `to` is a stack pointer [`switch`] saved or [`prepare`] made, of a fiber not running.
-#[cfg(target_arch = "aarch64")]
-#[unsafe(naked)]
-pub unsafe extern "C" fn switch(save: *mut Sp, to: Sp) {
+    );
+    #[cfg(target_arch = "aarch64")]
     naked_asm!(
         "sub sp, sp, #176",
         "stp x19, x20, [sp, #0]",
@@ -155,29 +116,30 @@ pub unsafe extern "C" fn switch(save: *mut Sp, to: Sp) {
         "ldp d14, d15, [sp, #144]",
         "add sp, sp, #176",
         "ret",
-    )
+    );
 }
 
-/// A new fiber's first code: its entry (`x20`) with its argument (`x19`). The entry never returns.
-#[cfg(target_arch = "aarch64")]
+/// A new fiber's first code: its entry (`r13`, `x20`) with its argument (`r12`, `x19`). The entry never returns.
 #[unsafe(naked)]
 unsafe extern "C" fn trampoline() {
-    naked_asm!("mov x0, x19", "blr x20", "brk #1")
+    #[cfg(target_arch = "x86_64")]
+    naked_asm!("mov rdi, r12", "call r13", "ud2");
+    #[cfg(target_arch = "aarch64")]
+    naked_asm!("mov x0, x19", "blr x20", "brk #1");
 }
 
 /// The stack pointer of a fiber on `stack` that, switched to, runs `entry(arg)`.
-#[cfg(target_arch = "aarch64")]
 pub fn prepare(stack: &Stack, entry: extern "C" fn(usize) -> !, arg: usize) -> Sp {
-    let top = stack.top() & !15;
-    let sp = (top - FRAME) as *mut u64;
-    unsafe {
-        for i in 0..FRAME / 8 {
-            *sp.add(i) = 0;
-        }
-        *sp.add(0) = arg as u64; // x19
-        *sp.add(1) = entry as usize as u64; // x20
-        // x29 = 0 ends frame-pointer walks; x30, the return address, is the trampoline. FPCR 0: round to nearest.
-        *sp.add(11) = trampoline as *const () as usize as u64;
-    }
+    let (entry, arg, start) = (entry as usize as u64, arg as u64, trampoline as *const () as usize as u64);
+    // From the stack pointer up: MXCSR's and the x87 control word's defaults, r15, r14, r13, r12, rbx, rbp, the return
+    // address.
+    #[cfg(target_arch = "x86_64")]
+    let frame: [u64; 8] = [0x1f80 | (0x037f << 32), 0, 0, entry, arg, 0, 0, start];
+    // [`switch`]'s frame: x19, x20, and x30, the return address. x29 is 0, which ends a walk of frame pointers, and so is
+    // FPCR, its default (round to nearest).
+    #[cfg(target_arch = "aarch64")]
+    let frame: [u64; 22] = { let mut f = [0; 22]; (f[0], f[1], f[11]) = (arg, entry, start); f };
+    let sp = (stack.top() & !15) - size_of_val(&frame);
+    unsafe { std::ptr::copy_nonoverlapping(frame.as_ptr(), sp as *mut u64, frame.len()) };
     sp as Sp
 }

@@ -50,6 +50,13 @@ fn fast_exit(code: i32) -> ! {
 }
 
 fn command() {
+    // Artifacts and Lean's images map at offsets that are multiples of 4 KiB, which a kernel with larger pages refuses
+    // to map. x86-64 has 4 KiB pages; an AArch64 kernel may be built with 16 or 64 KiB ones.
+    #[cfg(target_arch = "aarch64")]
+    if build::startup_files::page_size() != 4096 {
+        eprintln!("leap needs a Linux kernel with 4 KiB pages, and this one has {} KiB pages", build::startup_files::page_size() >> 10);
+        std::process::exit(1);
+    }
     let args: Vec<String> = std::env::args().collect();
     // Run as `leap`, the command line that replaces Lake's.
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "leap") {

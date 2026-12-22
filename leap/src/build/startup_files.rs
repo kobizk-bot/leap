@@ -152,7 +152,7 @@ fn identity(meta: &std::fs::Metadata) -> [u64; 3] {
 }
 
 /// The OS page size from `/proc/self/auxv` (`AT_PAGESZ`), defaulting to 4096.
-fn page_size() -> u64 {
+pub(crate) fn page_size() -> u64 {
     const AT_PAGESZ: usize = 6;
     let Ok(auxv) = std::fs::read("/proc/self/auxv") else { return 4096 };
     let w = size_of::<usize>();

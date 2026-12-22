@@ -61,9 +61,15 @@ fn format_digest() -> blake3::Hash {
 pub const FORMAT_DIGEST: &str = "f2e2a7454a9ba95500a009223ec003fc2b86f9aefde2671d9be97d1a6adf5b85";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
-/// digest.
+/// digest, on x86-64; on another architecture that digest with the architecture's name, so that no artifact, set or
+/// server directory (`build::dependency_cache`) of one architecture is another's, whatever they hold.
 pub fn toolchain() -> Hash {
-    *format_digest().as_bytes()
+    let digest = format_digest();
+    if cfg!(target_arch = "x86_64") { return *digest.as_bytes(); }
+    let mut h = blake3::Hasher::new_derive_key("leap artifact format of an architecture");
+    h.update(digest.as_bytes());
+    h.update(std::env::consts::ARCH.as_bytes());
+    *h.finalize().as_bytes()
 }
 
 #[test]
