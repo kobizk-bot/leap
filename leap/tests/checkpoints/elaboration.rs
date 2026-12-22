@@ -1044,3 +1044,8 @@ fn command_recovery_matches_lean_for_leaves_and_unhandled_nodes() {
 fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
     check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
 }
+
+#[test]
+fn exporting_unknown_constant_preserves_exporting_reader() {
+    check_project(&[("CompPoly", include_str!("../fixtures/exporting_unknown_constant.lean"))]);
+}
