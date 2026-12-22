@@ -303,10 +303,35 @@ impl<'a> Encoder<'a> {
 
 /// Encode `records` into the binary `Section::Records` format.
 pub(crate) fn encode(names: &Names, records: &[Record]) -> Vec<u8> {
-    let mut enc = Encoder::new(names);
-    for r in records {
-        enc.record(r);
+    encode_iter(names, records.len(), records.iter())
+}
+
+pub(crate) fn encode_refs(names: &Names, records: &[&Record]) -> Vec<u8> {
+    encode_iter(names, records.len(), records.iter().copied())
+}
+
+/// Reusable encoder for encoding many single records without re-allocating string/name maps per record.
+pub(crate) struct SingleEncoder<'a>(Encoder<'a>);
+
+impl<'a> SingleEncoder<'a> {
+    pub(crate) fn new(names: &'a Names) -> Self {
+        Self(Encoder::new(names))
     }
+
+    pub(crate) fn encode_one(&mut self, record: &Record) -> Vec<u8> {
+        let enc = &mut self.0;
+        enc.str_map.clear();
+        enc.strs.clear();
+        enc.name_map.clear();
+        enc.name_map.insert(Name::ANON, 0);
+        enc.local_names.clear();
+        enc.body.clear();
+        enc.record(record);
+        finish_encoded(enc, 1)
+    }
+}
+
+fn finish_encoded(enc: &Encoder<'_>, len: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(16 + enc.body.len() + enc.local_names.len() * 8);
     out.extend_from_slice(MAGIC);
     out.extend_from_slice(&VERSION.to_le_bytes());
@@ -321,9 +346,17 @@ pub(crate) fn encode(names: &Names, records: &[Record]) -> Vec<u8> {
         put_u32(&mut out, pre);
         put_u64(&mut out, val);
     }
-    put_u32(&mut out, records.len() as u32);
+    put_u32(&mut out, len as u32);
     out.extend_from_slice(&enc.body);
     out
+}
+
+fn encode_iter<'a>(names: &Names, len: usize, records: impl IntoIterator<Item = &'a Record>) -> Vec<u8> {
+    let mut enc = Encoder::new(names);
+    for r in records {
+        enc.record(r);
+    }
+    finish_encoded(&enc, len)
 }
 
 struct Decoder<'a> {

@@ -28,6 +28,7 @@
 #               checkout's own build (`lake exe cache get`): over a toolchain set of this revision's Lean core every module
 #               converted, over one of an earlier core every module converted or refused with a reason, at least 870
 set -uo pipefail
+export LEAP_VERIFY_DEP_MEMO_KEY=1
 out=$(realpath -m "$1")
 repo=$(pwd)
 source "$repo/bench/lean-version.sh"

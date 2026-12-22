@@ -1723,6 +1723,47 @@ mod tests {
         assert_eq!(w.borrow().ref_count(), 1);
         assert_eq!(rt.native_ran().len(), decls.len());
 
+        // Exclusive in-place `push`, `uset`, `set`, and `set!` must clear the cooperative
+        // visitation mark (`cs_sz & 1`) so a subsequent `mark_task_shared` visits new children.
+        let mut tracked = Obj::<Array<Any>>::empty_with_capacity(4).erase();
+        tracked = call(&mut rt, "T.push", vec![er(), vo(tracked), vo(x.clone())]);
+        let tracked_addr = tracked.borrow().addr();
+
+        let t_push = Obj::new_thunk_in(Obj::scalar(0), 7);
+        let t_uset = Obj::new_thunk_in(Obj::scalar(0), 7);
+        let t_set = Obj::new_thunk_in(Obj::scalar(0), 7);
+        let t_bang = Obj::new_thunk_in(Obj::scalar(0), 7);
+        for t in [&t_push, &t_uset, &t_set, &t_bang] {
+            assert!(!t.borrow().is_task_shared_cell());
+            assert_eq!(t.borrow().cell_context(), 7);
+        }
+
+        tracked.borrow().mark_task_shared();
+        tracked = call(&mut rt, "T.push", vec![er(), vo(tracked), vo(t_push.clone())]);
+        assert_eq!(tracked.borrow().addr(), tracked_addr);
+        tracked.borrow().mark_task_shared();
+        assert!(t_push.borrow().is_task_shared_cell(), "native Array.push must forget_children");
+        assert_eq!(t_push.borrow().cell_context(), lean_rt::obj::ESCAPED_CONTEXT);
+
+        tracked = call(&mut rt, "T.uset", vec![er(), vo(tracked), vs(0), vo(t_uset.clone()), er()]);
+        assert_eq!(tracked.borrow().addr(), tracked_addr);
+        tracked.borrow().mark_task_shared();
+        assert!(t_uset.borrow().is_task_shared_cell(), "native Array.uset must forget_children");
+        assert_eq!(t_uset.borrow().cell_context(), lean_rt::obj::ESCAPED_CONTEXT);
+
+        tracked = call(&mut rt, "T.set", vec![er(), vo(tracked), vo(Obj::<Nat>::small(0).erase()), vo(t_set.clone()), er()]);
+        assert_eq!(tracked.borrow().addr(), tracked_addr);
+        tracked.borrow().mark_task_shared();
+        assert!(t_set.borrow().is_task_shared_cell(), "native Array.set must forget_children");
+        assert_eq!(t_set.borrow().cell_context(), lean_rt::obj::ESCAPED_CONTEXT);
+
+        tracked = call(&mut rt, "T.setBang", vec![er(), vo(tracked), vo(Obj::<Nat>::small(0).erase()), vo(t_bang.clone())]);
+        assert_eq!(tracked.borrow().addr(), tracked_addr);
+        tracked.borrow().mark_task_shared();
+        assert!(t_bang.borrow().is_task_shared_cell(), "native Array.set! must forget_children");
+        assert_eq!(t_bang.borrow().cell_context(), lean_rt::obj::ESCAPED_CONTEXT);
+
+        drop((tracked, t_push, t_uset, t_set, t_bang));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

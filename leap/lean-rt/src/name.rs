@@ -577,6 +577,12 @@ pub fn cached_name_str(p: Ref<'static, Name>, s: &str) -> Ref<'static, Name> {
     cached_ctor_u64(1, p.erase(), cached_string(s), h).downcast().expect("a cached Name.str")
 }
 
+/// `Name.str p s` in immutable-cache storage as a [`Persistent`] handle.
+pub fn cached_name_str_persistent(p: Persistent, s: &str) -> Persistent {
+    let h = mix_hash(hash_any(p.get()), string_hash(s.as_bytes()));
+    Persistent::ctor_with_scalars(1, [p, Persistent::string(s)], &h.to_ne_bytes())
+}
+
 /// `Name.num p k` in immutable-cache storage.
 pub fn cached_name_num(p: Ref<'static, Name>, k: usize) -> Ref<'static, Name> {
     let h = mix_hash(hash(p), k as u64);

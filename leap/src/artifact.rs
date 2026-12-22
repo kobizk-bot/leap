@@ -127,8 +127,19 @@ const SECTIONS: [Section; 8] = [
 ];
 
 impl Section {
+    #[inline]
     fn of(code: u32) -> Option<Section> {
-        SECTIONS.into_iter().find(|&s| s as u32 == code)
+        match code {
+            1 => Some(Section::Constants),
+            2 => Some(Section::Records),
+            3 => Some(Section::Entries),
+            4 => Some(Section::Module),
+            5 => Some(Section::Kernel),
+            6 => Some(Section::Ir),
+            7 => Some(Section::States),
+            8 => Some(Section::ColdEntries),
+            _ => None,
+        }
     }
     fn align(self) -> usize {
         if matches!(self, Section::Entries | Section::Ir | Section::States | Section::ColdEntries) { PAGE } else { ALIGN }
@@ -220,6 +231,11 @@ fn directory(header: &Header, manifest: &[Import], sections: &[(Section, &[u8])]
 }
 
 fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> (Vec<u8>, Vec<Entry>) {
+    let sections: Vec<(Section, &[u8], Option<Hash>)> = sections.iter().map(|&(s, b)| (s, b, None)).collect();
+    directory_refs_prehashed(header, manifest, &sections)
+}
+
+fn directory_refs_prehashed(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8], Option<Hash>)]) -> (Vec<u8>, Vec<Entry>) {
     let mut w = W(Vec::with_capacity(256 + manifest.len() * 80));
     w.bytes(MAGIC);
     w.u32(VERSION);
@@ -245,10 +261,17 @@ fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Sect
     let header_len = directory + sections.len() * 56;
     let mut offset = header_len;
     let mut entries = Vec::with_capacity(sections.len());
-    for &(section, bytes) in sections {
+    for &(section, bytes, prehashed) in sections {
         assert!(entries.iter().all(|e: &Entry| e.section != section), "section {section:?} twice");
         offset = offset.next_multiple_of(section.align());
-        entries.push(Entry { section, offset, len: bytes.len(), hash: *blake3::hash(bytes).as_bytes() });
+        let hash = match prehashed {
+            Some(h) => {
+                debug_assert_eq!(h, *blake3::hash(bytes).as_bytes(), "precomputed hash mismatch for {section:?}");
+                h
+            }
+            None => *blake3::hash(bytes).as_bytes(),
+        };
+        entries.push(Entry { section, offset, len: bytes.len(), hash });
         offset += bytes.len();
     }
     for e in &entries {
@@ -263,15 +286,20 @@ fn directory_refs(header: &Header, manifest: &[ImportRef<'_>], sections: &[(Sect
     (w.0, entries)
 }
 
-fn write_image(out: &mut impl Write, header: &[u8], entries: &[Entry], sections: &[(Section, &[u8])]) -> io::Result<()> {
+fn write_image_prehashed(out: &mut impl Write, header: &[u8], entries: &[Entry], sections: &[(Section, &[u8], Option<Hash>)]) -> io::Result<()> {
     out.write_all(header)?;
     let mut end = header.len();
-    for (entry, (_, bytes)) in entries.iter().zip(sections) {
+    for (entry, (_, bytes, _)) in entries.iter().zip(sections) {
         out.write_all(&[0; PAGE][..entry.offset - end])?;
         out.write_all(bytes)?;
         end = entry.offset + entry.len;
     }
     out.flush()
+}
+
+fn write_image(out: &mut impl Write, header: &[u8], entries: &[Entry], sections: &[(Section, &[u8])]) -> io::Result<()> {
+    let sections: Vec<(Section, &[u8], Option<Hash>)> = sections.iter().map(|&(s, b)| (s, b, None)).collect();
+    write_image_prehashed(out, header, entries, &sections)
 }
 
 /// The path of the artifact with hash `hash` in the store `dir`.
@@ -334,8 +362,15 @@ pub fn store(dir: &Path, header: &Header, manifest: &[Import], sections: &[(Sect
 
 /// Like [`store`], borrowing manifest module names instead of requiring owned `String`s.
 pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8])]) -> std::io::Result<Hash> {
-    let sections = &in_file_order(sections)[..];
-    let (header, entries) = directory_refs(header, manifest, sections);
+    let sections: Vec<(Section, &[u8], Option<Hash>)> = sections.iter().map(|&(s, b)| (s, b, None)).collect();
+    store_refs_prehashed(dir, header, manifest, &sections)
+}
+
+/// Like [`store_refs`], reusing caller-computed BLAKE3 hashes for sections that were already hashed.
+pub fn store_refs_prehashed(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], sections: &[(Section, &[u8], Option<Hash>)]) -> std::io::Result<Hash> {
+    let mut ordered = sections.to_vec();
+    ordered.sort_by_key(|&(section, _, _)| file_position(section));
+    let (header, entries) = directory_refs_prehashed(header, manifest, &ordered);
     let hash = *blake3::hash(&header).as_bytes();
     let path = path(dir, &hash);
     if path.try_exists()? { return Ok(hash); }
@@ -350,7 +385,7 @@ pub fn store_refs(dir: &Path, header: &Header, manifest: &[ImportRef<'_>], secti
             Err(e) => return Err(e),
         }
     };
-    let result = write_image(&mut io::BufWriter::with_capacity(256 << 10, file), &header, &entries, sections)
+    let result = write_image_prehashed(&mut io::BufWriter::with_capacity(256 << 10, file), &header, &entries, &ordered)
         .and_then(|()| std::fs::rename(&temp, path));
     if let Err(e) = result {
         let _ = std::fs::remove_file(&temp);
@@ -413,16 +448,44 @@ pub struct Artifact {
 
 /// Where an artifact's manifest begins, where its header and directory end, and its directory: read once, so that a
 /// reader that keeps it maps the artifact again without reading its header ([`Artifact::remap`]).
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Directory {
     manifest_at: usize,
     header_len: usize,
     entries: Vec<Entry>,
+    /// 1-based index into `entries` by `Section as usize` (`0` = absent), for O(1) section lookup.
+    #[serde(skip)]
+    section_idx: [u8; 9],
+}
+
+impl<'de> serde::Deserialize<'de> for Directory {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            manifest_at: usize,
+            header_len: usize,
+            entries: Vec<Entry>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        Ok(Self::new(raw.manifest_at, raw.header_len, raw.entries))
+    }
 }
 
 impl Directory {
+    fn new(manifest_at: usize, header_len: usize, entries: Vec<Entry>) -> Self {
+        let mut section_idx = [0u8; 9];
+        for (i, e) in entries.iter().enumerate() {
+            let slot = &mut section_idx[e.section as usize];
+            if *slot == 0 && i < u8::MAX as usize {
+                *slot = (i + 1) as u8;
+            }
+        }
+        Self { manifest_at, header_len, entries, section_idx }
+    }
+
     pub fn clear(&mut self) {
         self.entries = Vec::new();
+        self.section_idx = [0; 9];
     }
 
     pub fn encode_flat(&self, out: &mut Vec<u8>) {
@@ -456,7 +519,7 @@ impl Directory {
             let hash: Hash = rec[17..49].try_into().unwrap();
             entries.push(Entry { section, offset, len, hash });
         }
-        Some(Directory { manifest_at, header_len, entries })
+        Some(Directory::new(manifest_at, header_len, entries))
     }
 }
 
@@ -533,7 +596,7 @@ impl Artifact {
         let map = map_immutable(&file).map_err(|e| fail(e.to_string()))?;
         advise(&map).map_err(|e| fail(e.to_string()))?;
         let (header, manifest_at, entries, header_len) = Self::read_header_of(hash, &map, &map, 0, map.len()).map_err(fail)?;
-        Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory { manifest_at, header_len, entries } })
+        Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory::new(manifest_at, header_len, entries) })
     }
 
     /// Read only the [`Origin`] byte from an artifact's fixed header prefix without mapping the file or parsing
@@ -588,7 +651,7 @@ impl Artifact {
         let tail_at = header_len.saturating_sub(8 + 56 * SECTIONS.len());
         let tail = if header_len <= head.len() { head[tail_at..header_len].to_vec() } else { read(tail_at, header_len - tail_at)? };
         let (header, manifest_at, entries, header_len) = Self::read_header_of(hash, &head, &tail, tail_at, len).map_err(fail)?;
-        Ok((header, Directory { manifest_at, header_len, entries }))
+        Ok((header, Directory::new(manifest_at, header_len, entries)))
     }
 
     /// Map the artifact at `path`, named by `hash`, whose header and directory an earlier read took ([`Artifact::header`],
@@ -860,7 +923,7 @@ impl Artifact {
             end = offset + size;
             entries.push(Entry { section, offset, len: size, hash });
         }
-        let directory = Directory { manifest_at, header_len, entries };
+        let directory = Directory::new(manifest_at, header_len, entries);
         match extent {
             Extent::Whole(len) if directory.end() != len => Err("trailing module artifact bytes".into()),
             Extent::Cut(cut) if !(cut < directory.end() && directory.cut_at(cut)) => Err(format!("no partial artifact's cut at {cut}")),
@@ -949,13 +1012,21 @@ fn contains_bytes(mut haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 impl Directory {
+    #[inline]
     fn entry(&self, section: Section) -> Result<&Entry, String> {
-        self.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("no {section:?} section"))
+        let idx = self.section_idx[section as usize];
+        if idx != 0 {
+            if let Some(e) = self.entries.get((idx - 1) as usize) {
+                return Ok(e);
+            }
+        }
+        Err(format!("no {section:?} section"))
     }
 
     /// Whether the directory contains `section`.
+    #[inline]
     pub fn has_section(&self, section: Section) -> bool {
-        self.entries.iter().any(|e| e.section == section)
+        self.section_idx[section as usize] != 0
     }
 
     /// Where `section` lies in the artifact's file, and its hash.
@@ -1327,5 +1398,95 @@ mod tests {
             let d = Path::new(dir);
             assert_eq!(path(d, &h), d.join(&expected_name), "dir={dir:?}");
         }
+    }
+
+    #[test]
+    fn directory_section_index_round_trips_and_clears() {
+        let h1 = *blake3::hash(b"sec-entries").as_bytes();
+        let h2 = *blake3::hash(b"sec-ir").as_bytes();
+        let dir = Directory::new(
+            64,
+            256,
+            vec![
+                Entry { section: Section::Entries, offset: 4096, len: 128, hash: h1 },
+                Entry { section: Section::Ir, offset: 8192, len: 256, hash: h2 },
+            ],
+        );
+        let check = |d: &Directory| {
+            assert!(d.has_section(Section::Entries));
+            assert!(d.has_section(Section::Ir));
+            assert!(!d.has_section(Section::ColdEntries));
+            assert!(!d.has_section(Section::Kernel));
+            assert_eq!(d.place(Section::Entries).unwrap(), (4096, 128, h1));
+            assert_eq!(d.place(Section::Ir).unwrap(), (8192, 256, h2));
+            assert!(d.place(Section::ColdEntries).is_err());
+        };
+        check(&dir);
+
+        let mut flat = Vec::new();
+        dir.encode_flat(&mut flat);
+        let mut cur = flat.as_slice();
+        let from_flat = Directory::decode_flat(&mut cur).expect("decode_flat");
+        assert!(cur.is_empty());
+        check(&from_flat);
+
+        let json = serde_json::to_vec(&dir).unwrap();
+        let from_json: Directory = serde_json::from_slice(&json).unwrap();
+        check(&from_json);
+
+        let mut cleared = from_flat;
+        cleared.clear();
+        assert!(!cleared.has_section(Section::Entries));
+        assert!(!cleared.has_section(Section::Ir));
+        assert!(cleared.place(Section::Entries).is_err());
+    }
+
+    #[test]
+    fn store_refs_prehashed_matches_store_refs() {
+        let base = std::env::temp_dir().join(format!("leap-artifact-prehashed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir1 = base.join("a");
+        let dir2 = base.join("b");
+        let header = Header {
+            origin: Origin::Built,
+            base: [7u8; 32],
+            module: "Test.Prehashed".to_owned(),
+            direct: vec![DirectImport { module: "Init".to_owned(), public: true, all: false, meta: false }],
+        };
+        let manifest = [ImportRef { module: "Init", hash: [9u8; 32], stand_in: false }];
+        let c_bytes = b"constants-payload";
+        let r_bytes = b"records-payload";
+        let m_bytes = b"{\"module\":false}";
+        let k_bytes = b"kernel-payload";
+        let h1 = store_refs(
+            &dir1,
+            &header,
+            &manifest,
+            &[
+                (Section::Constants, c_bytes),
+                (Section::Records, r_bytes),
+                (Section::Module, m_bytes),
+                (Section::Kernel, k_bytes),
+            ],
+        )
+        .unwrap();
+        let h2 = store_refs_prehashed(
+            &dir2,
+            &header,
+            &manifest,
+            &[
+                (Section::Constants, c_bytes, Some(*blake3::hash(c_bytes).as_bytes())),
+                (Section::Records, r_bytes, Some(*blake3::hash(r_bytes).as_bytes())),
+                (Section::Module, m_bytes, None),
+                (Section::Kernel, k_bytes, None),
+            ],
+        )
+        .unwrap();
+        assert_eq!(h1, h2);
+        assert_eq!(
+            std::fs::read(path(&dir1, &h1)).unwrap(),
+            std::fs::read(path(&dir2, &h2)).unwrap(),
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

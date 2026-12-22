@@ -205,6 +205,15 @@ impl<C: Core> Elab<C> {
     }
 
     fn split_if_at(&mut self, g: u32, hyp: Option<u32>, use_new_semantics: bool) -> R<Option<Goals>> {
+        Ok(self.split_if_at_with_fvar(g, hyp, use_new_semantics)?.map(|(gp, _, gn)| vec![gp, gn]))
+    }
+
+    /// Lean's `splitIfTarget?` (returning `(pos_mvar, pos_fvar, neg_mvar)` under `commitWhenSome?`).
+    pub(super) fn split_if_target_with_fvar(&mut self, g: u32, use_new_semantics: bool) -> R<Option<(u32, u32, u32)>> {
+        self.commit_split(|el| el.split_if_at_with_fvar(g, None, use_new_semantics))
+    }
+
+    fn split_if_at_with_fvar(&mut self, g: u32, hyp: Option<u32>, use_new_semantics: bool) -> R<Option<(u32, u32, u32)>> {
         let target = self.goal_type(g);
         let ty = hyp.map_or(target, |x| self.m.fdecl(x).ty);
         let Some(Split::If { cond, inst, .. }) = self.find_split_kind(ty, false, &[])? else {
@@ -221,7 +230,7 @@ impl<C: Core> Elab<C> {
         }
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
-        let (gp, gn) = self.by_cases_dec(g, cond, inst, u, h, tags)?;
+        let ((gp, pos_fvar), (gn, _)) = self.by_cases_dec_with_fvars(g, cond, inst, u, h, tags)?;
         let new_gp = self.simp_if_goal(gp, hyp, false, use_new_semantics)?;
         let new_gn = self.simp_if_goal(gn, hyp, false, use_new_semantics)?;
         if new_gp == gp && new_gn == gn {
@@ -233,7 +242,7 @@ impl<C: Core> Elab<C> {
             }
             return Ok(None);
         }
-        Ok(Some(vec![new_gp, new_gn]))
+        Ok(Some((new_gp, pos_fvar, new_gn)))
     }
 
     /// Lean's `splitLocalDecl?`: after failed discriminant generalization, an asserted copy keeps
@@ -276,7 +285,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `commitWhenSome?`, which leaves a declined split's metavariables and environment where they were.
-    fn commit_split(&mut self, run: impl FnOnce(&mut Self) -> R<Option<Goals>>) -> R<Option<Goals>> {
+    fn commit_split<T>(&mut self, run: impl FnOnce(&mut Self) -> R<Option<T>>) -> R<Option<T>> {
         let saved = self.save_elab();
         let result = run(self);
         match &result {
@@ -360,7 +369,13 @@ impl<C: Core> Elab<C> {
     /// Simplify the selected conditional using the hypotheses present before entering the target.
     pub(super) fn simp_if_goal(&mut self, g: u32, hyp: Option<u32>, use_decide: bool, use_new_semantics: bool) -> R<u32> {
         self.goal_type(g);
-        let cfg = SimpCfg { dsimp: false, fail_if_unchanged: false, let_to_have: true, ..SimpCfg::neutral() };
+        let cfg = SimpCfg {
+            dsimp: false,
+            fail_if_unchanged: false,
+            let_to_have: true,
+            instances: self.m.opts().dsimp_instances,
+            ..SimpCfg::neutral()
+        };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.may_close_goal = false;
@@ -384,12 +399,17 @@ impl<C: Core> Elab<C> {
 
     /// Lean's SplitIf.reduceIte' and reduceDIte'. If the truth value is unknown, recurse
     /// only into the condition. The branches of a dependent conditional are transported.
+    /// Like Lean's `SimprocEntry.try` + `Step.addExtraArgs`, over-applied `ite`/`dite`
+    /// (`args.len() > 5`) reduces the 5-argument prefix and reapplies the trailing arguments
+    /// via `congrFun`.
     pub(super) fn split_conditional_pre(&mut self, ctx: &mut SimpCtx, e: Expr, use_decide: bool) -> R<Step> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(n, us) = self.m.st_ref().get(f) else { return Ok(Step::Continue(None)) };
         let dependent = n == self.m.k().dite;
         if !dependent && n != self.m.k().ite { return Ok(Step::Continue(None)); }
-        let [alpha, cond, inst, yes, no] = args[..] else { return Ok(Step::Continue(None)) };
+        if args.len() < 5 { return Ok(Step::Continue(None)); }
+        let [alpha, cond, inst, yes, no] = args[..5] else { unreachable!() };
+        let extra = &args[5..];
         // Lean's `simprocCore` records the simproc it applied, whatever it returns: `recordSimpUses` makes its
         // module, `Lean.Meta.Tactic.SplitIf`, a dependency when the private declaration is in the environment.
         let simproc = self.split_if_simproc(if dependent { "reduceDIte'" } else { "reduceIte'" });
@@ -403,7 +423,7 @@ impl<C: Core> Elab<C> {
             if let Some(h) = self.discharge_split_cond(ctx, prop, use_decide)? {
                 let expr = if dependent { self.m.st().beta(branch, &[h]) } else { branch };
                 let proof = self.mk_const_app(lemma, &[u], &[cond, inst, h, alpha, yes, no]);
-                return Ok(Step::Done(SRes::new(expr, Some(proof))));
+                return self.finish_split_conditional(ctx, SRes::new(expr, Some(proof)), extra);
             }
         }
         let r = self.simp(ctx, cond)?;
@@ -430,7 +450,15 @@ impl<C: Core> Elab<C> {
         };
         let expr = self.m.st().apps(f, &[alpha, new_cond, new_inst, new_yes, new_no]);
         let proof = self.mk_const_app(lemma, &[u], &[alpha, cond, new_cond, inst, new_inst, yes, no, h]);
-        Ok(Step::Done(SRes::new(expr, Some(proof))))
+        self.finish_split_conditional(ctx, SRes::new(expr, Some(proof)), extra)
+    }
+
+    /// Reapply trailing arguments to a `split_conditional_pre` result (`Step.addExtraArgs`).
+    fn finish_split_conditional(&mut self, ctx: &SimpCtx, mut res: SRes, extra: &[Expr]) -> R<Step> {
+        for &arg in extra {
+            res = self.congr_fun_res_in(Some(ctx), res, arg)?;
+        }
+        Ok(Step::Done(res))
     }
 
     /// `SplitIf`'s private simproc `name`: `_private.Lean.Meta.Tactic.SplitIf.0.Lean.Meta.SplitIf.<name>`.
@@ -446,7 +474,7 @@ impl<C: Core> Elab<C> {
 
     fn discharge_split_cond(&mut self, ctx: &mut SimpCtx, prop: Expr, use_decide: bool) -> R<Option<Expr>> {
         let prop = self.m.instantiate_mvars(prop);
-        if use_decide && !self.m.st_ref().has_fvar(prop) && !self.m.st_ref().has_mvar(prop) {
+        if use_decide && !self.m.st_ref().has_fvar(prop) && !self.m.st_ref().ex.has_any_mvar(prop) {
             let dec = self.mk_const_app("Decidable", &[], &[prop]);
             let Some(inst) = self.m.synth_instance(dec)? else { return err("failed to synthesize Decidable instance") };
             let d = self.mk_const_app("Decidable.decide", &[], &[prop, inst]);

@@ -506,6 +506,61 @@ mod tests {
                 .collect();
             assert_eq!(fast_prefix, slow_prefix, "prefix mismatch target={t}");
         }
+        let tv = modules.target_axiom_visibility(&all_targets);
+        for &m in &all_targets {
+            let slow = modules.visible_uncached(m);
+            let mask = tv.mask(m);
+            for (slot, &target) in all_targets.iter().enumerate() {
+                let want = modules.is_module(m) && slow.contains(target) && !slow.private(target);
+                let got = !mask.is_empty() && (mask[slot >> 6] & (1u64 << (slot & 63))) != 0;
+                assert_eq!(got, want, "target_axiom_visibility mismatch m={m} target={target}");
+            }
+        }
+    }
+
+    #[test]
+    fn target_axiom_visibility_matches_visible_randomized_multiword() {
+        let mut st = Store::empty();
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(), by_name: FxHashMap::default().into(), imports: vec![].into(),
+            is_module: vec![].into(), of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into(), adopted_bits: Vec::new().into(), base_lossy_until: 0, lossy_stand_ins: Default::default(), adopted_exact_ty: Default::default(), state_gen: next_module_id(), graph_gen: next_module_id() };
+        let mut seed: u64 = 0x517cc1b727220a95;
+        let mut next = || -> u64 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let n = 140usize;
+        let mut ids = Vec::with_capacity(n);
+        for i in 0..n {
+            let is_mod = (next() % 5) != 0;
+            let mut imps = Vec::new();
+            if i > 0 {
+                let deg = (next() % 4) as usize;
+                for _ in 0..deg {
+                    let dep = ids[(next() as usize) % i];
+                    let public = (next() % 3) != 0;
+                    let all = (next() % 7) == 0;
+                    let meta = (next() % 5) == 0;
+                    imps.push((dep, public, all, meta));
+                }
+            }
+            let id = modules.add_module(st.names.of(&format!("M{i}")), &imps, is_mod);
+            ids.push(id);
+        }
+        // Choose > 64 targets to exercise multi-word bitsets.
+        let targets: Vec<u32> = ids.iter().copied().step_by(2).collect();
+        assert!(targets.len() > 64);
+        let tv = modules.target_axiom_visibility(&targets);
+        for &m in &ids {
+            let slow = modules.visible_uncached(m);
+            let mask = tv.mask(m);
+            for (slot, &target) in targets.iter().enumerate() {
+                let want = modules.is_module(m) && slow.contains(target) && !slow.private(target);
+                let got = !mask.is_empty() && (mask[slot >> 6] & (1u64 << (slot & 63))) != 0;
+                assert_eq!(got, want, "multiword mismatch m={m} target={target} slot={slot}");
+            }
+        }
     }
 
     #[test]
@@ -2909,6 +2964,28 @@ impl DepVisibility {
     }
 }
 
+/// Compact `(visible && !private)` visibility mask for a chosen set of target modules `targets[0..K]`,
+/// computed in one topological pass (`O(E * ceil(K / 64))`) using `ceil(K / 64)` words per module.
+pub struct TargetVisibility {
+    words: usize,
+    is_module: Vec<bool>,
+    axiom_mask: Vec<u64>,
+}
+
+impl TargetVisibility {
+    /// Bitmask over `0..K` where bit `j` is set iff module `m` is a `module` file that sees
+    /// `targets[j]` in `Modules::visible(m)` without private access (`contains && !private`).
+    #[inline]
+    pub fn mask(&self, m: u32) -> &[u64] {
+        let idx = m as usize;
+        if self.words == 0 || !self.is_module.get(idx).copied().unwrap_or(false) {
+            return &[];
+        }
+        let base = idx * self.words;
+        &self.axiom_mask[base..base + self.words]
+    }
+}
+
 /// Memoized dependency-prefix order for legacy (`!is_module`) modules, matching `effective_imports` up to the first
 /// non-image module.
 pub struct LegacyPrefixCache {
@@ -2975,16 +3052,8 @@ impl Modules {
     #[inline]
     pub fn graph_gen(&self) -> u64 { self.graph_gen }
 
-    pub fn dep_visibility(&self, limit: usize) -> DepVisibility {
+    fn topo_post_order(&self) -> Vec<usize> {
         let n = self.imports.len();
-        let limit = limit.min(n);
-        let words = limit.div_ceil(64);
-        let total = n * words;
-        let mut exp_vis = vec![0u64; total];
-        let mut all_vis = vec![0u64; total];
-        let mut all_priv = vec![0u64; total];
-        let mut legacy_vis = vec![0u64; total];
-        // Post-order topological sort (iterative to avoid deep recursion on large graphs).
         let mut order = Vec::with_capacity(n);
         let mut state = vec![0u8; n];
         let mut stack = Vec::new();
@@ -3008,7 +3077,19 @@ impl Modules {
                 }
             }
         }
-        for u in order {
+        order
+    }
+
+    pub fn dep_visibility(&self, limit: usize) -> DepVisibility {
+        let n = self.imports.len();
+        let limit = limit.min(n);
+        let words = limit.div_ceil(64);
+        let total = n * words;
+        let mut exp_vis = vec![0u64; total];
+        let mut all_vis = vec![0u64; total];
+        let mut all_priv = vec![0u64; total];
+        let mut legacy_vis = vec![0u64; total];
+        for u in self.topo_post_order() {
             let ub = u * words;
             if u < limit {
                 let w = u >> 6;
@@ -3049,6 +3130,60 @@ impl Modules {
             all_vis,
             all_priv,
             legacy_vis,
+        }
+    }
+
+    /// Exact `(visible && !private)` projection for `targets[0..K]` across all modules in one topological pass.
+    pub fn target_axiom_visibility(&self, targets: &[u32]) -> TargetVisibility {
+        if targets.is_empty() {
+            return TargetVisibility { words: 0, is_module: Vec::new(), axiom_mask: Vec::new() };
+        }
+        let n = self.imports.len();
+        let words = targets.len().div_ceil(64);
+        let total = n * words;
+        let mut exp_vis = vec![0u64; total];
+        let mut all_vis = vec![0u64; total];
+        let mut all_priv = vec![0u64; total];
+        for (j, &t) in targets.iter().enumerate() {
+            let ti = t as usize;
+            if ti < n {
+                let tb = ti * words;
+                let w = j >> 6;
+                let bit = 1u64 << (j & 63);
+                exp_vis[tb + w] |= bit;
+                all_vis[tb + w] |= bit;
+                all_priv[tb + w] |= bit;
+            }
+        }
+        for u in self.topo_post_order() {
+            let ub = u * words;
+            for imp in &self.imports[u] {
+                let cb = imp.module as usize * words;
+                if cb == ub { continue; }
+                if imp.public {
+                    for k in 0..words {
+                        exp_vis[ub + k] |= exp_vis[cb + k];
+                    }
+                }
+                if imp.all {
+                    for k in 0..words {
+                        all_vis[ub + k] |= all_vis[cb + k];
+                        all_priv[ub + k] |= all_priv[cb + k];
+                    }
+                } else {
+                    for k in 0..words {
+                        all_vis[ub + k] |= exp_vis[cb + k];
+                    }
+                }
+            }
+        }
+        for i in 0..total {
+            all_vis[i] &= !all_priv[i];
+        }
+        TargetVisibility {
+            words,
+            is_module: self.is_module.iter().copied().collect(),
+            axiom_mask: all_vis,
         }
     }
 

@@ -1526,4 +1526,5 @@ mod lazy_let_tests {
         assert!(err_non_app.catch_runtime().is_ok());
         m.opts.max_rec_depth = saved_limit;
     }
+
 }

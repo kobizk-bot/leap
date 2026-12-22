@@ -1456,6 +1456,353 @@ pub mod module_data {
     pub const EXTRA_CONST_TRIE: usize = 6;
 }
 
+/// Compute a canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of a compacted
+/// `(exported, server, private)` entries region without running a second compaction pass.
+///
+/// Filters out any extension named `skip_ext` and any extension with an empty entries array, sorts
+/// the surviving `(ext_name, entries)` pairs by extension name, and streams every reachable object
+/// in canonical preorder with dense DAG back-reference IDs (independent of `part_base`, extension
+/// order, and `server`/`private` siblings, since `Compactor` structurally deduplicates all
+/// non-`MPZ`/non-`REF` objects via `SharedMap`).
+///
+/// Returns `Ok(None)` when the exported slice has no surviving non-empty extensions.
+pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8; 32]>, Error> {
+    let fail = |msg: &str| Error::Format(msg.to_owned());
+    let read_u64 = |off: usize| -> Result<u64, Error> {
+        let slice = bytes.get(off..off + 8).ok_or_else(|| fail("truncated compacted region"))?;
+        Ok(u64::from_le_bytes(slice.try_into().expect("8 bytes")))
+    };
+    let read_u16 = |off: usize| -> Result<u16, Error> {
+        let slice = bytes.get(off..off + 2).ok_or_else(|| fail("truncated compacted header"))?;
+        Ok(u16::from_le_bytes(slice.try_into().expect("2 bytes")))
+    };
+    let read_i32 = |off: usize| -> Result<i32, Error> {
+        let slice = bytes.get(off..off + 4).ok_or_else(|| fail("truncated compacted mpz"))?;
+        Ok(i32::from_le_bytes(slice.try_into().expect("4 bytes")))
+    };
+
+    if bytes.len() < FIRST_OBJ {
+        return Err(fail("compacted region smaller than header"));
+    }
+    let part_base = read_u64(80)? as usize;
+    let root_word = read_u64(DATA_OFFSET)?;
+
+    let resolve_off = |w: u64| -> Result<usize, Error> {
+        if w & 1 == 1 {
+            return Err(fail("expected heap object, found scalar"));
+        }
+        let off = (w as usize)
+            .checked_sub(part_base)
+            .ok_or_else(|| fail("pointer below part_base"))?;
+        if off < FIRST_OBJ || off % 8 != 0 || off + 8 > bytes.len() {
+            return Err(fail("pointer outside compacted region"));
+        }
+        Ok(off)
+    };
+
+    let decode_str = |w: u64| -> Result<&str, Error> {
+        let off = resolve_off(w)?;
+        if bytes[off + 7] != STRING {
+            return Err(fail("expected string object"));
+        }
+        let n = read_u64(off + 8)? as usize;
+        if n == 0 {
+            return Err(fail("empty NUL-less string"));
+        }
+        let slice = bytes
+            .get(off + 32..off + 32 + n - 1)
+            .ok_or_else(|| fail("truncated string payload"))?;
+        std::str::from_utf8(slice).map_err(|_| fail("invalid utf-8 in extension name"))
+    };
+
+    let decode_name = |mut w: u64| -> Result<String, Error> {
+        enum Comp<'a> {
+            Str(&'a str),
+            Num(String),
+        }
+        let mut parts: Vec<Comp<'_>> = Vec::with_capacity(8);
+        let mut depth = 0usize;
+        while w & 1 == 0 {
+            depth += 1;
+            if depth > 4096 {
+                return Err(fail("name depth limit exceeded"));
+            }
+            let off = resolve_off(w)?;
+            let tag = bytes[off + 7];
+            let other = bytes[off + 6];
+            if other < 2 {
+                return Err(fail("malformed Name ctor"));
+            }
+            let pre = read_u64(off + 8)?;
+            let arg = read_u64(off + 16)?;
+            match tag {
+                1 => parts.push(Comp::Str(decode_str(arg)?)),
+                2 => {
+                    if arg & 1 == 1 {
+                        parts.push(Comp::Num((arg >> 1).to_string()));
+                    } else {
+                        let moff = resolve_off(arg)?;
+                        if bytes[moff + 7] != MPZ {
+                            return Err(fail("expected MPZ in Name.num"));
+                        }
+                        let signed = read_i32(moff + 12)?;
+                        let nlimbs = signed.unsigned_abs() as usize;
+                        let mut limbs = Vec::with_capacity(nlimbs);
+                        for i in 0..nlimbs {
+                            limbs.push(read_u64(moff + 24 + 8 * i)?);
+                        }
+                        let sign = if signed < 0 {
+                            num_bigint::Sign::Minus
+                        } else if nlimbs == 0 {
+                            num_bigint::Sign::NoSign
+                        } else {
+                            num_bigint::Sign::Plus
+                        };
+                        let big = num_bigint::BigInt::from_slice(
+                            sign,
+                            &limbs
+                                .iter()
+                                .flat_map(|&l| [l as u32, (l >> 32) as u32])
+                                .collect::<Vec<u32>>(),
+                        );
+                        parts.push(Comp::Num(big.to_string()));
+                    }
+                }
+                _ => return Err(fail("unexpected Name ctor tag")),
+            }
+            w = pre;
+        }
+        if parts.is_empty() {
+            return Ok("[anonymous]".to_owned());
+        }
+        let mut out = String::new();
+        for (i, part) in parts.into_iter().rev().enumerate() {
+            if i != 0 {
+                out.push('.');
+            }
+            match part {
+                Comp::Str(s) => out.push_str(s),
+                Comp::Num(s) => out.push_str(&s),
+            }
+        }
+        Ok(out)
+    };
+
+    let root_off = resolve_off(root_word)?;
+    if bytes[root_off + 7] > MAX_CTOR_TAG || bytes[root_off + 6] < 1 {
+        return Err(fail("compacted entries root is not a ctor"));
+    }
+    let exported_word = read_u64(root_off + 8)?;
+    let exported_off = resolve_off(exported_word)?;
+    if bytes[exported_off + 7] != ARRAY {
+        return Err(fail("exported entries slice is not an array"));
+    }
+    let n = read_u64(exported_off + 8)? as usize;
+    if n == 0 {
+        return Ok(None);
+    }
+
+    let mut pairs: Vec<(String, u64)> = Vec::with_capacity(n);
+    for k in 0..n {
+        let pair_word = read_u64(exported_off + 24 + 8 * k)?;
+        let pair_off = resolve_off(pair_word)?;
+        if bytes[pair_off + 7] > MAX_CTOR_TAG || bytes[pair_off + 6] < 2 {
+            return Err(fail("exported extension entry is not a pair"));
+        }
+        let entries_arr_word = read_u64(pair_off + 16)?;
+        let entries_arr_off = resolve_off(entries_arr_word)?;
+        if bytes[entries_arr_off + 7] != ARRAY {
+            return Err(fail("exported extension entries is not an array"));
+        }
+        if read_u64(entries_arr_off + 8)? == 0 {
+            continue;
+        }
+        let ext_name_word = read_u64(pair_off + 8)?;
+        let ext_name = decode_name(ext_name_word)?;
+        if ext_name == skip_ext {
+            continue;
+        }
+        pairs.push((ext_name, pair_word));
+    }
+    if pairs.is_empty() {
+        return Ok(None);
+    }
+    pairs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    static H_EXPORTED: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap exported entries v2"));
+    let mut h = H_EXPORTED.clone();
+    let mut hbuf: Vec<u8> = Vec::with_capacity(16384);
+    #[inline(always)]
+    fn push_bytes(h: &mut blake3::Hasher, buf: &mut Vec<u8>, data: &[u8]) {
+        if buf.len() + data.len() > 8192 {
+            if !buf.is_empty() {
+                h.update(buf);
+                buf.clear();
+            }
+            if data.len() >= 4096 {
+                h.update(data);
+                return;
+            }
+        }
+        buf.extend_from_slice(data);
+    }
+
+    push_bytes(&mut h, &mut hbuf, &(pairs.len() as u64).to_le_bytes());
+
+    // Direct 8-byte-aligned offset table (`0` = unvisited, `id + 1` = assigned canonical ID); zero-initialized
+    // pages avoid hash-table probes and untouched pages stay unmapped.
+    let mut visited: Vec<u32> = vec![0u32; (bytes.len() >> 3) + 1];
+    let mut next_id: u32 = 0;
+    let mut stack: Vec<u64> = Vec::with_capacity(256);
+
+    for (_, pair_word) in pairs {
+        stack.push(pair_word);
+        while let Some(w) = stack.pop() {
+            if w & 1 == 1 {
+                let mut tmp = [0u8; 9];
+                tmp[0] = 0;
+                tmp[1..9].copy_from_slice(&w.to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &tmp);
+                continue;
+            }
+            let off = resolve_off(w)?;
+            let tag = bytes[off + 7];
+            if tag == MPZ {
+                // `MPZ` objects are not interned by `SharedMap`; hash their value inline.
+                let signed = read_i32(off + 12)?;
+                let nlimbs = signed.unsigned_abs() as usize;
+                let end = off
+                    .checked_add(24)
+                    .and_then(|p| p.checked_add(nlimbs.checked_mul(8)?))
+                    .ok_or_else(|| fail("mpz overflow"))?;
+                let payload = bytes.get(off + 24..end).ok_or_else(|| fail("truncated mpz limbs"))?;
+                let mut hdr = [0u8; 6];
+                hdr[0] = 2;
+                hdr[1] = MPZ;
+                hdr[2..6].copy_from_slice(&signed.to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &hdr);
+                push_bytes(&mut h, &mut hbuf, payload);
+                continue;
+            }
+            let slot = &mut visited[off >> 3];
+            let prev = *slot;
+            if prev != 0 {
+                let mut tmp = [0u8; 5];
+                tmp[0] = 1;
+                tmp[1..5].copy_from_slice(&(prev - 1).to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &tmp);
+                continue;
+            }
+            let id = next_id;
+            next_id = next_id.wrapping_add(1);
+            *slot = id.wrapping_add(1);
+
+            let other = bytes[off + 6];
+            if tag <= MAX_CTOR_TAG {
+                let cs_sz = read_u16(off + 4)? as usize;
+                let n_fields = other as usize;
+                let scalar_start = 8 + 8 * n_fields;
+                if cs_sz < scalar_start {
+                    return Err(fail("ctor cs_sz smaller than fields"));
+                }
+                let scalar_len = cs_sz - scalar_start;
+                let scalar_end = off.checked_add(cs_sz).ok_or_else(|| fail("ctor overflow"))?;
+                let scalars = bytes
+                    .get(off + scalar_start..scalar_end)
+                    .ok_or_else(|| fail("truncated ctor scalars"))?;
+                let mut hdr = [0u8; 7];
+                hdr[0] = 2;
+                hdr[1] = tag;
+                hdr[2] = other;
+                hdr[3..7].copy_from_slice(&(scalar_len as u32).to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &hdr);
+                if !scalars.is_empty() {
+                    push_bytes(&mut h, &mut hbuf, scalars);
+                }
+                for i in (0..n_fields).rev() {
+                    stack.push(read_u64(off + 8 + 8 * i)?);
+                }
+            } else {
+                match tag {
+                    ARRAY => {
+                        let len = read_u64(off + 8)? as usize;
+                        let mut hdr = [0u8; 10];
+                        hdr[0] = 2;
+                        hdr[1] = ARRAY;
+                        hdr[2..10].copy_from_slice(&(len as u64).to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
+                        let data_end = off
+                            .checked_add(24)
+                            .and_then(|p| p.checked_add(len.checked_mul(8)?))
+                            .ok_or_else(|| fail("array overflow"))?;
+                        if data_end > bytes.len() {
+                            return Err(fail("truncated array elements"));
+                        }
+                        for i in (0..len).rev() {
+                            stack.push(read_u64(off + 24 + 8 * i)?);
+                        }
+                    }
+                    SCALAR_ARRAY => {
+                        let len = read_u64(off + 8)? as usize;
+                        let nbytes = len.checked_mul(other as usize).ok_or_else(|| fail("scalar array overflow"))?;
+                        let end = off.checked_add(24).and_then(|p| p.checked_add(nbytes)).ok_or_else(|| fail("scalar array end overflow"))?;
+                        let payload = bytes.get(off + 24..end).ok_or_else(|| fail("truncated scalar array"))?;
+                        let mut hdr = [0u8; 11];
+                        hdr[0] = 2;
+                        hdr[1] = SCALAR_ARRAY;
+                        hdr[2] = other;
+                        hdr[3..11].copy_from_slice(&(len as u64).to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
+                        push_bytes(&mut h, &mut hbuf, payload);
+                    }
+                    STRING => {
+                        let len = read_u64(off + 8)? as usize;
+                        let end = off.checked_add(32).and_then(|p| p.checked_add(len)).ok_or_else(|| fail("string overflow"))?;
+                        let payload = bytes.get(off + 32..end).ok_or_else(|| fail("truncated string"))?;
+                        let mut hdr = [0u8; 10];
+                        hdr[0] = 2;
+                        hdr[1] = STRING;
+                        hdr[2..10].copy_from_slice(&(len as u64).to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
+                        push_bytes(&mut h, &mut hbuf, payload);
+                    }
+                    THUNK | TASK | REF => {
+                        push_bytes(&mut h, &mut hbuf, &[2, tag]);
+                        stack.push(read_u64(off + 8)?);
+                    }
+                    CLOSURE => {
+                        let arity_fixed = read_u64(off + 16)?;
+                        let fixed = ((arity_fixed >> 16) & 0xffff) as usize;
+                        let data_end = off
+                            .checked_add(24)
+                            .and_then(|p| p.checked_add(fixed.checked_mul(8)?))
+                            .ok_or_else(|| fail("closure overflow"))?;
+                        if data_end > bytes.len() {
+                            return Err(fail("truncated closure args"));
+                        }
+                        let mut hdr = [0u8; 10];
+                        hdr[0] = 2;
+                        hdr[1] = CLOSURE;
+                        hdr[2..10].copy_from_slice(&arity_fixed.to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
+                        for i in (0..fixed).rev() {
+                            stack.push(read_u64(off + 24 + 8 * i)?);
+                        }
+                        stack.push(read_u64(off + 8)?);
+                    }
+                    _ => return Err(Error::Format(format!("unexpected compacted tag {tag}"))),
+                }
+            }
+        }
+    }
+
+    if !hbuf.is_empty() {
+        h.update(&hbuf);
+    }
+    Ok(Some(*h.finalize().as_bytes()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1675,6 +2022,58 @@ mod tests {
             libc::munmap(0x5a5f_0000_0000 as *mut libc::c_void, 1 << 24);
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn hash_exported_entries_is_canonical_across_order_base_and_private_siblings() {
+        let mk_name = |parts: &[&str]| -> Obj {
+            let mut n = Obj::scalar(0);
+            for &p in parts {
+                n = Obj::ctor(1, [n, Obj::string(p)], 8);
+            }
+            n
+        };
+        let mk_skip_name = || -> Obj {
+            let n = mk_name(&["_private", "Lean", "OriginalConstKind"]);
+            let n = Obj::ctor(2, [n, Obj::scalar(0)], 8);
+            Obj::ctor(1, [n, Obj::string("ext")], 8)
+        };
+        let mk_pair = |name: Obj, vals: Vec<Obj>| -> Obj {
+            Obj::ctor(0, [name, Obj::array(vals.into_iter())], 0)
+        };
+        let mk_root = |exported: Vec<Obj>, server: Vec<Obj>, private: Vec<Obj>| -> Obj {
+            Obj::ctor(0, [Obj::array(exported.into_iter()), Obj::array(server.into_iter()), Obj::array(private.into_iter())], 0)
+        };
+
+        let shared_val = Obj::ctor(1, [Obj::string("payload"), Obj::scalar(42)], 0);
+        let ext_a = || mk_pair(mk_name(&["Lean", "extA"]), vec![shared_val.clone(), Obj::big_int(num_bigint::BigInt::from(1u128 << 80))]);
+        let ext_b = || mk_pair(mk_name(&["Lean", "extB"]), vec![Obj::string("hello")]);
+        let ext_skip = || mk_pair(mk_skip_name(), vec![Obj::scalar(99)]);
+        let ext_empty = || mk_pair(mk_name(&["Lean", "emptyExt"]), Vec::new());
+
+        let r1 = mk_root(vec![ext_a(), ext_b()], Vec::new(), Vec::new());
+        let r2 = mk_root(
+            vec![ext_b(), ext_skip(), ext_empty(), ext_a()],
+            vec![mk_pair(mk_name(&["Srv", "x"]), vec![shared_val.clone()])],
+            vec![mk_pair(mk_name(&["Priv", "y"]), vec![shared_val.clone(), Obj::string("extra")])],
+        );
+        let r3 = mk_root(vec![ext_a(), mk_pair(mk_name(&["Lean", "extB"]), vec![Obj::string("changed")])], Vec::new(), Vec::new());
+        let r_empty = mk_root(vec![ext_skip(), ext_empty()], vec![ext_a()], Vec::new());
+
+        let c1 = compact(r1.borrow(), 0x1000_0000_0000, &mut |_| unreachable!()).unwrap();
+        let c2 = compact(r2.borrow(), 0x2222_0000_0000, &mut |_| unreachable!()).unwrap();
+        let c3 = compact(r3.borrow(), 0x1000_0000_0000, &mut |_| unreachable!()).unwrap();
+        let ce = compact(r_empty.borrow(), 0x1000_0000_0000, &mut |_| unreachable!()).unwrap();
+
+        let skip = "_private.Lean.OriginalConstKind.0.ext";
+        let h1 = hash_exported_entries(&c1.bytes, skip).unwrap().expect("non-empty");
+        let h2 = hash_exported_entries(&c2.bytes, skip).unwrap().expect("non-empty");
+        let h3 = hash_exported_entries(&c3.bytes, skip).unwrap().expect("non-empty");
+        let he = hash_exported_entries(&ce.bytes, skip).unwrap();
+
+        assert_eq!(h1, h2, "hash must ignore base, extension order, skipped/empty extensions, and server/private siblings");
+        assert_ne!(h1, h3, "hash must change when an exported entry changes");
+        assert_eq!(he, None, "skipped + empty extensions only must yield None");
     }
 
     #[test]

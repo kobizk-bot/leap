@@ -217,6 +217,9 @@ pub struct Handles {
     /// Recent applications of two engine terms, each with the slot of its result's handle in the local or lasting
     /// table. Clear these rows before removing or replacing those handles.
     applications: FxHashMap<(u32, u32), usize>,
+    /// The last deep applications compared equal with binders. Holding both roots
+    /// keeps each identity alive and prevents in-place changes to their fields.
+    pub(super) equal_apps: Option<(Obj<lean_rt::views::Expr>, Obj<lean_rt::views::Expr>)>,
     /// The slots of handles by store id: lasting terms', the declaration's terms' (with [`LOCAL`] set). A lasting id
     /// whose term two handles persisted to has the newer one's.
     lasting: FxHashMap<u32, usize>,
@@ -366,6 +369,8 @@ impl Handles {
     pub(crate) fn swap_metavariable_context(&mut self, other: &mut Self) {
         self.applications.clear();
         other.applications.clear();
+        self.equal_apps = None;
+        other.equal_apps = None;
         self.context_swap_gen = next_alts_generation();
         other.context_swap_gen = next_alts_generation();
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
@@ -605,6 +610,7 @@ impl Handles {
         let is_alt = self.fvar_alts.contains_key(&id);
         let old = self.fvar_of.insert(id, x);
         if old != Some(x) {
+            self.equal_apps = None;
             self.fvar_map_gen = next_alts_generation();
             self.context_swap_gen = next_alts_generation();
             if old.is_some() {
@@ -657,6 +663,7 @@ impl Handles {
             self.fvar_alts_log.push((id.clone(), x));
             self.fvar_alts.get_mut(&id).expect("checked").push(x);
         }
+        self.equal_apps = None;
         self.alts_generation = next_alts_generation();
     }
 
@@ -667,6 +674,7 @@ impl Handles {
 
     /// Forget the converted objects and the alpha-shared forms of handles, releasing them.
     pub fn release_conversions(&mut self) {
+        self.equal_apps = None;
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         for bucket in &mut self.conversions { bucket.clear(); }
         self.conv.clear();
@@ -686,6 +694,7 @@ impl Handles {
     /// Keep a conversion while every binding it observed is still valid.
     #[inline]
     fn forget_bindings(&mut self, changed: u8) {
+        self.equal_apps = None;
         for (deps, bucket) in self.conversions.iter_mut().enumerate() {
             if deps as u8 & changed != 0 {
                 for o in bucket.drain(..) { self.conv.remove(&o.borrow().addr()); }
@@ -722,6 +731,9 @@ impl Handles {
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.
     fn collect_conversions(&mut self) {
+        if self.equal_apps.as_ref().is_some_and(|(x, y)| x.borrow().erase().is_sole_reference() || y.borrow().erase().is_sole_reference()) {
+            self.equal_apps = None;
+        }
         self.conv_rev.clear();
         let before = self.conv_tracked_len();
         // Each parent's mask contains every bit in its children. Descending
@@ -1518,15 +1530,13 @@ pub fn proj<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize) -> R<Re
     let Some((k_full, d)) = o.external_word() else { return Ok(o.field(i)) };
     let k = k_full & 0xff;
     if k == K_EXPR || k == K_LEVEL {
-        if d & LOCAL == 0 && !rt.host.hs.entries.get(d).and_then(Option::as_ref).is_some_and(|entry| entry.object().same(o)) {
-            return trap(format!("term slot {d} belongs to another runtime (kind {k}, id {}): {}", k_full >> 32, rt.current_frames()));
-        }
+        let field = read_field(rt, o, i, k_full, d)?;
         if k == K_LEVEL && handle_tag(k_full) == level_tag(LNode::MVar(0))
             && let LNode::MVar(m) = rt.host.elab_held().m.st_ref().lv.get(Level(handle_store_id(o)))
         {
             expose_mvar(&mut rt.host, m);
         }
-        return read_field(rt, o, i, k, d);
+        return Ok(field);
     }
     proj_other(rt, o, i, k)
 }
@@ -1538,13 +1548,17 @@ pub(super) fn inspect_level_id<'a, C: Core>(
 ) -> R<Ref<'a, lean_rt::views::Name>> {
     let o = v.this().erase();
     if let Some((k, d)) = o.external_word() && k & 0xff == K_LEVEL {
-        return read_field(rt, o, 0, K_LEVEL, d)?.downcast().map_err(lean_rt::interp::Trap);
+        return read_field(rt, o, 0, k, d)?.downcast().map_err(lean_rt::interp::Trap);
     }
     v.field0(rt)
 }
 
 #[inline]
-fn read_field<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize, k: usize, d: usize) -> R<Ref<'a>> {
+fn read_field<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize, k_full: usize, d: usize) -> R<Ref<'a>> {
+    let k = k_full & 0xff;
+    if d & LOCAL == 0 && !rt.host.hs.entries.get(d).and_then(Option::as_ref).is_some_and(|entry| entry.object().same(o)) {
+        return trap(format!("term slot {d} belongs to another runtime (kind {k}, id {}): {}", k_full >> 32, rt.current_frames()));
+    }
     if let Some(field) = rt.host.hs.entry(d).field_of(o, i) { return Ok(field); }
     handle_field(rt, o, i, k, d)
 }
@@ -1557,7 +1571,7 @@ fn proj_other<'a, C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref<'a>, i: usize, k: us
         let Some((rk_full, rd)) = resolved.external_word() else { return Ok(resolved.field(i)) };
         let rk = rk_full & 0xff;
         if rk == K_EXPR || rk == K_LEVEL {
-            return read_field(rt, resolved, i, rk, rd);
+            return read_field(rt, resolved, i, rk_full, rd);
         }
         return trap(format!("projection of an external object of kind {rk}"));
     }

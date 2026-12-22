@@ -214,7 +214,9 @@ def rounds(tmp, trees, first, count):
                 "--property=MemoryAccounting=yes", "--property=Delegate=yes", f"--working-directory={work}/root",
                 "/usr/bin/env", f"HOME={work}/home", f"ELAN_HOME={Path.home()}/.elan",
                 f"RUSTUP_HOME={Path.home()}/.rustup", f"CARGO_HOME={Path.home()}/.cargo",
-                *(f"{k}={os.environ[k]}" for k in ("PATH", "RUSTUP_TOOLCHAIN", "LEAP_TOOLCHAIN")),
+                *(f"{k}={os.environ[k]}" for k in ("PATH", "RUSTUP_TOOLCHAIN")),
+                # Each arm over its own artifact toolchain set (shard-cli.sh's).
+                f"LEAP_TOOLCHAIN={os.environ['BASE_LEAP_TOOLCHAIN' if arm == 'base' else 'LEAP_TOOLCHAIN']}",
                 sys.executable, Path(__file__).resolve(), "trial",
                 trees[arm] / ("leap" if (trees[arm] / "leap/Cargo.toml").is_file() else "elab") / "target/release/leap",
                 str(number), result,

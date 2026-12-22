@@ -843,18 +843,46 @@ pub(crate) unsafe fn alloc_ctor(tag: u8, num_objs: usize, scalar_sz: usize) -> O
     alloc_ctor_cell(tag, num_objs, scalar_sz, false)
 }
 
+/// Allocate a constructor cell of `tag`, `num_objs` object slots populated from `fields`, and `scalar_sz` trailing
+/// scalar bytes (leading `scalars.len()` copied from `scalars`, the rest zeroed).
+#[inline(always)]
+fn alloc_ctor_fields(
+    tag: u8,
+    fields: impl ExactSizeIterator<Item = O>,
+    scalar_sz: usize,
+    scalars: &[u8],
+    permanent: bool,
+) -> O {
+    let num_objs = fields.len();
+    assert!(
+        tag <= MAX_CTOR_TAG && num_objs <= u8::MAX as usize && scalars.len() <= scalar_sz,
+        "valid constructor header"
+    );
+    let o = alloc_ctor_cell(tag, num_objs, scalar_sz, permanent);
+    // SAFETY: `o` is a fresh exclusive constructor cell of `num_objs` object slots followed by at least `scalar_sz`
+    // scalar bytes; all `num_objs` slots and `scalars` are written before exposing `o`.
+    unsafe {
+        let base = o as *mut u8;
+        let slots = std::slice::from_raw_parts_mut(base.add(layout::HEADER as usize) as *mut O, num_objs);
+        let mut written = 0usize;
+        for (slot, raw) in slots.iter_mut().zip(fields) {
+            watch(raw, "stored by ctor");
+            *slot = raw;
+            written += 1;
+        }
+        debug_assert_eq!(written, num_objs, "ExactSizeIterator length mismatch");
+        if !scalars.is_empty() {
+            ptr::copy_nonoverlapping(scalars.as_ptr(), base.add(layout::HEADER as usize + 8 * num_objs), scalars.len());
+        }
+    }
+    o
+}
+
 /// A persistent 2-field constructor with one `u64` scalar for process-lifetime, context-independent caches.
 /// Not counted: whether a cache already holds an object depends on what the process did before, and the cache is the
 /// runtime's own, not an allocation of the Lean code it serves.
 pub fn cached_ctor_u64(tag: u8, a: Ref<'static>, b: Ref<'static>, scalar: u64) -> Ref<'static> {
-    let o = alloc_ctor_cell(tag, 2, 8, true);
-    // SAFETY: `o` is a fresh permanent 32-byte constructor cell with 2 object slots and one trailing `u64` scalar.
-    unsafe {
-        let base = o as *mut u8;
-        *(base.add(layout::HEADER as usize) as *mut O) = a.0;
-        *(base.add(layout::HEADER as usize + 8) as *mut O) = b.0;
-        *(base.add(layout::HEADER as usize + 16) as *mut u64) = scalar;
-    }
+    let o = alloc_ctor_fields(tag, [a.0, b.0].into_iter(), 8, &scalar.to_ne_bytes(), true);
     Ref(o, std::marker::PhantomData)
 }
 
@@ -889,10 +917,37 @@ fn empty_array_literal() -> O {
 
 /// Allocate an array object with `size` uninitialized slots and room for `cap` elements.
 fn alloc_array_raw(size: usize, cap: usize) -> *mut ArrayHeader {
-    let p = raw_alloc(24 + 8 * cap) as *mut ArrayHeader;
-    // SAFETY: `p` is a fresh 8-byte aligned cell of `24 + 8 * cap` bytes.
+    alloc_array_with(size, cap, false, std::iter::empty())
+}
+
+/// Allocate an array object with room for `cap` elements, populating the first `items.len()` slots.
+#[inline(always)]
+fn alloc_array_with(
+    size: usize,
+    cap: usize,
+    permanent: bool,
+    items: impl ExactSizeIterator<Item = O>,
+) -> *mut ArrayHeader {
+    let n = items.len();
+    assert!(n <= cap, "array items exceed capacity");
+    let sz = 24 + 8 * cap;
+    let p = if permanent { permanent_alloc(sz) } else { raw_alloc(sz) } as *mut ArrayHeader;
+    // SAFETY: `p` is a fresh 8-byte aligned cell of `24 + 8 * cap` bytes (`n <= cap`).
     unsafe {
-        p.write(ArrayHeader { header: Header::new(1, 0, 0, ARRAY), size, capacity: cap });
+        p.write(ArrayHeader {
+            header: Header::new(if permanent { 0 } else { 1 }, 0, 0, ARRAY),
+            size: size.max(n),
+            capacity: cap,
+        });
+        if n > 0 {
+            let data = (p as *mut u8).add(layout::ARRAY_DATA as usize) as *mut O;
+            let mut written = 0usize;
+            for (i, raw) in items.enumerate() {
+                *data.add(i) = raw;
+                written += 1;
+            }
+            debug_assert_eq!(written, n, "ExactSizeIterator length mismatch");
+        }
     }
     p
 }
@@ -1220,32 +1275,12 @@ impl Obj {
     /// [`Obj::ctor`] with as many object fields as `fields` yields.
     #[inline(always)]
     pub fn ctor_of(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, scalar_sz: usize) -> Obj {
-        let num_objs = fields.len();
-        assert!(tag <= MAX_CTOR_TAG && num_objs <= u8::MAX as usize, "valid constructor header");
-        let o = alloc_ctor_cell(tag, num_objs, scalar_sz, false);
-        // SAFETY: `o` is a fresh exclusive constructor cell; all `num_objs` slots are written before wrapping in `Obj`.
-        unsafe {
-            let slots = std::slice::from_raw_parts_mut((o as *mut u8).add(layout::HEADER as usize) as *mut O, num_objs);
-            let mut written = 0usize;
-            for (slot, v) in slots.iter_mut().zip(fields) {
-                let raw = v.into_raw();
-                watch(raw, "stored by ctor");
-                *slot = raw;
-                written += 1;
-            }
-            debug_assert_eq!(written, num_objs, "ExactSizeIterator length mismatch");
-        }
-        Obj(o, std::marker::PhantomData)
+        Obj(alloc_ctor_fields(tag, fields.map(Obj::into_raw), scalar_sz, &[], false), std::marker::PhantomData)
     }
     /// Install a constructor's scalar area with its newly bound object fields.
     #[inline]
     pub(crate) fn ctor_with_scalars(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, bytes: &[u8]) -> Obj {
-        let mut result = Self::ctor_of(tag, fields, bytes.len());
-        if !bytes.is_empty() {
-            let (_, _, dst) = result.ctor_parts_mut().expect("fresh exclusive constructor");
-            dst[..bytes.len()].copy_from_slice(bytes);
-        }
-        result
+        Obj(alloc_ctor_fields(tag, fields.map(Obj::into_raw), bytes.len(), bytes, false), std::marker::PhantomData)
     }
 
     /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
@@ -1996,6 +2031,29 @@ impl Persistent {
     /// [`empty_array`].
     #[inline(always)]
     pub fn empty_array() -> Self { Self(empty_array()) }
+    /// A boxed scalar (which is always persistent).
+    #[inline(always)]
+    pub fn scalar(n: usize) -> Self { Self(Ref::scalar(n)) }
+    /// A persistent string in immutable-cache storage.
+    #[inline(always)]
+    pub fn string(s: &str) -> Self { Self(cached_string(s)) }
+    /// A persistent constructor in immutable-cache storage whose fields are already [`Persistent`],
+    /// avoiding `mark_persistent` graph walks and immutable-range lookups.
+    #[inline]
+    pub fn ctor_with_scalars<const N: usize>(tag: u8, fields: [Persistent; N], scalars: &[u8]) -> Self {
+        let o = alloc_ctor_fields(tag, fields.into_iter().map(|f| f.0.0), scalars.len(), scalars, true);
+        Self(Ref(o, std::marker::PhantomData))
+    }
+    /// A persistent array in immutable-cache storage whose elements are already [`Persistent`].
+    #[inline]
+    pub fn array(items: impl ExactSizeIterator<Item = Persistent>) -> Self {
+        let n = items.len();
+        if n == 0 {
+            return Self::empty_array();
+        }
+        let o = alloc_array_with(n, n, true, items.map(|p| p.0.0)).cast();
+        Self(Ref(o, std::marker::PhantomData))
+    }
     /// Object `o` of a mapped image, which is never unmapped.
     ///
     /// # Safety
@@ -2734,7 +2792,8 @@ const SPAN_CACHE_LEN: usize = 16;
 struct ImmutableSpanCache {
     epoch: std::cell::Cell<u64>,
     next: std::cell::Cell<u8>,
-    last: std::cell::Cell<u8>,
+    last_mut: std::cell::Cell<(usize, usize)>,
+    last_imm: std::cell::Cell<(usize, usize)>,
     entries: [std::cell::Cell<(usize, usize, bool)>; SPAN_CACHE_LEN],
 }
 
@@ -2743,7 +2802,8 @@ impl ImmutableSpanCache {
         Self {
             epoch: std::cell::Cell::new(0),
             next: std::cell::Cell::new(0),
-            last: std::cell::Cell::new(0),
+            last_mut: std::cell::Cell::new((0, 0)),
+            last_imm: std::cell::Cell::new((0, 0)),
             entries: [const { std::cell::Cell::new((0, 0, false)) }; SPAN_CACHE_LEN],
         }
     }
@@ -2780,14 +2840,17 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
-/// Per-traversal immutable-range membership checker backed by a 16-entry TLS span cache, avoiding
-/// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
+/// Per-traversal immutable-range membership checker backed by a 16-entry TLS span cache, keeping both the
+/// most recently hit non-immutable (heap) span and immutable (region) span in registers so mixed graphs do
+/// not ping-pong through the TLS cache.
 pub(crate) struct SpanLookup<'a> {
     min: usize,
     max: usize,
-    lo: usize,
-    hi: usize,
-    imm: bool,
+    epoch: u64,
+    mut_lo: usize,
+    mut_hi: usize,
+    imm_lo: usize,
+    imm_hi: usize,
     guard: Option<std::sync::RwLockReadGuard<'a, Vec<(usize, usize)>>>,
 }
 
@@ -2796,7 +2859,19 @@ impl SpanLookup<'_> {
     pub(crate) fn new() -> Self {
         let max = IMMUTABLE_MAX.load(Ordering::Acquire);
         let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
-        Self { min, max, lo: 0, hi: 0, imm: false, guard: None }
+        let epoch = if max != 0 { IMMUTABLE_EPOCH.load(Ordering::Acquire) } else { 0 };
+        let ((mut_lo, mut_hi), (imm_lo, imm_hi)) = if epoch != 0 {
+            IMMUTABLE_SPAN_CACHE.with(|cache| {
+                if cache.epoch.get() == epoch {
+                    (cache.last_mut.get(), cache.last_imm.get())
+                } else {
+                    ((0, 0), (0, 0))
+                }
+            })
+        } else {
+            ((0, 0), (0, 0))
+        };
+        Self { min, max, epoch, mut_lo, mut_hi, imm_lo, imm_hi, guard: None }
     }
 
     #[inline(always)]
@@ -2804,34 +2879,46 @@ impl SpanLookup<'_> {
         if self.max == 0 || addr < self.min || addr >= self.max {
             return false;
         }
-        if addr >= self.lo && addr < self.hi {
-            return self.imm;
+        if addr >= self.mut_lo && addr < self.mut_hi {
+            return false;
+        }
+        if addr >= self.imm_lo && addr < self.imm_hi {
+            return true;
         }
         self.lookup_miss(addr)
     }
 
+    #[inline(always)]
+    fn record_inline(&mut self, lo: usize, hi: usize, imm: bool) {
+        if imm {
+            self.imm_lo = lo;
+            self.imm_hi = hi;
+        } else {
+            self.mut_lo = lo;
+            self.mut_hi = hi;
+        }
+    }
+
     #[cold]
     fn lookup_miss(&mut self, addr: usize) -> bool {
-        let epoch = IMMUTABLE_EPOCH.load(Ordering::Acquire);
         let hit = IMMUTABLE_SPAN_CACHE.with(|cache| {
-            if cache.epoch.get() == epoch {
-                let last = (cache.last.get() as usize) & (SPAN_CACHE_LEN - 1);
-                let (lo, hi, imm) = cache.entries[last].get();
-                if addr >= lo && addr < hi {
-                    return Some((lo, hi, imm));
-                }
-                for (i, slot) in cache.entries.iter().enumerate() {
-                    if i == last { continue; }
+            if cache.epoch.get() == self.epoch {
+                for slot in &cache.entries {
                     let (lo, hi, imm) = slot.get();
                     if addr >= lo && addr < hi {
-                        cache.last.set(i as u8);
+                        if imm {
+                            cache.last_imm.set((lo, hi));
+                        } else {
+                            cache.last_mut.set((lo, hi));
+                        }
                         return Some((lo, hi, imm));
                     }
                 }
             } else {
-                cache.epoch.set(epoch);
+                cache.epoch.set(self.epoch);
                 cache.next.set(0);
-                cache.last.set(0);
+                cache.last_mut.set((0, 0));
+                cache.last_imm.set((0, 0));
                 for slot in &cache.entries {
                     slot.set((0, 0, false));
                 }
@@ -2839,9 +2926,7 @@ impl SpanLookup<'_> {
             None
         });
         if let Some((lo, hi, imm)) = hit {
-            self.lo = lo;
-            self.hi = hi;
-            self.imm = imm;
+            self.record_inline(lo, hi, imm);
             return imm;
         }
         let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
@@ -2850,11 +2935,13 @@ impl SpanLookup<'_> {
             let slot = (cache.next.get() as usize) & (SPAN_CACHE_LEN - 1);
             cache.entries[slot].set((lo, hi, imm));
             cache.next.set(((slot + 1) & (SPAN_CACHE_LEN - 1)) as u8);
-            cache.last.set(slot as u8);
+            if imm {
+                cache.last_imm.set((lo, hi));
+            } else {
+                cache.last_mut.set((lo, hi));
+            }
         });
-        self.lo = lo;
-        self.hi = hi;
-        self.imm = imm;
+        self.record_inline(lo, hi, imm);
         imm
     }
 }
@@ -3518,46 +3605,57 @@ fn drain_releases() {
                                     }
                                 });
                             }
-                            if size > 0 && size <= SMALL {
-                                #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
-                                {
-                                    let c = (size + 7) >> 3;
-                                    *(o as *mut *mut u8) = free.heads[c];
-                                    free.heads[c] = o as *mut u8;
-                                    if !next.is_null() { o = next; continue; }
-                                    if len > 0 { len -= 1; o = stack[len].assume_init(); continue; }
-                                    return None;
-                                }
-                                #[cfg(any(feature = "rc-check", feature = "heap-check"))]
+                            if size > 0 {
                                 Some(size)
                             } else {
                                 Some(Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).cell_size())
                             }
-                        } else {
-                            let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                            if tag == STRING || tag == SCALAR_ARRAY || (tag == EXTERNAL && h.other == EXTERNAL_FIELDS) {
-                                Some(r.cell_size())
-                            } else if tag == ARRAY {
-                                let elems = r.array_parts().expect("array").1;
+                        } else if tag == ARRAY {
+                            let ah = &*(o as *const ArrayHeader);
+                            let n = ah.size;
+                            let cap = ah.capacity;
+                            if n != 0 {
+                                let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
                                 release_ctor_children(elems, |c| {
                                     if next.is_null() { next = c; }
                                     else if len < 64 { stack[len].write(c); len += 1; }
                                     else { cell.borrow_mut().pending.push(c); }
                                 });
-                                Some(r.cell_size())
-                            } else if tag == CLOSURE {
-                                let elems = r.closure_parts().expect("closure").1;
-                                release_ctor_children(elems, |c| {
-                                    if next.is_null() { next = c; }
-                                    else if len < 64 { stack[len].write(c); len += 1; }
-                                    else { cell.borrow_mut().pending.push(c); }
-                                });
-                                Some(r.cell_size())
-                            } else {
-                                None
                             }
+                            Some(24 + 8 * cap)
+                        } else if tag == CLOSURE {
+                            let ch = &*(o as *const ClosureHeader);
+                            let n = ch.fixed as usize;
+                            if n != 0 {
+                                let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
+                                release_ctor_children(elems, |c| {
+                                    if next.is_null() { next = c; }
+                                    else if len < 64 { stack[len].write(c); len += 1; }
+                                    else { cell.borrow_mut().pending.push(c); }
+                                });
+                            }
+                            Some(24 + 8 * n)
+                        } else if tag == STRING {
+                            let sh = &*(o as *const StringHeader);
+                            Some(align8(32 + sh.capacity))
+                        } else if tag == SCALAR_ARRAY {
+                            let ah = &*(o as *const ArrayHeader);
+                            Some(align8(24 + ((h.other & !LINEAR_MARK) as usize) * ah.capacity))
+                        } else if tag == EXTERNAL && h.other == EXTERNAL_FIELDS {
+                            Some(align8(size))
+                        } else {
+                            None
                         };
                         if let Some(sz) = free_sz {
+                            #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                            if sz <= SMALL {
+                                let c = (sz + 7) >> 3;
+                                *(o as *mut *mut u8) = free.heads[c];
+                                free.heads[c] = o as *mut u8;
+                            } else {
+                                raw_free(o, sz, Some(free));
+                            }
+                            #[cfg(any(feature = "rc-check", feature = "heap-check"))]
                             raw_free(o, sz, Some(free));
                             if !next.is_null() { o = next; continue; }
                             if len > 0 { len -= 1; o = stack[len].assume_init(); continue; }
@@ -4487,6 +4585,28 @@ mod tests {
         let entry = Persistent::of(Ref(unmapped, std::marker::PhantomData)).expect("registered image");
         let wrapper = Obj::ctor(0, [entry.to_obj()], 0).persist();
         assert_eq!(wrapper.field(0).addr(), base + 0x100);
+        // Direct persistent constructor and array avoid dereferencing `unmapped` too.
+        let direct = Persistent::ctor_with_scalars(2, [Persistent::scalar(9), entry], &[1u8, 0xab]);
+        assert!(direct.get().is_persistent());
+        assert_eq!(direct.get().obj_tag(), 2);
+        assert_eq!(direct.get().field(0).unbox(), 9);
+        assert_eq!(direct.get().field(1).addr(), base + 0x100);
+        assert_eq!(direct.get().scalar_field::<u8>(2, 0), 1);
+        assert_eq!(direct.get().scalar_field::<u8>(2, 1), 0xab);
+        let empty = Persistent::array(std::iter::empty());
+        assert!(empty.get().same(empty_array()));
+        let arr = Persistent::array([direct, entry].into_iter());
+        assert!(arr.get().is_persistent());
+        assert_eq!(arr.get().array_size(), 2);
+        assert!(arr.get().array_get(0).same(direct.get()));
+        assert_eq!(arr.get().array_get(1).addr(), base + 0x100);
+        // Dual-slot SpanLookup handles alternating heap and immutable addresses without deref.
+        let mut span = SpanLookup::new();
+        let heap_addr = direct.get().addr();
+        for _ in 0..4 {
+            assert!(!span.is_immutable(heap_addr));
+            assert!(span.is_immutable(base + 0x100));
+        }
         unregister_immutable_range(base, 4096);
         assert!(!is_in_immutable_range(base + 0x100));
     }

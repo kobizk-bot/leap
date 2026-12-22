@@ -109,7 +109,7 @@ impl Info {
 pub type FixedParamPerm = Vec<Option<usize>>;
 
 /// Lean's `FixedParamPerms`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FixedParamPerms {
     pub num_fixed: usize,
     pub perms: Vec<FixedParamPerm>,

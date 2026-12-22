@@ -736,7 +736,7 @@ pub(in crate::elab) use lean_rt::obj::Root as State;
 
 /// Extension roots owned by the module environment. A realization retains the same
 /// persistent map. Replacing one entry leaves the other roots and all older views shared.
-type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
+pub(super) type ExtensionStates = im::HashMap<usize, State, rustc_hash::FxBuildHasher>;
 
 /// Identity of the lazily built extension states visible in an environment: changes whenever any
 /// extension state is lazily materialized, updated by records or scopes, mutated in its version
@@ -1491,6 +1491,9 @@ pub struct Exts {
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<Ref<'static>>,
+    pub(super) symm_ext: Option<Ref<'static>>,
+    pub(super) symm_trie_cache: Option<(State, super::simp::SymmLookup)>,
+    pub(super) fun_ind_info_ext: Option<Ref<'static>>,
     congr_kinds_ext: Option<Ref<'static>>,
     extra_mod_uses_ext: Option<Ref<'static>>,
     env_exts_ref_fn: Option<u32>,
@@ -7860,6 +7863,58 @@ pub(super) fn elaborator_exts_key<C: Core>(rt: &mut Rt<H<C>>, env_obj: Ref<'_>) 
     let at = |index: usize| realize::version_state(rt, v, index)
         .or_else(|| rt.host.exts.base.get(&index).cloned());
     Ok(Some([at(indices[0]), at(indices[1]), at(indices[2]), at(indices[3])]))
+}
+
+/// Extension changes of a checked computation. Slot numbers name values
+/// in the result graph. The original environment stays on the command
+/// thread and need not be sent back with the changes.
+pub(super) struct CheckedChanges(Vec<(usize, usize, bool)>);
+
+impl CheckedChanges {
+    pub(super) fn capture<C: Core>(
+        rt: &mut Rt<H<C>>, before: Ref<'_>, after: Ref<'_>, roots: &mut reader::Roots,
+    ) -> R<Self> {
+        let v0 = exts_version(Env::of(before)?.exts())?;
+        let v = exts_version(Env::of(after)?.exts())?;
+        let mut edits = Vec::new();
+        if v != v0 {
+            sync_version(rt, v0)?;
+            sync_version(rt, v)?;
+            for (i, state) in realize::version_states(rt, v) {
+                if realize::version_state(rt, v0, i).as_ref() != Some(&state) {
+                    edits.push((i, roots.add(state.ref_handle()), rt.host.exts.checked_extensions.contains(&i)));
+                }
+            }
+        }
+        Ok(Self(edits))
+    }
+
+    pub(super) fn applies_to<C: Core>(&self, rt: &Rt<H<C>>, base: &ExtensionStates) -> bool {
+        let current = &rt.host.exts.base;
+        current.ptr_eq(base) || self.0.iter().all(|(i, _, _)| current.get(i) == base.get(i))
+    }
+
+    /// Build the same extension version the computation would have
+    /// produced locally. Record extraction and lifetime promotion have
+    /// one implementation for both paths.
+    pub(super) fn apply<C: Core>(
+        self, rt: &mut Rt<H<C>>, before: &State, values: &[Obj],
+    ) -> R<State> {
+        if self.0.is_empty() { return Ok(before.clone()); }
+        let v = exts_version(Env::of(before.ref_handle())?.exts())?;
+        sync_version(rt, v)?;
+        let mut states = realize::version_states(rt, v);
+        for (i, slot, checked) in self.0 {
+            if checked { rt.host.exts.checked_extensions.insert(i); }
+            states.insert(i, State::of(values[slot].borrow()));
+        }
+        let scope = realize::extension_scope(rt, v);
+        let extension = rt.host.exts.push_version(states, scope);
+        let after = with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), before.ref_handle(), |kernel| {
+            replace_field(kernel, 3, extension)
+        });
+        Ok(State::from(after))
+    }
 }
 
 /// The persistent extensions (their names, as strings and owned Lean names) whose states environment `env` has
@@ -16529,6 +16584,7 @@ fn restore_extra_mod_uses<C: Core>(rt: &mut Rt<H<C>>, env0: Ref<'_>, mut env1: O
 }
 
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<Obj> {
+    use crate::elab::hygiene;
     let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
     let core_state = call.core_state;
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
@@ -16587,8 +16643,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     };
     let realizing_stack = Obj::ctor(1, [call.const_name.to_owned(), prev_stack], 0);
     let realizing_async_ctx = Obj::ctor(1, [Obj::ctor(0, [Obj::scalar(0), realizing_stack], 0)], 0);
-    let begun = lean_rt::calls::realization_state(rt, outer.clone())?;
-    core_state.update_in_place(rt, |_, _| Ok((begun, ())))?;
+    // The first request runs the realization, later requests replay it.
+    // Neither consumes any of the caller's macro scopes.
+    let mut begun = lean_rt::calls::realization_state(rt, outer.clone())?.into_mut();
+    begun.set_next_macro_scope(Obj::<lean_rt::view::Nat>::small(hygiene::FIRST_SCOPE as usize));
+    core_state.update_in_place(rt, |_, _| Ok((begun.into_obj(), ())))?;
     update_state_environment(rt, core_state, |_, env| replace_field(env, 4, realizing_async_ctx))?;
     let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
     let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
@@ -16601,24 +16660,31 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let mut realize_ctx = call.core_context.to_owned().into_mut();
     realize_ctx.update_to_cold(|cold| {
         let mut cold = cold.into_mut();
+        cold.set_quot_context(Obj::<lean::Name>::anonymous_impl());
+        cold.set_curr_macro_scope(Obj::<lean_rt::view::Nat>::small(hygiene::FRONTEND_SCOPE as usize));
         cold.set_init_heartbeats(Obj::<lean_rt::view::Nat>::of_u64(init_hb));
         cold.into_obj()
     });
     let realize_ctx = realize_ctx.into_obj();
-    let args = [meta_ctx.erase(), call.meta_state.to_owned().erase(), realize_ctx.erase(), core_state.to_owned().erase(), Obj::scalar(0)];
+    let args = [meta_ctx.erase(), call.meta_state.to_owned().erase(), realize_ctx.clone().erase(), core_state.to_owned().erase(), Obj::scalar(0)];
     let start = rt.elab().realization_start();
     let layer = super::layers::enter(rt);
     let start_env_len = rt.elab().m.env().len();
     rt.elab().realizing.push(for_const);
     rt.elab().realizing_env_len.push(start_env_len);
-    let r: R<Obj> = rt.apply_obj(realize, args);
+    let outer_scope = std::mem::replace(&mut rt.elab().command_scope, hygiene::FRONTEND_SCOPE);
+    let r: R<Obj> = hygiene::with_realization_scope(|| rt.apply_obj(realize, args));
+    rt.elab().command_scope = outer_scope;
     rt.elab().realizing_env_len.pop();
     rt.elab().realizing.pop();
     let mut snapshot = None;
-    let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
+    let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), realize_ctx, Erased);
     let r = (|| {
         match ended {
             Ok(s) => {
+                let mut s = s.into_mut();
+                s.set_next_macro_scope(outer.borrow().next_macro_scope().to_owned());
+                let s = s.into_obj();
                 core_state.update_in_place(rt, |_, _| Ok((s.clone(), ())))?;
                 let env1 = {
                     let cur = core_state.get_owned().borrow().env().to_owned();

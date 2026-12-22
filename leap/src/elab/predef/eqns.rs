@@ -126,12 +126,12 @@ impl<C: Core> Elab<C> {
         let saved_transparency = self.m.transparency();
         self.m.set_transparency(Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
-        let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
+        let r = self.in_realization_scope(|me| me.in_empty_lctx(|me| me.with_exporting(false, |me| {
             let view = me.m.enter_view(false);
             let r = me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec));
             me.m.leave_view(view);
             r
-        }));
+        })));
         self.m.leave_realization_heartbeats(hb);
         self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
@@ -721,7 +721,7 @@ impl<C: Core> Elab<C> {
             let start = self.realizes(eq1).then(|| self.realization_start());
             self.check_realization_owner(c, None)?;
             let saved_branch = std::mem::take(&mut self.branch_realized);
-            let mut r = self.with_equation_options(c, |me| me.simple_equation(c, eq1));
+            let mut r = self.in_realization_scope(|me| me.with_equation_options(c, |me| me.simple_equation(c, eq1)));
             if r.is_ok() && let Some(s) = &start
                 && let Err(x) = self.commit_realization_aux(s)
             {
@@ -741,7 +741,7 @@ impl<C: Core> Elab<C> {
         let exporting = self.realization_exporting(c, eq1);
         let saved_branch = std::mem::take(&mut self.branch_realized);
         let mut names = Vec::new();
-        let mut r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
+        let mut r = self.in_realization_scope(|me| me.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
             let base = if me.m.st_ref().names.is_private(eq1) { me.mk_private_name(eq1) } else { eq1 };
             let types = me.eqn_realization_value(|me| {
                 me.with_fresh_aux_name_base(base, |me| {
@@ -768,7 +768,7 @@ impl<C: Core> Elab<C> {
                 names.push(n);
             }
             Ok(())
-        })));
+        }))));
         if r.is_ok() && let Some(s) = &start
             && let Err(x) = self.commit_realization_aux(s)
         {

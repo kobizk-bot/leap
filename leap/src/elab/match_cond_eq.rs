@@ -279,16 +279,8 @@ impl<C: Core> Elab<C> {
         if let Some(info) = self.m.st_ref().head_const(lhs).and_then(|n| self.m.info().sparse_cases_on.get(&n)).map(|s| s.to_owned())
             && self.backtracking(&mut gs, |me, gs| { *gs = me.sparse_equation_goals(g, lhs, &info)?; Ok(()) })?.is_ok()
         { return Ok(gs); }
-        let ite = self.m.k().ite;
-        let dite = self.m.k().dite;
-        if self.mentions_any(target, &[ite, dite]) {
-            if self.backtracking(&mut gs, |me, gs| me.lean_builtin_tactic("Leap.simplifyOrSplitMatcherIf", gs))?.is_ok() {
-                return Ok(gs);
-            }
-        } else {
-            // `simpIfTarget` without a conditional rewrites nothing, but its simp pass realizes the congruence
-            // theorems it visits.
-            self.realize_simp_congrs(target, super::congr_simp::MatcherStop::None)?;
+        if let Some(next) = self.simplify_or_split_matcher_if(g)? {
+            return Ok(next);
         }
         self.goal_type(g);
         for h in self.m.ctx_fvars(self.m.lctx()) {
@@ -302,6 +294,36 @@ impl<C: Core> Elab<C> {
         self.throw_msg(crate::md![
             "failed to generate equality theorems for `match` expression `", MsgData::Name(matcher), "`\n", MsgData::Goal(g),
         ])
+    }
+
+    /// Lean's `proveCondEqThm` `simpIfTarget`/`splitIfTarget?` steps (`MatchEqs.lean`): try
+    /// `simpIfTarget (useDecide := true) (useNewSemantics := true)`, rolling back state if it
+    /// leaves the goal unchanged or throws a catchable error, then try
+    /// `splitIfTarget? (useNewSemantics := true)` followed by `trySubst` on the positive branch.
+    fn simplify_or_split_matcher_if(&mut self, g: u32) -> R<Option<Goals>> {
+        let mut gs = vec![g];
+        let simp_res = self.backtracking(&mut gs, |me, _| {
+            let new_g = me.simp_if_goal(g, None, true, true)?;
+            if new_g == g {
+                return err("simpIf failed");
+            }
+            Ok(new_g)
+        })?;
+        if let Ok(new_g) = simp_res {
+            return Ok(Some(vec![new_g]));
+        }
+        let split_res = self.backtracking(&mut gs, |me, _| {
+            let Some((pos_g, pos_fvar, neg_g)) = me.split_if_target_with_fvar(g, true)? else {
+                return err("splitIf failed");
+            };
+            let mut pos_gs = vec![pos_g];
+            let _ = me.backtracking(&mut pos_gs, |me, gs| {
+                gs[0] = me.subst(pos_g, pos_fvar)?;
+                Ok(())
+            })?;
+            Ok(vec![pos_gs[0], neg_g])
+        })?;
+        Ok(split_res.ok())
     }
 
     /// `casesOnStuckLHS.findFVar?` follows projections to the major premise of the head recursor.

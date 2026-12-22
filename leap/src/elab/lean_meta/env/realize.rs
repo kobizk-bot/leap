@@ -1088,7 +1088,7 @@ pub(in crate::elab::lean_meta) fn with_command_context<C: Core, T>(
     result
 }
 
-/// A proof reader already entered the exact published native environment.
+/// A command reader already entered the exact published native environment.
 /// Enter its Lean projection in that elaborator. No parent native scope or
 /// metavariable state needs to be suspended in a dedicated reader.
 pub(in crate::elab::lean_meta) fn with_reader_context<T>(
@@ -1575,7 +1575,8 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: Ref<'_>, env: super::Env<'_>,
     // The cache retains the result, not the action. Copy captured local handles only on a miss, while
     // their caller's native name maps are still active.
     let action = owned(rt, action)?;
-    isolated_scope(rt, id, false, |rt| {
+    crate::elab::hygiene::with_realization_scope(|| isolated_scope(rt, id, false, |rt| {
+        rt.elab().command_scope = crate::elab::hygiene::FRONTEND_SCOPE;
         let hygiene = rt.elab().m.opts().hygiene;
         *rt.elab().m.opts_mut() = native_options(rt, opts.borrow().erase())?;
         rt.elab().m.opts_mut().hygiene = hygiene;
@@ -1583,7 +1584,7 @@ fn isolated_in<C: Core>(rt: &mut Rt<H<C>>, action: Ref<'_>, env: super::Env<'_>,
             let result: Obj = rt.apply_obj(action.clone(), [env.get().to_owned(), opts.clone().erase(), Obj::scalar(0)])?;
             owned(rt, result.borrow())
         })
-    })
+    }))
 }
 
 /// Decode an immutable option snapshot once while it remains the last one used by a realization.

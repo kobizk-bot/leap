@@ -435,15 +435,15 @@ fn instantiate_mvars_sharing() {
     check_project(&[("CompPoly", include_str!("../fixtures/instantiate_mvars_sharing.lean"))]);
 }
 
-#[test]
-fn unassigned_metavariables_follow_the_callers_assignments() {
-    check_project(&[("CompPoly", include_str!("../fixtures/unassigned_metavariables.lean"))]);
-}
-
 /// The fast import parser and the state parser agree on names, flags and diagnostic positions.
 #[test]
 fn parse_imports() {
     check_project(&[("CompPoly", include_str!("../fixtures/parse_imports.lean"))]);
+}
+
+#[test]
+fn unassigned_metavariables_follow_the_callers_assignments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unassigned_metavariables.lean"))]);
 }
 
 /// `inferType` of a free variable outside the local context throws: a variable that escaped its `withLetDecl` has no type.
@@ -1052,6 +1052,179 @@ fn bare_delayed_pending_compression_normalizes_in_pass1() {
     check_project(&[("CompPoly", include_str!("../fixtures/bare_delayed_pending_compression.lean"))]);
 }
 
+/// Lazy imported parsers over a cached dependency snapshot must still fail like stock Lean when a
+/// second target in the same workspace lacks a required helper constant visibility or a required
+/// syntax category.
+#[test]
+fn lazy_imported_parser_refuses_invisible_helper_and_missing_category() {
+    use std::fs;
+    let fixture = Project::temporary("lazy_parser_refused");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = env!("LEAN_ELAN");
+
+    let dep_lakefile = "name = \"dep\"\ndefaultTargets = [\"Dep\", \"DepCat\", \"DepCatParser\"]\n\
+        [[lean_lib]]\nname = \"Dep\"\n\
+        [[lean_lib]]\nname = \"DepCat\"\n\
+        [[lean_lib]]\nname = \"DepCatParser\"\n";
+    let app_lakefile = "name = \"app\"\ndefaultTargets = [\"AppAll\"]\n\
+        [[require]]\nname = \"dep\"\npath = \"packages/dep\"\n\
+        [[lean_lib]]\nname = \"AppAll\"\n\
+        [[lean_lib]]\nname = \"AppPub\"\n\
+        [[lean_lib]]\nname = \"AppWithCat\"\n\
+        [[lean_lib]]\nname = \"AppNoCat\"\n";
+
+    let dep_src = r#"module
+public import Lean.Parser.Types
+public import Lean.Parser.Extension
+meta import Lean.Elab.Command
+
+meta def depPrivHelper : Lean.ParserDescr := .symbol "priv_kw_refused_test"
+
+public meta def pubParser : Lean.ParserDescr :=
+  .parser (Lean.Name.mkStr (Lean.Name.mkNum (Lean.Name.mkStr (Lean.Name.mkStr .anonymous "_private") "Dep") 0) "depPrivHelper")
+
+run_cmd Lean.Elab.Command.liftCoreM <| do
+  let st := Lean.Parser.parserExtension.getState (← Lean.getEnv)
+  let (leading, p) ← Lean.ofExcept <| ← (Lean.Parser.mkParserOfConstant st.categories `pubParser).run { env := ← Lean.getEnv, opts := {} } |>.toBaseIO
+  Lean.Parser.parserExtension.add (.token "priv_kw_refused_test") .global
+  Lean.Parser.parserExtension.add (.parser `term `pubParser leading p 1024) .global
+"#;
+    let dep_cat_src = r#"module
+public section
+declare_syntax_cat myRefusedCat
+end
+"#;
+    let dep_cat_parser_src = r#"module
+public import Lean.Parser.Types
+meta import DepCat
+
+public meta def pubCatParser : Lean.ParserDescr :=
+  .binary `andthen (.symbol "cat_kw_refused_test") (.cat `myRefusedCat 0)
+attribute [term_parser] pubCatParser
+"#;
+    let app_all_seed = "module\nimport all Dep\ndef seedAll : Nat := 0\n";
+    let app_all_src = "module\nimport all Dep\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okAll : Nat := 1\n";
+    let app_pub_src = r#"module
+public import Dep
+meta import Lean.Elab.Command
+run_cmd do
+  let env ← Lean.getEnv
+  let st := Lean.Parser.parserExtension.getState env
+  let some cat := st.categories.find? `term | throwError "no term"
+  let (p, _) :: _ := cat.tables.leadingTable.getD `priv_kw_refused_test [] | throwError "no pubParser"
+  let ictx := Lean.Parser.mkInputContext "priv_kw_refused_test" "<test>"
+  let s := p.fn.run ictx { env, options := {} } st.tokens (Lean.Parser.mkParserState ictx.inputString)
+  if let some err := s.errorMsg then throwError err.toString
+"#;
+    let app_with_cat_seed = "module\nmeta import DepCat\npublic import DepCatParser\ndef seedCat : Nat := 0\n";
+    let app_with_cat_src = "module\nmeta import DepCat\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okCat : Nat := 1\n";
+    let app_no_cat_src = r#"module
+public import DepCatParser
+meta import Lean.Elab.Command
+run_cmd do
+  let env ← Lean.getEnv
+  let st := Lean.Parser.parserExtension.getState env
+  let some cat := st.categories.find? `term | throwError "no term"
+  let (p, _) :: _ := cat.tables.leadingTable.getD `cat_kw_refused_test [] | throwError "no pubCatParser"
+  let ictx := Lean.Parser.mkInputContext "cat_kw_refused_test 1" "<test>"
+  let s := p.fn.run ictx { env, options := {} } st.tokens (Lean.Parser.mkParserState ictx.inputString)
+  if let some err := s.errorMsg then throwError err.toString
+"#;
+
+    for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
+        let workspace = root.join(name);
+        fs::create_dir_all(workspace.join("packages/dep")).unwrap();
+        for (path, source) in [
+            ("lean-toolchain", concat!(env!("LEAN_TOOLCHAIN"), "\n")),
+            ("lakefile.toml", app_lakefile),
+            ("packages/dep/lakefile.toml", dep_lakefile),
+            ("packages/dep/Dep.lean", dep_src),
+            ("packages/dep/DepCat.lean", dep_cat_src),
+            ("packages/dep/DepCatParser.lean", dep_cat_parser_src),
+            ("AppAll.lean", if name == "leap" { app_all_seed } else { app_all_src }),
+            ("AppPub.lean", app_pub_src),
+            ("AppWithCat.lean", if name == "leap" { app_with_cat_seed } else { app_with_cat_src }),
+            ("AppNoCat.lean", app_no_cat_src),
+        ] {
+            fs::write(workspace.join(path), source).unwrap();
+        }
+        let run = |target: &str| {
+            let mut command = Command::new(&bin);
+            if name == "leap" {
+                command.env("HOME", &leap_home).env("ELAN_HOME", &elan);
+            }
+            command
+                .current_dir(&workspace)
+                .args(["build", target])
+                .env("LAKE_NO_CACHE", "1")
+                .env("LEAP_BUILD_LANES", "1")
+                .env_remove("LEAN_PATH")
+                .env_remove("LEAP_LEAN_PATH")
+                .env_remove("LEAP_BUILD_CACHE");
+            run_fixture_command(&mut command)
+        };
+        let log_of = |out: &std::process::Output| {
+            format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))
+        };
+
+        // 1. Sub-scenario A: invisible private helper over shared `{Dep}` snapshot.
+        let out = run("AppAll");
+        assert!(out.status.success(), "{name} AppAll (seed/first) must succeed:\n{}", log_of(&out));
+        if name == "leap" {
+            fs::write(workspace.join("AppAll.lean"), app_all_src).unwrap();
+            let out2 = run("AppAll");
+            let log2 = log_of(&out2);
+            assert!(out2.status.success(), "leap AppAll (cached dep set) must succeed:\n{log2}");
+            assert!(
+                log2.contains("Dependencies cached (1 module).") && !log2.contains("Building dependency set"),
+                "expected AppAll second build to reuse cached Dep snapshot:\n{log2}",
+            );
+        }
+
+        let pub_out = run("AppPub");
+        let pub_msg = log_of(&pub_out);
+        assert!(!pub_out.status.success(), "{name} AppPub must fail when depPrivHelper is not visible:\n{pub_msg}");
+        if name == "leap" {
+            assert!(
+                pub_msg.contains("Dependencies cached (1 module).") && !pub_msg.contains("Building dependency set"),
+                "expected AppPub to run over the same cached Dep snapshot:\n{pub_msg}",
+            );
+        }
+        assert!(pub_msg.contains("depPrivHelper"), "{name} AppPub error should mention depPrivHelper:\n{pub_msg}");
+
+        // 2. Sub-scenario B: missing category over shared `{DepCat, DepCatParser}` snapshot.
+        let out = run("AppWithCat");
+        assert!(out.status.success(), "{name} AppWithCat (seed/first) must succeed:\n{}", log_of(&out));
+        if name == "leap" {
+            fs::write(workspace.join("AppWithCat.lean"), app_with_cat_src).unwrap();
+            let out2 = run("AppWithCat");
+            let log2 = log_of(&out2);
+            assert!(out2.status.success(), "leap AppWithCat (cached dep set) must succeed:\n{log2}");
+            assert!(
+                log2.contains("Dependencies cached (") && !log2.contains("Building dependency set"),
+                "expected AppWithCat second build to reuse cached DepCat+DepCatParser snapshot:\n{log2}",
+            );
+        }
+
+        let cat_out = run("AppNoCat");
+        let cat_msg = log_of(&cat_out);
+        assert!(!cat_out.status.success(), "{name} AppNoCat must fail when myRefusedCat is absent:\n{cat_msg}");
+        if name == "leap" {
+            assert!(
+                cat_msg.contains("Dependencies cached (") && !cat_msg.contains("Building dependency set"),
+                "expected AppNoCat to run over the same cached DepCat+DepCatParser snapshot:\n{cat_msg}",
+            );
+        }
+        assert!(cat_msg.contains("myRefusedCat"), "{name} AppNoCat error should mention myRefusedCat:\n{cat_msg}");
+    }
+}
+
+#[test]
+fn inference_shares_deep_arguments_and_respects_disabled_caching() {
+    check_project(&[("CompPoly", include_str!("../fixtures/deep_infer_sharing.lean"))]);
+}
+
 #[test]
 fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
     check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
@@ -1060,4 +1233,11 @@ fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
 #[test]
 fn exporting_unknown_constant_preserves_exporting_reader() {
     check_project(&[("CompPoly", include_str!("../fixtures/exporting_unknown_constant.lean"))]);
+}
+
+/// Lean callbacks in a realization take hygienic names from the
+/// realization's anonymous quotation context and private scope counter.
+#[test]
+fn a_realization_has_its_own_macro_scopes() {
+    check_project(&[("Aeneas", include_str!("../fixtures/realization_scope.lean"))]);
 }

@@ -211,7 +211,7 @@ impl<C: Core> Elab<C> {
     /// derived from ours with stock's hidden, statements compared and values type checked.
     fn dev_fun_ind_check(&mut self, hidden: &[Name], d: &Elaborated) {
         let target = self.decl_name;
-        let Some(info) = self.command.definitions.rec_eqn_infos.get(&target).cloned() else { return };
+        let Some(info) = self.rec_eqn_info(target) else { return };
         let (names, non_rec) = match &*info {
             super::fun_ind::RecEqnInfo::Wf { decl_names, non_rec, .. } => (decl_names.clone(), Some(*non_rec)),
             super::fun_ind::RecEqnInfo::Structural { decl_names, .. } => (decl_names.clone(), None),
@@ -288,7 +288,7 @@ impl<C: Core> Elab<C> {
     /// Whether the fixpoint of our unary function for `target` (`WellFounded.fix` or `WellFounded.Nat.fix`, with its
     /// relation or measure) is stock's.
     fn dev_wf_relation_is_stocks(&mut self, target: Name, d: Option<&Elaborated>) -> bool {
-        let Some(info) = self.command.definitions.rec_eqn_infos.get(&target).cloned() else { return true };
+        let Some(info) = self.rec_eqn_info(target) else { return true };
         let super::fun_ind::RecEqnInfo::Wf { non_rec, .. } = &*info else { return true };
         let ours = if *non_rec == target {
             d.map(|d| d.value)
@@ -753,7 +753,7 @@ impl<C: Core> Elab<C> {
             let red = self.m.info().red.get(&c.name).copied();
             let name = c.name;
             self.add_aux_decl(AuxDecl { name, lparams: c.lparams, ty: c.ty, value, kind, exported: self.aux_export(name, kind), unsafe_: false, partial: false, check_limit: None, kernel_replacement: None, all: crate::env::Block::Alone }, mi, red)?;
-            self.fork_on_add(kind, true);
+            self.fork_on_add(kind, false);
             self.compile_later(&[name]);
         }
         Ok(())

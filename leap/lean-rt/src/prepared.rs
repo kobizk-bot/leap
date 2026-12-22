@@ -640,8 +640,8 @@ mod tests {
     }
 
     #[test]
-    fn val_of_mut_updates_all_literal_ops() {
-        let mut wide = vec![WideOp::Val { x: 0, v: 0 }];
+    fn val_of_mut_updates_all_relocatable_literal_ops() {
+        let mut wide = vec![WideOp::Val { x: 70_000, v: 0 }];
         let mut v1 = Op::Val { x: 0, v: 0 };
         *val_of_mut(&mut v1, &mut wide).unwrap() = 111;
         assert!(matches!(v1, Op::Val { v: 111, .. }));
@@ -651,5 +651,7 @@ mod tests {
         let mut v3 = Op::Wide { idx: 0 };
         *val_of_mut(&mut v3, &mut wide).unwrap() = 333;
         assert!(matches!(wide[0], WideOp::Val { v: 333, .. }));
+        let mut v4 = Op::ValPair { x: 0, first: 1, y: 1, second: 2 };
+        assert!(val_of_mut(&mut v4, &mut wide).is_none());
     }
 }

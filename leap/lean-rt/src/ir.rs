@@ -311,6 +311,47 @@ impl DeclHead {
     }
 }
 
+/// Declaration `d`'s signature as [`DeclHead::pack`] writes [`decode_head`]'s, without decoding it.
+pub(crate) fn pack_signature(d: Ref<'_, lean::IrDecl>, out: &mut Vec<u8>) {
+    let (xs, ret, ext) = match d.view() {
+        IrDeclView::Fdecl(x) => (x.xs(), x.type_(), None),
+        IrDeclView::Extern(x) => (x.xs(), x.type_(), Some(x.ext())),
+    };
+    out.extend([ext.is_some() as u8, ty_code(decode_ty(ret))]);
+    out.extend(u16::try_from(xs.len()).expect("IR parameter count").to_le_bytes());
+    for p in xs.iter() {
+        out.extend(idx(p.x()).to_le_bytes());
+        out.extend([ty_code(decode_ty(p.ty())), p.borrow() as u8]);
+    }
+    if let Some(entries) = ext {
+        let count_at = out.len();
+        out.extend([0, 0]);
+        let mut count = 0u16;
+        for e in entries.iter().filter(|e| !e.is_scalar() && e.obj_tag() == 2) {
+            let s = e.field(1).str();
+            out.extend(u16::try_from(s.len()).expect("extern symbol length").to_le_bytes());
+            out.extend(s.as_bytes());
+            count = count.checked_add(1).expect("extern symbol count");
+        }
+        out[count_at..count_at + 2].copy_from_slice(&count.to_le_bytes());
+    }
+}
+
+/// The `extern` symbols of a [`DeclHead::pack`] signature, in order.
+pub(crate) fn packed_extern_symbols(mut record: &[u8]) -> impl Iterator<Item = &str> {
+    let ext = record[0] != 0;
+    let n = u16::from_le_bytes([record[2], record[3]]) as usize;
+    record = &record[4 + 6 * n..];
+    let count = if ext { u16::from_le_bytes([record[0], record[1]]) } else { 0 };
+    let mut rest = if ext { &record[2..] } else { &[][..] };
+    (0..count).map(move |_| {
+        let len = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+        let s = std::str::from_utf8(&rest[2..2 + len]).expect("a packed extern symbol");
+        rest = &rest[2 + len..];
+        s
+    })
+}
+
 const TYS: [Ty; 14] = [Ty::Float, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::USize, Ty::Erased, Ty::Object, Ty::TObject,
     Ty::Float32, Ty::Struct, Ty::Union, Ty::Tagged, Ty::Void];
 

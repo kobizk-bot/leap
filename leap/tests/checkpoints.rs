@@ -448,6 +448,9 @@ fn build_with(project: &Project, out: &std::path::Path, extra_args: &[&str], var
 }
 
 fn run_fixture_command(command: &mut Command) -> std::process::Output {
+    if !command.get_envs().any(|(k, _)| k == "LEAP_VERIFY_DEP_MEMO_KEY") {
+        command.env("LEAP_VERIFY_DEP_MEMO_KEY", "1");
+    }
     let mut running = RUNNING.lock().unwrap();
     while *running >= build_slots() { running = FINISHED.wait(running).unwrap(); }
     *running += 1;

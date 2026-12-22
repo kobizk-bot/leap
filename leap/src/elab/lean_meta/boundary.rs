@@ -409,7 +409,7 @@ pub(super) fn commit_command_aux<C: Core>(rt: &mut Rt<H<C>>, core_ctx: Ref<'_, l
     let impls: Vec<_> = impls_idx.into_iter().map(|(_, x)| x).collect();
     let (inlines, impls, groups) = super::compile_arguments(rt, &groups, &inlines, &impls);
     // The compiler opens its own MetaM while the command may still be elaborating a term.
-    // `fork_on_add` already advanced `auxDeclNGen` for compiling these auxiliary declarations.
+    // Each queued group already reserved its own declaration generator.
     let saved_ngen = core_ref.with_value(rt, |st| st.aux_decl_n_gen().to_owned());
     let result = state::isolated(rt, |rt| lean_rt::calls::compile_declarations(rt, inlines.borrow(), impls.borrow(), groups.borrow(), core_ctx, core_ref, Erased));
     set_core_decl_ngen(rt, core_ref, saved_ngen)?;
@@ -2113,6 +2113,10 @@ lean_rt::prim! {
 /// `parentIdxs` innermost first).
 pub(super) fn decl_ngen<C: Core>(h: &mut MetaHost<C>) -> Obj<lean::DeclNameGenerator> {
     let (base, idx, parents) = { let e = h.elab_held(); (e.aux_name_base, e.aux_name_idx, e.aux_name_parents.clone()) };
+    decl_generator(h, base, idx, &parents)
+}
+
+pub(super) fn decl_generator<C: Core>(h: &mut MetaHost<C>, base: crate::name::Name, idx: usize, parents: &[usize]) -> Obj<lean::DeclNameGenerator> {
     let parents = Obj::list_of(parents.iter().rev().map(|&i| Obj::<Nat>::small(i)));
     Obj::<lean::DeclNameGenerator>::new(super::syntax::lean_name_owned(h, base), Obj::<Nat>::small(idx), parents)
 }

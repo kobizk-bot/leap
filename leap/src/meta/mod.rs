@@ -4049,6 +4049,8 @@ impl Meta {
         self.assign_epoch += 1;
         self.undo_epoch += 1;
         self.compressed_from.clear();
+        self.reassigned_m.clear();
+        self.reassigned_l.clear();
         self.massign_epoch[m as usize] = self.assign_epoch;
         self.push_trail(Undo::Delayed(m, Some(Box::new(old))), true);
         self.mark_m(m);

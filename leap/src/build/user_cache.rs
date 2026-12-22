@@ -271,45 +271,237 @@ enum RawReadHash {
     Invalid,
 }
 
+fn drain_seq<'de, A: serde::de::SeqAccess<'de>>(mut seq: A) -> Result<(), A::Error> {
+    while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+fn drain_map<'de, A: serde::de::MapAccess<'de>>(mut map: A) -> Result<(), A::Error> {
+    while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+    Ok(())
+}
+
+macro_rules! ignore_non_matching_json {
+    ($ret:expr, $($kind:ident),* $(,)?) => {
+        $(ignore_non_matching_json!(@one $kind, $ret);)*
+    };
+    (@one bool, $ret:expr) => {
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one i64, $ret:expr) => {
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one u64, $ret:expr) => {
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one f64, $ret:expr) => {
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one str, $ret:expr) => {
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one bytes, $ret:expr) => {
+        fn visit_bytes<E: serde::de::Error>(self, _: &[u8]) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one unit, $ret:expr) => {
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> { Ok($ret) }
+    };
+    (@one seq, $ret:expr) => {
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+            drain_seq(seq)?;
+            Ok($ret)
+        }
+    };
+    (@one map, $ret:expr) => {
+        fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+            drain_map(map)?;
+            Ok($ret)
+        }
+    };
+}
+
 fn deserialize_raw_hash<'de, D>(de: D) -> Result<RawReadHash, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Str(String),
-        Invalid(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = RawReadHash;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a string, null, or ignored JSON value")
+        }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(RawReadHash::Null)
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(RawReadHash::Str(v.to_owned()))
+        }
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(RawReadHash::Str(v))
+        }
+        ignore_non_matching_json!(RawReadHash::Invalid, bool, i64, u64, f64, bytes, seq, map);
     }
-    match Option::<Helper>::deserialize(de)? {
-        None => Ok(RawReadHash::Null),
-        Some(Helper::Str(s)) => Ok(RawReadHash::Str(s)),
-        Some(Helper::Invalid(_)) => Ok(RawReadHash::Invalid),
+    de.deserialize_any(V)
+}
+
+struct RawReadHashField(RawReadHash);
+
+impl<'de> serde::Deserialize<'de> for RawReadHashField {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        deserialize_raw_hash(de).map(Self)
     }
 }
 
-#[derive(serde::Deserialize)]
+enum NullableStrField {
+    Null,
+    Str(String),
+    Invalid,
+}
+
+impl<'de> serde::Deserialize<'de> for NullableStrField {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = NullableStrField;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string, null, or ignored JSON value")
+            }
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(NullableStrField::Null)
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(NullableStrField::Str(v.to_owned()))
+            }
+            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+                Ok(NullableStrField::Str(v))
+            }
+            ignore_non_matching_json!(NullableStrField::Invalid, bool, i64, u64, f64, bytes, seq, map);
+        }
+        de.deserialize_any(V)
+    }
+}
+
 struct RawReadEntry {
-    #[serde(default)]
     kind: Option<String>,
-    #[serde(default)]
     path: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_raw_hash")]
     hash: RawReadHash,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
 enum RawReadItem {
     Obj(RawReadEntry),
-    Invalid(serde::de::IgnoredAny),
+    Invalid,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(untagged)]
+impl<'de> serde::Deserialize<'de> for RawReadItem {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = RawReadItem;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a read object or ignored JSON value")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut kind = None;
+                let mut path = None;
+                let mut hash = RawReadHash::Missing;
+                let mut seen_kind = false;
+                let mut seen_path = false;
+                let mut seen_hash = false;
+                let mut invalid = false;
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    match key.as_ref() {
+                        "kind" => {
+                            if seen_kind {
+                                invalid = true;
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            } else {
+                                seen_kind = true;
+                                match map.next_value::<NullableStrField>()? {
+                                    NullableStrField::Null => kind = None,
+                                    NullableStrField::Str(s) => kind = Some(s),
+                                    NullableStrField::Invalid => invalid = true,
+                                }
+                            }
+                        }
+                        "path" => {
+                            if seen_path {
+                                invalid = true;
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            } else {
+                                seen_path = true;
+                                match map.next_value::<NullableStrField>()? {
+                                    NullableStrField::Null => path = None,
+                                    NullableStrField::Str(s) => path = Some(s),
+                                    NullableStrField::Invalid => invalid = true,
+                                }
+                            }
+                        }
+                        "hash" => {
+                            if seen_hash {
+                                invalid = true;
+                                let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                            } else {
+                                seen_hash = true;
+                                hash = map.next_value::<RawReadHashField>()?.0;
+                            }
+                        }
+                        _ => {
+                            let _ = map.next_value::<serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                if invalid {
+                    Ok(RawReadItem::Invalid)
+                } else {
+                    Ok(RawReadItem::Obj(RawReadEntry { kind, path, hash }))
+                }
+            }
+            ignore_non_matching_json!(RawReadItem::Invalid, bool, i64, u64, f64, str, bytes, unit, seq);
+        }
+        de.deserialize_any(V)
+    }
+}
+
 enum RawStockItem {
     Pair(String, String),
-    Invalid(serde::de::IgnoredAny),
+    Invalid,
+}
+
+impl<'de> serde::Deserialize<'de> for RawStockItem {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = RawStockItem;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a [path, hash] pair or ignored JSON value")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let first = match seq.next_element::<RawOptStringField>()? {
+                    Some(RawOptStringField(RawOptString::Str(s))) => s,
+                    Some(_) => {
+                        drain_seq(seq)?;
+                        return Ok(RawStockItem::Invalid);
+                    }
+                    None => return Ok(RawStockItem::Invalid),
+                };
+                let second = match seq.next_element::<RawOptStringField>()? {
+                    Some(RawOptStringField(RawOptString::Str(s))) => s,
+                    Some(_) => {
+                        drain_seq(seq)?;
+                        return Ok(RawStockItem::Invalid);
+                    }
+                    None => return Ok(RawStockItem::Invalid),
+                };
+                if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    drain_seq(seq)?;
+                    return Ok(RawStockItem::Invalid);
+                }
+                Ok(RawStockItem::Pair(first, second))
+            }
+            ignore_non_matching_json!(RawStockItem::Invalid, bool, i64, u64, f64, str, bytes, unit, map);
+        }
+        de.deserialize_any(V)
+    }
 }
 
 #[derive(Default)]
@@ -337,32 +529,47 @@ fn deserialize_raw_opt_string<'de, D>(de: D) -> Result<RawOptString, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Str(String),
-        Other(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = RawOptString;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a string or ignored JSON value")
+        }
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            Ok(RawOptString::Str(v.to_owned()))
+        }
+        fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Self::Value, E> {
+            Ok(RawOptString::Str(v))
+        }
+        ignore_non_matching_json!(RawOptString::Other, bool, i64, u64, f64, bytes, unit, seq, map);
     }
-    Ok(match Option::<Helper>::deserialize(de)? {
-        Some(Helper::Str(s)) => RawOptString::Str(s),
-        _ => RawOptString::Other,
-    })
+    de.deserialize_any(V)
+}
+
+struct RawOptStringField(RawOptString);
+
+impl<'de> serde::Deserialize<'de> for RawOptStringField {
+    fn deserialize<D: serde::Deserializer<'de>>(de: D) -> Result<Self, D::Error> {
+        deserialize_raw_opt_string(de).map(Self)
+    }
 }
 
 fn deserialize_opt_bool<'de, D>(de: D) -> Result<Option<bool>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Bool(bool),
-        Other(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = Option<bool>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a boolean or ignored JSON value")
+        }
+        fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
+            Ok(Some(v))
+        }
+        ignore_non_matching_json!(None, i64, u64, f64, str, bytes, unit, seq, map);
     }
-    Ok(match Option::<Helper>::deserialize(de)? {
-        Some(Helper::Bool(b)) => Some(b),
-        _ => None,
-    })
+    de.deserialize_any(V)
 }
 
 fn deserialize_opt_vec<'de, D, T>(de: D) -> Result<Option<Vec<T>>, D::Error>
@@ -370,32 +577,74 @@ where
     D: serde::Deserializer<'de>,
     T: serde::Deserialize<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper<T> {
-        Vec(Vec<T>),
-        Other(serde::de::IgnoredAny),
+    struct V<T>(std::marker::PhantomData<T>);
+    impl<'de, T: serde::Deserialize<'de>> serde::de::Visitor<'de> for V<T> {
+        type Value = Option<Vec<T>>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an array or ignored JSON value")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+            while let Some(item) = seq.next_element::<T>()? {
+                out.push(item);
+            }
+            Ok(Some(out))
+        }
+        ignore_non_matching_json!(None, bool, i64, u64, f64, str, bytes, unit, map);
     }
-    Ok(match Option::<Helper<T>>::deserialize(de)? {
-        Some(Helper::Vec(v)) => Some(v),
-        _ => None,
-    })
+    de.deserialize_any(V(std::marker::PhantomData))
 }
 
 fn deserialize_opt_self_digests<'de, D>(de: D) -> Result<Option<crate::build::interface::SelfDigests>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    #[derive(serde::Deserialize)]
-    #[serde(untagged)]
-    enum Helper {
-        Digests(crate::build::interface::SelfDigests),
-        Other(serde::de::IgnoredAny),
+    struct V;
+    impl<'de> serde::de::Visitor<'de> for V {
+        type Value = Option<crate::build::interface::SelfDigests>;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a 3- or 4-element array of hex digests or ignored JSON value")
+        }
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            let mut hashes = [[0u8; 32]; 4];
+            let mut count = 0usize;
+            let mut valid = true;
+            while let Some(RawOptStringField(s)) = seq.next_element::<RawOptStringField>()? {
+                if valid && count < 4 {
+                    if let RawOptString::Str(hex) = s
+                        && let Ok(h) = crate::artifact::of_hex(&hex)
+                    {
+                        hashes[count] = h;
+                    } else {
+                        valid = false;
+                    }
+                } else {
+                    valid = false;
+                }
+                count += 1;
+            }
+            if !valid {
+                return Ok(None);
+            }
+            match count {
+                3 => Ok(Some(crate::build::interface::SelfDigests {
+                    pub_hash: hashes[0],
+                    meta_hash: hashes[1],
+                    all_hash: hashes[2],
+                    kernel_pub_hash: hashes[2],
+                })),
+                4 => Ok(Some(crate::build::interface::SelfDigests {
+                    pub_hash: hashes[0],
+                    meta_hash: hashes[1],
+                    all_hash: hashes[2],
+                    kernel_pub_hash: hashes[3],
+                })),
+                _ => Ok(None),
+            }
+        }
+        ignore_non_matching_json!(None, bool, i64, u64, f64, str, bytes, unit, map);
     }
-    Ok(match Option::<Helper>::deserialize(de)? {
-        Some(Helper::Digests(d)) => Some(d),
-        _ => None,
-    })
+    de.deserialize_any(V)
 }
 
 #[derive(serde::Deserialize)]
@@ -620,7 +869,9 @@ impl UserCache {
     ) -> Hash {
         let mk = Self::module_key_of_digest(env!("LEAP_BUILD_ID"), base, module, source_digest, settings);
         let Some(nk) = native_key else { return mk };
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: module+natives");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3: module+natives"));
+        let mut h = H.clone();
         h.update(&mk);
         h.update(&(nk.len() as u64).to_le_bytes());
         h.update(nk.as_bytes());
@@ -634,7 +885,9 @@ impl UserCache {
     }
 
     fn module_key_of_digest(build: &str, base: &Hash, module: &str, source_digest: &Hash, settings: &str) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v4: module");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v4: module"));
+        let mut h = H.clone();
         h.update(build.as_bytes());
         h.update(base);
         for part in [module.as_bytes(), source_digest.as_slice(), settings.as_bytes()] {
@@ -646,7 +899,9 @@ impl UserCache {
 
     /// The key of the module of module key `module` with direct imports' artifacts `imports`.
     pub(crate) fn key(module: &Hash, imports: &[Hash]) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3"));
+        let mut h = H.clone();
         h.update(module);
         for import in imports {
             h.update(import);
@@ -657,7 +912,9 @@ impl UserCache {
     /// The interface-keyed cache key of the module of module key `module`, module-system flag `is_module`, and
     /// visibility-projected `import_trace` (`build::interface::compute_import_and_trans`).
     pub(crate) fn interface_key(module: &Hash, is_module: bool, import_trace: &Hash) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: iface");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3: iface"));
+        let mut h = H.clone();
         h.update(module);
         h.update(&[u8::from(is_module)]);
         h.update(import_trace);
@@ -1616,7 +1873,35 @@ pub(crate) fn module_source_root(source: &Path, module_name: &str) -> Option<Pat
     Some(cur.to_path_buf())
 }
 
+fn is_clean_abs_path(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes[0] != b'/' {
+        return false;
+    }
+    if bytes.len() == 1 {
+        return true;
+    }
+    if bytes[bytes.len() - 1] == b'/' {
+        return false;
+    }
+    let mut i = 1usize;
+    while i < bytes.len() {
+        let start = i;
+        while i < bytes.len() && bytes[i] != b'/' {
+            i += 1;
+        }
+        let seg = &bytes[start..i];
+        if seg.is_empty() || seg == b"." || seg == b".." {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 pub(crate) fn normalize_source(source: &Path) -> PathBuf {
+    if is_clean_abs_path(source.as_os_str().as_encoded_bytes()) {
+        return source.to_path_buf();
+    }
     let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
     let mut out = PathBuf::new();
     for comp in abs.components() {
@@ -1661,20 +1946,24 @@ pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)>
     }
     let norms: Vec<PathBuf> = super::par::map(sources, |p| normalize_source(p));
     let mut unique_parents: Vec<&Path> = Vec::new();
-    let mut seen_parents: rustc_hash::FxHashSet<&Path> = rustc_hash::FxHashSet::default();
+    let mut seen_parents: rustc_hash::FxHashSet<&[u8]> = rustc_hash::FxHashSet::default();
     for norm in &norms {
         if let Some((parent, _, _)) = split_normal(norm)
-            && seen_parents.insert(parent)
+            && seen_parents.insert(parent.as_os_str().as_encoded_bytes())
         {
             unique_parents.push(parent);
         }
     }
-    let resolved_parents = super::par::map(&unique_parents, |dir| std::fs::canonicalize(dir).ok());
-    let parent_map: rustc_hash::FxHashMap<&Path, Option<PathBuf>> =
-        unique_parents.into_iter().zip(resolved_parents).collect();
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let resolved_parents = super::plan_cache::canonicalize_parents(&unique_parents, &never);
+    let parent_map: rustc_hash::FxHashMap<&[u8], Option<PathBuf>> = unique_parents
+        .into_iter()
+        .map(|p| p.as_os_str().as_encoded_bytes())
+        .zip(resolved_parents)
+        .collect();
     let reals: Vec<PathBuf> = super::par::map(&norms, |norm| {
         if let Some((parent, name, trailing_slash)) = split_normal(norm)
-            && let Some(Some(real_parent)) = parent_map.get(parent)
+            && let Some(Some(real_parent)) = parent_map.get(parent.as_os_str().as_encoded_bytes())
         {
             let candidate = real_parent.join(name);
             if let Ok(meta) = std::fs::symlink_metadata(&candidate)
@@ -1690,7 +1979,9 @@ pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)>
 }
 
 fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap module cache v3: path");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3: path"));
+    let mut h = H.clone();
     h.update(key);
     for part in [source.as_os_str().as_encoded_bytes(), real_source.as_os_str().as_encoded_bytes()] {
         h.update(&(part.len() as u64).to_le_bytes());
@@ -1700,7 +1991,9 @@ fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
 }
 
 fn stand_in_key(key: &Hash, workspace: &Path, source: &Path, real_source: &Path) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap module cache v4: stand-in");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v4: stand-in"));
+    let mut h = H.clone();
     h.update(key);
     for part in [
         workspace.as_os_str().as_encoded_bytes(),
@@ -1751,18 +2044,40 @@ fn relative(dir: &Path, path: &Path) -> PathBuf {
 /// `to` as a hard link to `from`, or a copy across filesystems or where the link is refused (`fs.protected_hardlinks`,
 /// when another user owns `from`), unless it exists; a copy is written beside its place and renamed into it.
 fn link(from: &Path, to: &Path) -> std::io::Result<()> {
-    if let Ok(had) = std::fs::metadata(to) {
-        // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+    let mut link_err = match std::fs::hard_link(from, to) {
+        Ok(()) => return Ok(()),
+        Err(e) => e,
+    };
+    if link_err.kind() == std::io::ErrorKind::NotFound {
         // The build may already hold the artifact when a concurrent prune removes the cache's copy.
-        if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) { return Ok(()); }
-    } else {
+        if std::fs::metadata(to).is_ok() {
+            return Ok(());
+        }
         std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
         match std::fs::hard_link(from, to) {
             Ok(()) => return Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(()),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied) => {}
-            Err(e) => return Err(e),
+            Err(e) => link_err = e,
         }
+    }
+    match link_err.kind() {
+        std::io::ErrorKind::AlreadyExists => {
+            // A whole artifact replaces a partial prefix atomically, preserving existing mappings of the prefix.
+            if let Ok(had) = std::fs::metadata(to)
+                && !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len())
+            {
+                return Ok(());
+            }
+        }
+        std::io::ErrorKind::CrossesDevices | std::io::ErrorKind::PermissionDenied => {
+            if let Ok(had) = std::fs::metadata(to) {
+                if !std::fs::metadata(from).is_ok_and(|m| m.len() > had.len()) {
+                    return Ok(());
+                }
+            } else {
+                std::fs::create_dir_all(to.parent().expect("a store's directory"))?;
+            }
+        }
+        _ => return Err(link_err),
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3200,13 +3515,66 @@ mod tests {
     }
 
     #[test]
+    fn normalize_source_fast_path_matches_component_walk() {
+        use std::path::{Path, PathBuf};
+        let reference = |source: &Path| {
+            let abs = std::path::absolute(source).unwrap_or_else(|_| source.to_path_buf());
+            let mut out = PathBuf::new();
+            for comp in abs.components() {
+                if !matches!(comp, std::path::Component::CurDir) {
+                    out.push(comp.as_os_str());
+                }
+            }
+            out
+        };
+        for case in [
+            "/",
+            "/a",
+            "/a/b/c.lean",
+            "/a/.hidden/..dots/file.lean",
+            "/a/b/",
+            "/a//b/c.lean",
+            "/a/./b.lean",
+            "/a/.",
+            "/a/../b.lean",
+            "relative/path.lean",
+            "./relative.lean",
+        ] {
+            let p = Path::new(case);
+            assert_eq!(super::normalize_source(p), reference(p), "case {case:?}");
+        }
+    }
+
+    #[test]
     fn fetch_keeps_an_existing_artifact_when_the_cache_copy_is_gone() {
         let root = std::env::temp_dir().join(format!("leap-pruned-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let target = root.join("artifact");
         std::fs::write(&target, b"present").unwrap();
         super::link(&root.join("pruned"), &target).unwrap();
-        assert_eq!(std::fs::read(target).unwrap(), b"present");
+        assert_eq!(std::fs::read(&target).unwrap(), b"present");
+
+        // Fresh link into a missing parent directory creates the parent and links.
+        let src = root.join("src.oleap");
+        std::fs::write(&src, b"small").unwrap();
+        let nested = root.join("nested/dir/dst.oleap");
+        super::link(&src, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"small");
+
+        // A whole (larger) artifact atomically replaces a partial (smaller) one at `nested`.
+        let whole = root.join("whole.oleap");
+        std::fs::write(&whole, b"larger-whole-artifact").unwrap();
+        super::link(&whole, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"larger-whole-artifact");
+
+        // A smaller/equal source does not overwrite an existing whole artifact.
+        super::link(&src, &nested).unwrap();
+        assert_eq!(std::fs::read(&nested).unwrap(), b"larger-whole-artifact");
+
+        // Missing source with missing target still errors.
+        assert!(super::link(&root.join("missing"), &root.join("also-missing")).is_err());
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }

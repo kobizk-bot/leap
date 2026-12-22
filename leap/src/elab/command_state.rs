@@ -208,8 +208,11 @@ pub(super) struct DefinitionMetadata {
     pub(super) height_overrides: PersistentMap<Name, u32>,
     /// Structural and well-founded recursion metadata (`Structural.eqnInfoExt`
     /// and `WF.eqnInfoExt`) of the environment, indexed by each function of a
-    /// clique. Import and checkpoint loading install these before the file starts.
+    /// clique. Local definitions, stand-in installs, and workspace checkpoints
+    /// live here; immutable dependency-snapshot cliques live lazily in `rec_eqn_base`.
     pub(super) rec_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::fun_ind::RecEqnInfo>>,
+    /// Lazily queried binary index of the dependency snapshot's recursion cliques (`set-data.bin`).
+    pub(super) rec_eqn_base: Option<std::sync::Arc<predef::fun_ind::BaseRecEqnIndex>>,
     /// The fixpoint information of the functions defined by `partial_fixpoint` and its lattice variants
     /// (`PartialFixpoint.eqnInfoExt`).
     pub(super) pf_eqn_infos: PersistentMap<Name, std::sync::Arc<predef::partial_fixpoint::EqnInfo>>,
@@ -441,7 +444,7 @@ mod tests {
         let live = &mut elab.command;
         live.scope.ns = outer;
         let saved = live.scope.clone();
-        live.scopes.push(command::OuterScope { id: 1, header: inner, saved });
+        live.scopes.push(command::OuterScope { id: 1, header: inner, saved, local_attrs_from: None });
         live.scope.ns = inner;
         live.decl_refs.insert(decl, site(12));
         live.marked_meta.insert(decl);

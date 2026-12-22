@@ -91,7 +91,7 @@ struct RelevantEntry {
 /// Answers, in-progress search keys and dependency tracking stay in the evaluator.
 #[derive(Clone)]
 pub(super) struct Registrations {
-    pub(super) stored: u64,
+    stored: u64,
     red_version: u64,
     inst_prefixes: LayeredSet,
     scoped: LayeredSet,

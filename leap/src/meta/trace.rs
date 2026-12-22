@@ -34,13 +34,14 @@ pub(crate) enum Class {
     IsDefEqFoApprox,
     IsDefEqOnFailure,
     IsDefEqTransparency,
+    SolveByElim,
     Check,
     Cbv,
     CbvRewrite,
 }
 
 impl Class {
-    const ALL: [Self; 32] = [
+    const ALL: [Self; 33] = [
         Self::Synth, Self::Apply, Self::Instances, Self::TryResolve, Self::Answer,
         Self::Resume, Self::UnusedArgs, Self::NewAnswer, Self::Cache, Self::Pending,
         Self::Assign, Self::AssignCheckTypes, Self::AssignBeforeMkLambda, Self::AssignTypeError,
@@ -48,6 +49,7 @@ impl Class {
         Self::LetToHave, Self::LetToHaveDebug, Self::FixedParams,
         Self::SplitDebug, Self::SplitFailure, Self::SplitIf, Self::MkIffOfInductiveProp,
         Self::IsDefEq, Self::IsDefEqFoApprox, Self::IsDefEqOnFailure, Self::IsDefEqTransparency,
+        Self::SolveByElim,
         Self::Check, Self::Cbv, Self::CbvRewrite,
     ];
 
@@ -82,6 +84,7 @@ impl Class {
             Self::IsDefEqFoApprox => "Meta.isDefEq.foApprox",
             Self::IsDefEqOnFailure => "Meta.isDefEq.onFailure",
             Self::IsDefEqTransparency => "Meta.isDefEq.transparency",
+            Self::SolveByElim => "Meta.Tactic.solveByElim",
             Self::Check => "Meta.check",
             Self::Cbv => "Meta.Tactic.cbv",
             Self::CbvRewrite => "Meta.Tactic.cbv.rewrite",

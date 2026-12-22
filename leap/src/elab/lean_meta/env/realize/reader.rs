@@ -902,6 +902,7 @@ impl Image {
             roots.values.push(root);
             if let Some(kind) = mark { frozen.push((kind, i)); }
         }
+        lean_meta::ensure_term_elab_kinds(writer.rt);
         let exts = &mut writer.rt.host.exts;
         exts.published_extensions.retain(&writer.seen_extensions);
         exts.published_declarations.trim();
@@ -922,6 +923,7 @@ impl Image {
         rt.host.exts.epochs = self.epochs;
         lean_meta::RECORD_REVISION.set(self.revision);
         lean_meta::TERM_ELAB_KINDS.with(|kinds| kinds.replace(self.term_kinds));
+        lean_meta::TERM_ELAB_KINDS_READY.set(true);
         lean_meta::TERM_ELAB_KIND_CACHE.with(|c| c.borrow_mut().clear());
         rt.host.exts.published_extensions.installed.sweep();
         let functions = rt.install_local_decls(&self.declarations);

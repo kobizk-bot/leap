@@ -1312,9 +1312,10 @@ impl Info {
     /// constructed. The memo belongs to the run, rather than to any saved environment.
     pub(crate) fn clone_module_view(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, instances: usize) -> Self {
+        let views = std::mem::take(&mut self.views);
         let mut info = self.clone();
         if info.instances.len() > instances { info.instances.truncate(instances); }
-        info.views = std::mem::take(&mut self.views);
+        info.views = views;
         info.module_view(names, modules, visible);
         self.views = std::mem::take(&mut info.views);
         info

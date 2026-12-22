@@ -702,7 +702,9 @@ impl<C: Core> Elab<C> {
         let saved_transparency = self.m.transparency();
         self.m.set_transparency(crate::meta::Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
-        let mut r = self.as_realization_of(owner, |me| me.in_task_log(|me| me.with_realization_quot_context(|me| me.with_fresh_aux_name_base(base, realize))));
+        let mut r = self.as_realization_of(owner, |me| me.in_task_log(|me| {
+            me.in_realization_scope(|me| me.with_fresh_aux_name_base(base, realize))
+        }));
         self.m.leave_realization_heartbeats(hb);
         self.m.set_transparency(saved_transparency);
         self.info.enabled = info_enabled;
@@ -2664,15 +2666,27 @@ impl<C: Core> Elab<C> {
 
     /// Compile `names` once the command has added its constants, at the current reference, as Lean compiles them.
     pub(in crate::elab) fn queue_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors) {
-        let reference = self.reference.clone();
-        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for: None });
+        self.enqueue_compilation(names, errors, None);
     }
 
     /// `queue_compile` of the constants a realization for `for_const` made (`realizeConst` compiles them in the
     /// environment `enableRealizationsForConst` saved for it).
     pub(in crate::elab) fn queue_realization_compile(&mut self, names: Vec<Name>, errors: super::CompileErrors, for_const: Name) {
+        self.enqueue_compilation(names, errors, Some(for_const));
+    }
+
+    /// Reserve the same child as `compileDecls`'s `wrapAsyncAsSnapshot` at
+    /// the call site. The command can leave this scope before compilation.
+    fn enqueue_compilation(&mut self, names: Vec<Name>, errors: super::CompileErrors, realized_for: Option<Name>) {
         let reference = self.reference.clone();
-        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for: Some(for_const) });
+        let generator = self.m.opts().elab_async.then(|| {
+            let generator = super::CompileGenerator {
+                prefix: self.aux_name_base, idx: self.aux_name_idx, parents: self.aux_name_parents.clone(),
+            };
+            self.aux_name_idx += 1;
+            generator
+        });
+        self.compile_queue.push(super::CompileGroup { names, errors, reference, realized_for, generator });
     }
 
     /// The forks of the declaration name generator when a declaration of `kind` is added under `Elab.async`:

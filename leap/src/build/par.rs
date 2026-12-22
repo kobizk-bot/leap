@@ -4,13 +4,19 @@
 /// How many threads take a share of the items.
 const THREADS: usize = 16;
 
-fn workers() -> usize {
-    std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS)
+/// Cached `available_parallelism()` capped at [`THREADS`], avoiding repeated Linux cgroup file scans per `par::map` call.
+pub(crate) fn threads() -> usize {
+    static CACHED: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        std::thread::available_parallelism()
+            .map_or(THREADS, std::num::NonZeroUsize::get)
+            .min(THREADS)
+    })
 }
 
 /// `f` of each of `items`, in order, on up to [`THREADS`] threads, each taking a contiguous share.
 pub(crate) fn map<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    map_with_threads(items, workers(), f)
+    map_with_threads(items, threads(), f)
 }
 
 /// Cache checks on local files. Give each worker a batch of paths to amortize
@@ -21,7 +27,7 @@ pub(crate) fn map_paths<T: Sync, U: Send>(items: &[T], f: impl Fn(&T) -> U + Syn
     if batches <= 1 {
         return items.iter().map(f).collect();
     }
-    map_with_threads(items, workers().min(batches), f)
+    map_with_threads(items, threads().min(batches), f)
 }
 
 /// Like [`map`], capped at `max_threads` worker threads.
@@ -53,7 +59,7 @@ pub(crate) fn all_indexed_abort(
     if len == 0 {
         return !abort.load(Ordering::Relaxed);
     }
-    let cpus = std::thread::available_parallelism().map_or(THREADS, std::num::NonZeroUsize::get).min(THREADS);
+    let cpus = threads();
     if len <= 1 || cpus <= 1 {
         for i in 0..len {
             if abort.load(Ordering::Relaxed) {
@@ -126,7 +132,7 @@ mod tests {
     #[test]
     fn path_checks_keep_order_and_small_batches_on_the_caller() {
         let caller = std::thread::current().id();
-        let workers = super::workers();
+        let workers = super::threads();
         for n in [0usize, 1, 16, 17, 32, 33, 256, 511] {
             let paths: Vec<_> = (0..n).collect();
             let checked = super::map_paths(&paths, |&i| (std::thread::current().id(), i));

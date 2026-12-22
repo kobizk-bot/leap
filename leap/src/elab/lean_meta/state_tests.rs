@@ -1142,6 +1142,18 @@ fn simp_callbacks_project_local_types_and_values() {
                 if arg == local {
                     let held = projected.get_or_insert_with(|| context.clone());
                     assert!(context.borrow().same(held.borrow()));
+                    // Extending a reused projection and restoring it must reach the same native save point.
+                    let index = rt.host.sync.versions.len() - 1;
+                    let seq = rt.host.sync.versions[index].seq;
+                    let child = with_depth(context.clone(), 1, 1);
+                    sync(rt, child.borrow()).unwrap();
+                    assert_eq!(rt.elab().m.mctx_depth(), 1);
+                    assert_eq!(rt.host.sync.versions.len(), index + 2);
+                    sync(rt, context.borrow()).unwrap();
+                    assert_eq!(rt.host.sync.versions.len(), index + 1);
+                    assert_eq!(rt.host.sync.versions[index].seq, seq);
+                    assert_eq!(rt.elab().m.mctx_depth(), 0);
+                    assert_eq!(rt.elab().m.assignment(j), Some(prop));
                 }
                 sync(rt, context.borrow()).unwrap();
                 run_callback_left(rt, 1, checkpoint, true);
@@ -1957,7 +1969,7 @@ fn restored_level_inputs_are_revisited_in_cached_contexts() {
                     for warm in [false, true] {
                         let active = if warm { &base } else { &first };
                         match source {
-                            "live" => { terms::instantiate_live_mvars(rt, active.borrow(), sort.borrow()).unwrap(); }
+                            "live" => { terms::instantiate_live_mvars_compress(rt, active.borrow(), sort.borrow(), &mut terms::Compressed::default()).unwrap(); }
                             "postponed" => {
                                 let (_, entries) = postponed::read_state(rt, state.borrow()).unwrap();
                                 assert_eq!(entries[0].lhs, u);
@@ -2801,8 +2813,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
 
             // Expression compression: instantiating `?a` rewrites `?a := Prop` in the returned mctx.
             let a_lean = super::super::terms::constructors::mk_mvar(a_name.clone());
-            let pair = super::super::boundary::instantiate_mvars_of(rt, mctx.borrow(), a_lean.borrow()).unwrap();
-            let (out_mctx, out_expr) = pair;
+            let (out_mctx, out_expr) = super::super::boundary::instantiate_mvars_of(rt, mctx.borrow(), a_lean.borrow()).unwrap();
             let prop_lean = super::super::boundary::lean_expr(&mut rt.host, prop);
             assert!(super::super::terms::eq(rt, out_expr.borrow(), prop_lean.borrow(), false).unwrap());
             let a_val = super::super::phm::id_value(out_mctx.borrow().e_assignment(), a_name.borrow())
@@ -2876,9 +2887,8 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             assert_eq!(rt.elab().m.instantiate_level(l1), crate::level::Level(0));
             let trail_after_precomp = rt.elab().m.trail_len();
             let c1_handle = super::super::boundary::lean_expr(&mut rt.host, c1);
-            let pair_p = super::super::boundary::instantiate_mvars_of(rt, prior_mc.borrow(), c1_handle.borrow()).unwrap();
+            let (out_p, _) = super::super::boundary::instantiate_mvars_of(rt, prior_mc.borrow(), c1_handle.borrow()).unwrap();
             assert_eq!(rt.elab().m.trail_len(), trail_after_precomp, "no new native trail entry during call");
-            let (out_p, _out_p_expr) = pair_p;
             for (label, nm) in [("?c1", &c1_name), ("?c2", &c2_name)] {
                 let val = super::super::phm::id_value(out_p.borrow().e_assignment(), nm.borrow())
                     .expect("pre-compressed expression entry in eAssignment");
@@ -2922,8 +2932,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
             rt.elab().m.assign(d3_id, prop);
             let stage2_mc = write_back(rt, stage1_mc.clone(), &[d3]).unwrap();
             let d1_handle = super::super::boundary::lean_expr(&mut rt.host, d1);
-            let pair_d = super::super::boundary::instantiate_mvars_of(rt, stage2_mc.borrow(), d1_handle.borrow()).unwrap();
-            let (out_d, _out_d_expr) = pair_d;
+            let (out_d, _) = super::super::boundary::instantiate_mvars_of(rt, stage2_mc.borrow(), d1_handle.borrow()).unwrap();
             let prop_to_prop_lean = super::super::boundary::lean_expr(&mut rt.host, prop_to_prop);
             for (label, mid, nm) in [("?d1", d1_id, &d1_name), ("?d2", d2_id, &d2_name)] {
                 assert_eq!(
@@ -2990,9 +2999,9 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
 
             drop((
                 mctx, a_name, b_name, u_name, v_name, zero_l, u_l, a_lean, out_mctx, out_expr,
-                lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
-                prior_mc, c1_handle, out_p, _out_p_expr, lpair_p, out_p2,
-                d1_name, d2_name, stage1_mc, stage2_mc, d1_handle, out_d, _out_d_expr, prop_to_prop_lean,
+                prop_lean, lpair, out_mctx2, c1_name, c2_name, l1_name, l2_name, l3_name, l1_l,
+                prior_mc, c1_handle, out_p, lpair_p, out_p2,
+                d1_name, d2_name, stage1_mc, stage2_mc, d1_handle, out_d, prop_to_prop_lean,
                 ul1_name, ul2_name, ul3_name, ul1_l, lstage1_mc, lstage2_mc, lpair_d, out_d2,
             ));
             rt.host.sync.end_declaration();
@@ -3000,6 +3009,7 @@ fn instantiate_mvars_writes_compressed_assignments_back_to_mctx() {
         });
     }).unwrap().join().unwrap();
 }
+
 
 /// A retained value is still an assignment when its declaration is absent. Reinstalling the
 /// declaration must keep both the value and the native ID used by terms already in the store.

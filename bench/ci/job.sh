@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bench/ci/job.sh needs JOB | run JOB OUT: a pull request's CI job (bench/ci/pr.json's), in this checkout of the PR's merge
-# with main on a VM of its own, which runs it as an unprivileged user with no credentials.
+# with main on a VM of its own or in a container, which runs it as an unprivileged user with no credentials.
 #   needs JOB     the job's Lean toolchain and the shared data it reads, as JSON: {"toolchain", "native": whether it
 #                 links the native library (then the host's native objects come along), "inputs": paths relative to
 #                 ~/code/leap-scratch (bench/gate/inputs.txt's), "exclude": tar patterns}. Asked again after each round
@@ -9,6 +9,8 @@
 #                 OUT/status.json: {"state": "success|failure|error", "description"}. BASE is what the merge is
 #                 compared with: its first parent (main), or for a merge group whose check stands for the groups ahead of
 #                 it, the first parent of the earliest of them.
+# BASELINE, when set (empty included): bench/ci/baseline.sh choose's answer for the merge's toolchain set, which the
+# runner asked for it, where the job has no network (a CI container); core-tests asks itself otherwise.
 # The jobs:
 #   checks        the landing guards (bench/gate/landing-guards.sh BASE HEAD) and the lowered unsafe budgets the merge
 #                 carries (unsafe-budget.py lowered), then the compile check: cargo check of every target, the tests
@@ -23,22 +25,44 @@
 #                 a test that stops only for want of stock's export of a new fixture is unchecked until validation
 #                 makes that export
 #   cli           the CLI smoke test and the paired performance comparison with BASE (bench/gate/shard-cli.sh,
-#                 bench/gate/pr-performance.py); a success that says so when BASE and the merge need different
-#                 toolchain data, which leaves them nothing to compare
+#                 bench/gate/pr-performance.py), each over its own artifact toolchain set (needs names BASE's too)
 set -uo pipefail
 command=$1 job=$2
 scratch=$HOME/code/leap-scratch
 toolchain=$(cat leap/lean-meta/lean-toolchain)
 lmkey() { python3 -B bench/leapmeta-key.py dir HEAD; }
 
+# by_core PROJECT...: the sets of PROJECT... over the Lean core of the merge's toolchain set (deps/by-core/CORE/P), for
+# each project whose shared set (deps/P) is over another core, once the toolchain set and that project's set are here
+# (a later round of needs): the fixture and project builds take the set of their toolchain's core (deps.rs's for_core).
+by_core() {
+  local set=$scratch/deps/leap/$(lmkey) cid p
+  [ -s "$set/modules.txt" ] || return 0
+  cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
+  for p in "$@"; do
+    [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || echo "deps/by-core/$cid/$p"
+  done
+}
+
 needs() {
   local paths=() native=true exclude=()
   case $job in
     checks) native=false ;;
-    cli) mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$(lmkey)") ;;
+    # The merge's toolchain set and BASE's (the runner gives needs BASE as it gives run), which BASE's arm runs over.
+    cli)
+      local merge_key base_key
+      [ -n "${BASE:-}" ] || { echo "job.sh: needs cli takes BASE" >&2; exit 2; }
+      merge_key=$(lmkey) || exit 1
+      base_key=$(python3 -B bench/leapmeta-key.py dir "$BASE") || exit 1
+      [[ $merge_key =~ ^[0-9a-f]{64}$ && $base_key =~ ^[0-9a-f]{64}$ ]] ||
+        { echo "job.sh: no toolchain set names for the merge and BASE ($merge_key, $base_key)" >&2; exit 1; }
+      mapfile -t paths < <(bash bench/gate/inputs.sh cli lmkey="$merge_key"
+        [ "$base_key" = "$merge_key" ] || bash bench/gate/inputs.sh cli lmkey="$base_key")
+      ;;
     # The checkpoint suite reads the checks shard's data: the fixtures' stock exports, CompPoly's and Aeneas's
-    # environments and sets, and stock's CompPoly module the stand-ins use.
-    fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)") ;;
+    # environments and sets (over another Lean core than theirs the sets of its core), and stock's CompPoly module the
+    # stand-ins use.
+    fixtures) mapfile -t paths < <(bash bench/gate/inputs.sh checks lmkey="$(lmkey)"; by_core comppoly aeneas) ;;
     # The unit tests read the Lean core sets and sources core-tests reads.
     unit) native=false; mapfile -t paths < <(bash bench/gate/inputs.sh core-tests lmkey="$(lmkey)") ;;
     core-tests)
@@ -49,19 +73,23 @@ needs() {
       # The projects' dependency sets: the published baseline when it fits the merge's toolchain set
       # (bench/ci/baseline.sh choose, recorded in ~/.ci/baseline for the run); otherwise the shared data's, and over
       # another Lean core than theirs the sets of its core. Until the toolchain set has arrived (the first round) none.
-      local set=$scratch/deps/leap/$(lmkey) cid p choice=
+      local set=$scratch/deps/leap/$(lmkey) choice=
       mapfile -t paths < <(printf '%s\n' "${paths[@]}" | grep -vx 'deps/comppoly\|deps/compstark\|deps/aeneas')
-      rm -f "$HOME/.ci/baseline"
+      rm -f "$HOME/.ci/baseline" || { echo "job.sh: removing ~/.ci/baseline failed" >&2; exit 1; }
       if [ -s "$set/modules.txt" ]; then
-        choice=$(bash bench/ci/baseline.sh choose "$set")
+        if [ -n "${BASELINE+set}" ]; then
+          choice=$BASELINE
+          [ -z "$choice" ] || [[ $choice =~ ^[0-9a-f]{64}\ [^[:space:]]+$ ]] ||
+            { echo "job.sh: BASELINE is not a choice of bench/ci/baseline.sh ('ID TAG' or empty): $choice" >&2; exit 1; }
+        else
+          choice=$(bash bench/ci/baseline.sh choose "$set") ||
+            { echo "job.sh: choosing the projects' baseline failed (bench/ci/baseline.sh choose)" >&2; exit 1; }
+        fi
         if [ -n "$choice" ]; then
-          echo "$choice" > "$HOME/.ci/baseline"
+          echo "$choice" > "$HOME/.ci/baseline" || { echo "job.sh: recording the baseline in ~/.ci/baseline failed" >&2; exit 1; }
         else
           paths+=(deps/comppoly deps/compstark deps/aeneas)
-          cid=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
-          for p in comppoly compstark aeneas; do
-            [ "$(cat "$scratch/deps/$p/core-id" 2> /dev/null || echo "$cid")" = "$cid" ] || paths+=("deps/by-core/$cid/$p")
-          done
+          mapfile -t -O "${#paths[@]}" paths < <(by_core comppoly compstark aeneas)
         fi
       fi
       ;;
@@ -186,7 +214,6 @@ PY
       (set=$scratch/deps/leap/$(lmkey) && cd leap && LEAP_TOOLCHAIN=$set ./native.sh target/release/leap-elab) ||
         result failure "Native library link failed (native.sh)"
       bash bench/gate/shard-cli.sh "$out" || status=$?
-      [ "$status" != 2 ] || result success "not comparable: the base and the merge need different toolchain data (LeapMeta or Lean core changed)"
       [ -s "$out/samples.json" ] || result error "CLI build or measurement failed before all four pairs completed"
       python3 -B bench/gate/pr-performance.py report "$out" "$BASE" "$(git rev-parse HEAD)" ||
         result error "The performance report failed"
