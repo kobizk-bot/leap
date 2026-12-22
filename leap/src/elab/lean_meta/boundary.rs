@@ -2217,7 +2217,7 @@ impl ExitedMeta<'_> {
     pub(super) fn ex_result<C: Core, T: lean_rt::verified::Shape>(self, rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
         let caller = self.m;
         if let Some(error) = e.error_msg() {
-            if let Some(msg) = error.deferred() {
+            if error.structure().is_none() && let Some(msg) = error.deferred() {
                 let local = caller.sref.with_value(rt, |st| st.mctx().to_owned());
                 return self.throw(rt, msg, caller.ctx.to_owned(), local, error.reference());
             }

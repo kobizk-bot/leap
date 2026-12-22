@@ -1056,3 +1056,8 @@ fn bare_delayed_pending_compression_normalizes_in_pass1() {
 fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
     check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
 }
+
+#[test]
+fn exporting_unknown_constant_preserves_exporting_reader() {
+    check_project(&[("CompPoly", include_str!("../fixtures/exporting_unknown_constant.lean"))]);
+}
