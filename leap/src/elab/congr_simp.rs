@@ -37,16 +37,6 @@ pub(super) struct SimpCongrTheorem {
     pub kinds: Vec<Kind>,
 }
 
-/// The matcher applications a simp pass that rewrites nothing takes as done (its `pre`): those of one matcher
-/// (`simpMatchCore`, whose equation theorem applies), those that reduce (`Split.simpMatch`), or none
-/// (`simpIfTarget`).
-#[derive(Clone, Copy)]
-pub(in crate::elab) enum MatcherStop {
-    Only(Name),
-    Reducing,
-    None,
-}
-
 impl<C: Core> Elab<C> {
     /// Lean's `mkCongrSimpForConst?`: request the global theorem at the function's levels.
     pub(super) fn global_simp_congr(&mut self, f: Expr, kinds: &[Kind]) -> R<Option<(Expr, Expr)>> {
@@ -213,94 +203,6 @@ impl<C: Core> Elab<C> {
             me.m.info_mut().congr_kinds.insert(name, kinds);
             Ok(())
         })
-    }
-
-    /// The `f.congr_simp` realizations of a `Simp.main` pass over `e` that rewrites nothing (the ones `splitMatch`,
-    /// `simpMatch` and `simpIfTarget` make over an equation's goal): simp's congruence step at each application it
-    /// visits, the arguments then visited as `congrArgs` and `tryAutoCongrTheorem?` visit them (a rewritten argument
-    /// by simp; an instance, a fixed or a cast one by dsimp or not at all, which realizes nothing). The pass's `pre`
-    /// takes as done, unvisited, the matcher applications `stop` names.
-    pub(in crate::elab) fn realize_simp_congrs(&mut self, e: Expr, stop: MatcherStop) -> R<()> {
-        let saved = self.m.lctx();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let r = self.realize_simp_congrs_go(e, stop, &mut seen);
-        self.m.set_lctx(saved);
-        r
-    }
-
-    fn realize_simp_congrs_go(&mut self, e: Expr, stop: MatcherStop, seen: &mut rustc_hash::FxHashSet<Expr>) -> R<()> {
-        if !seen.insert(e) || self.m.is_proof(e)? {
-            return Ok(());
-        }
-        match self.m.st_ref().get(e) {
-            E::App(..) => {
-                let (f, args) = self.m.st_ref().app_args(e);
-                if let Some(c) = self.m.st_ref().const_name(f)
-                    && self.m.info().matchers.contains_key(&c)
-                    && match stop {
-                        MatcherStop::Only(m) => m == c,
-                        MatcherStop::Reducing => matches!(self.m.reduce_matcher(e)?, crate::meta::whnf::Matcher::Reduced(_)),
-                        MatcherStop::None => false,
-                    }
-                {
-                    return Ok(());
-                }
-                if self.m.st_ref().const_name(f).is_some() {
-                    self.realize_congr_simp(f)?;
-                }
-                let infos = self.param_deps(f, args.len())?;
-                let full = self.param_deps(f, usize::MAX)?;
-                let kinds = Self::congr_kinds(&full);
-                let auto = !kinds.iter().all(|k| matches!(k, Kind::Fixed | Kind::Eq)) && kinds.len() == args.len();
-                for (i, &a) in args.iter().enumerate() {
-                    // `tryAutoCongrTheorem?` simplifies its `eq` arguments; `congrArgs` an argument without forward
-                    // dependencies, or one whose function's type is an arrow at it, and no instance (`instances`
-                    // is off).
-                    let visit = match infos.get(i) {
-                        Some(_) if auto => kinds[i] == Kind::Eq,
-                        Some(p) if p.inst => false,
-                        Some(p) if !p.fwd => true,
-                        _ => self.arrow_at(f, &args[..i])?,
-                    };
-                    if visit {
-                        self.realize_simp_congrs_go(a, stop, seen)?;
-                    }
-                }
-                Ok(())
-            }
-            E::Lam(..) | E::Let(..) => {
-                let mut subst: smallvec::SmallVec<[Expr; 8]> = smallvec::SmallVec::new();
-                let mut cur = e;
-                loop {
-                    match self.m.st_ref().get(cur) {
-                        E::Lam(x, bi, d, b) => {
-                            let d = self.m.st().instantiate_rev(d, &subst);
-                            let xv = self.m.push_local(x, d, None, bi, false);
-                            subst.push(xv);
-                            cur = b;
-                        }
-                        E::Let(_, _, v, b, _) => {
-                            let v = self.m.st().instantiate_rev(v, &subst);
-                            subst.push(v);
-                            cur = b;
-                        }
-                        _ => break,
-                    }
-                }
-                let b = self.m.st().instantiate_rev(cur, &subst);
-                self.realize_simp_congrs_go(b, stop, seen)
-            }
-            E::MData(_, x) | E::Proj(_, _, x) => self.realize_simp_congrs_go(x, stop, seen),
-            _ => Ok(()),
-        }
-    }
-
-    /// `congrArgs`' `(← whnfD (← inferType r.expr)).isArrow` for `r.expr` the application of `f` to `args`.
-    fn arrow_at(&mut self, f: Expr, args: &[Expr]) -> R<bool> {
-        let app = self.m.st().apps(f, args);
-        let t = self.m.infer(app)?;
-        let t = self.m.with_transparency(crate::meta::Transparency::Default, |m| m.whnf(t))?;
-        Ok(matches!(self.m.st_ref().get(t), E::Pi(_, _, _, b) if self.m.st_ref().ex.lbr(b) == 0))
     }
 
     /// `mkCongrSimpCore?`'s `mk?`: the theorem's statement and proof.

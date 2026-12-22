@@ -3712,6 +3712,113 @@ mod tests {
     }
 
     #[test]
+    fn deep_spines_use_only_visible_absent_slots() {
+        std::thread::Builder::new().stack_size(64 << 20).spawn(check_deep_spines).unwrap().join().unwrap();
+    }
+
+    fn check_deep_spines() {
+        use crate::synthetic::{Context, OpaqueMask, SPELLINGS};
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
+        let one = input.t.succ(0);
+        let nat = input.t.constant(input.env.name_map()["Nat"], &[]);
+        let zero = input.t.constant(input.env.name_map()["Nat.zero"], &[]);
+        let add = input.env.name_map()["Nat.add"];
+        let c = input.env.name("discard");
+        let ty = input.t.node(Node::Pi(nat, nat));
+        let value = input.t.node(Node::Lam(nat, zero));
+        input.declare(crate::declaration::Declaration::Definition {
+            signature: crate::declaration::Signature { name: c, params: vec![], ty },
+            value,
+            hints: Hints::Regular(1),
+            safety: crate::declaration::Safety::Safe,
+        }).unwrap();
+        input.flush().unwrap();
+        input.t.freeze();
+        let mut owners = vec![0; c as usize + 1];
+        owners[c as usize] = 1;
+        let mask = OpaqueMask {
+            unexposed_owner: owners.into(), unexposed_native: vec![], current: 1, private_visible: vec![],
+        };
+        let names = SPELLINGS.map(|n| input.env.name_map().get(n).copied());
+        let hidden = Context::new(1, names, Some(mask.into()));
+        for (context, visible) in [(&Context::LIVE, true), (&hidden, false)] {
+            let (terms, lease) = input.t.fork_leased();
+            let mut en = Engine::new(
+                crate::limits::Config::DEFAULT, terms, None, &input.env,
+                context, Store::default(), vec![], false, false,
+            );
+            let plus = en.named(add, &[]);
+            let discard = en.named(c, &[]);
+            let a = en.nat(BigUint::zero());
+            let b = en.nat(BigUint::one());
+            let ca = en.neutral_apply(discard, a);
+            let cb = en.neutral_apply(discard, b);
+            assert_eq!(en.absent_pair(ca, cb), visible);
+            // Synthetic heads exercise the comparison independently of typing.
+            let low = en.named(c, &[0]);
+            let high = en.named(c, &[one]);
+            assert!(!en.absent_pair(low, high));
+            assert!(!en.congruent_chain(low, high));
+            let pa = en.push(Val::Neutral(Head::Proj(c, 0, a), 0));
+            let pb = en.push(Val::Neutral(Head::Proj(c, 0, b), 0));
+            assert!(!en.congruent_chain(pa, pb));
+            // The only difference is in the first, absent slot. The side
+            // comparison declines applications wider than the mask.
+            let (mut wide_a, mut wide_b) = (ca, cb);
+            for _ in 1..64 {
+                wide_a = en.neutral_apply(wide_a, a);
+                wide_b = en.neutral_apply(wide_b, a);
+            }
+            assert_eq!(en.absent_pair(wide_a, wide_b), visible);
+            let over_a = en.neutral_apply(wide_a, a);
+            let over_b = en.neutral_apply(wide_b, a);
+            assert!(!en.absent_pair(over_a, over_b));
+            let extend = |en: &mut Engine<'_>, left, right| {
+                let partial = en.neutral_apply(plus, left);
+                en.neutral_apply(partial, right)
+            };
+            let (mut x, mut y, mut z) = (a, a, b);
+            for _ in 0..20_000 {
+                x = extend(&mut en, x, ca);
+                y = extend(&mut en, y, cb);
+                z = extend(&mut en, z, cb);
+            }
+            // One real difference at the bottom, or two at the top, cannot
+            // establish conversion. A miss records no negative verdict.
+            assert!(!en.congruent_chain(x, z));
+            for (l1, l2, r1, r2) in [(a, x, b, y), (x, a, y, b)] {
+                let left = extend(&mut en, l1, l2);
+                let right = extend(&mut en, r1, r2);
+                assert!(!en.congruent_chain(left, right));
+            }
+            assert!(!en.is_unequal(0, pack(x.0, z.0)));
+            assert_eq!(en.congruent_chain(x, y), visible);
+            if visible {
+                // Directly enter the same stage under an exhausted probe. The
+                // regular spine comparison must respect its existing limit.
+                en.budget = crate::limits::Budget::fixed(100);
+                en.probe = Some(0);
+                assert!(en.conv_delta(x, y, false).is_err());
+                assert!(en.aborted);
+                en.probe = None;
+                en.aborted = false;
+                en.failure = None;
+                // After unfolding, a second scan is unavailable.
+                en.budget = crate::limits::Budget::fixed(1);
+                assert!(en.conv_delta(x, y, true).is_err());
+                en.failure = None;
+                en.budget = crate::limits::Budget::fixed(1);
+                assert_eq!(en.conv(x, y).ok(), Some(true));
+                assert_eq!(en.s.vals[x.0 as usize].red, NONE);
+                assert_eq!(en.s.vals[y.0 as usize].red, NONE);
+            }
+            drop(en);
+            input.t.retire(lease);
+        }
+    }
+
+    #[test]
     fn nbe_result_stays_compact() {
         assert_eq!(std::mem::size_of::<Fail>(), 0);
         assert_eq!(std::mem::size_of::<Result<V>>(), 8);
