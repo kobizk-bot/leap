@@ -1071,8 +1071,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
                     Ok(MarkClassification::Decidable(lean_expr(&mut rt.host, p)))
                 }
                 GrindEnteredOut::Err(ex) => {
-                    let old = session.entered.take().expect("native classification entered Meta");
-                    Ok(MarkClassification::Err(old.leave_error(rt, ex)?))
+                    Ok(MarkClassification::Err(session.leave_error(rt, ex)?))
                 }
             };
         }
