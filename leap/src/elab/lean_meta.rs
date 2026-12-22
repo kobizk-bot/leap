@@ -6290,17 +6290,24 @@ pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
     let root = cache_dir().join("startup");
     let dir = root.join(lean_rt::native::hex(&key.as_bytes()[..16]));
     let now = std::time::SystemTime::now();
-    // A pruning process may remove an idle directory between its creation and its use mark: then it is made again.
-    loop {
-        crate::build::output::create_writable_cache_dir(&dir);
-        match std::fs::File::open(&dir).and_then(|d| d.set_modified(now)) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            r => r.unwrap_or_else(|e| crate::build::output::cache_folder_error(&dir, e)),
-        }
-        break;
-    }
+    take_startup_dir(&dir, now, writable);
     prune_startup(&root, now).unwrap_or_else(|e| crate::build::output::cache_folder_error(&root, e));
     dir
+}
+
+/// Make the startup caches' directory `dir`, check with `writable` that files can be written in it, and mark it used
+/// `now`. A pruning process may remove an idle directory at any point before its use mark: then it is made again.
+fn take_startup_dir(dir: &std::path::Path, now: std::time::SystemTime, mut writable: impl FnMut(&std::path::Path) -> std::io::Result<bool>) {
+    loop {
+        crate::build::output::create_cache_dir(dir);
+        let taken = writable(dir)
+            .and_then(|yes| if yes { Ok(()) } else { Err(std::io::ErrorKind::PermissionDenied.into()) })
+            .and_then(|()| std::fs::File::open(dir)?.set_modified(now));
+        match taken {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            r => return r.unwrap_or_else(|e| crate::build::output::cache_folder_error(dir, e)),
+        }
+    }
 }
 
 /// Remove the directories in `root` beyond the 8 most recently used that were last used a day or more before `now`.
@@ -6348,6 +6355,24 @@ mod trace_messages_tests {
 #[cfg(test)]
 mod startup_cache_tests {
     use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn a_directory_pruned_before_its_use_mark_is_made_again() {
+        let dir = std::env::temp_dir().join(format!("leap-startup-taken-{}", std::process::id()));
+        let now = SystemTime::now() - Duration::from_secs(7);
+        let mut probes = 0;
+        super::take_startup_dir(&dir, now, |dir| {
+            probes += 1;
+            if probes == 1 {
+                std::fs::remove_dir(dir).unwrap();
+                return Err(std::io::ErrorKind::NotFound.into());
+            }
+            super::writable(dir)
+        });
+        assert_eq!(probes, 2);
+        assert_eq!(std::fs::metadata(&dir).unwrap().modified().unwrap(), now);
+        std::fs::remove_dir(&dir).unwrap();
+    }
 
     #[test]
     fn workspace_subpack_min_respects_threshold_ratio() {
