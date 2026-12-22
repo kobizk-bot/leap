@@ -17,7 +17,6 @@ use lean_rt::obj::*;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::view::{Array, List, Nat, Str};
 use lean_rt::views::{self as lean, PreresolvedView, SourceInfoView, SyntaxView};
-use std::rc::Rc;
 
 const NO_INFO: usize = 2;
 
@@ -230,19 +229,34 @@ pub(super) fn lean_name_ref<C: Core>(h: &mut MetaHost<C>, n: Name) -> Ref<'stati
     if let Some(&o) = h.names.get(&n.0) {
         return o;
     }
-    let names = &h.elab_held().m.st_ref().names;
-    let (pre, part) = (names.prefix(n), names.part(n));
-    let part = match part {
-        Part::Str(s) => Ok(names.sym_str(s).to_string()),
-        Part::Num(k) => Err(k),
+    let mut chain: smallvec::SmallVec<[(Name, Part); 8]> = smallvec::SmallVec::new();
+    let mut cur = n;
+    let mut base = loop {
+        if cur.is_anon() {
+            break anonymous();
+        }
+        if let Some(&o) = h.names.get(&cur.0) {
+            break o;
+        }
+        let names = &h.elab_held().m.st_ref().names;
+        let pre = names.prefix(cur);
+        let part = names.part(cur);
+        chain.push((cur, part));
+        cur = pre;
     };
-    let p = lean_name_ref(h, pre);
-    let o = match part {
-        Ok(s) => cached_name_str(p, &s),
-        Err(k) => cached_name_num(p, k as usize),
-    };
-    h.names.insert(n.0, o);
-    o
+    let all_stable = !h.elab_held().m.st_ref().names.is_reader();
+    for &(cur_name, part) in chain.iter().rev() {
+        let names = &h.elab_held().m.st_ref().names;
+        let o = match part {
+            Part::Str(s) => cached_name_str(base, names.sym_str(s)),
+            Part::Num(k) => cached_name_num(base, k as usize),
+        };
+        if all_stable || names.is_stable(cur_name) {
+            h.names.insert(cur_name.0, o);
+        }
+        base = o;
+    }
+    base
 }
 
 /// An owned reference to the Lean name of `n` held in the host's name cache.
@@ -300,6 +314,9 @@ pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>)
         }
         _ => Name::ANON,
     };
+    if !h.elab_held().m.st_ref().names.is_stable(n) {
+        return n;
+    }
     if persistent {
         h.native_names.insert(address, n);
         h.persistent_name_memo[persistent_slot] = (address, n);
@@ -444,7 +461,7 @@ fn info_in<C: Core>(h: &MetaHost<C>, i: Ref<'_, lean::SourceInfo>) -> R<Info> {
 
 fn syntax_eq(a: &Stx, b: &Stx) -> bool {
     if a.1 != b.1 { return false; }
-    if std::rc::Rc::ptr_eq(&a.0, &b.0) { return true; }
+    if std::sync::Arc::ptr_eq(&a.0, &b.0) { return true; }
     match (&*a.0, &*b.0) {
         (Node::Missing, Node::Missing) => true,
         (Node::Atom(x), Node::Atom(y)) => x == y,
@@ -506,7 +523,9 @@ fn ident_raw<C: Core>(h: &mut MetaHost<C>, n: Name) -> Obj<lean::SubstringRaw> {
     let text = h.elab_held().m.st_ref().names.display(n);
     let len = text.len();
     let raw = super::handles::uncounted(|| Obj::<lean::SubstringRaw>::new(Obj::string_of(&text), Obj::small(0), Obj::small(len)));
-    h.ident_raws[slot] = (n.0, Some(raw.clone()));
+    if h.elab_held().m.st_ref().names.is_stable(n) {
+        h.ident_raws[slot] = (n.0, Some(raw.clone()));
+    }
     raw
 }
 

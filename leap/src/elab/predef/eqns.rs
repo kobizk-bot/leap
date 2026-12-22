@@ -7,29 +7,29 @@ use crate::expr::{E, Expr};
 use crate::meta::msg_data::MsgData;
 use crate::meta::{R, Transparency, err};
 use crate::name::Name;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Reducibility when each definition enabled realizations. Imported declarations share the
 /// import environment. Consecutive declarations with the same view share its persistent roots.
 #[derive(Clone, Default)]
 pub(in crate::elab) struct EquationViews {
-    imported: Option<Rc<crate::info::Reducibility>>,
-    latest: Option<Rc<crate::info::Reducibility>>,
-    definitions: crate::elab::PersistentMap<Name, Rc<crate::info::Reducibility>>,
+    imported: Option<Arc<crate::info::Reducibility>>,
+    latest: Option<Arc<crate::info::Reducibility>>,
+    definitions: crate::elab::PersistentMap<Name, Arc<crate::info::Reducibility>>,
 }
 
 impl EquationViews {
     pub(in crate::elab) fn new_file(&mut self, red: &crate::info::Reducibility) {
         self.definitions.clear();
-        self.imported = Some(Rc::new(red.clone()));
+        self.imported = Some(Arc::new(red.clone()));
         self.latest = self.imported.clone();
     }
 
     pub(in crate::elab) fn enable(&mut self, name: Name, red: &crate::info::Reducibility) {
         if self.definitions.contains_key(&name) { return; }
-        let latest = self.latest.get_or_insert_with(|| Rc::new(red.clone()));
+        let latest = self.latest.get_or_insert_with(|| Arc::new(red.clone()));
         if !latest.same_view(red) {
-            *latest = Rc::new(red.clone());
+            *latest = Arc::new(red.clone());
         }
         self.definitions.insert(name, latest.clone());
     }
@@ -43,7 +43,7 @@ impl<C: Core> Elab<C> {
     fn in_equation_view<T>(&mut self, owner: Name, f: impl FnOnce(&mut Self) -> T) -> T {
         let view = self.command.equation_views.definitions.get(&owner).or_else(|| {
             self.m.module_of(owner).filter(|&m| m != self.module).and(self.command.equation_views.imported.as_ref())
-        }).map(Rc::as_ref);
+        }).map(Arc::as_ref);
         if let Some(red) = view.filter(|red| !red.same_view(&self.m.info().red)) {
             let mark = self.aux_restore.len();
             let saved_xcache = self.m.stash_xcache();

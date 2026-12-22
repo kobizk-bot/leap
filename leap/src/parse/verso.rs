@@ -999,7 +999,7 @@ impl<'a> VersoParser<'a> {
 
     fn as_token_aux<T: FnOnce(&mut Self)>(&mut self, start_pos: u32, trailing: T) {
         let stop_pos = self.pos;
-        let val: Rc<str> = self.src[start_pos as usize..stop_pos as usize].into();
+        let val: std::sync::Arc<str> = self.src[start_pos as usize..stop_pos as usize].into();
         trailing(self);
         let trail = if self.has_err { stop_pos } else { self.pos };
         self.push(Stx::Atom(Info::Orig { lead: start_pos, pos: start_pos, trail, end: stop_pos }, val));
@@ -1034,7 +1034,7 @@ impl<'a> VersoParser<'a> {
         self.skip_ch(ch);
         if !self.has_err {
             let stop_pos = self.pos;
-            let val: Rc<str> = self.src[start_pos as usize..stop_pos as usize].into();
+            let val: std::sync::Arc<str> = self.src[start_pos as usize..stop_pos as usize].into();
             self.push(Stx::Atom(
                 Info::Orig { lead: start_pos, pos: start_pos, trail: stop_pos, end: stop_pos },
                 val,
@@ -1060,7 +1060,7 @@ impl<'a> VersoParser<'a> {
         self.satisfy_ch(|c| c == ch);
         if !self.has_err {
             let stop_pos = self.pos;
-            let val: Rc<str> = self.src[start_pos as usize..stop_pos as usize].into();
+            let val: std::sync::Arc<str> = self.src[start_pos as usize..stop_pos as usize].into();
             self.push(Stx::Atom(
                 Info::Orig { lead: start_pos, pos: start_pos, trail: stop_pos, end: stop_pos },
                 val,
@@ -2021,7 +2021,7 @@ impl<'a> VersoParser<'a> {
         }
         let stop_pos = i as u32;
         self.pos = stop_pos;
-        let val: Rc<str> = self.src[start_pos as usize..stop_pos as usize].into();
+        let val: std::sync::Arc<str> = self.src[start_pos as usize..stop_pos as usize].into();
         self.run_tail_ws(ctxt.tail);
         let trail = if self.has_err { stop_pos } else { self.pos };
         let atom = Stx::Atom(Info::Orig { lead: start_pos, pos: start_pos, trail, end: stop_pos }, val);

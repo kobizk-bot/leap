@@ -128,7 +128,9 @@ crate::prim! {
     pub(crate) fn nat_lt(rt, x: Ref<Nat>, y: Ref<Nat>) -> bool {
         Ok(match (x.small(), y.small()) {
             (Some(a), Some(b)) => a < b,
-            _ => x.big() < y.big(),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => x.big() < y.big(),
         })
     }
 }
@@ -136,7 +138,9 @@ crate::prim! {
     pub(crate) fn nat_le(rt, x: Ref<Nat>, y: Ref<Nat>) -> bool {
         Ok(match (x.small(), y.small()) {
             (Some(a), Some(b)) => a <= b,
-            _ => x.big() <= y.big(),
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => x.big() <= y.big(),
         })
     }
 }
@@ -150,8 +154,14 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn nat_log2(rt, x: Ref<Nat>) -> Obj<Nat> {
-        let v = x.big();
-        Ok(Obj::small(if v.is_zero() { 0 } else { v.bits() as usize - 1 }))
+        Ok(Obj::small(match x.small() {
+            Some(0) => 0,
+            Some(a) => (usize::BITS - 1 - a.leading_zeros()) as usize,
+            None => {
+                let v = x.big();
+                if v.is_zero() { 0 } else { v.bits() as usize - 1 }
+            }
+        }))
     }
 }
 /// `lean_nat_hash`: hash of `x` depending on all its bits (`x` itself when `< 2^64`).
@@ -278,12 +288,15 @@ crate::prim! {
 
 crate::prim! {
     pub(crate) fn int_neg(rt, x: Ref<Int>) -> Obj<Int> {
-        Ok(Obj::<Int>::of_int(-x.big()))
+        Ok(match x.small() {
+            Some(a) => Obj::of_i64(-a),
+            None => Obj::<Int>::of_int(-x.big()),
+        })
     }
 }
 crate::prim! {
     pub(crate) fn int_eq(rt, x: Ref<Int>, y: Ref<Int>) -> bool {
-        Ok(x.big() == y.big())
+        Ok(if x.is_scalar() || y.is_scalar() { x.same(y) } else { x.big() == y.big() })
     }
 }
 crate::prim! {
@@ -305,22 +318,28 @@ crate::prim! {
 crate::prim! {
     /// `Int.ofNat` consumes its argument.
     pub(crate) fn nat_to_int(rt, x: Obj<Nat>) -> Obj<Int> {
-        let x = x.borrow();
-        Ok(match x.small() {
+        Ok(match x.borrow().small() {
             Some(a) => Obj::of_i64(a as i64),
-            None => Obj::<Int>::of_int(x.big()),
+            None => x.erase().downcast().expect("a big Int"),
         })
     }
 }
 crate::prim! {
     /// `Int.negSucc` consumes its argument.
     pub(crate) fn int_neg_succ(rt, x: Obj<Nat>) -> Obj<Int> {
-        Ok(Obj::<Int>::of_int(-(x.borrow().big() + BigInt::one())))
+        let x = x.borrow();
+        Ok(match x.small() {
+            Some(a) if a <= i32::MAX as usize => Obj::of_i64(-(a as i64) - 1),
+            _ => Obj::<Int>::of_int(-(x.big() + BigInt::one())),
+        })
     }
 }
 crate::prim! {
     pub(crate) fn nat_abs(rt, x: Ref<Int>) -> Obj<Nat> {
-        Ok(Obj::<Nat>::of_big(x.big().abs()))
+        Ok(match x.small() {
+            Some(a) => Obj::of_u64(a.unsigned_abs()),
+            None => Obj::<Nat>::of_big(x.big().abs()),
+        })
     }
 }
 crate::prim! {
@@ -418,6 +437,9 @@ macro_rules! fixed {
             }
             crate::prim! {
                 pub fn of_int(rt, n: Ref<Int>) -> $t {
+                    if let Some(a) = n.small() {
+                        return w(a as u64);
+                    }
                     let v = n.big();
                     let m: BigInt = BigInt::one() << 64;
                     let r: BigInt = ((v % &m) + &m) % &m;
@@ -437,7 +459,13 @@ macro_rules! fixed {
             crate::prim! {
                 pub fn to_int(rt, x: $t) -> Obj<Int> {
                     let x = x as u64;
-                    Ok(if $signed { Obj::of_i64(s(x)) } else { Obj::<Int>::of_int(BigInt::from(x)) })
+                    Ok(if $signed {
+                        Obj::of_i64(s(x))
+                    } else if x <= i32::MAX as u64 {
+                        Obj::of_i64(x as i64)
+                    } else {
+                        Obj::<Int>::of_int(BigInt::from(x))
+                    })
                 }
             }
             crate::prim! { pub fn to_u8(rt, x: $t) -> u8 { Ok(x as u8) } }
@@ -851,5 +879,148 @@ mod tests {
         assert_eq!(nat_op(zero.borrow(), zero.borrow(), nat_pow_fast, nat_pow_slow).unwrap().borrow().big(), BigInt::one());
         assert_eq!(nat_op(huge.borrow(), zero.borrow(), nat_pow_fast, nat_pow_slow).unwrap().borrow().big(), BigInt::one());
         assert_eq!(nat_op(three.borrow(), four.borrow(), nat_pow_fast, nat_pow_slow).unwrap().borrow().big(), BigInt::from(81u64));
+    }
+
+    #[test]
+    fn small_and_big_int_nat_fast_paths_match_bigint() {
+        use crate::views::{IrArg, IrDecl, IrDeclInfo, IrExpr, IrFnBody, IrParam, IrType, Name};
+        struct NoHost;
+        impl crate::interp::Host for NoHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut crate::interp::Rt<Self>, _: Ref<'_>) -> R<usize> { crate::interp::trap("external") }
+            fn ext_proj<'a>(_: &mut crate::interp::Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { crate::interp::trap("external") }
+            fn ext_sproj(_: &mut crate::interp::Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { crate::interp::trap("external") }
+        }
+        let mut rt = crate::interp::Rt::new(NoHost);
+        crate::externs::register(&mut rt);
+
+        let mk_wrap = |name: &str, callee: &str, params: &[(bool, Obj<IrType>)], ret_ty: Obj<IrType>| -> Obj<IrDecl> {
+            let ps: Vec<_> = params.iter().enumerate()
+                .map(|(i, (borrow, ty))| Obj::<IrParam>::new(Obj::<Nat>::small(i), *borrow, ty.clone()).erase())
+                .collect();
+            let xs: Obj<crate::view::Array<IrParam>> = Obj::array(ps.into_iter()).downcast().unwrap();
+            let args: Vec<_> = (0..params.len())
+                .map(|i| Obj::<IrArg>::var(Obj::<Nat>::small(i)).erase())
+                .collect();
+            let ys: Obj<crate::view::Array<IrArg>> = Obj::array(args.into_iter()).downcast().unwrap();
+            let e = Obj::<IrExpr>::fap(Obj::<Name>::of_str(callee), ys);
+            let res_var = Obj::<Nat>::small(params.len());
+            let body = Obj::<IrFnBody>::vdecl(
+                res_var.clone(),
+                ret_ty.clone(),
+                e,
+                Obj::<IrFnBody>::ret(Obj::<IrArg>::var(res_var)),
+            );
+            let none: Obj<crate::view::Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            let info = Obj::<IrDeclInfo>::new(none, Obj::<Nat>::small(0), Obj::<Nat>::small(1));
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), xs, ret_ty, body, info)
+        };
+        let obj = || Obj::<IrType>::object();
+        let u8t = || Obj::<IrType>::uint8();
+        let u64t = || Obj::<IrType>::uint64();
+        // Run with `trace = true` so `Op::Bi2` exercises the `prims/num.rs` implementations directly,
+        // and then again with `trace = false` to exercise the inline `Bi` paths through `Rt`.
+        for trace in [true, false] {
+            rt.trace = trace;
+            let decls = [
+                mk_wrap("N.natLt", "Nat.decLt", &[(true, obj()), (true, obj())], u8t()),
+                mk_wrap("N.natLe", "Nat.decLe", &[(true, obj()), (true, obj())], u8t()),
+                mk_wrap("N.natLog2", "Nat.log2", &[(true, obj())], obj()),
+                mk_wrap("N.intOfNat", "Int.ofNat", &[(false, obj())], obj()),
+                mk_wrap("N.intNegSucc", "Int.negSucc", &[(false, obj())], obj()),
+                mk_wrap("N.intNeg", "Int.neg", &[(true, obj())], obj()),
+                mk_wrap("N.intNatAbs", "Int.natAbs", &[(true, obj())], obj()),
+                mk_wrap("N.intDecEq", "Int.decEq", &[(true, obj()), (true, obj())], u8t()),
+                mk_wrap("N.i64OfInt", "Int64.ofInt", &[(true, obj())], u64t()),
+                mk_wrap("N.i64ToInt", "Int64.toInt", &[(false, u64t())], obj()),
+            ];
+            if trace {
+                for d in &decls {
+                    rt.add_ir_decl(d.borrow());
+                }
+            }
+
+            let big_nat = Obj::<Nat>::of_big(BigInt::one() << 64usize);
+            let bigger_nat = Obj::<Nat>::of_big((BigInt::one() << 64usize) + BigInt::one());
+            let mid_nat = Obj::<Nat>::of_u64((i32::MAX as u64) + 1);
+            let max_i32_nat = Obj::<Nat>::of_u64(i32::MAX as u64);
+            let zero_nat = Obj::<Nat>::of_u64(0);
+            let small_nat = Obj::<Nat>::of_u64(42);
+
+            let call_scalar = |rt: &mut crate::interp::Rt<NoHost>, name: &str, args: Vec<crate::typed::Value>| -> u64 {
+                let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+                rt.call_values_scalar(f, args).unwrap()
+            };
+            let call_obj = |rt: &mut crate::interp::Rt<NoHost>, name: &str, args: Vec<crate::typed::Value>| -> Obj {
+                let f = rt.fun_id_of(Obj::<Name>::of_str(name).borrow());
+                rt.call_values(f, args).unwrap()
+            };
+
+            let v = crate::typed::Value::Obj;
+            assert_eq!(call_scalar(&mut rt, "N.natLt", vec![v(small_nat.clone().erase()), v(big_nat.clone().erase())]), 1);
+            assert_eq!(call_scalar(&mut rt, "N.natLt", vec![v(big_nat.clone().erase()), v(small_nat.clone().erase())]), 0);
+            assert_eq!(call_scalar(&mut rt, "N.natLt", vec![v(big_nat.clone().erase()), v(bigger_nat.clone().erase())]), 1);
+            assert_eq!(call_scalar(&mut rt, "N.natLe", vec![v(small_nat.clone().erase()), v(big_nat.clone().erase())]), 1);
+            assert_eq!(call_scalar(&mut rt, "N.natLe", vec![v(big_nat.clone().erase()), v(small_nat.clone().erase())]), 0);
+            assert_eq!(call_scalar(&mut rt, "N.natLe", vec![v(big_nat.clone().erase()), v(big_nat.clone().erase())]), 1);
+
+            assert_eq!(call_obj(&mut rt, "N.natLog2", vec![v(zero_nat.clone().erase())]).borrow().unbox(), 0);
+            assert_eq!(call_obj(&mut rt, "N.natLog2", vec![v(small_nat.clone().erase())]).borrow().unbox(), 5);
+            assert_eq!(call_obj(&mut rt, "N.natLog2", vec![v(big_nat.clone().erase())]).borrow().unbox(), 64);
+
+            let i_max = call_obj(&mut rt, "N.intOfNat", vec![v(max_i32_nat.clone().erase())]);
+            assert_eq!(int_big(i_max.borrow()), BigInt::from(i32::MAX));
+            let i_mid = call_obj(&mut rt, "N.intOfNat", vec![v(mid_nat.clone().erase())]);
+            assert!(!i_mid.borrow().is_scalar());
+            assert_eq!(int_big(i_mid.borrow()), BigInt::from(i32::MAX as i64 + 1));
+            let big_addr = big_nat.borrow().addr();
+            let i_big = call_obj(&mut rt, "N.intOfNat", vec![v(big_nat.clone().erase())]);
+            assert_eq!(i_big.borrow().addr(), big_addr);
+            assert_eq!(int_big(i_big.borrow()), BigInt::one() << 64usize);
+
+            let i_m1 = call_obj(&mut rt, "N.intNegSucc", vec![v(zero_nat.clone().erase())]);
+            assert!(i_m1.borrow().is_scalar());
+            assert_eq!(int_big(i_m1.borrow()), BigInt::from(-1));
+            let i_min = call_obj(&mut rt, "N.intNegSucc", vec![v(max_i32_nat.clone().erase())]);
+            assert!(i_min.borrow().is_scalar());
+            assert_eq!(int_big(i_min.borrow()), BigInt::from(i32::MIN));
+            let i_below_min = call_obj(&mut rt, "N.intNegSucc", vec![v(mid_nat.clone().erase())]);
+            assert!(!i_below_min.borrow().is_scalar());
+            assert_eq!(int_big(i_below_min.borrow()), BigInt::from(i32::MIN as i64 - 1));
+
+            let neg_m1 = call_obj(&mut rt, "N.intNeg", vec![v(i_m1.clone())]);
+            assert_eq!(int_big(neg_m1.borrow()), BigInt::from(1));
+            let neg_min = call_obj(&mut rt, "N.intNeg", vec![v(i_min.clone())]);
+            assert!(!neg_min.borrow().is_scalar());
+            assert_eq!(int_big(neg_min.borrow()), BigInt::from(-(i32::MIN as i64)));
+            let neg_big = call_obj(&mut rt, "N.intNeg", vec![v(i_big.clone())]);
+            assert_eq!(int_big(neg_big.borrow()), -(BigInt::one() << 64usize));
+
+            assert_eq!(big(call_obj(&mut rt, "N.intNatAbs", vec![v(i_m1.clone())]).borrow()), BigInt::from(1));
+            let abs_min = call_obj(&mut rt, "N.intNatAbs", vec![v(i_min.clone())]);
+            assert!(abs_min.borrow().is_scalar());
+            assert_eq!(big(abs_min.borrow()), BigInt::from(2147483648u64));
+            let abs_big = call_obj(&mut rt, "N.intNatAbs", vec![v(neg_big.clone())]);
+            assert_eq!(big(abs_big.borrow()), BigInt::one() << 64usize);
+
+            assert_eq!(call_scalar(&mut rt, "N.intDecEq", vec![v(i_m1.clone()), v(i_m1.clone())]), 1);
+            assert_eq!(call_scalar(&mut rt, "N.intDecEq", vec![v(i_m1.clone()), v(i_min.clone())]), 0);
+            assert_eq!(call_scalar(&mut rt, "N.intDecEq", vec![v(i_m1.clone()), v(i_big.clone())]), 0);
+            assert_eq!(call_scalar(&mut rt, "N.intDecEq", vec![v(i_big.clone()), v(i_m1.clone())]), 0);
+            assert_eq!(call_scalar(&mut rt, "N.intDecEq", vec![v(neg_min.clone()), v(i_mid.clone())]), 1);
+            assert_eq!(call_scalar(&mut rt, "N.intDecEq", vec![v(neg_min.clone()), v(i_big.clone())]), 0);
+
+            assert_eq!(call_scalar(&mut rt, "N.i64OfInt", vec![v(i_m1.clone())]), u64::MAX);
+            assert_eq!(call_scalar(&mut rt, "N.i64OfInt", vec![v(i_min.clone())]), (i32::MIN as i64) as u64);
+            let ti_small = call_obj(&mut rt, "N.i64ToInt", vec![crate::typed::Value::Scalar(123)]);
+            assert!(ti_small.borrow().is_scalar());
+            assert_eq!(int_big(ti_small.borrow()), BigInt::from(123));
+            let ti_neg = call_obj(&mut rt, "N.i64ToInt", vec![crate::typed::Value::Scalar((-5i64) as u64)]);
+            assert!(ti_neg.borrow().is_scalar());
+            assert_eq!(int_big(ti_neg.borrow()), BigInt::from(-5));
+            let ti_big = call_obj(&mut rt, "N.i64ToInt", vec![crate::typed::Value::Scalar((i32::MAX as u64) + 1)]);
+            assert!(!ti_big.borrow().is_scalar());
+            assert_eq!(int_big(ti_big.borrow()), BigInt::from((i32::MAX as u64) + 1));
+        }
     }
 }

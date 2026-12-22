@@ -420,6 +420,7 @@ impl<'a, T> Ref<'a, StRef<T>> {
     /// error of `f` leaves it empty.
     pub fn take_with<H: Host, U>(self, rt: &mut Rt<H>, f: impl FnOnce(&mut Rt<H>, Obj<T>) -> R<(Obj<T>, U)>) -> R<U> {
         let cell = self.erase();
+        rt.check_shared_ref_write(cell)?;
         let value = cell.read_ref_cell(true);
         if cell.is_shared_cell() || cell.cell_context() == ESCAPED_CONTEXT {
             rt.taken.insert(cell.addr(), value.borrow().addr());

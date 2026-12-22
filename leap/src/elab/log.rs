@@ -67,6 +67,7 @@ pub(super) struct ModuleMessages {
 }
 
 /// `IO.FS.withIsolatedStreams` around a file command or snapshot task.
+#[derive(Clone)]
 pub(in crate::elab) struct CommandOutput {
     pos: u32,
     stderr: bool,
@@ -196,6 +197,13 @@ pub(crate) struct MessageLog {
 struct Entries {
     items: im::Vector<Rc<Message>>,
     errors: usize,
+}
+
+/// Diagnostics rendered at the command boundary. Their positions in the
+/// module are assigned in order, independently of the executing runtime.
+pub(crate) struct RenderedLog {
+    lines: Vec<String>,
+    errors: Vec<String>,
 }
 
 impl MessageLog {
@@ -578,30 +586,26 @@ impl<C: Core> Elab<C> {
     /// the status determined from the rendered diagnostics.
     pub(crate) fn report_command<T>(&mut self, completed: impl FnOnce(&mut C) -> T) -> (Vec<String>, T) {
         let (messages, extra_errors, end) = self.finish_command_log(completed);
+        let log = Self::render_log(messages, extra_errors);
+        for line in log.lines {
+            self.module_messages.push(line);
+        }
+        (log.errors, end)
+    }
+
+    pub(crate) fn render_log(messages: MessageLog, extra_errors: Vec<String>) -> RenderedLog {
         let mut errors = messages.unreported_errors_since(0);
         errors.extend(extra_errors);
         if errors.is_empty() {
             errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
         }
-        for line in Self::module_lines(&messages) {
-            self.module_messages.push(line);
-        }
-        (errors, end)
+        RenderedLog { lines: Self::module_lines(&messages), errors }
     }
 
     /// Publish the earliest unfinished command's messages at its reserved position.
-    pub(crate) fn record_deferred_command_messages(
-        &mut self,
-        messages: MessageLog,
-        extra_errors: Vec<String>,
-    ) -> Vec<String> {
-        let mut errors = messages.unreported_errors_since(0);
-        errors.extend(extra_errors);
-        if errors.is_empty() {
-            errors.extend(messages.suppressed_kernel_refusals.iter().cloned());
-        }
-        self.module_messages.finish_command(Self::module_lines(&messages));
-        errors
+    pub(crate) fn record_deferred_command_messages(&mut self, log: RenderedLog) -> Vec<String> {
+        self.module_messages.finish_command(log.lines);
+        log.errors
     }
 
     pub(crate) fn reserve_deferred_messages(&mut self) {
@@ -810,7 +814,7 @@ impl<C: Core> Elab<C> {
         if names.is_empty() {
             return Ok(());
         }
-        let refusals = self.m.kernel_refusals_of(&names)?;
+        let refusals = self.checked_prefix()?.kernel_refusals_of(&names)?;
         self.report_command_kernel_refusal_list(refusals, prior_example_error)
     }
 

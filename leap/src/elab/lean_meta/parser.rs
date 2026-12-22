@@ -9,6 +9,7 @@
 //! enclosing parse and the cacheable fields from the context supplied by Lean.
 #![forbid(unsafe_code)]
 use super::lend::Lend;
+use std::sync::Arc;
 use super::syntax::{lean_name_ref, native_name_ref};
 use super::{Meta, MetaHost};
 use crate::core::Core;
@@ -452,7 +453,7 @@ fn native_parser_fn_in<C: Core>(rt: &mut Rt<H<C>>, id: Ref<'_, Nat>, c: Ref<'_>,
     ctx.quot_depth = small(r1.fst())?;
     ctx.suppress_inside_quot = r2.fst().unbox() != 0;
     ctx.saved_pos = r3.fst().get().map(small).transpose()?;
-    ctx.forbidden = Rc::new(r3.snd().iter().map(|t| Rc::from(t.as_str())).collect());
+    ctx.forbidden = Rc::new(r3.snd().iter().map(|t| Arc::from(t.as_str())).collect());
     drop(parts);
     let mut st = St::new(input.len(), 0);
     decode_state(rt, s, &mut st)?;
@@ -484,8 +485,8 @@ fn error<C: Core>(h: &mut H<C>, inp: Ref<'_, Str>, e: &Error) -> Obj<lean::Parse
 /// `Parser.Error { unexpectedTk, unexpected, expected }` `o`.
 fn decode_error<C: Core>(h: &mut H<C>, o: Ref<'_, lean::ParserError>) -> R<Error> {
     let unexpected_tk = stx_of(h, o.unexpected_tk())?;
-    let expected = o.expected().iter().map(|t| Rc::from(t.as_str())).collect();
-    Ok(Error { unexpected_tk, unexpected: Rc::from(o.unexpected().as_str()), expected })
+    let expected = o.expected().iter().map(|t| Arc::from(t.as_str())).collect();
+    Ok(Error { unexpected_tk, unexpected: Arc::from(o.unexpected().as_str()), expected })
 }
 
 /// `Substring.Raw` of input `inp` from `a` to `b`.
@@ -538,12 +539,12 @@ pub(super) fn stx_of<C: Core>(h: &mut H<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> 
             let xs = n.args().iter().map(|x| stx_of(h, x)).collect::<R<Vec<_>>>()?;
             Stx::Node(info, native_name_ref(h, n.kind()), xs.into())
         }
-        SyntaxView::Atom(a) => Stx::Atom(info_of(a.info())?, Rc::from(a.val().as_str())),
+        SyntaxView::Atom(a) => Stx::Atom(info_of(a.info())?, Arc::from(a.val().as_str())),
         SyntaxView::Ident(x) => {
             let info = info_of(x.info())?;
             let pre = x.preresolved().iter().map(|p| match p.view() {
                 PreresolvedView::Namespace(ns) => crate::syntax::Pre::Namespace(native_name_ref(h, ns.ns())),
-                PreresolvedView::Decl(d) => crate::syntax::Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| Rc::from(f.as_str())).collect()),
+                PreresolvedView::Decl(d) => crate::syntax::Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| Arc::from(f.as_str())).collect()),
             }).collect();
             let raw = x.raw_val();
             Stx::Ident(info, (small(raw.start_pos())?, small(raw.stop_pos())?), native_name_ref(h, x.val()), pre)
@@ -694,7 +695,7 @@ mod tests {
                     .expect("eval Lean.Parser.Command.versoCommentBody");
                 let k = Kinds::new(&mut el.m.st().names);
                 let vk = VersoKinds::new(&mut el.m.st().names);
-                let scope = Rc::new(Scope {
+                let scope = std::sync::Arc::new(Scope {
                     tokens: TokenTable::default(),
                     cats: Default::default(),
                     scoped: Default::default(),
@@ -824,7 +825,7 @@ mod tests {
                     .expect("eval Lean.Parser.Command.versoCommentBody");
                 let k = Kinds::new(&mut el.m.st().names);
                 let vk = VersoKinds::new(&mut el.m.st().names);
-                let scope = Rc::new(Scope {
+                let scope = std::sync::Arc::new(Scope {
                     tokens: TokenTable::default(),
                     cats: Default::default(),
                     scoped: Default::default(),

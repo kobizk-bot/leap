@@ -19,11 +19,14 @@
 //! recording its own full project list at the end of startup).
 //!
 //! A build reads its list's ranges at its start, in pieces of up to 8 MiB on parallel threads (all joined before
-//! returning, never left running across `fork`), before it maps any of them. When a valid project list is used it is
-//! kept as it is. A list it cannot read whole, or with a listed file that is gone, is no longer a regular file, or has
-//! another size, device or inode (leap replaces its files by renaming a new one into place), it does not use. Reading
-//! only fills the page cache, so a list costs reads and never changes what the build does. A list no build has used
-//! for [`KEEP`] is removed.
+//! returning, never left running across `fork`), before it maps any of them. Before launching the parallel readers for
+//! a large list, it probes one 4 KiB page from each piece; if every probed page returns within [`WARM_PROBE_LIMIT`]
+//! the working set is already resident in the OS page cache and the redundant `read_at` copies are skipped. A single
+//! slow probe on a multi-page piece re-checks that piece's tail page, and a slow tail check or second slow probe stops
+//! probing and starts the full parallel read. When a valid project list is used it is kept as it is. A list it cannot
+//! read whole, or with a listed file that is gone, is no longer a regular file, or has another size, device or inode
+//! (leap replaces its files by renaming a new one into place), it does not use. Reading only fills the page cache, so
+//! a list costs reads and never changes what the build does. A list no build has used for [`KEEP`] is removed.
 
 #![forbid(unsafe_code)]
 
@@ -45,6 +48,14 @@ const READ_BUF: usize = 256 << 10;
 /// Maximum worker threads used by [`read`], all joined inside `std::thread::scope` before returning.
 const READ_THREADS: usize = 16;
 
+/// Minimum total prefetch bytes before probing for an already-warm page cache.
+const WARM_PROBE_MIN_TOTAL: u64 = 1 << 20;
+
+/// Single-page `read_at` latency bound: warm DRAM page cache reads take ~0.3–5 µs, while cold disk/NVMe
+/// reads take ~100–2,000 µs. One probe at or above this limit is re-checked on its piece's tail page, and a
+/// slow tail check or second slow probe falls back to full parallel prefetch.
+const WARM_PROBE_LIMIT: std::time::Duration = std::time::Duration::from_micros(25);
+
 /// Bit 63 of a Linux `/proc/PID/pagemap` entry: the page is present in this process's page tables.
 const PAGEMAP_PRESENT: u64 = 1 << 63;
 
@@ -61,7 +72,7 @@ std::thread_local! {
 
 /// Private output of a helper build run by `bundle-programs`. Only the packager needs to capture
 /// the complete build, including the pages used lazily by the elaborator.
-pub(crate) const CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
+pub(crate) use lean_rt::native::BUNDLE_STARTUP_CAPTURE as CAPTURE;
 
 /// Maximum worker threads used by background [`spawn_read`], leaving at least one core for the main startup thread.
 const BG_READ_THREADS: usize = 8;
@@ -253,11 +264,15 @@ fn read_exact_at(file: &std::fs::File, mut buf: &mut [u8], mut offset: u64) -> b
 fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>) {
     let Ok(maps) = std::fs::read_to_string(format!("/proc/{pid}/maps")) else { return };
     let Ok(pagemap) = std::fs::File::open(format!("/proc/{pid}/pagemap")) else { return };
+    record_mappings(&maps, &pagemap, page, std::env::var_os(CAPTURE).is_some(), out);
+}
+
+fn record_mappings(
+    maps: &str, pagemap: &std::fs::File, page: u64, capture: bool,
+    out: &mut std::collections::BTreeMap<PathBuf, Vec<(u64, u64)>>,
+) {
     let mut buf = Vec::new();
-    // Include writable private mappings during packaging. Lean's compact regions use
-    // these for relocation and fault in their contents as the helper elaborates.
-    let capture = std::env::var_os(CAPTURE).is_some();
-    for line in maps.lines() {
+    'mapping: for line in maps.lines() {
         // `start-end perms offset dev inode path`
         let mut f = line.split_whitespace();
         let (Some(range), Some(perms), Some(offset), Some(_), Some(inode)) = (f.next(), f.next(), f.next(), f.next(), f.next()) else { continue };
@@ -268,7 +283,12 @@ fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<Pa
         let (Ok(start), Ok(end), Ok(file_off)) = (u64::from_str_radix(start, 16), u64::from_str_radix(end, 16), u64::from_str_radix(offset, 16)) else { continue };
         if start >= end || start % page != 0 || end % page != 0 || file_off % page != 0 { continue; }
         let total_pages = ((end - start) / page) as usize;
-        let runs = out.entry(PathBuf::from(path.join(" "))).or_default();
+        let path = PathBuf::from(path.join(" "));
+        // Compact regions are mapped privately for relocation. Capture a touched region as
+        // a unit, independent of how many neighboring pages the kernel faulted in. Test the
+        // mapping here: a read-only constants mapping can share the region's last file page.
+        let compact = capture && perms.starts_with("rw-p") && path.extension().is_some_and(|ext| ext == "oleap");
+        let runs = out.entry(path).or_default();
         let mut done = 0usize;
         while done < total_pages {
             let chunk = PAGEMAP_CHUNK_PAGES.min(total_pages - done);
@@ -277,12 +297,16 @@ fn present_mappings(pid: u32, page: u64, out: &mut std::collections::BTreeMap<Pa
                 buf.resize(want, 0);
             }
             let pm_off = (start / page + done as u64) * 8;
-            if !read_exact_at(&pagemap, &mut buf[..want], pm_off) {
+            if !read_exact_at(pagemap, &mut buf[..want], pm_off) {
                 break;
             }
             for (j, raw) in buf[..want].chunks_exact(8).enumerate() {
                 let entry = u64::from_ne_bytes(raw.try_into().unwrap());
                 if entry & PAGEMAP_PRESENT != 0 {
+                    if compact {
+                        runs.push((file_off, end - start));
+                        continue 'mapping;
+                    }
                     let at = file_off + (done + j) as u64 * page;
                     match runs.last_mut() {
                         Some(last) if last.0 + last.1 == at => last.1 += page,
@@ -480,6 +504,70 @@ fn read_with_stop(
     }
 }
 
+/// Select one `(file_idx, offset, len)` entry for every non-empty piece (each piece is at most
+/// [`PIECE`] = 8 MiB), preserving piece order so consecutive pieces of the same file reuse one open fd.
+fn warm_probe_targets(pieces: &[(usize, u64, u64)]) -> Vec<(usize, u64, u64)> {
+    pieces.iter().copied().filter(|&(_, _, n)| n > 0).collect()
+}
+
+/// Probe one 4 KiB page in every piece of `pieces` to detect when the startup working set is already
+/// resident in the OS page cache. Fails fast on cold or partly cold runs so parallel `read_at` workers
+/// launch without measurable delay; a single slow probe on a multi-page piece re-checks the piece's
+/// tail page so an isolated scheduler preemption on a warm cache does not trigger a false cold pass.
+fn looks_warm(
+    files: &[Listed],
+    pieces: &[(usize, u64, u64)],
+    stop: Option<&std::sync::atomic::AtomicBool>,
+) -> bool {
+    let total: u64 = pieces.iter().map(|&(_, _, n)| n).fold(0u64, u64::saturating_add);
+    if total < WARM_PROBE_MIN_TOTAL {
+        return false;
+    }
+    let targets = warm_probe_targets(pieces);
+    if targets.is_empty() {
+        return false;
+    }
+    let stopped = || stop.is_some_and(|s| s.load(std::sync::atomic::Ordering::Relaxed));
+    let mut buf = [0u8; 4096];
+    let mut current = usize::MAX;
+    let mut opened = None;
+    let mut slow = 0usize;
+    for (file_idx, offset, len) in targets {
+        if stopped() {
+            return true;
+        }
+        if file_idx != current {
+            current = file_idx;
+            opened = std::fs::File::open(&files[file_idx].path).ok();
+            if let Some(file) = &opened {
+                lean_rt::region::advise_random(file, 0, 0);
+            }
+        }
+        let Some(file) = &opened else { return false };
+        let want = len.min(4096) as usize;
+        let t0 = std::time::Instant::now();
+        let ok = file.read_at(&mut buf[..want], offset).is_ok_and(|k| k > 0);
+        if !ok {
+            return false;
+        }
+        if t0.elapsed() >= WARM_PROBE_LIMIT {
+            slow += 1;
+            if slow >= 2 {
+                return false;
+            }
+            if len > 4096 {
+                let tail_at = offset.saturating_add(len - 4096);
+                let t1 = std::time::Instant::now();
+                let tail_ok = file.read_at(&mut buf, tail_at).is_ok_and(|k| k > 0);
+                if !tail_ok || t1.elapsed() >= WARM_PROBE_LIMIT {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// Spawn a cancellable background prefetch pass so startup CPU work overlaps with page-cache warming on cold
 /// runs and warm page-cache runs do not block waiting on synchronous `pread` copies.
 fn spawn_read(files: Vec<Listed>, pieces: Vec<(usize, u64, u64)>) -> Option<BackgroundPrefetch> {
@@ -496,7 +584,9 @@ fn spawn_read(files: Vec<Listed>, pieces: Vec<(usize, u64, u64)>) -> Option<Back
     let handle = match std::thread::Builder::new()
         .name("startup-prefetch".into())
         .spawn(move || {
-            read_with_stop(&files, &pieces, max_workers, Some(&stop_bg));
+            if !looks_warm(&files, &pieces, Some(&stop_bg)) {
+                read_with_stop(&files, &pieces, max_workers, Some(&stop_bg));
+            }
         })
     {
         Ok(h) => h,
@@ -727,6 +817,28 @@ mod tests {
     }
 
     #[test]
+    fn capture_distinguishes_a_compact_root_from_constants_on_the_same_page() {
+        let dir = scratch("mapping");
+        let file = std::fs::File::create_new(dir.join("pagemap")).unwrap();
+        file.set_len(8 * 8).unwrap();
+        // A 4-page + 512-byte IR region and the constants after it both map file page 4.
+        let maps = "1000-6000 rw-p 00000000 00:01 1 /tmp/a.oleap\n\
+                    6000-8000 r--p 00004000 00:01 1 /tmp/a.oleap\n";
+        let ranges = |capture| {
+            let mut out = std::collections::BTreeMap::new();
+            record_mappings(maps, &file, 4096, capture, &mut out);
+            out.remove(Path::new("/tmp/a.oleap")).unwrap_or_default()
+        };
+        file.write_all_at(&PAGEMAP_PRESENT.to_ne_bytes(), 6 * 8).unwrap();
+        assert_eq!(ranges(true), [(4 * 4096, 4096)]);
+        file.write_all_at(&0u64.to_ne_bytes(), 6 * 8).unwrap();
+        file.write_all_at(&PAGEMAP_PRESENT.to_ne_bytes(), 5 * 8).unwrap();
+        assert_eq!(ranges(true), [(0, 5 * 4096)]);
+        assert!(ranges(false).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn bundle_merges_helpers_and_excludes_build_host_files() {
         let dir = scratch("helper-ranges").canonicalize().unwrap();
         let base = dir.join("set");
@@ -950,5 +1062,29 @@ mod tests {
         let in_b = super::super::Inputs::Plan { plan: PathBuf::from("/tmp/plan-run-1-0.json"), deps: deps_b };
         assert_eq!(list_path(&in_a1), list_path(&in_a2));
         assert_ne!(list_path(&in_a1), list_path(&in_b));
+    }
+
+    #[test]
+    fn warm_probe_targets_covers_every_piece_without_cap() {
+        let pieces = vec![
+            (0, 0, 1 << 20),
+            (0, 1 << 20, 1 << 20),
+            (1, 0, 2048),
+            (2, 4096, 2 << 20),
+            (3, 0, 0),
+        ];
+        assert_eq!(
+            warm_probe_targets(&pieces),
+            vec![(0, 0, 1 << 20), (0, 1 << 20, 1 << 20), (1, 0, 2048), (2, 4096, 2 << 20)]
+        );
+
+        // Many files and pieces are all covered without any cap, so a cold project snapshot after
+        // warm toolchain files is always probed.
+        let mut many: Vec<(usize, u64, u64)> = (0..40).map(|i| (i, 0, 2 << 20)).collect();
+        many.push((40, 8192, 512));
+        let many_targets = warm_probe_targets(&many);
+        assert_eq!(many_targets.len(), 41);
+        assert_eq!(many_targets[0], (0, 0, 2 << 20));
+        assert_eq!(many_targets[40], (40, 8192, 512));
     }
 }

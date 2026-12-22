@@ -105,10 +105,10 @@ PINNED = [
     ("global", STAGING_LOCK, "static STAGING_LOCK : Mutex <()> = Mutex :: new (());"),
     ("fun", WRITE_BOOTSTRAP,
      "pub fn write_bootstrap ( input : & Input , destination : & Path , sections : &[( u32 , Digest )], toolchain : Digest , ) "
-     "-> io :: Result <()> { input . ensure_quiescent ()?; let registry = match encode_bootstrap_registry ( input , sections , "
+     "-> io :: Result <()> { input . ensure_quiescent ()?; let registry = match encode_bootstrap_registry_head ( input , sections , "
      "toolchain ) { Ok ( registry ) => registry , Err ( error ) => return Err ( thaw :: refused (& error . to_string ())), }; "
      "let guard = STAGING_LOCK . lock (). unwrap_or_else ( PoisonError :: into_inner ); let result = match write_staged ( "
-     "destination , input , & registry , BOOTSTRAP_SOURCE ) { Ok ( staged ) => staged . rename ( destination ), Err ( error ) "
+     "destination , input , & registry , sections , BOOTSTRAP_SOURCE ) { Ok ( staged ) => staged . rename ( destination ), Err ( error ) "
      "=> Err ( error ), }; crate :: storage :: page_cache :: unlock ( guard ); result }"),
 ]
 

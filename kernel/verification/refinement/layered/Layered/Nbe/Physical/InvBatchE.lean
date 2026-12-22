@@ -916,6 +916,13 @@ theorem head_eq_spec {hx hy : nbe.Head} {b : Bool}
   · -- Local / Local
     have heq0 := of_decide_eq_true (Result.ok_injective h)
     subst heq0; rfl
+  · -- Let / Let
+    split at h
+    · rename_i h0
+      have heq0 := of_decide_eq_true h0
+      have heq1 := of_decide_eq_true (Result.ok_injective h)
+      subst heq0; subst heq1; rfl
+    · cases Result.ok_injective h
   · -- Proj / Proj
     rename_i n1 i1 v1 n2 i2 v2 _
     split at h
@@ -972,6 +979,93 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
           rw [hsy] at hslotY; cases hslotY
           rename_i chx cxs chy cys
           cases hx with
+          | Var a ta =>
+            cases hy with
+            | Var b0 tb =>
+              by_cases hab : a = b0
+              · simp only [hab, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
+                subst hab; have htab := of_decide_eq_true ht; subst htab
+                have hchEq : chx = chy := Reads.functional hhX hhY; subst hchEq
+                cases chx with
+                | rigid _ _ => exact ⟨_, _, _, _, rfl, rfl, rfl, rfl⟩
+                | _ => cases hhX
+              · simp only [hab, ↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+            | _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+          | Local a =>
+            cases hy with
+            | Local b0 =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
+              have hab := of_decide_eq_true ht; subst hab
+              have hchEq : chx = chy := Reads.functional hhX hhY; subst hchEq
+              cases chx with
+              | loc _ _ _ _ => exact ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl, rfl⟩
+              | _ => cases hhX
+            | _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+          | Let va ta =>
+            cases hy with
+            | Let vb tb =>
+              simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
+              by_cases hv : va = vb
+              · simp only [hv, decide_true, ↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
+                subst hv; have htab := of_decide_eq_true ht; subst htab
+                have hchEq : chx = chy := Reads.functional hhX hhY; subst hchEq
+                cases chx with
+                | letVal _ _ => exact ⟨_, _, _, _, rfl, rfl, rfl, rfl⟩
+                | _ => cases hhX
+              · simp only [hv, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+            | _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+          | Proj na ia sa =>
+            cases hy with
+            | Proj nb ib sb =>
+              by_cases hna : na = nb
+              · simp only [hna, ↓reduceIte] at h
+                by_cases hia : ia = ib
+                · simp only [hia, ↓reduceIte, nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
+                  subst hna; subst hia; have hsab := of_decide_eq_true ht; subst hsab
+                  have hchEq : chx = chy := Reads.functional hhX hhY; subst hchEq
+                  cases chx with
+                  | proj _ _ _ => exact ⟨_, _, _, _, rfl, rfl, rfl, rfl, rfl⟩
+                  | _ => cases hhX
+                · simp only [hia, ↓reduceIte] at h
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+              · simp only [hna, ↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+            | _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
+          | Stuck a =>
+            cases hy with
+            | Stuck b0 =>
+              simp only [nbe.V.Insts.CoreCmpPartialEqV.eq, bind_ok] at h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
+              have hab := of_decide_eq_true ht; subst hab
+              have hchEq : chx = chy := Reads.functional hhX hhY; subst hchEq
+              cases chx with
+              | stuck _ => exact ⟨_, _, _, _, rfl, rfl, rfl⟩
+              | _ => cases hhX
+            | _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
           | Const a la ca =>
             cases hy with
             | Const b0 lb cb =>
@@ -991,25 +1085,8 @@ theorem Inv.of_same_head {W G Δ} {en en' : nbe.Engine} {x y : nbe.V} {b : Bool}
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
             | _ =>
-              obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-              exact ⟨EnginePost.refl hinv, fun ht => by
-                have := head_eq_spec hb1 ht; cases this⟩
-          | _ =>
-            obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            refine ⟨EnginePost.refl hinv, fun ht => ?_⟩
-            have hhEq := head_eq_spec hb1 ht
-            subst hhEq
-            have hchEq : chx = chy := Reads.functional hhX hhY
-            subst hchEq
-            refine ⟨_, _, _, _, rfl, rfl, ?_⟩
-            cases chx with
-            | rigid _ _ => exact ⟨rfl, rfl⟩
-            | loc _ _ _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
-            | proj _ _ _ => exact ⟨rfl, rfl, rfl⟩
-            | stuck _ => exact rfl
-            | const _ _ _ => cases hhX
+              exact ⟨EnginePost.refl hinv, fun ht => nomatch ht⟩
         | nat ht _ | sort ht _ | str ht | lam ht _ | pi ht _ | lamType ht _ _ | unused ht => rw [hsy] at ht; cases ht
       | nat ht _ | sort ht _ | str ht | lam ht _ | pi ht _ | lamType ht _ _ | unused ht => rw [hsx] at ht; cases ht
     | _ =>
@@ -2341,7 +2418,7 @@ theorem Inv.of_nat_predecessor {W G Δ} {en en' : nbe.Engine} {vw : nbe.View}
                         rw [h1] at h0
                         exact hspIdx.trans (Option.some.inj h0).symm
                       subst hv3Eq
-                      have hne := (hinv.neuOrigin v _ sp [v3] hsv hspH).2 v3 List.mem_cons_self
+                      have hne := (hinv.neuOrigin v _ sp [v3] hsv hspH).2.1 v3 List.mem_cons_self
                       exact ⟨G, _, EnginePost.refl hinv, hu0, ⟨hkn.symm, rfl⟩,
                         fun k hk => CVal.Below.neutral_arg hk (i := 0) rfl, hne⟩
           | nat ht _ | sort ht _ | str ht | lam ht _ | pi ht _ | lamType ht _ _ | unused ht => rw [hsv] at ht; cases ht

@@ -1973,6 +1973,8 @@ pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lea
     } else {
         state::sync(rt, mctx)?;
         let trail_before = rt.elab().m.trail_len();
+        let had_prior_e = rt.elab().m.has_reassigned_mvars();
+        let had_prior_l = rt.elab().m.has_reassigned_lmvars();
         let mut comp = terms::Compressed::default();
         let h = if e.is_external() {
             match handles::known_expr(&mut rt.host, e.erase())? {
@@ -1985,6 +1987,9 @@ pub(super) fn instantiate_mvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, lea
         } else {
             terms::instantiate_live_mvars_compress(rt, mctx, e, &mut comp)?
         };
+        if had_prior_e || had_prior_l {
+            terms::collect_prior_expr_compressions(rt, mctx, e, had_prior_e, had_prior_l, &mut comp)?;
+        }
         let out_mctx = if !comp.is_empty() || rt.elab().m.trail_len() > trail_before {
             state::record_compression(rt, mctx.to_owned(), trail_before, comp)?
         } else {
@@ -2036,11 +2041,16 @@ pub(super) fn instantiate_lmvars_of<C: Core>(rt: &mut Rt<H<C>>, mctx: Ref<'_, le
         } else {
             state::sync(rt, mctx)?;
             let trail_before = rt.elab().m.trail_len();
+            let had_prior_l = rt.elab().m.has_reassigned_lmvars();
+            let mut comp = terms::Compressed::default();
             let x = to_level(&mut rt.host, u)?;
             let r = rt.elab().m.instantiate_level(x);
             let h = level(&mut rt.host, r);
-            let out_mctx = if rt.elab().m.trail_len() > trail_before {
-                state::record_compression(rt, mctx.to_owned(), trail_before, terms::Compressed::default())?
+            if had_prior_l {
+                terms::collect_prior_level_compressions(rt, mctx, l, &mut comp.prior_level_mvars)?;
+            }
+            let out_mctx = if !comp.is_empty() || rt.elab().m.trail_len() > trail_before {
+                state::record_compression(rt, mctx.to_owned(), trail_before, comp)?
             } else {
                 mctx.to_owned()
             };
@@ -2207,7 +2217,7 @@ impl ExitedMeta<'_> {
     pub(super) fn ex_result<C: Core, T: lean_rt::verified::Shape>(self, rt: &mut Rt<H<C>>, e: crate::meta::Ex) -> R<Obj<IoResult<T>>> {
         let caller = self.m;
         if let Some(error) = e.error_msg() {
-            if let Some(msg) = error.deferred() {
+            if error.structure().is_none() && let Some(msg) = error.deferred() {
                 let local = caller.sref.with_value(rt, |st| st.mctx().to_owned());
                 return self.throw(rt, msg, caller.ctx.to_owned(), local, error.reference());
             }

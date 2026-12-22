@@ -15,7 +15,7 @@ meta import LeapRefinement.Host.SameCores
 
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.arena.Encoder.declaration
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.arena.Encoder.level_loop
-derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry
+derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.io.bootstrap.read_module_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.artifact.manifest.read_references
 derive_same_for LeapRefinement.Host.Twin.Bodies.L003_4 Kernel.parse.check_level_masks

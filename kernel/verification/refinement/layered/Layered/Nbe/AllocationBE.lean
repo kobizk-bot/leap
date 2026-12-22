@@ -1021,6 +1021,7 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
       exact ⟨⟨i, slot, natAt⟩, .nat slot natAt, .refl _, hcl, hok, rfl, rfl, rfl, rfl, rfl⟩
     | none =>
       obtain ⟨i, index, h⟩ := bind_eq_ok h
+      obtain ⟨nb, _, h⟩ := bind_eq_ok h
       obtain ⟨ns, appended, h⟩ := bind_eq_ok h
       obtain ⟨⟨_, e1⟩, pushed, h⟩ := bind_eq_ok h
       obtain ⟨_, inserted, h⟩ := bind_eq_ok h
@@ -1030,7 +1031,8 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
       simp only [nbe.region.Engine.insert_nat_id, core.option.Option.as_mut, present, bind_ok] at inserted
       obtain ⟨⟨_, _⟩, _, inserted⟩ := bind_eq_ok inserted
       cases Result.ok_injective inserted
-      have grow : StoreExtends (EngineRd e) (EngineRd { e with s := { e.s with nats := ns } }) :=
+      have grow : StoreExtends (EngineRd e)
+          (EngineRd { e with s := { e.s with nats := ns, nats_bytes := core.num.Usize.saturating_add e.s.nats_bytes nb } }) :=
         StoreExtends.of_nats_append (vec_push_eq appended) rfl rfl rfl rfl rfl rfl rfl rfl rfl
       have stable : NatIdsOK (EngineRd e1) :=
         hok.mono (grow.trans ext) (fun _ _ hk => by rw [eq] at hk; exact hk)
@@ -1052,6 +1054,7 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
   | none =>
     obtain ⟨id, hid, h⟩ := bind_eq_ok h
     simp only [lift, bind_ok] at h
+    obtain ⟨nb, _, h⟩ := bind_eq_ok h
     obtain ⟨vn, hvn, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
     obtain ⟨⟨_, hm⟩, hhm, h⟩ := bind_eq_ok h
@@ -1060,7 +1063,8 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
     have hvn' : vn.val = e.s.nats.val ++ [alloc.sync.Arc.clone (alloc.sync.Arc.new n)] :=
       vec_push_eq hvn
     obtain ⟨_, _, hslot, he1, hext1, hcl1⟩ := push_spec hpush
-    have hext0 : StoreExtends (EngineRd e) (EngineRd { e with s := { e.s with nats := vn } }) :=
+    have hext0 : StoreExtends (EngineRd e)
+        (EngineRd { e with s := { e.s with nats := vn, nats_bytes := core.num.Usize.saturating_add e.s.nats_bytes nb } }) :=
       StoreExtends.of_nats_append hvn' rfl rfl rfl rfl rfl rfl rfl rfl rfl
     have hext2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with nat_ids := hm } }) :=
       StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
@@ -1070,7 +1074,7 @@ theorem nat_spec {e e' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V
       refine ⟨alloc.sync.Arc.clone (alloc.sync.Arc.new n), ?_, rfl⟩
       have hn1 : e1.s.nats = vn := by rw [he1]
       simp [hn1, hvn', hid']
-    have hclMid : StoreClearable { e.s with nats := vn } := by
+    have hclMid : StoreClearable { e.s with nats := vn, nats_bytes := core.num.Usize.saturating_add e.s.nats_bytes nb } := by
       exact { hcl with }
     have hcl1' := hcl1 hclMid
     have hcl' : StoreClearable { e1.s with nat_ids := hm } := by

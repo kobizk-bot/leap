@@ -501,15 +501,15 @@ pub fn has_extra_mod_use<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, module: Obj<Nam
     rt.call_stub(81, (env, module, is_exported, is_meta, ))
 }
 
-/// `Leap.extraModUsesIn : Lean.Environment → Array (Prod Lean.Name (Prod Bool Bool))`
+/// `Leap.extraModUsesIn : Lean.Environment → List Lean.ExtraModUse`
 #[inline(always)]
-pub fn extra_mod_uses_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Any, Any>>>>> {
+pub fn extra_mod_uses_in<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<List<ExtraModUse>>> {
     rt.call_stub(82, (env, ))
 }
 
-/// `Leap.extraModUsesInSync : Lean.Environment → Array (Prod Lean.Name (Prod Bool Bool))`
+/// `Leap.extraModUsesInSync : Lean.Environment → List Lean.ExtraModUse`
 #[inline(always)]
-pub fn extra_mod_uses_in_sync<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<Array<Prod<Name, Prod<Any, Any>>>>> {
+pub fn extra_mod_uses_in_sync<H: Host>(rt: &mut Rt<H>, env: Obj<Any>) -> R<Obj<List<ExtraModUse>>> {
     rt.call_stub(83, (env, ))
 }
 
@@ -3495,6 +3495,24 @@ pub fn register_persistent_extension<H: Host>(rt: &mut Rt<H>, descr: Obj<Any>, f
     rt.call_stub(580, (descr, field1, ))
 }
 
+/// `Lean.Meta.LazyDiscrTree.blacklistInsertion : Lean.Environment → Lean.Name → Bool`
+#[inline(always)]
+pub fn lazy_discr_blacklist<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
+    rt.call_stub(581, (env, decl_name, ))
+}
+
+/// `Lean.Linter.isDeprecated : Lean.Environment → Lean.Name → Bool`
+#[inline(always)]
+pub fn library_deprecated<H: Host>(rt: &mut Rt<H>, env: Obj<Any>, decl_name: Obj<Name>) -> R<bool> {
+    rt.call_stub(582, (env, decl_name, ))
+}
+
+/// `Lean.Meta.LazyDiscrTree.PreDiscrTree.push : {α : Type} → Lean.Meta.LazyDiscrTree.PreDiscrTree α → Lean.Meta.LazyDiscrTree.Key → Lean.Meta.LazyDiscrTree.LazyEntry α → Lean.Meta.LazyDiscrTree.PreDiscrTree α`
+#[inline(always)]
+pub fn lazy_discr_pre_push<H: Host>(rt: &mut Rt<H>, field0: Erased, d: Obj<LazyPreDiscrTree<Any>>, k: Obj<LazyDiscrKey>, e: Obj<Prod<Array<Expr>, Prod<Prod<LocalContext, Array<LocalInstance>>, Any>>>) -> R<Obj<LazyPreDiscrTree<Any>>> {
+    rt.call_stub(583, (field0, d, k, e, ))
+}
+
 /// Each function's name and signature, by its index.
 pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.nativeFixedTerm", Sig { params: &[<Obj<Nat> as Param>::PASS], result: <Obj<Any> as Param>::PASS }),
@@ -3579,8 +3597,8 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.simpUseDecls", Sig { params: &[<Ref<'static, Array<SimpOrigin>> as Param>::PASS], result: <Obj<Array<Name>> as Param>::PASS }),
     ("Leap.extraModUsesName", Sig { params: &[], result: <Obj<Name> as Param>::PASS }),
     ("Leap.hasExtraModUse", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <bool as Param>::PASS }),
-    ("Leap.extraModUsesIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
-    ("Leap.extraModUsesInSync", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
+    ("Leap.extraModUsesIn", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<List<ExtraModUse>> as Param>::PASS }),
+    ("Leap.extraModUsesInSync", Sig { params: &[<Obj<Any> as Param>::PASS], result: <Obj<List<ExtraModUse>> as Param>::PASS }),
     ("Leap.extraModUsesOfDecl", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS, <bool as Param>::PASS, <bool as Param>::PASS], result: <Obj<Array<Prod<Name, Prod<Any, Any>>>> as Param>::PASS }),
     ("Lean.getReducibilityStatusCore", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <u8 as Param>::PASS }),
     ("Lean.Environment.getProjectionFnInfo?", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <Obj<Opt<Any>> as Param>::PASS }),
@@ -4078,4 +4096,7 @@ pub const CALLS: &[(&str, Sig)] = &[
     ("Leap.guardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS], result: <bool as Param>::PASS }),
     ("Leap.collectGuardedCommand", Sig { params: &[<Obj<Syntax> as Param>::PASS, <Obj<Options> as Param>::PASS, <Obj<List<Name>> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, Any>> as Param>::PASS }),
     ("Leap.registerPersistentExtension._redArg", Sig { params: &[<Obj<Any> as Param>::PASS, <Erased as Param>::PASS], result: <Obj<EstOut<Any, Any, PersistentEnvExtension<Any, Any, Any>>> as Param>::PASS }),
+    ("Lean.Meta.LazyDiscrTree.blacklistInsertion", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Lean.Linter.isDeprecated", Sig { params: &[<Obj<Any> as Param>::PASS, <Obj<Name> as Param>::PASS], result: <bool as Param>::PASS }),
+    ("Lean.Meta.LazyDiscrTree.PreDiscrTree.push", Sig { params: &[<Erased as Param>::PASS, <Obj<LazyPreDiscrTree<Any>> as Param>::PASS, <Obj<LazyDiscrKey> as Param>::PASS, <Obj<Prod<Array<Expr>, Prod<Prod<LocalContext, Array<LocalInstance>>, Any>>> as Param>::PASS], result: <Obj<LazyPreDiscrTree<Any>> as Param>::PASS }),
 ];

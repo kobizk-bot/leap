@@ -842,6 +842,11 @@ struct TempDir(PathBuf);
 
 impl TempDir {
     fn new(prefix: &str) -> Self {
+        Self::try_new(prefix).unwrap_or_else(|e| fail(&e))
+    }
+
+    /// [`TempDir::new`], its directory's failure an error.
+    fn try_new(prefix: &str) -> Result<Self, String> {
         let seq = TEMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = if seq == 0 {
             format!("{prefix}-{}", std::process::id())
@@ -850,9 +855,9 @@ impl TempDir {
         };
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| fail(&format!("{}: {e}", dir.display())));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         TEMP_DIRS.lock().unwrap_or_else(|e| e.into_inner()).push(dir.clone());
-        Self(dir)
+        Ok(Self(dir))
     }
 
     fn path(&self) -> &Path {
@@ -6311,7 +6316,7 @@ impl Workspace {
         };
         let hits = cached_prefix(&cache, &base, &dependencies, &settings, native_keys, &self.dir, None, leap_only, check_stock_oleans, false, &preferred_stand_ins);
         if hits.len() < dependencies.len() {
-            if !allow_partial || hits.len() < WS_PREFIX_MIN_MODULES {
+            if !allow_partial || hits.len() < PARTIAL_DEP_MIN_MODULES {
                 return DependencySetMatch::None;
             }
             let dep_by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
@@ -6496,7 +6501,11 @@ impl Workspace {
                         let got = staged.admit(&cache, &keys)?;
                         // What the build derived from the dependency set, of the top package, once the package is admitted:
                         // one that does not come leaves the package's admission as it is.
-                        match staged.admit_derived(&cache, |refs| self.reconstruct_set(plan, native_keys, &package, refs, cfg)) {
+                        // The derived image is slim over this binary's toolchain image: a release bundles it, and a
+                        // home of another binary makes it when it has none.
+                        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+                        match staged.admit_derived(&cache, |refs| self.reconstruct_set(plan, native_keys, &package, refs, cfg),
+                            || toolchain_startup_snapshots(&self.base, &home)) {
                             Some(Ok(bytes)) => log_line(cfg, &format!("downloaded what a build derived from {package}'s dependency set ({} MB) from the leap cache", bytes / 1_000_000)),
                             Some(Err(e)) => log_warn(cfg, &format!("warning: the leap cache: {package}: {e}")),
                             None => {}
@@ -7429,7 +7438,25 @@ impl Workspace {
                 bytes += std::fs::metadata(&pack).map_or(0, |m| m.len());
                 id
             };
-            let image = derived.image.map(|(dir, files)| pack_of(&dir, &files));
+            // The image in its slim form over the toolchain set's image, which every consumer of this binary has.
+            let image = derived.image.map(|(dir, files)| {
+                let temp = TempDir::new("leap-slim-image");
+                let staging = temp.path();
+                let (base, _lease) = crate::build::dependency_cache::toolchain_image(&root.join("snapshots"), &set.toolchain_key())
+                    .unwrap_or_else(|| fail("the toolchain set's kernel image is not here: the set's image is packed over it"));
+                let mut packed = Vec::new();
+                for file in files {
+                    if file == Path::new("kernel.image") {
+                        crate::build::slim_image::write_file(&dir.join(&file), &base, &staging.join("kernel.slim"))
+                            .unwrap_or_else(|e| fail(&format!("the set's kernel image: {e}")));
+                        packed.push(PathBuf::from("kernel.slim"));
+                    } else {
+                        std::fs::copy(dir.join(&file), staging.join(&file)).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+                        packed.push(file);
+                    }
+                }
+                pack_of(staging, &packed)
+            });
             let snapshot = derived.snapshot.map(|files| pack_of(&root, &files));
             with = match (image.is_some(), snapshot.is_some()) {
                 (true, true) => ", with the set's snapshot and kernel image",
@@ -8732,20 +8759,22 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         Default::default()
     };
     let use_spec = !prior_ws_hashes.is_empty();
+    if modules.len() >= 8 && cache.has_index_entries() {
+        cache.preload_stamps(&canon_ws);
+    }
     let phase1: Vec<(Option<(crate::artifact::Hash, PathBuf, PathBuf)>, Option<(crate::artifact::Hash, Option<crate::build::user_cache::CandidateEntry>)>)> =
         crate::build::par::map(&(0..modules.len()).collect::<Vec<_>>(), |&idx| {
             let m = modules[idx];
-            let Ok(source) = std::fs::read(&m.file) else {
-                return (None, None);
-            };
-            let mk = crate::build::user_cache::UserCache::module_key_with_natives(
+            let Some(mk) = cache.module_key_for_file(
+                &m.file,
                 &key,
                 &m.name,
-                &source,
                 settings[&m.name].get(),
                 native_keys.get(&m.name).map(String::as_str),
-            );
-            drop(source);
+                &canon_ws,
+            ) else {
+                return (None, None);
+            };
             let (norm_src, real_src) = &canon_paths[idx];
             let spec = if use_spec {
                 m.imports
@@ -8814,7 +8843,7 @@ fn cached_prefix(cache: &crate::build::user_cache::UserCache, base: &crate::buil
         let mut trans_info = None;
         let (cache_key, cand, is_iface) = if let Some(c) = exact_cand {
             (exact_key, c, false)
-        } else if allow_interface {
+        } else if allow_interface && cache.has_module(mk) {
             if digests.is_none() {
                 let mut map: rustc_hash::FxHashMap<&str, crate::build::interface::ModuleDigests> = base
                     .modules
@@ -9121,7 +9150,10 @@ fn cached_build(
 }
 
 /// Minimum number of exact-hit cached workspace modules before packing a reusable workspace-prefix dependency set.
-const WS_PREFIX_MIN_MODULES: usize = 64;
+const WS_PREFIX_MIN_MODULES: usize = 16;
+
+/// Minimum number of cached dependency modules before packing a partial external dependency set.
+const PARTIAL_DEP_MIN_MODULES: usize = 64;
 
 /// Maximum number of cached workspace-prefix dependency sets retained per workspace (LRU by `ws-meta.bin` mtime).
 const WS_SETS_PER_WORKSPACE: usize = 3;
@@ -9720,6 +9752,9 @@ pub fn cache_identity_command() -> i32 {
 /// tarballs so first-run `leap build` and `lake serve` do not compile them from source.
 pub fn bundle_programs_command(args: &[String]) -> i32 {
     let [out] = args else { fail("expected `bundle-programs DIR`") };
+    // Capture against the bundle's own caches, even when the caller overrides HOME's defaults.
+    leap_sys::process::remove_env_var("LEAP_RUN_CACHE_DIR");
+    leap_sys::process::remove_env_var("LEAP_BUILD_CACHE");
     let out = std::path::absolute(out).unwrap_or_else(|e| fail(&format!("{out}: {e}")));
     // Remove a partial bundle only when this invocation created the output directory.
     if let Some(parent) = out.parent() {
@@ -9744,8 +9779,16 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
     let mut captures = Vec::new();
     for (kind, module, source) in programs {
         let capture = work.path().join(kind);
-        let env = [on.clone(), (crate::build::startup_files::CAPTURE, capture.display().to_string())];
-        let set_dir = program_set(&base, kind, module, source, &env).unwrap_or_else(|e| e.exit());
+        // A cache hit skips elaboration and its working-set capture. Build the release helpers
+        // from source in a private home, staging their sets beside the bundle for hard links.
+        let env = [
+            on.clone(),
+            ("HOME", work.path().display().to_string()),
+            (crate::build::startup_files::CAPTURE, capture.display().to_string()),
+        ];
+        let stage = TempPath::new(crate::build::deps::sibling_temp(&out.join("helpers"), "capture"));
+        let dir = stage.path().join(kind).join("program");
+        let set_dir = build_program_set(&base_set, &dir, module, source, &env).unwrap_or_else(|e| e.exit());
         captures.push(capture);
         let built_set = crate::build::deps::DependencySet::load(&set_dir);
         let key = program_set_key(&base_set, module, source);
@@ -9889,7 +9932,7 @@ fn copy_bundled_dir(src: &Path, dst: &Path) {
         let name = entry.file_name();
         let Some(name_str) = name.to_str() else { continue };
         if name_str.starts_with('.') || name_str.ends_with(".lease") || name_str.ends_with(".build")
-            || name_str.ends_with(".tmp") || name_str == "module-visibility.bin"
+            || name_str.ends_with(".tmp") || name_str == crate::modules::VISIBILITY_CACHE
         {
             continue;
         }
@@ -9908,49 +9951,9 @@ fn copy_bundled_dir(src: &Path, dst: &Path) {
 /// fallback runs on a fresh `HOME` map them directly without replaying Lean core.
 fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     let temp = TempDir::new("leap-bundle-snap");
-    let work = temp.path();
-    let fake_home = work.join("home");
+    let fake_home = temp.path().join("home");
     std::fs::create_dir_all(&fake_home).unwrap_or_else(|e| fail(&format!("{}: {e}", fake_home.display())));
-    let seed_file = work.join("StartupSeed.lean");
-    write_output(&seed_file, "import Init\n");
-    let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
-    let plan = serde_json::json!({
-        "targets": [],
-        "env": [],
-        "natives": [],
-        "modules": [{
-            "name": "Leap.StartupSeed",
-            "file": seed_file,
-            "package": null,
-            "module": false,
-            "imports": [imp("Init", false), imp("Init", true)],
-            "settings": [],
-            "precompile": false
-        }]
-    });
-    let plan_path = work.join("plan.json");
-    write_output(&plan_path, plan.to_string());
-    let build_out = work.join("build");
-    let mut build = Command::new(std::env::current_exe().expect("this executable"));
-    own_build(&mut build);
-    build
-        .arg("build")
-        .arg("--plan")
-        .arg(&plan_path)
-        .arg(base)
-        .arg(&build_out)
-        .arg("--startup-only")
-        .arg("Leap.StartupSeed")
-        .env("HOME", &fake_home)
-        .env("LEAP_TOOLCHAIN", base)
-        .env_remove("LEAP_BUILD_CACHE")
-        .env_remove("LEAP_LEAN_PATH");
-    let log_path = work.join("startup.log");
-    let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log_path, None, |_| {})
-        .unwrap_or_else(|e| e.exit());
-    if !status.success() {
-        fail_with_log(&format!("bundle-programs: startup snapshot build ended with {status}"), &log_path);
-    }
+    toolchain_startup_snapshots(base, &fake_home).unwrap_or_else(|e| fail(&format!("bundle-programs: {e}")));
     let snap_src = fake_home.join(".cache/leap/snapshots");
     if snap_src.is_dir() {
         let snap_dst = out.join("snapshots");
@@ -9970,6 +9973,54 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     if startup_src.is_dir() {
         copy_bundled_dir(&startup_src, &out.join("startup"));
     }
+}
+
+/// The startup snapshot of the toolchain set `base` (its dependency snapshot, kernel image and `startup/` indices),
+/// made in the user's cache of the home `home` by a build of a module that imports `Init` alone over it.
+fn toolchain_startup_snapshots(base: &Path, home: &Path) -> Result<(), String> {
+    let temp = TempDir::try_new("leap-toolchain-snap")?;
+    let work = temp.path();
+    let write = |path: &Path, bytes: &[u8]| write_atomic(path, bytes).map_err(|e| format!("{}: {e}", path.display()));
+    let seed_file = work.join("StartupSeed.lean");
+    write(&seed_file, b"import Init\n")?;
+    let imp = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
+    let plan = serde_json::json!({
+        "targets": [],
+        "env": [],
+        "natives": [],
+        "modules": [{
+            "name": "Leap.StartupSeed",
+            "file": seed_file,
+            "package": null,
+            "module": false,
+            "imports": [imp("Init", false), imp("Init", true)],
+            "settings": [],
+            "precompile": false
+        }]
+    });
+    let plan_path = work.join("plan.json");
+    write(&plan_path, plan.to_string().as_bytes())?;
+    let build_out = work.join("build");
+    let mut build = Command::new(std::env::current_exe().map_err(|e| format!("this executable: {e}"))?);
+    own_build(&mut build);
+    build
+        .arg("build")
+        .arg("--plan")
+        .arg(&plan_path)
+        .arg(base)
+        .arg(&build_out)
+        .arg("--startup-only")
+        .arg("Leap.StartupSeed")
+        .env("HOME", home)
+        .env("LEAP_TOOLCHAIN", base)
+        .env_remove("LEAP_BUILD_CACHE")
+        .env_remove("LEAP_LEAN_PATH");
+    let log_path = work.join("startup.log");
+    let status = quiet_build_with_poll(build.stdin(Stdio::null()), &log_path, None, |_| {}).map_err(ProgramError::message)?;
+    if !status.success() {
+        return Err(error_with_log(&format!("the toolchain's startup snapshot: its build ended with {status}"), &log_path));
+    }
+    Ok(())
 }
 
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
@@ -10192,8 +10243,15 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
             return Ok(dir.join("set"));
         }
     }
+    build_program_set(&base_set, &dir, module, source, env)
+}
+
+fn build_program_set(
+    base_set: &crate::build::deps::DependencySet, dir: &Path, module: &str, source: &str, env: &[(&str, String)],
+) -> Result<PathBuf, ProgramError> {
+    let base = &base_set.dir;
     // Built in a unique staging directory beside its place and published atomically so a program's set exists only complete.
-    let work = crate::build::deps::sibling_temp(&dir, "tmp");
+    let work = crate::build::deps::sibling_temp(dir, "tmp");
     let mut cleanup = TempPath::new(work.clone());
     std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     let file = work.join(format!("{module}.lean"));
@@ -10226,9 +10284,9 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
         }
         return Err(error_with_log(&format!("leap's build of {module} failed"), &log).into());
     }
-    crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
-        Some(crate::build::deps::Layers::over(&base_set)))?;
-    publish_program_dir(&work, &dir)?;
+    crate::build::deps::DependencySet::write(&work.join("set"), base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"),
+        Some(crate::build::deps::Layers::over(base_set)))?;
+    publish_program_dir(&work, dir)?;
     Ok(dir.join("set"))
 }
 
@@ -11896,6 +11954,27 @@ mod tests {
         }
     }
 
+    /// The toolchain's startup snapshot made for a get (`toolchain_startup_snapshots`) where its temporary directory
+    /// cannot be made (TMPDIR a regular file): an error its caller takes, not an exit. Run in a process of its own, whose
+    /// environment it sets.
+    #[test]
+    fn a_toolchain_snapshot_without_its_work_directory_is_an_error() {
+        const CHILD: &str = "LEAP_TEST_TOOLCHAIN_SNAPSHOT_CHILD";
+        if std::env::var_os(CHILD).is_some() {
+            let e = super::toolchain_startup_snapshots(std::path::Path::new("/nonexistent-toolchain"), std::path::Path::new("/nonexistent-home")).unwrap_err();
+            assert!(e.contains("leap-toolchain-snap"), "{e}");
+            return;
+        }
+        let file = std::env::temp_dir().join(format!("leap-not-a-directory-{}", std::process::id()));
+        std::fs::write(&file, b"a file").unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "cli::tests::a_toolchain_snapshot_without_its_work_directory_is_an_error", "--nocapture"])
+            .env(CHILD, "1").env("TMPDIR", &file).output().unwrap();
+        let _ = std::fs::remove_file(&file);
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{}", String::from_utf8_lossy(&out.stdout));
+    }
+
     #[test]
     fn lake_messages() {
         let messages = "8:10-8:18: error(lean.unknownIdentifier): Unknown constant `Foo.test`\n9:0: info: f 10\n  (g 10) : Nat\n\
@@ -12777,7 +12856,7 @@ package dep
         let head = tmp.path().join("head.jsonl");
         let parse = tmp.path().join("parse.json");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = tmp.path().join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base = crate::build::deps::DependencySet::load(&base_dir);
@@ -12853,7 +12932,7 @@ package dep
         let head = tmp.path().join("head.jsonl");
         let parse = tmp.path().join("parse.json");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = tmp.path().join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base_set = crate::build::deps::DependencySet::load(&base_dir);
@@ -13052,7 +13131,7 @@ package dep
         let parse = root.join("parse.jsonl");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
 
         // Simulate an incomplete cached resolver entry left behind without `set/format`.
         let dir = root.join("resolver/abc123");
@@ -14041,7 +14120,7 @@ package dep
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -14215,7 +14294,7 @@ package dep
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");
@@ -14584,7 +14663,7 @@ package dep
         let held_legacy = state.join(format!("build-{dead_pid}-4"));
         std::fs::create_dir_all(held_legacy.join("lanes")).unwrap();
         let held_file = held_legacy.join("lanes/kernel-5.tmp.10000014.tmp");
-        let held_fd = std::fs::File::create(&held_file).unwrap();
+        let holder = crate::build::cache::tests::ChildFdHolder::open(&held_file);
 
         // 6. Symlink `build-<dead>-8` pointing outside `.lake/leap` (must never follow or delete target).
         let external = root.join("external-target");
@@ -14613,8 +14692,8 @@ package dep
         assert!(external.join("keep.txt").is_file(), "symlink target must not be touched");
         assert!(!abandoned_old.exists(), "abandoned build-old-* must be reclaimed");
 
-        // Closing the held fd allows the next sweep to reclaim `held_legacy`.
-        drop(held_fd);
+        // Once the child holding the fd exits and is reaped, the next sweep must reclaim `held_legacy`.
+        holder.release();
         super::sweep_abandoned_build_dirs_in(&state);
         assert!(!held_legacy.exists(), "released legacy build dir must be reclaimed");
 

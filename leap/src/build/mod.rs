@@ -29,6 +29,7 @@ pub(crate) mod par;
 pub(crate) mod partial;
 pub(crate) mod plan_cache;
 pub(crate) mod recovery;
+pub(crate) mod slim_image;
 pub(crate) mod toml_parse;
 pub(crate) mod toml_workspace;
 pub(crate) mod user_cache;

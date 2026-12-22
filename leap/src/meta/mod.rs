@@ -473,6 +473,10 @@ impl ErrMsg {
         self.0.structure = Some(data);
         self
     }
+    pub(crate) fn bind_structure(&mut self, data: crate::elab::lean_meta::StructuredMessage) {
+        self.0.structure = Some(data);
+        self.0.deferred = None;
+    }
     pub(crate) fn structure(&self) -> Option<&crate::elab::lean_meta::StructuredMessage> {
         self.0.structure.as_ref()
     }
@@ -1246,11 +1250,35 @@ fn empty_infer_memo() -> InferMemo {
 }
 
 pub(super) struct RealizationMemos {
-    pub(super) imv_memo: memo::ImvMemo,
-    pub(super) assign_epoch: u64,
-    pub(super) undo_epoch: u64,
-    pub(super) whnf_memo: WhnfMemo,
-    pub(super) infer_memo: InferMemo,
+    imv_memo: memo::ImvMemo,
+    assign_epoch: u64,
+    undo_epoch: u64,
+    whnf_memo: WhnfMemo,
+    infer_memo: InferMemo,
+}
+
+impl RealizationMemos {
+    /// Clear all evaluator memos and advance epochs before pooling so recycled tables never leak
+    /// answers across independent realizations or reader jobs.
+    pub(super) fn recycle(
+        mut imv_memo: memo::ImvMemo,
+        assign_epoch: u64,
+        delayed_wb_epoch: u64,
+        undo_epoch: u64,
+        mut whnf_memo: WhnfMemo,
+        mut infer_memo: InferMemo,
+    ) -> Self {
+        let imv_epoch = assign_epoch.wrapping_add(delayed_wb_epoch);
+        let (assign_epoch, undo_epoch) = if imv_epoch < u64::MAX - 1 && undo_epoch < u64::MAX - 1 {
+            (imv_epoch.max(assign_epoch) + 1, undo_epoch + 1)
+        } else {
+            (1, 1)
+        };
+        whnf_memo.clear();
+        infer_memo.clear();
+        imv_memo.clear(assign_epoch, undo_epoch);
+        Self { imv_memo, assign_epoch, undo_epoch, whnf_memo, infer_memo }
+    }
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -1771,8 +1799,9 @@ pub struct Meta {
     /// scope's local instances, module views).
     pub(crate) entries_version: u64,
     /// The tables of the last environment checkpoint, with what they depend on.
-    checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::rc::Rc<realize::Tables>)>>,
+    checkpoint_tables: std::cell::RefCell<Option<(realize::TablesKey, std::sync::Arc<realize::Tables>)>>,
     pub info: Info,
+    simp_entries: crate::info::SimpEntries,
     /// The version of the reducibility statuses (`Reducibility::version`) the reduction and instance caches hold
     /// results for.
     caches_red: u64,
@@ -1908,7 +1937,7 @@ pub struct Meta {
     pub active_ns: Vec<Name>,
     pub(crate) unification_hint_scope: crate::info::UnificationHintScopes,
     hint_index: unification_hint::Index,
-    pub(crate) hint_overlay: Option<Rc<unification_hint::Overlay>>,
+    pub(crate) hint_overlay: Option<std::sync::Arc<unification_hint::Overlay>>,
     /// Signature of `hint_overlay` (0 when `None`), validated by `XEntry` entries that consulted hints.
     pub(crate) overlay_hints_sig: u64,
     /// Active overlay reducibility changes and their hash (0 when empty), validated by `XEntry`.
@@ -1944,6 +1973,13 @@ pub struct Meta {
     /// Pre-compression expressions replaced only by Pass-1/direct path compression (`inst.rs`),
     /// tagged with `assign_epoch` when the compression ran.
     pub(super) compressed_from: FxHashMap<u32, smallvec::SmallVec<[(Expr, u64); 2]>>,
+    /// Active trail counts of `Undo::Reassign` and `Undo::LReassign` per metavariable ID,
+    /// maintained across push/restore so `instantiateMVars` can detect prior native compressions.
+    /// Cleared conservatively wherever `compressed_from` is cleared while `Undo::Reassign`/`LReassign`
+    /// entries remain on the trail: undo tolerates missing entries, and restoring across a clear may
+    /// leave the map empty for earlier reassignments (conservative misses only, never wrong values).
+    reassigned_m: FxHashMap<u32, u32>,
+    reassigned_l: FxHashMap<u32, u32>,
     /// Value of `assign_epoch` at the most recent universe-level metavariable change (assign, undo, reset, adopt).
     last_lassign_change: u64,
     /// Identity of the current metavariable state (parallel to `trail`, length `trail.len() + 1`):
@@ -2137,7 +2173,7 @@ impl Meta {
                 empty_infer_memo(),
             )
         } else if let Some(memos) = memos {
-            // Memos were cleared and their epochs advanced when `restore_realization` pooled them.
+            // Memos were cleared and their epochs advanced when `RealizationMemos::recycle` pooled them.
             (memos.imv_memo, memos.assign_epoch, memos.undo_epoch, memos.whnf_memo, memos.infer_memo)
         } else {
             (
@@ -2163,6 +2199,7 @@ impl Meta {
             env,
             caches_red,
             info,
+            simp_entries: Default::default(),
             fvars: vec![FVarDecl {
                 name: Name::ANON,
                 ty: Expr(0),
@@ -2267,6 +2304,8 @@ impl Meta {
             delayed_wb_prev: FxHashMap::default(),
             wb_prev_undo: Vec::new(),
             compressed_from: FxHashMap::default(),
+            reassigned_m: FxHashMap::default(),
+            reassigned_l: FxHashMap::default(),
             last_lassign_change: assign_epoch,
             state_ids: vec![1],
             next_state_id: 1,
@@ -2381,6 +2420,8 @@ impl Meta {
         self.delayed_wb_prev.clear();
         self.wb_prev_undo.clear();
         self.compressed_from.clear();
+        self.reassigned_m.clear();
+        self.reassigned_l.clear();
         self.undo_epoch += 1;
         self.undo_floors.clear();
         self.undo_floors.push((self.undo_epoch, 0));
@@ -2562,7 +2603,8 @@ impl Meta {
         if !self.aux.is_empty() && let Some(entry) = self.aux.entry(n) {
             return entry.get(self.exported_lookup).is_some();
         }
-        !self.is_hidden(n) && self.seen_form::<true>(n).is_some()
+        !self.is_hidden(n) && (self.seen_form::<true>(n).is_some()
+            || self.pending_nested(n, self.exported_lookup).is_some())
     }
 
     /// What [`Meta::find`] of `n` finds, decided without decoding it, noting the lookup as `find` does.
@@ -2613,9 +2655,34 @@ impl Meta {
             }
             return None;
         }
-        let (i, axiom) = self.seen_form::<KERNEL>(n)?;
-        self.note_find(n);
-        Some(Resolved::Indexed { i, axiom })
+        if let Some((i, axiom)) = self.seen_form::<KERNEL>(n) {
+            self.note_find(n);
+            return Some(Resolved::Indexed { i, axiom });
+        }
+        self.pending_nested(n, self.exported_lookup).map(Resolved::Aux)
+    }
+
+    /// Nested constants are part of the proof's installation. An earlier
+    /// command or a branch hiding that installation cannot see them.
+    pub(super) fn pending_nested(&self, n: Name, public: bool) -> Option<&crate::env::Const> {
+        if !self.env.has_pending_theorems() { return None; }
+        let public = public && self.is_export_module();
+        let (parent, i, realized) = if let Some((parent, i)) = self.env.proof_parent(&self.st, n, |p| self.branch_installation(p)) {
+            (parent, i, None)
+        } else {
+            let (parent, i, c) = self.env.proof_realization(n, public, |p| self.branch_installation(p))?;
+            (parent, i, Some(c))
+        };
+        if self.is_hidden(parent)
+            || self.seen_form::<false>(parent)?.0 != i
+            || public && realized.is_none() && !self.contains_public(parent)
+        {
+            return None;
+        }
+        let c = realized.or_else(|| self.env.nested_constant(&self.st, i, n, public))?;
+        if self.searching > 0 { self.searched_hidden.set(true); }
+        self.found.borrow_mut().aux = true;
+        Some(c)
     }
 
     #[inline(always)]
@@ -2660,7 +2727,9 @@ impl Meta {
             }
             return None;
         }
-        let (_, tag, _) = self.seen_form_with_kind::<false>(n)?;
+        let Some((_, tag, _)) = self.seen_form_with_kind::<false>(n) else {
+            return self.pending_nested(n, self.exported_lookup).map(|c| c.kind.tag());
+        };
         self.note_find(n);
         Some(tag)
     }
@@ -3807,6 +3876,8 @@ impl Meta {
         if self.massign[m as usize].is_some() {
             self.undo_epoch += 1;
             self.compressed_from.clear();
+            self.reassigned_m.clear();
+            self.reassigned_l.clear();
         } else {
             self.compressed_from.remove(&m);
         }
@@ -3847,6 +3918,8 @@ impl Meta {
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
                 self.compressed_from.clear();
+                self.reassigned_m.clear();
+                self.reassigned_l.clear();
                 self.massign[m as usize] = next;
                 self.massign_epoch[m as usize] = self.assign_epoch;
                 self.push_trail(Undo::SetAssignment(m, old, had_wb), true);
@@ -3878,6 +3951,22 @@ impl Meta {
     /// Replace an assignment by an equivalent one (path compression), preserving delayed write-back state.
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         self.reassign_with_wb(m, v, false, false);
+    }
+    /// Whether any expression metavariable has an active `Undo::Reassign` entry on the trail.
+    pub fn has_reassigned_mvars(&self) -> bool {
+        !self.reassigned_m.is_empty()
+    }
+    /// Whether any universe metavariable has an active `Undo::LReassign` entry on the trail.
+    pub fn has_reassigned_lmvars(&self) -> bool {
+        !self.reassigned_l.is_empty()
+    }
+    /// Whether expression metavariable `m` has an active `Undo::Reassign` entry on the trail.
+    pub fn is_reassigned_mvar(&self, m: u32) -> bool {
+        self.reassigned_m.contains_key(&m)
+    }
+    /// Whether universe metavariable `m` has an active `Undo::LReassign` entry on the trail.
+    pub fn is_reassigned_lmvar(&self, m: u32) -> bool {
+        self.reassigned_l.contains_key(&m)
     }
     /// Replace an assignment by its Pass-1/direct path-compressed equivalent (when `fvars_in_context`
     /// was a no-op), recording `old` as a valid pre-compression ancestor for `compressed_from_epoch`.
@@ -3911,6 +4000,7 @@ impl Meta {
         };
         self.massign[m as usize] = Some(v);
         self.massign_epoch[m as usize] = self.assign_epoch;
+        *self.reassigned_m.entry(m).or_insert(0) += 1;
         self.push_trail(Undo::Reassign(m, old, push_wb, pushed_cf), false);
         self.mark_m(m);
     }
@@ -3919,6 +4009,7 @@ impl Meta {
         let old = self.lassign[m as usize].unwrap();
         self.lassign.set(m as usize, Some(l));
         self.lassign_epoch[m as usize] = self.assign_epoch;
+        *self.reassigned_l.entry(m).or_insert(0) += 1;
         self.push_trail(Undo::LReassign(m, old), false);
         self.mark_l(m);
     }
@@ -3943,6 +4034,8 @@ impl Meta {
         if self.dassign.contains_key(&m) {
             self.undo_epoch += 1;
             self.compressed_from.clear();
+            self.reassigned_m.clear();
+            self.reassigned_l.clear();
         }
         self.assign_epoch += 1;
         let old = self.dassign.insert(m, Delayed { fvars, pending });
@@ -4050,6 +4143,8 @@ impl Meta {
         if old.is_some() {
             self.undo_epoch += 1;
             self.compressed_from.clear();
+            self.reassigned_m.clear();
+            self.reassigned_l.clear();
         }
         self.assign_epoch += 1;
         self.last_lassign_change = self.imv_epoch();
@@ -4478,6 +4573,12 @@ impl Meta {
                 Undo::Reassign(m, v, popped_wb, popped_cf) => {
                     self.massign[m as usize] = Some(v);
                     self.massign_epoch[m as usize] = self.assign_epoch;
+                    if let Some(c) = self.reassigned_m.get_mut(&m) {
+                        *c -= 1;
+                        if *c == 0 {
+                            self.reassigned_m.remove(&m);
+                        }
+                    }
                     if popped_wb
                         && let Some(vec) = self.delayed_wb_prev.get_mut(&m)
                     {
@@ -4510,6 +4611,12 @@ impl Meta {
                 Undo::LReassign(m, l) => {
                     self.lassign.set(m as usize, Some(l));
                     self.lassign_epoch[m as usize] = self.assign_epoch;
+                    if let Some(c) = self.reassigned_l.get_mut(&m) {
+                        *c -= 1;
+                        if *c == 0 {
+                            self.reassigned_l.remove(&m);
+                        }
+                    }
                     self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
@@ -4621,6 +4728,12 @@ impl Meta {
                 Undo::Reassign(m, v, popped_wb, popped_cf) => {
                     self.massign[m as usize] = Some(v);
                     self.massign_epoch[m as usize] = self.assign_epoch;
+                    if let Some(c) = self.reassigned_m.get_mut(&m) {
+                        *c -= 1;
+                        if *c == 0 {
+                            self.reassigned_m.remove(&m);
+                        }
+                    }
                     if popped_wb
                         && let Some(vec) = self.delayed_wb_prev.get_mut(&m)
                     {
@@ -4653,6 +4766,12 @@ impl Meta {
                 Undo::LReassign(m, l) => {
                     self.lassign.set(m as usize, Some(l));
                     self.lassign_epoch[m as usize] = self.assign_epoch;
+                    if let Some(c) = self.reassigned_l.get_mut(&m) {
+                        *c -= 1;
+                        if *c == 0 {
+                            self.reassigned_l.remove(&m);
+                        }
+                    }
                     self.last_lassign_change = self.imv_epoch();
                     self.mark_l(m);
                 }
@@ -5046,9 +5165,7 @@ impl Meta {
                 Some(v) => {
                     let v2 = self.instantiate_level(v);
                     if v2 != v {
-                        self.lassign.set(m as usize, Some(v2));
-                        self.push_trail(Undo::LReassign(m, v), false);
-                        self.mark_l(m);
+                        self.lreassign_pub(m, v2);
                     }
                     v2
                 }

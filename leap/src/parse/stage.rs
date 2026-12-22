@@ -23,7 +23,7 @@ use crate::parse::module::Kind;
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 pub fn main(args: &[String]) {
     let p = |i: usize| Path::new(&args[i]);
@@ -273,7 +273,7 @@ fn module(e: &mut Elab<Meta>, ps: &mut Parsers, export: &mut Export, project: &P
 /// Whether the parser state changed from `a` to `b` as stock's state changed (`ParseDump`'s delta `stock`, none
 /// for no change): the parsers each category gained and lost, the categories made, and the tokens stock added and
 /// removed; or the first difference.
-fn same_change(names: &crate::name::Names, a: &Rc<super::engine::Scope>, b: &Rc<super::engine::Scope>, stock: Option<&serde_json::Value>) -> Result<(), String> {
+fn same_change(names: &crate::name::Names, a: &Arc<super::engine::Scope>, b: &Arc<super::engine::Scope>, stock: Option<&serde_json::Value>) -> Result<(), String> {
     use std::collections::BTreeMap;
     use std::collections::BTreeSet;
     let name = |v: &serde_json::Value| -> String { v.as_array().map(|a| a.iter().map(|c| c.as_str().map_or_else(|| c.to_string(), str::to_string)).collect::<Vec<_>>().join(".")).unwrap_or_default() };
@@ -301,7 +301,7 @@ fn same_change(names: &crate::name::Names, a: &Rc<super::engine::Scope>, b: &Rc<
         }
     }
     let mut ours: Change = BTreeMap::new();
-    if !Rc::ptr_eq(a, b) {
+    if !Arc::ptr_eq(a, b) {
         for (c, cb) in &b.cats {
             let old = a.cats.get(c);
             let added: BTreeSet<String> = cb.decls.keys().filter(|d| old.is_none_or(|o| !o.decls.contains_key(*d))).map(|d| names.display(*d)).collect();

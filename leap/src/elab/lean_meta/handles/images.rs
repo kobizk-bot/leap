@@ -6,7 +6,7 @@ const CACHE_MASK: usize = CACHE_SIZE - 1;
 
 pub(super) struct ImageRanges {
     generation: usize,
-    startup_pack: Option<(usize, usize)>,
+    startup_pack: (usize, usize),
     exports: Vec<(usize, usize)>,
     ranges: Vec<(usize, usize)>,
     /// Last hit and miss `(lo, len)` intervals: `address.wrapping_sub(lo) < len` is a single branch.
@@ -23,7 +23,7 @@ impl Default for ImageRanges {
     fn default() -> Self {
         Self {
             generation: 0,
-            startup_pack: None,
+            startup_pack: (0, 0),
             exports: Vec::new(),
             ranges: Vec::new(),
             hit: (0, 0),
@@ -49,12 +49,13 @@ impl ImageRanges {
 
     pub(super) fn update(&mut self, images: &lean_rt::images::Images) {
         let generation = images.generation();
-        let pack = crate::elab::lean_meta::startup_pack_range();
+        let pack = crate::elab::lean_meta::startup_pack_range().unwrap_or_default();
         if self.generation == generation && self.startup_pack == pack { return; }
         self.ranges.clear();
         self.generation = images.mapped_ranges(&mut self.ranges);
         self.startup_pack = pack;
-        if let Some((begin, size)) = pack && size > 0 {
+        let (begin, size) = pack;
+        if size > 0 {
             let raw_end = begin.saturating_add(size);
             let end = if begin != 0 && begin & 4095 == 0 {
                 raw_end.checked_next_multiple_of(4096).unwrap_or(raw_end)
@@ -64,6 +65,13 @@ impl ImageRanges {
             self.ranges.push((begin, end));
         }
         self.sort_ranges();
+    }
+
+    /// The startup pack contains only immutable data. Test its address interval before
+    /// reading an object header, which can fault a cold page into each forked lane.
+    #[inline(always)]
+    pub(super) fn in_startup_pack(&self, address: usize) -> bool {
+        address.wrapping_sub(self.startup_pack.0) < self.startup_pack.1
     }
 
     /// A build module's published entry region contains only immutable serialized data.
@@ -162,6 +170,21 @@ mod tests {
         images.ranges.clear();
         images.ranges.extend(ranges);
         images.sort_ranges();
+    }
+
+    #[test]
+    fn startup_pack_membership_is_exact_and_independent_of_cached_gaps() {
+        let mut images = ImageRanges::default();
+        assert!(!images.in_startup_pack(0));
+        assert!(!images.in_startup_pack(usize::MAX));
+        images.startup_pack = (0x4000, 0x1234);
+        assert!(!images.in_startup_pack(0x3fff));
+        assert!(images.in_startup_pack(0x4000));
+        assert!(images.in_startup_pack(0x5233));
+        assert!(!images.in_startup_pack(0x5234));
+        assert!(!images.in_startup_pack(usize::MAX));
+        images.update(&lean_rt::images::Images::new(Vec::new()));
+        assert!(!images.in_startup_pack(0x4000));
     }
 
     #[test]

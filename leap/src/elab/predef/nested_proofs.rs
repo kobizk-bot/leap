@@ -307,7 +307,10 @@ impl<C: Core> Elab<C> {
         if infer_rfl {
             self.infer_defeq_attr(n, ty, value)?;
         }
-        self.module_aux_lemmas.push(super::super::AuxLemma { name: n, ty, private, defeq });
+        if !self.m.st_ref().ex.has_any_mvar(ty) && !self.m.st_ref().has_fvar(ty) {
+            let ty = self.m.st().persist(ty).expect("persistent auxiliary lemma type");
+            self.module_aux_lemmas.push(super::super::AuxLemma { name: n, ty, private, defeq });
+        }
         Ok(n)
     }
 

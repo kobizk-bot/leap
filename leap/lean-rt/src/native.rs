@@ -22,11 +22,33 @@ use crate::interp::{Host, Kind, Rt, Trap};
 use crate::obj::*;
 use std::hash::BuildHasher;
 
+/// Output path of the startup working-set capture for a release helper build.
+pub const BUNDLE_STARTUP_CAPTURE: &str = "LEAP_BUNDLE_STARTUP_CAPTURE";
+
 mod abi;
 pub use abi::*;
 
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
+/// Direct-mapped cache size for `image_ranges` lookups (power of two).
+const RANGE_CACHE_BITS: u32 = 12;
+const RANGE_CACHE_LEN: usize = 1 << RANGE_CACHE_BITS;
+/// Direct-mapped cache size for `(decl_addr -> image native)` lookups (power of two).
+const DECL_CACHE_BITS: u32 = 11;
+const DECL_CACHE_LEN: usize = 1 << DECL_CACHE_BITS;
+
+#[derive(Clone, Copy)]
+struct DeclCacheEntry {
+    decl_addr: usize,
+    module: u32,
+    /// 0 = empty, 1 = miss, 2 = hit (`has_params = false`), 3 = hit (`has_params = true`).
+    state: u8,
+    native: Option<NativeFn>,
+}
+
+impl DeclCacheEntry {
+    const EMPTY: Self = Self { decl_addr: 0, module: 0, state: 0, native: None };
+}
 
 
 /// The hash of a module's IR image: its `.ir` and `.ir.sig`, or its `.olean` for a module outside the module system
@@ -207,8 +229,16 @@ pub struct State {
     by_desc: rustc_hash::FxHashMap<usize, usize>,
     /// Sorted non-overlapping IR image address ranges of loaded image modules, for lazy `FunDesc` lookup.
     image_ranges: Vec<ImageRange>,
+    /// Direct-mapped cache of `partition_point(|r| r.end <= decl_addr)` indices in `image_ranges`
+    /// (`u16::MAX` = empty), turning both repeated module hits and non-native module gap misses into O(1) lookups.
+    range_cache: Box<[std::cell::Cell<u16>]>,
+    /// Direct-mapped cache of `lookup_image_native_at(decl_addr)` outcomes (both hits — including 0-arity
+    /// functions not cached in `entry_native` — and misses), cleared when new image ranges are loaded.
+    decl_cache: Box<[std::cell::Cell<DeclCacheEntry>]>,
     /// The modules by the address of their initialized table, for the module of a slot.
     by_table: std::collections::BTreeMap<usize, usize>,
+    /// Last-hit `(table_begin, table_end, module_idx)` for `slot_at`/`resolve_slot` (tables never move or shrink).
+    last_table: std::cell::Cell<(usize, usize, usize)>,
     /// Distinct `(prim_name, rule)` pairs already validated for this runtime.
     checked_prims: rustc_hash::FxHashSet<(&'static [u8], &'static [u8])>,
     pub trap: Option<Trap>,
@@ -258,6 +288,8 @@ impl State {
             file_name_ptr: std::cell::Cell::new(0),
             file_name_observed: std::cell::Cell::new(0),
             init_table: n_init_table::<H>,
+            array_set: n_array_set,
+            array_push: n_array_push,
         });
         Box::new(State {
             ctx,
@@ -266,7 +298,10 @@ impl State {
             modules: Vec::new(),
             by_desc: Default::default(),
             image_ranges: Vec::new(),
+            range_cache: (0..RANGE_CACHE_LEN).map(|_| std::cell::Cell::new(u16::MAX)).collect(),
+            decl_cache: (0..DECL_CACHE_LEN).map(|_| std::cell::Cell::new(DeclCacheEntry::EMPTY)).collect(),
             by_table: Default::default(),
+            last_table: std::cell::Cell::new((0, 0, 0)),
             checked_prims: Default::default(),
             trap: None,
             pending_named: Default::default(),
@@ -483,7 +518,9 @@ impl<H: Host> Rt<H> {
             first: modules.first().copied(),
             nslots,
             resolved_slots: None,
-            resolved_loaded: false,
+            // Capture the IR needed to resolve slots even when a previous run saved them
+            // beside the library. Saving still merges the slots learned by this build.
+            resolved_loaded: std::env::var_os(BUNDLE_STARTUP_CAPTURE).is_some(),
         });
         let mut new_ranges: Vec<(usize, usize)> = Vec::new();
         let mut decl_installed = 0usize;
@@ -544,7 +581,14 @@ impl<H: Host> Rt<H> {
             }
         }
         if !new_ranges.is_empty() {
-            self.native.as_mut().unwrap().image_ranges.sort_unstable_by_key(|r| r.begin);
+            let st = self.native.as_mut().unwrap();
+            st.image_ranges.sort_unstable_by_key(|r| r.begin);
+            for slot in st.range_cache.iter() {
+                slot.set(u16::MAX);
+            }
+            for slot in st.decl_cache.iter() {
+                slot.set(DeclCacheEntry::EMPTY);
+            }
             new_ranges.sort_unstable_by_key(|&(begin, _)| begin);
             self.reset_ir_entries_in_ranges(&new_ranges);
         }
@@ -559,19 +603,70 @@ impl<H: Host> Rt<H> {
     #[inline]
     pub(crate) fn lookup_image_native_at(&self, decl_addr: usize) -> Option<(usize, NativeFn, bool)> {
         let st = self.native.as_ref()?;
-        if st.image_ranges.is_empty() {
+        let ranges = &st.image_ranges;
+        if ranges.is_empty() {
             return None;
         }
-        let i = st.image_ranges.partition_point(|r| r.end <= decl_addr);
-        let r = st.image_ranges.get(i)?;
-        if decl_addr < r.begin {
-            return None;
+        let dslot = ((decl_addr as u64 >> 4).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - DECL_CACHE_BITS)) as usize;
+        let cached_decl = st.decl_cache[dslot].get();
+        if cached_decl.state != 0 && cached_decl.decl_addr == decl_addr {
+            return match cached_decl.state {
+                1 => None,
+                2 => Some((cached_decl.module as usize, cached_decl.native.unwrap(), false)),
+                _ => Some((cached_decl.module as usize, cached_decl.native.unwrap(), true)),
+            };
         }
-        let off = u32::try_from(decl_addr - r.begin).ok()?;
+        let slot = ((decl_addr as u64 >> 13).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - RANGE_CACHE_BITS)) as usize;
+        let cached = st.range_cache[slot].get() as usize;
+        let r = if cached != u16::MAX as usize
+            && cached < ranges.len()
+            && decl_addr >= ranges[cached].begin
+            && decl_addr < ranges[cached].end
+        {
+            &ranges[cached]
+        } else if cached != u16::MAX as usize
+            && cached <= ranges.len()
+            && (cached == ranges.len() || decl_addr < ranges[cached].begin)
+            && (cached == 0 || decl_addr >= ranges[cached - 1].end)
+        {
+            st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+            return None;
+        } else {
+            let i = ranges.partition_point(|r| r.end <= decl_addr);
+            if i < u16::MAX as usize {
+                st.range_cache[slot].set(i as u16);
+            }
+            let Some(r) = ranges.get(i) else {
+                st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+                return None;
+            };
+            if decl_addr < r.begin {
+                st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+                return None;
+            }
+            r
+        };
+        let Some(off) = u32::try_from(decl_addr - r.begin).ok() else {
+            st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+            return None;
+        };
         let funs = st.modules[r.module].desc.funs();
-        let j = funs.binary_search_by_key(&off, |fd| fd.decl).ok()?;
+        let Ok(j) = funs.binary_search_by_key(&off, |fd| fd.decl) else {
+            st.decl_cache[dslot].set(DeclCacheEntry { decl_addr, module: 0, state: 1, native: None });
+            return None;
+        };
         let fd = &funs[j];
-        Some((r.module, fd.native(), fd.nparams > 0))
+        let native = fd.native();
+        let has_params = fd.nparams > 0;
+        if let Ok(module) = u32::try_from(r.module) {
+            st.decl_cache[dslot].set(DeclCacheEntry {
+                decl_addr,
+                module,
+                state: if has_params { 3 } else { 2 },
+                native: Some(native),
+            });
+        }
+        Some((r.module, native, has_params))
     }
 
     /// Lazily initialize the per-thread call/literal table for the module described by `desc_addr` on first use.
@@ -758,10 +853,23 @@ impl<H: Host> Rt<H> {
     }
 
 
+    /// Resolve `(table_begin, module_idx)` for `slot`, using the 1-entry last-table cache before `by_table`.
+    #[inline]
+    fn table_of_slot(st: &State, slot: usize) -> (usize, usize) {
+        let (begin, end, m) = st.last_table.get();
+        if slot >= begin && slot < end {
+            return (begin, m);
+        }
+        let (&at, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
+        let table = st.modules[m].table.as_ref().expect("initialized module table");
+        st.last_table.set((at, at + 8 * table.len(), m));
+        (at, m)
+    }
+
     /// The module and slot word offset of the table word at `slot`.
     fn slot_at(&mut self, slot: usize) -> (&mut Module, usize) {
         let st = self.native.as_mut().expect("native state");
-        let (&at, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
+        let (at, m) = Self::table_of_slot(st, slot);
         let offset = slot - at;
         let table = st.modules[m].table.as_ref().expect("initialized module table");
         debug_assert!(offset % (8 * SLOT_WORDS) == 0 && offset < 8 * table.len());
@@ -774,7 +882,7 @@ impl<H: Host> Rt<H> {
         let f = match name {
             SlotName::Image(offset) => {
                 let st = self.native.as_ref().expect("native state");
-                let (_, &m) = st.by_table.range(..=slot).next_back().expect("a slot of a module's table");
+                let (_, m) = Self::table_of_slot(st, slot);
                 let name = st.modules[m].image_object(offset).downcast::<crate::views::Name>().expect("a slot's callee name");
                 match self.find_name(name) {
                     Some(f) => f,
@@ -814,14 +922,7 @@ impl<H: Host> Rt<H> {
 
     /// Look up a function by [`encode_name`]'s bytes without allocating a temporary `Name`.
     pub(crate) fn find_encoded(&self, bytes: &[u8]) -> Option<u32> {
-        let mut lean_hash = 1723u64;
-        for c in encoded_components(bytes).0 {
-            let k = match c {
-                crate::name::Comp::Str(s) => crate::name::string_hash(s.as_bytes()),
-                crate::name::Comp::Num(n) => n,
-            };
-            lean_hash = crate::name::mix_hash(lean_hash, k);
-        }
+        let lean_hash = encoded_name_hash(bytes);
         let hash = rustc_hash::FxBuildHasher.hash_one(lean_hash);
         self.find_hashed(hash, |candidate| encoded_is(bytes, candidate))
     }

@@ -526,7 +526,7 @@ pub(crate) fn write(st: &Store, cs: &[&Const], env: &Env) -> Vec<u8> {
                 value: w.expr(*value), hints: *hints, all: block_names(&mut w, all), partial: *partial,
             },
             Kind::Thm { value, all } => PreKind::Thm {
-                value_expr: env.thm_value(st, value), all: block_names(&mut w, all),
+                value_expr: env.thm_value(st, value).expect("completed theorem in artifact"), all: block_names(&mut w, all),
             },
             Kind::Opaque { value, all } => PreKind::Opaque {
                 value: w.expr(*value), all: block_names(&mut w, all),
@@ -1282,6 +1282,12 @@ impl<'a> ConstSection<'a> {
     pub(crate) fn const_type_and_flags(&self, idx: usize) -> (u32, u32) {
         let head = self.record_head(idx);
         (head.ty, head.flags)
+    }
+
+    /// Body node of a safe, non-partial definition, in this section's numbering.
+    pub(crate) fn definition_node(&self, idx: usize) -> Option<u32> {
+        let mut h = self.record_head(idx);
+        (h.flags & 0x3ff == 1).then(|| h.rest.u32())
     }
 
     /// Whether constant `idx` is a non-partial definition (`Kind::Def` with `!partial`).

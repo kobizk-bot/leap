@@ -736,7 +736,7 @@ impl<'a> Writer<'a> {
             }
             Kind::Thm { value, .. } => {
                 let expr = match self.env {
-                    Some(env) => env.thm_value(self.st, value),
+                    Some(env) => env.thm_value(self.st, value).expect("completed theorem in artifact"),
                     None => value.expect_ready(),
                 };
                 let value = self.expr(expr);

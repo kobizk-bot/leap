@@ -6,9 +6,7 @@ use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{MapPrefix, MapVec, Name, Names};
 use num_bigint::BigUint;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicU32, Ordering};
 mod index;
 
 /// The environment in which an inductive declaration installs the kernel's generated nested recursors.
@@ -48,56 +46,163 @@ impl Block {
     }
 }
 
-/// A theorem's proof term: either already interned in the store (`expr != u32::MAX`) or a lazy handle into a mapped
-/// module artifact (`source = (mapped_mod_idx, local_node_idx)`), decoded on first read.
-#[derive(Debug)]
-pub struct LazyExpr {
-    expr: AtomicU32,
-    source: (u32, u32),
+/// The proof of a theorem. An artifact node or a pending installation
+/// can have different expression IDs in different readers' stores.
+#[derive(Clone, Copy, Debug)]
+pub enum LazyExpr {
+    Ready(Expr),
+    Mapped { module: u32, node: u32 },
+    Pending(usize),
 }
 
-impl Clone for LazyExpr {
-    fn clone(&self) -> Self {
-        Self { expr: AtomicU32::new(self.expr.load(Ordering::Acquire)), source: self.source }
+/// A proof is relative to the store prefix at its signature. Completion
+/// never publishes an expression ID allocated after that prefix.
+#[derive(Clone, Default)]
+pub(crate) struct Proof(Arc<OnceLock<Attempt>>);
+
+pub(crate) struct ProofValue {
+    pub(crate) value: crate::branch_terms::BranchTerms,
+    pub(crate) nested: Option<Arc<crate::branch_terms::BranchDeclarations>>,
+}
+
+/// The owner can resume an effectful body using its original command
+/// version. Readers already in flight must leave before the write, so
+/// they only wait for the attempt and discard their speculative results.
+enum Attempt {
+    Complete(Option<ProofValue>),
+    Owner(OnceLock<Option<ProofValue>>),
+}
+
+pub(crate) struct ProofWriter(Proof);
+
+impl Proof {
+    pub(crate) fn channel() -> (Self, ProofWriter) {
+        let proof = Self::default();
+        (proof.clone(), ProofWriter(proof))
+    }
+
+    fn attempt(&self) -> &Attempt {
+        self.0.get().unwrap_or_else(|| lean_rt::interp::wait_for_command(|| self.0.wait()))
+    }
+
+    pub(crate) fn needs_owner(&self) -> bool {
+        matches!(self.attempt(), Attempt::Owner(value) if value.get().is_none())
+    }
+
+    pub(crate) fn finish_on_owner(&self, value: Option<ProofValue>) {
+        let Attempt::Owner(cell) = self.attempt() else { unreachable!("proof already completed") };
+        assert!(cell.set(value).is_ok(), "one owner per task");
+    }
+
+    /// Only a mutable command boundary can resume work. An immutable
+    /// probe sees the completed branch, never an unfinished owner's
+    /// value. Speculative readers leave on interruption before the owner
+    /// writes the cell and discard all observations of this attempt.
+    fn result(&self) -> Option<&ProofValue> {
+        match self.attempt() {
+            Attempt::Complete(value) => value.as_ref(),
+            Attempt::Owner(cell) => cell.get().and_then(Option::as_ref),
+        }
+    }
+
+    fn abandoned(&self) -> bool {
+        match self.0.get() {
+            Some(Attempt::Complete(value)) => value.is_none(),
+            Some(Attempt::Owner(cell)) => cell.get().is_some_and(Option::is_none),
+            None => false,
+        }
     }
 }
 
+impl ProofWriter {
+    pub(crate) fn finish(self, value: Option<ProofValue>) {
+        assert!(self.0.0.set(Attempt::Complete(value)).is_ok(), "one completion per proof");
+    }
+
+    pub(crate) fn request_owner(self) {
+        assert!(self.0.0.set(Attempt::Owner(OnceLock::new())).is_ok(), "one attempt per proof");
+    }
+}
+
+impl Drop for ProofWriter {
+    fn drop(&mut self) {
+        // Cancellation and a disconnected worker release every waiter.
+        let _ = self.0.0.set(Attempt::Complete(None));
+    }
+}
+
+/// Full declaration lookups can expose a matcher or auxiliary lemma
+/// before the command has reached the front of the kernel queue.
+struct NestedConstant {
+    constant: Const,
+    exported: crate::modules::Exported,
+    axiom: OnceLock<Box<Const>>,
+}
+
+impl NestedConstant {
+    fn get(&self, public: bool) -> Option<&Const> {
+        use crate::modules::Exported;
+        match (public, self.exported) {
+            (true, Exported::Absent) => None,
+            (true, Exported::Axiom) => Some(self.axiom.get_or_init(|| Box::new(self.constant.exported_axiom()))),
+            _ => Some(&self.constant),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ProofView {
+    nested: OnceLock<Vec<NestedConstant>>,
+    realizations: OnceLock<Vec<NestedConstant>>,
+}
+
+struct PendingTheorem {
+    signature: Const,
+    proof: Proof,
+}
+
+type PendingTheorems = im::HashMap<usize, Arc<PendingTheorem>, rustc_hash::FxBuildHasher>;
+
 impl From<Expr> for LazyExpr {
     #[inline]
-    fn from(e: Expr) -> Self { Self::ready(e) }
+    fn from(e: Expr) -> Self { Self::Ready(e) }
 }
 
 impl LazyExpr {
     #[inline]
-    pub fn ready(e: Expr) -> Self {
-        Self { expr: AtomicU32::new(e.0), source: (u32::MAX, 0) }
-    }
+    pub fn ready(e: Expr) -> Self { Self::Ready(e) }
     #[inline]
-    pub fn lazy(module: u32, node: u32) -> Self {
-        Self { expr: AtomicU32::new(u32::MAX), source: (module, node) }
-    }
+    pub fn lazy(module: u32, node: u32) -> Self { Self::Mapped { module, node } }
+
     #[inline]
     pub fn get_ready(&self) -> Option<Expr> {
-        let e = self.expr.load(Ordering::Acquire);
-        (e != u32::MAX).then_some(Expr(e))
+        match *self {
+            Self::Ready(e) => Some(e),
+            Self::Mapped { .. } | Self::Pending(_) => None,
+        }
     }
+
     #[inline]
     pub fn expect_ready(&self) -> Expr {
-        self.get_ready().expect("lazy theorem proof not materialized")
+        self.get_ready().expect("expected an eager theorem proof")
     }
+
     #[inline]
     pub fn source(&self) -> Option<(u32, u32)> {
-        (self.source.0 != u32::MAX).then_some(self.source)
+        match *self {
+            Self::Ready(_) | Self::Pending(_) => None,
+            Self::Mapped { module, node } => Some((module, node)),
+        }
     }
-    #[inline]
-    pub(crate) fn set(&self, e: Expr) {
-        self.expr.store(e.0, Ordering::Release);
-    }
+
     /// Identity for caching without forcing lazy proof decoding.
     #[inline]
     pub fn identity(&self) -> (u32, u32) {
-        let e = self.expr.load(Ordering::Acquire);
-        if e != u32::MAX { (e, u32::MAX) } else { self.source }
+        match *self {
+            Self::Ready(e) => (e.0, u32::MAX),
+            Self::Pending(i) => (u32::MAX, u32::try_from(i).expect("constant index")),
+            Self::Mapped { module, node } => (module, node),
+        }
     }
 }
 
@@ -155,18 +260,17 @@ impl Const {
     pub fn has_value(&self) -> bool {
         matches!(self.kind, Kind::Def { .. } | Kind::Thm { .. } | Kind::Opaque { .. })
     }
-    /// The constant's value when it is already materialized (always `Some` for `Def`/`Opaque`, and for `Thm` whose
-    /// proof has been decoded or elaborated locally; `None` for lazy unmaterialized theorems and valueless kinds).
+    /// The value stored directly in the constant. Artifact-backed theorems
+    /// carry a source instead and resolve through [`Env::thm_value`].
     #[inline]
-    pub fn value_if_ready(&self) -> Option<Expr> {
+    pub fn eager_value(&self) -> Option<Expr> {
         match &self.kind {
             Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
             Kind::Thm { value, .. } => value.get_ready(),
             _ => None,
         }
     }
-    /// The constant's value, panicking if called on an unmaterialized lazy theorem (use `Env::value` when the constant
-    /// may be a lazy imported theorem).
+    /// The value of an eager constant. Use [`Env::value`] for imported theorems.
     #[inline]
     pub fn ready_value(&self) -> Option<Expr> {
         match &self.kind {
@@ -242,7 +346,53 @@ pub struct Store {
     pub aliased_root_events: Vec<(u64, u32)>,
 }
 
+/// Lasting names, universe levels and terms of one command. A reader starts
+/// with these exact IDs, empty traversal caches and no declaration-local aliases.
+pub(crate) struct PublishedStore {
+    names: crate::name::PublishedNames,
+    levels: crate::level::PublishedLevels,
+    expressions: crate::expr::PublishedExpressions,
+}
+
+/// Reserved space for one reader's private suffix, independent of any prefix.
+#[derive(Default)]
+pub(crate) struct ReaderBuffers {
+    names: crate::name::NameBuffers,
+    levels: crate::level::LevelBuffers,
+    expressions: crate::expr::ExprBuffers,
+}
+
+impl PublishedStore {
+    pub(crate) fn branch(self, buffers: ReaderBuffers) -> Store {
+        Store::from_parts(self.names.branch(buffers.names), self.levels.branch(buffers.levels),
+            self.expressions.branch(buffers.expressions))
+    }
+}
+
 impl Store {
+    pub(crate) fn into_buffers(self) -> ReaderBuffers {
+        ReaderBuffers {
+            names: self.names.into_buffers(),
+            levels: self.lv.into_buffers(),
+            expressions: self.ex.into_buffers(),
+        }
+    }
+}
+
+impl Store {
+    pub(crate) fn publish(&self) -> PublishedStore {
+        PublishedStore {
+            names: self.names.publish(), levels: self.lv.publish(), expressions: self.ex.publish(),
+        }
+    }
+
+    fn from_parts(names: Names, lv: LevelStore, ex: Exprs) -> Self {
+        Self {
+            names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(),
+            fvar_alias_ver: 0, aliased_root_events: Vec::new(),
+        }
+    }
+
     /// Mark the terms and levels made so far as lasting (the declarations' are made after, and `rewind` forgets
     /// them), and make every closed term and level from now on in the persistent segment
     /// ([`Exprs::persist_closed`], [`LevelStore::persist_closed`]).
@@ -324,7 +474,7 @@ impl Store {
     /// A store with no names, levels or terms beyond the ones every store has.
     pub fn empty() -> Store {
         let ex = crate::expr::Exprs::new(crate::expr::Base::default(), Vec::new(), Vec::new(), Vec::new());
-        Store { names: crate::name::Names::new(), lv: crate::level::LevelStore::new(), ex, pool: Default::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0, aliased_root_events: Vec::new() }
+        Self::from_parts(Names::new(), LevelStore::new(), ex)
     }
 }
 
@@ -672,7 +822,7 @@ impl ImportedConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_value(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
+    fn decode_value(&self, i: usize, mapped: &[Arc<MappedModule>], st: &Store, lane_memos: &LaneMemos) -> Const {
         match &self.lazy {
             Some(l) => {
                 let meta = l.get(i);
@@ -680,11 +830,6 @@ impl ImportedConstants {
             }
             None => read_const::<true>(&mut R(self.bytes, self.starts[i])),
         }
-    }
-
-    #[inline]
-    fn get_with(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
-        self.decoded_slot(i).get_or_init(|| Box::new(self.decode_value(i, mapped, st, None)))
     }
 
     #[inline]
@@ -840,10 +985,11 @@ impl ConstantDemand {
         }
     }
 }
-
-/// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
+/// Per-runtime decoding tables, indexed by mapped module position.
 type LaneMemos = std::cell::RefCell<rustc_hash::FxHashMap<u32, Box<crate::build::const_section::DecodeMemo>>>;
 
+/// A mapped artifact's shared `Section::Constants`. Each runtime decodes
+/// its rows into its own store, with the same IDs for the inherited prefix.
 pub struct MappedModule {
     /// The artifact's file, and where its `Section::Constants` lies in it.
     path: std::path::PathBuf,
@@ -858,8 +1004,6 @@ pub struct MappedModule {
     artifact: crate::artifact::Hash,
     /// Compact process-wide id for `artifact` (shared with lazy expression roots).
     artifact_id: u32,
-    /// Per-module decode memo in this process (lane), allocated on first constant decode.
-    memo: std::cell::RefCell<Option<Box<crate::build::const_section::DecodeMemo>>>,
 }
 
 /// Map `Section::Constants` (`offset..offset+len`) of the artifact `artifact` at `path` with `MADV_RANDOM`, so that
@@ -904,7 +1048,6 @@ impl MappedModule {
             completed: OnceLock::new(),
             artifact,
             artifact_id: intern_artifact(artifact),
-            memo: std::cell::RefCell::new(None),
         }
     }
 
@@ -984,22 +1127,16 @@ impl MappedModule {
     fn with_memo<R>(
         &self,
         mod_idx: u32,
-        lane_memos: Option<&LaneMemos>,
+        lane_memos: &LaneMemos,
         f: impl FnOnce(&mut crate::build::const_section::DecodeMemo) -> R,
     ) -> R {
-        if let Some(map) = lane_memos {
-            let mut map = map.borrow_mut();
-            let memo = map.entry(mod_idx).or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-            return f(memo);
-        }
-        let mut guard = self.memo.borrow_mut();
-        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
-        f(memo)
+        let mut map = lane_memos.borrow_mut();
+        f(map.entry(mod_idx).or_default())
     }
 
     /// Constant `const_idx` with its definition's or opaque's value left to its node, and unless `typed` its type too
     /// ([`crate::build::const_section::ConstSection::decode_const_shell`]): nothing of it is kept here.
-    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store, lane_memos: Option<&LaneMemos>) -> (Const, Option<u32>) {
+    fn decode_const_shell(&self, mod_idx: u32, const_idx: u32, typed: bool, st: &Store, lane_memos: &LaneMemos) -> (Const, Option<u32>) {
         let sec = self.section();
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
@@ -1008,7 +1145,7 @@ impl MappedModule {
     }
 
     /// Constant `const_idx` without decoding its type or definition/opaque value, returning their artifact node ids.
-    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> (Const, u32, Option<u32>) {
+    fn decode_lazy_shell(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: &LaneMemos) -> (Const, u32, Option<u32>) {
         let sec = self.section();
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
@@ -1016,7 +1153,7 @@ impl MappedModule {
         })
     }
 
-    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
+    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store, lane_memos: &LaneMemos) -> Const {
         let sec = self.section();
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
@@ -1024,7 +1161,7 @@ impl MappedModule {
         })
     }
 
-    fn decode_expr(&self, mod_idx: u32, node_idx: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> Expr {
+    fn decode_expr(&self, mod_idx: u32, node_idx: u32, st: &Store, lane_memos: &LaneMemos) -> Expr {
         let sec = self.section_with(node_idx, st);
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
@@ -1032,7 +1169,7 @@ impl MappedModule {
         })
     }
 
-    fn decode_wf(&self, mod_idx: u32, wf_idx: u32, module: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> WfEqnInfo {
+    fn decode_wf(&self, mod_idx: u32, wf_idx: u32, module: u32, st: &Store, lane_memos: &LaneMemos) -> WfEqnInfo {
         let sec = self.section();
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
@@ -1040,7 +1177,7 @@ impl MappedModule {
         })
     }
 
-    fn decode_structural(&self, mod_idx: u32, struct_idx: u32, module: u32, st: &Store, lane_memos: Option<&LaneMemos>) -> StructuralEqnInfo {
+    fn decode_structural(&self, mod_idx: u32, struct_idx: u32, module: u32, st: &Store, lane_memos: &LaneMemos) -> StructuralEqnInfo {
         let sec = self.section();
         self.with_memo(mod_idx, lane_memos, |memo| {
             let mut sink = crate::build::const_section::SharedStoreSink { st };
@@ -1093,7 +1230,6 @@ impl ConstantPrefix {
     }
 }
 
-const LOCAL_META_CHUNK: usize = 4096;
 const LOCAL_META_MOD_MASK: u32 = 0x00FF_FFFF;
 const LOCAL_META_EAGER_MOD: u32 = LOCAL_META_MOD_MASK;
 const LOCAL_META_WIDE_LPARAMS: u32 = 0xFF;
@@ -1129,47 +1265,116 @@ impl LocalMeta {
     }
 }
 
+/// An append-only journal shared at a command boundary. A reader can
+/// append a private suffix and use the same positions for inherited rows.
+struct Journal<T: Copy> {
+    prefix: Option<MapPrefix<T>>,
+    local: MapVec<T>,
+}
+
+impl<T: Copy> Default for Journal<T> {
+    fn default() -> Self { Self { prefix: None, local: MapVec::default() } }
+}
+
+impl<T: Copy> Journal<T> {
+    fn branch(prefix: MapPrefix<T>) -> Self {
+        Self { prefix: Some(prefix), local: MapVec::default() }
+    }
+
+    fn publish(&self) -> MapPrefix<T> {
+        assert!(self.prefix.is_none(), "only the command owner publishes a journal");
+        self.local.publish_prefix(self.local.len())
+    }
+
+    #[inline]
+    fn start(&self) -> usize {
+        self.prefix.as_ref().map_or(0, |p| p.as_slice().len())
+    }
+
+    fn len(&self) -> usize { self.start() + self.local.len() }
+
+    fn push(&mut self, row: T) { self.local.push(row); }
+}
+
+impl<T: Copy> std::ops::Index<usize> for Journal<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, mut i: usize) -> &T {
+        if let Some(prefix) = &self.prefix {
+            if let Some(row) = prefix.as_slice().get(i) { return row; }
+            i -= prefix.as_slice().len();
+        }
+        &self.local[i]
+    }
+}
+
+struct PublishedLocal {
+    pending: PendingTheorems,
+    constants: ConstantPrefix,
+    meta: MapPrefix<LocalMeta>,
+    wide_lparams: crate::shared::Shared<rustc_hash::FxHashMap<usize, u32>>,
+}
+
 #[derive(Default)]
 struct LocalConstants {
-    prefix: ConstantPrefix,
-    /// Fixed-size chunks of packed 12-byte `LocalMeta` records (eliminates doubling slack).
-    meta_chunks: Vec<Vec<LocalMeta>>,
-    wide_lparams: rustc_hash::FxHashMap<usize, u32>,
+    pending: PendingTheorems,
+    // These terms have been interned in this store. An older version on
+    // another runtime decodes the same relative packet in its own store.
+    views: rustc_hash::FxHashMap<usize, ProofView>,
+    inherited: ConstantPrefix,
+    own: ConstantPrefix,
+    meta: Journal<LocalMeta>,
+    wide_lparams: crate::shared::Shared<rustc_hash::FxHashMap<usize, u32>>,
 }
 
 impl LocalConstants {
-    fn reserve_slot(&mut self) -> usize {
-        let index = self.prefix.len;
-        if index % CONSTANT_CHUNK == 0 {
-            Arc::make_mut(&mut self.prefix.chunks).push(OnceLock::new());
+    fn publish(&self) -> PublishedLocal {
+        PublishedLocal { pending: self.pending.clone(), constants: self.own.clone(), meta: self.meta.publish(), wide_lparams: self.wide_lparams.clone() }
+    }
+
+    fn branch(view: PublishedLocal) -> Self {
+        Self {
+            views: view.pending.keys().map(|&i| (i, ProofView::default())).collect(),
+            pending: view.pending, inherited: view.constants, own: ConstantPrefix::default(),
+            meta: Journal::branch(view.meta), wide_lparams: view.wide_lparams,
         }
-        self.prefix.len += 1;
-        index
+    }
+
+    fn reserve_slot(&mut self) -> usize {
+        let index = self.own.len;
+        if index % CONSTANT_CHUNK == 0 {
+            Arc::make_mut(&mut self.own.chunks).push(OnceLock::new());
+        }
+        self.own.len += 1;
+        self.inherited.len + index
     }
 
     #[inline]
     fn push_meta(&mut self, index: usize, name: Name, mod_idx: u32, const_idx: u32, lparams: u32) {
         let (meta, wide) = LocalMeta::new(name, mod_idx, const_idx, lparams);
-        if wide {
-            self.wide_lparams.insert(index, lparams);
-        }
-        if index % LOCAL_META_CHUNK == 0 {
-            self.meta_chunks.push(Vec::new());
-        }
-        self.meta_chunks[index / LOCAL_META_CHUNK].push(meta);
+        if wide { self.wide_lparams.insert(index, lparams); }
+        debug_assert_eq!(index, self.meta.len());
+        self.meta.push(meta);
     }
 
     #[inline]
-    fn meta_at(&self, index: usize) -> LocalMeta {
-        self.meta_chunks[index / LOCAL_META_CHUNK][index % LOCAL_META_CHUNK]
+    fn meta_at(&self, index: usize) -> LocalMeta { self.meta[index] }
+
+    fn own_slot(&self, index: usize) -> &OnceLock<Box<Const>> {
+        self.own.slot(index - self.inherited.len)
     }
 
-    fn push(&mut self, constant: Const) {
+    fn push(&mut self, constant: Const, proof: Option<Proof>) {
         let name = constant.name;
         let lparams = constant.lparams.len() as u32;
         let index = self.reserve_slot();
         self.push_meta(index, name, LOCAL_META_EAGER_MOD, 0, lparams);
-        self.prefix.slot(index).set(Box::new(constant)).expect("a new constant position");
+        if let Some(proof) = proof {
+            self.views.insert(index, ProofView::default());
+            self.pending.insert(index, Arc::new(PendingTheorem { signature: constant, proof }));
+        } else {
+            self.own_slot(index).set(Box::new(constant)).expect("a new constant position");
+        }
     }
 
     fn push_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) {
@@ -1179,7 +1384,7 @@ impl LocalConstants {
     }
 
     #[inline]
-    fn len(&self) -> usize { self.prefix.len }
+    fn len(&self) -> usize { self.inherited.len + self.own.len }
 
     #[inline]
     fn name_at(&self, index: usize) -> Name { self.meta_at(index).name }
@@ -1196,43 +1401,33 @@ impl LocalConstants {
 
     #[inline]
     fn get_if_decoded(&self, index: usize) -> Option<&Const> {
-        self.prefix.get_slot(index)?.get().map(Box::as_ref)
+        // An older version must keep its own view even after the owner
+        // fills the slot with a term outside the older store prefix.
+        if !self.pending.is_empty() && let Some(p) = self.pending.get(&index) {
+            return Some(&p.signature);
+        }
+        let slot = if index < self.inherited.len {
+            self.inherited.get_slot(index)
+        } else {
+            self.own.get_slot(index - self.inherited.len)
+        };
+        slot?.get().map(Box::as_ref)
     }
 
     #[cold]
     #[inline(never)]
-    fn decode_value(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store, lane_memos: Option<&LaneMemos>) -> Const {
+    fn decode_value(&self, index: usize, mapped: &[Arc<MappedModule>], st: &Store, lane_memos: &LaneMemos) -> Const {
         let (mod_idx, const_idx) = self.meta_at(index).source();
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
         mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, lane_memos)
     }
 
-    #[inline]
-    fn at(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
-        let slot = self.prefix.slot(index);
-        if let Some(c) = slot.get() {
-            return c;
-        }
-        self.decode_lazy(index, slot, mapped, st)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
-        let (mod_idx, const_idx) = self.meta_at(index).source();
-        assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
-        slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, None))).as_ref()
-    }
-
-    fn iter<'a>(&'a self, mapped: &'a [Rc<MappedModule>], st: &'a Store) -> impl Iterator<Item = &'a Const> {
-        (0..self.len()).map(move |i| self.at(i, mapped, st))
-    }
 }
 
 impl FromIterator<Const> for LocalConstants {
     fn from_iter<T: IntoIterator<Item = Const>>(constants: T) -> Self {
         let mut out = Self::default();
-        for constant in constants { out.push(constant); }
+        for constant in constants { out.push(constant, None); }
         out
     }
 }
@@ -1254,8 +1449,8 @@ enum IndexBase {
 
 /// Declaration records and name visibility at one environment boundary.
 pub(crate) struct PublishedConstants {
-    imported: Arc<ImportedConstants>,
-    local: ConstantPrefix,
+    tables: ConstantTables,
+    local: PublishedLocal,
     base: Arc<IndexBase>,
     revisions: MapPrefix<ConstantRevision>,
     revision: usize,
@@ -1282,11 +1477,6 @@ impl ConstantReader {
         self.revision = view.revision;
     }
 
-    pub(crate) fn find(&self, name: Name) -> Option<usize> {
-        let position = *self.index.as_slice().get(name.0 as usize)?;
-        (position != u32::MAX).then_some(position as usize)
-    }
-
     fn write(index: &mut MapVec<u32>, name: Name, value: u32) {
         let position = name.0 as usize;
         while index.len() <= position { index.push(u32::MAX); }
@@ -1295,13 +1485,29 @@ impl ConstantReader {
 }
 
 impl PublishedConstants {
-    pub(crate) fn reader(&self) -> ConstantReader {
+    /// Only the selected name index is mutable at checkout. Reuse its
+    /// file-backed mapping and walk the difference between adjacent versions.
+    pub(crate) fn branch(self, cursor: &mut Option<ConstantReader>) -> Env {
+        let reader = match cursor.take() {
+            Some(mut r) if Arc::ptr_eq(&r.base, &self.base) => {
+                r.select(&self);
+                r
+            }
+            _ => self.reader(),
+        };
+        let mut env = Env::from_parts(self.tables, LocalConstants::branch(self.local),
+            reader.index, self.base, Journal::branch(self.revisions), self.revision);
+        env.private_decodes();
+        env
+    }
+
+    fn reader(&self) -> ConstantReader {
         let index = match self.base.as_ref() {
             IndexBase::File(file) => MapVec::from_file(file),
             IndexBase::Constants(count) => {
                 let mut index = MapVec::default();
                 for position in 0..*count {
-                    ConstantReader::write(&mut index, self.local.at(position).name, position as u32);
+                    ConstantReader::write(&mut index, self.local.constants.at(position).name, position as u32);
                 }
                 index
             }
@@ -1313,12 +1519,6 @@ impl PublishedConstants {
         reader
     }
 
-    pub(crate) fn at(&self, index: usize) -> Option<&Const> {
-        let imported = self.imported.len();
-        if index < imported { return Some(self.imported.get(index)); }
-        let local = index - imported;
-        (local < self.local.len).then(|| self.local.at(local))
-    }
 }
 
 /// Append-only per-lane side cache for lazily decoded entries, avoiding writes into inherited zygote
@@ -1409,38 +1609,48 @@ impl<V> LaneSlotCache<V> {
     }
 }
 
-pub struct Env {
+/// The command's installation metadata. Lazy rows refer to mapped bytes.
+/// Decoded cells for later reads live in the runtime's private side caches.
+#[derive(Clone, Default)]
+pub struct ConstantTables {
     imported: Arc<ImportedConstants>,
-    consts: LocalConstants,
     /// Mapped artifact `Section::Constants` backing lazy constants, `wf`, `structural`, and theorem proofs.
-    mapped: Vec<Rc<MappedModule>>,
-    /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
-    /// [`Env::push`] adds.
-    index: MapVec<u32>,
-    index_base: Arc<IndexBase>,
+    mapped: crate::shared::Shared<Vec<Arc<MappedModule>>>,
     /// The functions defined by well-founded recursion, outside the constant index.
     pub wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, WfEqnInfo>>,
     pub structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, StructuralEqnInfo>>,
     /// Lazy artifact-backed `wf` and `structural` entries, decoded on first lookup.
     pub wf_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyWf>>,
     pub structural_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyStructural>>,
+    /// Every constant of a name that modules outside each other's import closures both define (Lean allows that),
+    /// in the order they were added; the index has the one the current module sees.
+    repeated: crate::shared::Shared<rustc_hash::FxHashMap<Name, Vec<u32>>>,
+    /// Local installations kept by the kernel but absent from the declaring module's elaboration environment.
+    kernel_only: crate::shared::Shared<rustc_hash::FxHashSet<usize>>,
+    /// Local installations of asynchronous theorems whose signature was committed and whose `commitConst` was never
+    /// reached: the elaborator has their signature, Lean's `find?` its fallback constant, the kernel nothing.
+    commit_abandoned: crate::shared::Shared<rustc_hash::FxHashSet<usize>>,
+}
+
+pub struct Env {
+    pub tables: ConstantTables,
+    /// The immutable version selected on checkout. Returning the index first
+    /// rolls back every private change to this position.
+    reader_revision: usize,
+    consts: LocalConstants,
+    /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
+    /// [`Env::push`] adds.
+    index: MapVec<u32>,
+    index_base: Arc<IndexBase>,
     /// Per-lane side caches enabled after `fork()` so lazy decodes never CoW inherited zygote slot arrays.
     lane_decoded: Option<LaneSlotCache<Const>>,
-    lane_memos: Option<LaneMemos>,
+    lane_memos: LaneMemos,
     lane_wf: Option<LaneCache<Name, WfEqnInfo>>,
     lane_structural: Option<LaneCache<Name, StructuralEqnInfo>>,
-    revisions: MapVec<ConstantRevision>,
+    revisions: Journal<ConstantRevision>,
     revision: usize,
     /// The latest walk [`Env::enter`] took, which the next entry with the same revisions takes again.
     last_walk: Option<Walk>,
-    /// Every constant of a name that modules outside each other's import closures both define (Lean allows that),
-    /// in the order they were added; the index has the one the current module sees.
-    repeated: rustc_hash::FxHashMap<Name, Vec<u32>>,
-    /// Local installations kept by the kernel but absent from the declaring module's elaboration environment.
-    kernel_only: rustc_hash::FxHashSet<usize>,
-    /// Local installations of asynchronous theorems whose signature was committed and whose `commitConst` was never
-    /// reached: the elaborator has their signature, Lean's `find?` its fallback constant, the kernel nothing.
-    commit_abandoned: rustc_hash::FxHashSet<usize>,
 }
 
 impl Env {
@@ -1448,18 +1658,15 @@ impl Env {
     /// the local constants, and in the lane's own cache; and the bytes of one.
     /// Drop per-module constant decode memos (e.g. after single-module parser startup).
     pub fn clear_decode_memos(&self) {
-        for m in &self.mapped {
-            *m.memo.borrow_mut() = None;
-        }
-        if let Some(lane_memos) = &self.lane_memos {
-            lane_memos.borrow_mut().clear();
-        }
+        self.lane_memos.borrow_mut().clear();
     }
 
     pub fn census_decoded(&self) -> ([usize; 3], usize) {
-        let imported = self.imported.decoded_count();
-        let local = self.consts.prefix.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(self.consts.prefix.len)
-            .filter(|c| c.get().is_some()).count();
+        let imported = self.tables.imported.decoded_count();
+        let local = [&self.consts.inherited, &self.consts.own].into_iter().map(|slots| {
+            slots.chunks.iter().flat_map(|c| c.get().into_iter().flat_map(|c| c.iter())).take(slots.len)
+                .filter(|c| c.get().is_some()).count()
+        }).sum();
         let lane = self.lane_decoded.as_ref().map_or(0, |l| l.filled.get());
         ([imported, local, lane], std::mem::size_of::<Const>())
     }
@@ -1479,76 +1686,85 @@ impl Env {
             index.set(c.name.0 as usize, i as u32);
         }
         let index_base = Arc::new(IndexBase::Constants(consts.len()));
-        Env { imported: Arc::default(), consts: consts.into_iter().collect(), mapped: Vec::new(), index, index_base,
-            wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
-            structural_lazy: Default::default(), lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None,
-            revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
-            kernel_only: Default::default(), commit_abandoned: Default::default() }
+        Self::from_parts(ConstantTables { repeated: repeated.into(), ..Default::default() },
+            consts.into_iter().collect(), index, index_base, Journal::default(), 0)
+    }
+
+    fn from_parts(tables: ConstantTables, consts: LocalConstants, index: MapVec<u32>, index_base: Arc<IndexBase>,
+        revisions: Journal<ConstantRevision>, revision: usize) -> Self {
+        Self {
+            tables, consts, index, index_base, revisions, revision, reader_revision: revision, last_walk: None,
+            lane_decoded: None, lane_memos: Default::default(), lane_wf: None, lane_structural: None,
+        }
     }
 
     /// Enable per-lane side caches for lazy decoding after `fork()` so lanes do not CoW inherited zygote slot arrays.
     pub fn layer_for_lane(&mut self) {
+        self.lane_memos = Default::default();
+        self.private_decodes();
+    }
+
+    fn private_decodes(&mut self) {
         self.lane_decoded = Some(LaneSlotCache::with_len(self.len()));
-        self.lane_memos = Some(Default::default());
         self.lane_wf = Some(LaneCache::new());
         self.lane_structural = Some(LaneCache::new());
     }
 
     pub(crate) fn add_mapped_module(&mut self, module: MappedModule) -> u32 {
-        let idx = u32::try_from(self.mapped.len()).expect("mapped module count fits in u32");
-        self.mapped.push(Rc::new(module));
+        let idx = u32::try_from(self.tables.mapped.len()).expect("mapped module count fits in u32");
+        self.tables.mapped.push(Arc::new(module));
         idx
     }
 
     pub(crate) fn mapped_count(&self) -> usize {
-        self.mapped.len()
+        self.tables.mapped.len()
     }
 
     pub(crate) fn decode_mapped_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
-        self.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, self.lane_memos.as_ref())
+        self.tables.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st, &self.lane_memos)
     }
 
     pub(crate) fn push_lazy_wf(&mut self, name: Name, mapped_mod: u32, wf_idx: u32, module: u32) {
-        self.wf_lazy.insert(name, LazyWf { source: (mapped_mod, wf_idx, module), decoded: OnceLock::new() });
+        self.tables.wf_lazy.insert(name, LazyWf { source: (mapped_mod, wf_idx, module), decoded: OnceLock::new() });
     }
 
     pub(crate) fn push_lazy_structural(&mut self, name: Name, mapped_mod: u32, struct_idx: u32, module: u32) {
-        self.structural_lazy.insert(name, LazyStructural { source: (mapped_mod, struct_idx, module), decoded: OnceLock::new() });
+        self.tables.structural_lazy.insert(name, LazyStructural { source: (mapped_mod, struct_idx, module), decoded: OnceLock::new() });
     }
 
     pub fn wf_get(&self, st: &Store, name: Name) -> Option<&WfEqnInfo> {
-        if let Some(w) = self.wf.get(&name) {
+        if let Some(w) = self.tables.wf.get(&name) {
             return Some(w);
         }
-        let lazy = self.wf_lazy.get(&name)?;
+        let lazy = self.tables.wf_lazy.get(&name)?;
         if let Some(w) = lazy.decoded.get() {
             return Some(w);
         }
         if let Some(lane) = &self.lane_wf {
             let (m, idx, module) = lazy.source;
-            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_wf(m, idx, module, st, self.lane_memos.as_ref())));
+            return Some(lane.get_or_init(name, || self.tables.mapped[m as usize].decode_wf(m, idx, module, st, &self.lane_memos)));
         }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
-            Box::new(self.mapped[m as usize].decode_wf(m, idx, module, st, None))
+            Box::new(self.tables.mapped[m as usize].decode_wf(m, idx, module, st, &self.lane_memos))
         }))
     }
 
     pub fn structural_get(&self, st: &Store, name: Name) -> Option<&StructuralEqnInfo> {
-        if let Some(s) = self.structural.get(&name) {
+        if let Some(s) = self.tables.structural.get(&name) {
             return Some(s);
         }
-        let lazy = self.structural_lazy.get(&name)?;
+        let lazy = self.tables.structural_lazy.get(&name)?;
         if let Some(s) = lazy.decoded.get() {
             return Some(s);
         }
         if let Some(lane) = &self.lane_structural {
             let (m, idx, module) = lazy.source;
-            return Some(lane.get_or_init(name, || self.mapped[m as usize].decode_structural(m, idx, module, st, self.lane_memos.as_ref())));
+            return Some(lane.get_or_init(name, || self.tables.mapped[m as usize].decode_structural(m, idx, module, st, &self.lane_memos)));
         }
         Some(lazy.decoded.get_or_init(|| {
             let (m, idx, module) = lazy.source;
-            Box::new(self.mapped[m as usize].decode_structural(m, idx, module, st, None))
+            Box::new(self.tables.mapped[m as usize].decode_structural(m, idx, module, st, &self.lane_memos))
         }))
     }
 
@@ -1568,7 +1784,7 @@ impl Env {
     pub(crate) fn push_repeated_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) -> usize {
         let i = self.len();
         let old = self.index_of(name).expect("a constant of the name") as u32;
-        self.repeated.entry(name).or_insert_with(|| vec![old]).push(i as u32);
+        self.tables.repeated.entry(name).or_insert_with(|| vec![old]).push(i as u32);
         self.revise(name, i as u32);
         self.consts.push_lazy(name, source, lparams);
         i
@@ -1578,26 +1794,76 @@ impl Env {
     #[inline]
     pub fn lparam_count(&self, n: Name) -> Option<usize> {
         let i = self.index_of(n)?;
-        let count = self.imported.len();
-        Some(if i < count { self.imported.lparam_count(i) } else { self.consts.lparam_count(i - count) })
+        let count = self.tables.imported.len();
+        Some(if i < count { self.tables.imported.lparam_count(i) } else { self.consts.lparam_count(i - count) })
     }
 
-    /// Resolve a theorem's proof term, decoding from its mapped artifact on first access.
+    /// Resolve a proof term, decoding a mapped artifact on first access.
+    /// A declaration whose interrupted proof still needs the owner has
+    /// only a signature. Mutable callers demand the body before this read.
     #[inline]
-    pub fn thm_value(&self, st: &Store, value: &LazyExpr) -> Expr {
-        if let Some(e) = value.get_ready() {
-            return e;
+    pub fn thm_value(&self, st: &Store, value: &LazyExpr) -> Option<Expr> {
+        match *value {
+            LazyExpr::Ready(e) => Some(e),
+            LazyExpr::Mapped { module, node } => Some(self.decode_lazy_expr(st, module, node)),
+            LazyExpr::Pending(i) => self.proof_value(st, i, true),
         }
-        let (mod_idx, node_idx) = value.source().expect("lazy theorem proof source");
-        let e = self.decode_lazy_expr(st, mod_idx, node_idx);
-        value.set(e);
-        e
+    }
+
+    #[cold]
+    fn proof_value(&self, st: &Store, i: usize, projection: bool) -> Option<Expr> {
+        let Some(p) = self.consts.pending.get(&(i - self.imported_len())) else {
+            return self.at_eager(i).ready_value();
+        };
+        if let Some(terms) = p.proof.result() {
+            if projection && let Some(nested) = &terms.nested {
+                self.read_realizations(st, i, &nested.realizations);
+            }
+            return Some(terms.value.read(st).exprs[0]);
+        }
+        if !st.names.is_reader() && p.proof.needs_owner() { return None; }
+        // An abandoned branch keeps the signature for elaboration. The
+        // kernel never sees the fallback, as for an inline proof failure.
+        use crate::build::const_section::{InternSink, SharedStoreSink};
+        use crate::expr::E;
+        let mut sink = SharedStoreSink { st };
+        let sorry = sink.intern_name_str(Name::ANON, "sorryAx");
+        let bool_ = sink.intern_name_str(Name::ANON, "Bool");
+        let tt = sink.intern_name_str(bool_, "true");
+        let zero = sink.intern_level_list(&[LevelStore::ZERO]);
+        let nil = sink.intern_level_list(&[]);
+        let sorry = sink.intern_node(Node::of(E::Const(sorry, zero)));
+        let tt = sink.intern_node(Node::of(E::Const(tt, nil)));
+        let f = sink.intern_node(Node::of(E::App(sorry, p.signature.ty)));
+        Some(sink.intern_node(Node::of(E::App(f, tt))))
+    }
+
+    /// An early kernel request reads the very same value the driver
+    /// installs, while the signature remains visible on the main branch.
+    pub(crate) fn completed_theorem(&self, st: &Store, i: usize) -> Option<Const> {
+        let mut c = self.pending_theorem(i)?.clone();
+        let Kind::Thm { value: proof, .. } = &mut c.kind else { unreachable!() };
+        *proof = self.proof_value(st, i, false)?.into();
+        Some(c)
+    }
+
+    /// Finalize the one slot allocated by the signature. Versions which
+    /// already hold it keep their own relative view of the same proof.
+    pub(crate) fn complete_proof(&mut self, st: &Store, i: usize) -> bool {
+        let local = i - self.imported_len();
+        let c = self.completed_theorem(st, i).expect("only completed proofs enter the kernel queue");
+        let pending = self.consts.pending.remove(&local).expect("pending theorem");
+        self.consts.views.remove(&local);
+        self.consts.own_slot(local).set(Box::new(c)).expect("one completion per signature");
+        let committed = !pending.proof.abandoned();
+        if !committed { self.mark_commit_abandoned(i); }
+        committed
     }
 
     pub(crate) fn lazy_constants(&self, st: &Store, module: u32, root: u32) -> Vec<Name> {
-        let m = &self.mapped[module as usize];
+        let m = &self.tables.mapped[module as usize];
         let section = m.section_with(root, st);
-        m.with_memo(module, self.lane_memos.as_ref(), |memo| {
+        m.with_memo(module, &self.lane_memos, |memo| {
             section.used_constants(root, &mut crate::build::const_section::SharedStoreSink { st }, memo)
         })
     }
@@ -1606,7 +1872,7 @@ impl Env {
     #[cold]
     #[inline(never)]
     pub(crate) fn decode_lazy_expr(&self, st: &Store, mod_idx: u32, node_idx: u32) -> Expr {
-        self.mapped[mod_idx as usize].decode_expr(mod_idx, node_idx, st, self.lane_memos.as_ref())
+        self.tables.mapped[mod_idx as usize].decode_expr(mod_idx, node_idx, st, &self.lane_memos)
     }
 
     /// The value of `c`, decoding a lazy theorem proof on demand if needed.
@@ -1614,78 +1880,176 @@ impl Env {
     pub fn value(&self, st: &Store, c: &Const) -> Option<Expr> {
         match &c.kind {
             Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
-            Kind::Thm { value, .. } => Some(self.thm_value(st, value)),
+            Kind::Thm { value, .. } => self.thm_value(st, value),
             _ => None,
         }
     }
 
     pub(crate) fn mark_kernel_only(&mut self, i: usize) {
-        self.kernel_only.insert(i);
+        self.tables.kernel_only.insert(i);
     }
 
     pub(crate) fn is_kernel_only(&self, i: usize) -> bool {
-        self.has_kernel_only() && self.kernel_only.contains(&i)
+        self.has_kernel_only() && self.tables.kernel_only.contains(&i)
     }
 
     pub(crate) fn has_kernel_only(&self) -> bool {
-        !self.kernel_only.is_empty()
+        !self.tables.kernel_only.is_empty()
     }
     pub(crate) fn mark_commit_abandoned(&mut self, i: usize) {
-        self.commit_abandoned.insert(i);
+        self.tables.commit_abandoned.insert(i);
     }
 
     pub(crate) fn is_commit_abandoned(&self, i: usize) -> bool {
-        !self.commit_abandoned.is_empty() && self.commit_abandoned.contains(&i)
+        (!self.tables.commit_abandoned.is_empty() && self.tables.commit_abandoned.contains(&i))
+            || self.pending_signature(i).is_some_and(|p| p.proof.abandoned())
+    }
+
+    fn pending_signature(&self, i: usize) -> Option<&PendingTheorem> {
+        if self.consts.pending.is_empty() { return None; }
+        self.consts.pending.get(&i.checked_sub(self.imported_len())?).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn has_pending_theorems(&self) -> bool { !self.consts.pending.is_empty() }
+    pub(crate) fn pending_theorem(&self, i: usize) -> Option<&Const> {
+        self.pending_signature(i).map(|p| &p.signature)
     }
 
     #[inline(always)]
     pub(crate) fn kernel_only_len(&self) -> usize {
-        self.kernel_only.len()
+        self.tables.kernel_only.len()
+    }
+
+    /// A declaration read on another branch can mention realizations
+    /// outside its prefix. Keep their lookup view with that installation
+    /// until the module owner commits them in source order.
+    fn read_realizations(&self, st: &Store, i: usize, packet: &crate::branch_terms::BranchRealizations) {
+        use crate::build::const_section::{ConstSection, DecodeMemo, SharedStoreSink};
+        if packet.constants.is_empty() { return; }
+        self.consts.views[&(i - self.imported_len())].realizations.get_or_init(|| {
+            let sec = ConstSection::parse(&packet.constants).expect("a proof's declaration section");
+            let mut memo = DecodeMemo::default();
+            let mut sink = SharedStoreSink { st };
+            packet.exports.iter().enumerate().map(|(i, &exported)| NestedConstant {
+                constant: sec.decode_const(i, None, &mut sink, &mut memo), exported, axiom: OnceLock::new(),
+            }).collect()
+        });
+    }
+
+    pub(crate) fn proof_realization(
+        &self, name: Name, public: bool, installation: impl Fn(Name) -> Option<u32>,
+    ) -> Option<(Name, usize, &Const)> {
+        self.consts.pending.iter().filter_map(|(&local, p)| {
+            let realized = self.consts.views[&local].realizations.get()?;
+            if installation(p.signature.name) != Some((local + self.imported_len()) as u32) { return None; }
+            let c = realized.iter().find(|c| c.constant.name == name)?.get(public)?;
+            Some((p.signature.name, local + self.imported_len(), c))
+        }).min_by_key(|&(_, i, _)| i)
+    }
+
+    pub(crate) fn proof_declarations(&self, i: usize) -> Option<Arc<crate::branch_terms::BranchDeclarations>> {
+        let p = self.pending_signature(i)?;
+        p.proof.result()?.nested.clone()
+    }
+
+    /// Lean's AsyncConsts.findRec? follows only branches whose user
+    /// prefix can contain the requested name, including private helpers
+    /// of public theorems. A lookup never forces an unrelated proof.
+    pub(crate) fn proof_parent(
+        &self, st: &Store, name: Name, installation: impl Fn(Name) -> Option<u32>,
+    ) -> Option<(Name, usize)> {
+        if self.consts.pending.is_empty() || name == Name::ANON { return None; }
+        let names = &st.names;
+        // privateToUserName drops only the private module prefix.
+        // Macro scopes remain part of the name in the normalized trie.
+        let user = |n| {
+            let mut parts = names.parts(n);
+            if names.is_private(n)
+                && let Some(i) = parts.iter().position(|p| matches!(p, crate::name::Part::Num(_)))
+                && parts[i] == crate::name::Part::Num(0)
+            {
+                parts.drain(..=i);
+            }
+            parts
+        };
+        let private = names.is_private(name);
+        let mut query = None;
+        let (parent, i, _, exact) = self.consts.pending.iter().filter_map(|(&local, p)| {
+            let parent = p.signature.name;
+            let i = local + self.imported_len();
+            if installation(parent) != Some(i as u32) { return None; }
+            if !private && !names.is_private(parent) {
+                return names.is_prefix_of(parent, name).then(|| (parent, i, names.num_parts(parent), parent == name));
+            }
+            let prefix = user(parent);
+            let query = query.get_or_insert_with(|| user(name));
+            query.starts_with(&prefix).then_some((parent, i, prefix.len(), prefix.len() == query.len()))
+        }).max_by_key(|&(_, _, len, _)| len)?;
+        // A privacy-only difference blocks recursion, including into a
+        // shorter prefix that would otherwise also be a candidate.
+        (!exact).then_some((parent, i))
+    }
+
+    pub(crate) fn nested_constant(&self, st: &Store, index: usize, n: Name, public: bool) -> Option<&Const> {
+        let local = index - self.imported_len();
+        let pending = self.consts.pending.get(&local)?;
+        let packet = pending.proof.result()?.nested.as_ref()?;
+        let declarations = self.consts.views[&local].nested.get_or_init(|| {
+            let roots = packet.terms.read(st);
+            packet.entries.iter().map(|d| NestedConstant {
+                constant: d.constant(&roots), exported: d.exported, axiom: OnceLock::new(),
+            }).collect()
+        });
+        declarations.iter().find(|c| c.constant.name == n)?.get(public)
     }
 
     /// Add a constant, after the environment's; its terms must outlive the declaration (persisted). Its
     /// position among the constants is returned.
-    pub fn push(&mut self, c: Const) -> usize {
+    pub fn push(&mut self, c: Const) -> usize { self.push_with_proof(c, None) }
+
+    pub(crate) fn push_with_proof(&mut self, c: Const, proof: Option<Proof>) -> usize {
         let (i, n) = (self.len(), c.name.0 as usize);
         while self.index.len() <= n {
             self.index.push(u32::MAX);
         }
         assert!(self.index[n] == u32::MAX, "a second constant of one name");
         self.revise(c.name, i as u32);
-        self.consts.push(c);
+        self.consts.push(c, proof);
         i
     }
     /// Add a constant whose name a constant the current module does not see already has: both are kept, and the
     /// index has the new one ([`Env::point`] selects another).
-    pub fn push_repeated(&mut self, c: Const) -> usize {
+    pub fn push_repeated(&mut self, c: Const) -> usize { self.push_repeated_with_proof(c, None) }
+
+    pub(crate) fn push_repeated_with_proof(&mut self, c: Const, proof: Option<Proof>) -> usize {
         let i = self.len();
         let old = self.index_of(c.name).expect("a constant of the name") as u32;
-        self.repeated.entry(c.name).or_insert_with(|| vec![old]).push(i as u32);
+        self.tables.repeated.entry(c.name).or_insert_with(|| vec![old]).push(i as u32);
         self.revise(c.name, i as u32);
-        self.consts.push(c);
+        self.consts.push(c, proof);
         i
     }
     /// How many constants the snapshot has (the dependencies', the kernel's base).
     pub fn imported_len(&self) -> usize {
-        self.imported.len()
+        self.tables.imported.len()
     }
     /// Whether more than one constant has name `n`.
     pub fn is_repeated(&self, n: Name) -> bool {
-        self.repeated.contains_key(&n)
+        self.tables.repeated.contains_key(&n)
     }
     /// The positions of the constants named `n` when more than one constant has it.
     pub fn copies(&self, n: Name) -> Option<&[u32]> {
-        self.repeated.get(&n).map(Vec::as_slice)
+        self.tables.repeated.get(&n).map(Vec::as_slice)
     }
     /// The names more than one constant has, with those constants' positions.
     pub fn repeated(&self) -> impl Iterator<Item = (Name, &[u32])> {
-        self.repeated.iter().map(|(&n, is)| (n, is.as_slice()))
+        self.tables.repeated.iter().map(|(&n, is)| (n, is.as_slice()))
     }
     /// The constants of name `n` that `keep` keeps stay the ones the name has besides the indexed one (`repeated`).
     pub fn unlist(&mut self, n: Name, keep: impl Fn(usize) -> bool) {
-        if let Some(is) = self.repeated.get_mut(&n) {
+        if let Some(is) = self.tables.repeated.get_mut(&n) {
             is.retain(|&i| keep(i as usize));
-            if is.len() < 2 { self.repeated.remove(&n); }
+            if is.len() < 2 { self.tables.repeated.remove(&n); }
         }
     }
     /// Make the `i`-th constant the one of its name.
@@ -1696,13 +2060,13 @@ impl Env {
         }
     }
     pub fn len(&self) -> usize {
-        self.imported.len() + self.consts.len()
+        self.tables.imported.len() + self.consts.len()
     }
     #[inline]
     pub fn at(&self, st: &Store, i: usize) -> &Const {
-        let count = self.imported.len();
+        let count = self.tables.imported.len();
         if i < count {
-            if let Some(c) = self.imported.get_if_decoded(i) { return c; }
+            if let Some(c) = self.tables.imported.get_if_decoded(i) { return c; }
             if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
             self.decode_imported_at(st, i)
         } else {
@@ -1715,31 +2079,33 @@ impl Env {
     #[cold]
     #[inline(never)]
     fn decode_imported_at(&self, st: &Store, i: usize) -> &Const {
-        if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i, || self.imported.decode_value(i, &self.mapped, st, self.lane_memos.as_ref()));
+        let decode = || self.tables.imported.decode_value(i, &self.tables.mapped, st, &self.lane_memos);
+        match &self.lane_decoded {
+            Some(lane) => lane.get_or_init(i, decode),
+            None => self.tables.imported.decoded_slot(i).get_or_init(|| Box::new(decode())),
         }
-        self.imported.get_with(i, &self.mapped, st)
     }
     #[cold]
     #[inline(never)]
     fn decode_local_at(&self, st: &Store, i: usize, local: usize) -> &Const {
-        if let Some(lane) = &self.lane_decoded {
-            return lane.get_or_init(i, || self.consts.decode_value(local, &self.mapped, st, self.lane_memos.as_ref()));
+        let decode = || self.consts.decode_value(local, &self.tables.mapped, st, &self.lane_memos);
+        match &self.lane_decoded {
+            Some(lane) => lane.get_or_init(i, decode),
+            None => self.consts.own_slot(local).get_or_init(|| Box::new(decode())),
         }
-        self.consts.at(local, &self.mapped, st)
     }
     /// Read an already-materialized constant (snapshot or current-module declaration) without a `Store`.
     #[inline]
     pub(crate) fn at_eager(&self, i: usize) -> &Const {
-        let count = self.imported.len();
+        let count = self.tables.imported.len();
         if i < count {
-            if let Some(c) = self.imported.get_if_decoded(i) { return c; }
+            if let Some(c) = self.tables.imported.get_if_decoded(i) { return c; }
             if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
-            self.imported.get(i)
+            self.tables.imported.get(i)
         } else {
             if let Some(c) = self.consts.get_if_decoded(i - count) { return c; }
             if let Some(lane) = &self.lane_decoded && let Some(c) = lane.get(i) { return c; }
-            self.consts.prefix.at(i - count)
+            panic!("eager access to undecoded local constant {i}")
         }
     }
     #[inline]
@@ -1753,14 +2119,25 @@ impl Env {
         Some((i, self.at_eager(i)))
     }
     pub fn name_at(&self, i: usize) -> Name {
-        let count = self.imported.len();
-        if i < count { self.imported.name_at(i) } else { self.consts.name_at(i - count) }
+        let count = self.tables.imported.len();
+        if i < count { self.tables.imported.name_at(i) } else { self.consts.name_at(i - count) }
     }
-    pub(crate) fn publish(&self) -> PublishedConstants {
-        // SAFETY: the journal only appends. Selecting a branch changes the current index and cursor.
-        let revisions = self.revisions.publish_prefix(self.revisions.len());
-        PublishedConstants { imported: self.imported.clone(), local: self.consts.prefix.clone(),
+    pub(crate) fn publish(&mut self) -> PublishedConstants {
+        // Once the store branches, every subsequent lazy decode must use its
+        // own runtime's IDs. Cells already filled are safe to inherit.
+        if self.lane_decoded.is_none() { self.private_decodes(); }
+        let revisions = self.revisions.publish();
+        PublishedConstants { tables: self.tables.clone(), local: self.consts.publish(),
             base: self.index_base.clone(), revisions, revision: self.revision }
+    }
+
+    /// Discard the private suffix before parking the cursor for the next command.
+    pub(crate) fn into_reader(mut self) -> ConstantReader {
+        self.select(self.reader_revision);
+        ConstantReader {
+            base: self.index_base, index: self.index, revision: self.reader_revision,
+            revisions: self.revisions.prefix.expect("reader journal"),
+        }
     }
 
     /// The constants from the `i`-th on, in the order they were added.
@@ -1778,13 +2155,13 @@ impl Env {
         self.revise(n, u32::MAX);
     }
     fn revise(&mut self, n: Name, value: u32) {
-        let old = self.index[n.0 as usize];
+        let old = self.index.as_slice().get(n.0 as usize).copied().unwrap_or(u32::MAX);
         let parent = u32::try_from(self.revision).expect("constant revision count fits in u32");
-        let depth = u32::try_from(constant_depth(self.revisions.as_slice(), self.revision) + 1)
+        let depth = u32::try_from(constant_depth(&self.revisions, self.revision) + 1)
             .expect("constant revision depth fits in u32");
         self.revisions.push(ConstantRevision { parent, depth, name: n, old, value });
         self.revision = self.revisions.len();
-        self.index.set(n.0 as usize, value);
+        ConstantReader::write(&mut self.index, n, value);
     }
     /// The constant index's persistent branch. Constants themselves remain immutable in the store.
     pub(crate) fn revision(&self) -> usize { self.revision }
@@ -1792,7 +2169,7 @@ impl Env {
     /// every earlier installation selected.
     pub(crate) fn unselected_since(&self, mut previous: usize) -> Vec<Name> {
         let mut current = self.revision;
-        let revisions = self.revisions.as_slice();
+        let revisions = &self.revisions;
         let mut names = Vec::new();
         while previous != current {
             if constant_depth(revisions, previous) >= constant_depth(revisions, current) {
@@ -1815,11 +2192,11 @@ impl Env {
     /// Select an earlier branch, retaining both branches for declaration-time realization environments.
     pub(crate) fn select(&mut self, mut target: usize) {
         let mut forward = Vec::new();
-        let revisions = self.revisions.as_slice();
+        let revisions = &self.revisions;
         while self.revision != target {
             if constant_depth(revisions, self.revision) >= constant_depth(revisions, target) {
                 let ConstantRevision { parent, name, old, .. } = revisions[self.revision - 1];
-                self.index.set(name.0 as usize, old);
+                ConstantReader::write(&mut self.index, name, old);
                 self.revision = parent as usize;
             } else {
                 forward.push(target);
@@ -1828,7 +2205,7 @@ impl Env {
         }
         for v in forward.into_iter().rev() {
             let ConstantRevision { name, value, .. } = revisions[v - 1];
-            self.index.set(name.0 as usize, value);
+            ConstantReader::write(&mut self.index, name, value);
             self.revision = v;
         }
     }
@@ -1844,7 +2221,7 @@ impl Env {
             }
         };
         for &(n, value, _) in walk.steps.iter() {
-            self.index.set(n.0 as usize, value);
+            ConstantReader::write(&mut self.index, n, value);
         }
         self.revision = target;
         walk
@@ -1853,26 +2230,34 @@ impl Env {
     pub(crate) fn leave(&mut self, walk: &Walk) {
         self.select(walk.to);
         for &(n, _, old) in walk.steps.iter().rev() {
-            self.index.set(n.0 as usize, old);
+            ConstantReader::write(&mut self.index, n, old);
         }
         self.revision = walk.from;
     }
     /// The writes `select(target)` makes from the current revision.
     fn walk(&self, target: usize) -> Walk {
-        constant_walk(self.revisions.as_slice(), self.revision, target)
+        constant_walk(&self.revisions, self.revision, target)
     }
     #[inline]
     pub fn get(&self, st: &Store, n: Name) -> Option<&Const> {
         self.get_indexed(st, n).map(|(_, c)| c)
     }
+    /// Entries decoded or added privately by a reader use that read's term IDs.
+    pub(crate) fn stable_slot(&self, i: usize) -> bool {
+        self.revisions.prefix.is_none() ||
+            (i < self.tables.imported.len() + self.consts.inherited.len &&
+                self.pending_signature(i).is_none() &&
+                !self.lane_decoded.as_ref().is_some_and(|lane| lane.get(i).is_some()))
+    }
+
     /// The mapped `(module, row)` of constant `i`'s artifact record while it is not decoded, where reading it decodes
     /// nothing this environment keeps; `None` once it is decoded, and for a constant without an artifact record.
     pub(crate) fn unmaterialized_source(&self, i: usize) -> Option<(u32, u32)> {
         if let Some(lane) = &self.lane_decoded && lane.get(i).is_some() { return None; }
-        let count = self.imported.len();
+        let count = self.tables.imported.len();
         if i < count {
-            if self.imported.get_if_decoded(i).is_some() { return None; }
-            let meta = self.imported.lazy.as_ref()?.get(i);
+            if self.tables.imported.get_if_decoded(i).is_some() { return None; }
+            let meta = self.tables.imported.lazy.as_ref()?.get(i);
             Some((meta.mod_idx, meta.const_idx))
         } else {
             let local = i - count;
@@ -1883,13 +2268,12 @@ impl Env {
     }
     /// The mapped module `m`'s constants section.
     pub(crate) fn mapped_module(&self, m: u32) -> &MappedModule {
-        &self.mapped[m as usize]
+        &self.tables.mapped[m as usize]
     }
     /// Only decodes of inherited modules can benefit later forks. An arena hit
     /// already uses the zygote's mapping and needs no report.
     pub(crate) fn lane_constant_misses(&self, inherited: usize) -> Vec<(u32, crate::artifact::Hash)> {
-        let Some(memos) = &self.lane_memos else { return Vec::new() };
-        memos.borrow().keys().filter_map(|&index| {
+        self.lane_memos.borrow().keys().filter_map(|&index| {
             if index as usize >= inherited { return None; }
             let module = self.mapped_module(index);
             matches!(module.mapped.get()?.slice, MappedSlice::Mmap { .. }).then_some((index, module.artifact))
@@ -1898,7 +2282,7 @@ impl Env {
 
     /// The number of mapped modules.
     pub(crate) fn mapped_len(&self) -> usize {
-        self.mapped.len()
+        self.tables.mapped.len()
     }
     /// Release clean file-backed `Section::Constants` pages across all mapped modules from this process's page tables.
     pub(crate) fn release_mapped_pages(&self) {
@@ -1908,28 +2292,28 @@ impl Env {
         } else {
             false
         };
-        for m in &self.mapped {
+        for m in &self.tables.mapped {
             m.release_pages_filtered(swept_arena);
         }
     }
     /// The constant at mapped `(module, row)` without its type or value, with its value's node, decoded for one read and
     /// kept nowhere ([`crate::build::const_section::ConstSection::decode_const_shell`]).
     pub(crate) fn decode_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
-        self.mapped[m as usize].decode_const_shell(m, row, false, st, self.lane_memos.as_ref())
+        self.tables.mapped[m as usize].decode_const_shell(m, row, false, st, &self.lane_memos)
     }
     /// [`Env::decode_shell`] returning both the undecoded type's artifact node and the optional value node.
     pub(crate) fn decode_lazy_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, u32, Option<u32>) {
-        self.mapped[m as usize].decode_lazy_shell(m, row, st, self.lane_memos.as_ref())
+        self.tables.mapped[m as usize].decode_lazy_shell(m, row, st, &self.lane_memos)
     }
     /// [`Env::decode_shell`] with the type decoded (into `st`'s persistent segment): only the value left to its node.
     #[allow(dead_code)]
     pub(crate) fn decode_typed_shell(&self, st: &Store, (m, row): (u32, u32)) -> (Const, Option<u32>) {
-        self.mapped[m as usize].decode_const_shell(m, row, true, st, self.lane_memos.as_ref())
+        self.tables.mapped[m as usize].decode_const_shell(m, row, true, st, &self.lane_memos)
     }
     /// Constant `i`'s kind ([`Kind::tag`]): its decoded form's, else its artifact record's, which it does not decode.
     pub(crate) fn kind_tag(&self, st: &Store, i: usize) -> u8 {
         match self.unmaterialized_source(i) {
-            Some((m, row)) => self.mapped[m as usize].kind_tag(row),
+            Some((m, row)) => self.tables.mapped[m as usize].kind_tag(row),
             None => self.at(st, i).kind.tag(),
         }
     }
@@ -1950,11 +2334,11 @@ impl Env {
     }
 }
 
-fn constant_depth(revisions: &[ConstantRevision], revision: usize) -> usize {
+fn constant_depth(revisions: &(impl std::ops::Index<usize, Output = ConstantRevision> + ?Sized), revision: usize) -> usize {
     if revision == 0 { 0 } else { revisions[revision - 1].depth as usize }
 }
 
-fn constant_walk(revisions: &[ConstantRevision], from: usize, to: usize) -> Walk {
+fn constant_walk(revisions: &(impl std::ops::Index<usize, Output = ConstantRevision> + ?Sized), from: usize, to: usize) -> Walk {
     let (mut at, mut target) = (from, to);
     let (mut back, mut forward) = (Vec::new(), Vec::new());
     while at != target {
@@ -2211,7 +2595,7 @@ pub fn load_prefix(dir: &Path, bounds: &[u32; 8]) -> (Store, Vec<Const>) {
     ex.base_limits = [names as u32, levels as u32, lists as u32, nbig as u32, nstr as u32];
     let mut r = R(const_records(dir), 0);
     let consts = (0..nconsts).map(|_| read_const::<true>(&mut r)).collect();
-    (Store { names: Names::map_prefix(dir, names, syms), lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0, aliased_root_events: Vec::new() }, consts)
+    (Store::from_parts(Names::map_prefix(dir, names, syms), lv, ex), consts)
 }
 
 /// The term table of the snapshot in `dir` as it was after its first `nodes` terms: its table, from which the later
@@ -2315,10 +2699,10 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("env.bin"), &w.0)?;
     // Constants and the constant of each name.
     let mut w = W(Vec::new());
-    for c in env.consts.iter(&env.mapped, st) {
+    for c in env.since(st, env.tables.imported.len()) {
         write_const(&mut w, env, st, c);
     }
-    replace_parts(&dir.join("consts.bin"), &[&crate::info::CONSTS_FORMAT.to_le_bytes(), env.imported.bytes, &w.0])?;
+    replace_parts(&dir.join("consts.bin"), &[&crate::info::CONSTS_FORMAT.to_le_bytes(), env.tables.imported.bytes, &w.0])?;
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
 
     // Expression nodes, infos and their index.
@@ -2330,8 +2714,8 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     }
     replace(&dir.join("dups.bin"), bytemuck::cast_slice(dups))?;
     replace(&dir.join("modules.bin"), bytemuck::cast_slice(modules))?;
-    write_wf(dir, &env.wf)?;
-    write_structural(dir, &env.structural)?;
+    write_wf(dir, &env.tables.wf)?;
+    write_structural(dir, &env.tables.structural)?;
     if let Some(format) = export_format(export)? {
         replace(&dir.join("export-format"), &format)?;
     }
@@ -2741,7 +3125,7 @@ fn read_lazy_deps(
     path: &Path,
     artifacts_dir: Option<&Path>,
     repeated: &mut rustc_hash::FxHashMap<Name, Vec<u32>>,
-) -> (ImportedConstants, Vec<Rc<MappedModule>>, rustc_hash::FxHashMap<Name, LazyWf>, rustc_hash::FxHashMap<Name, LazyStructural>) {
+) -> (ImportedConstants, Vec<Arc<MappedModule>>, rustc_hash::FxHashMap<Name, LazyWf>, rustc_hash::FxHashMap<Name, LazyStructural>) {
     let map = snapshot_mapping(path).unwrap_or_else(|| panic!("{}: empty lazy_deps", path.display()));
     let (consts_offset, n_consts, mapped, wf_lazy, structural_lazy) = {
         let data: &[u8] = &map;
@@ -2760,7 +3144,7 @@ fn read_lazy_deps(
             r.1 += 8;
             let len = u64::from_le_bytes(r.0[r.1..r.1 + 8].try_into().unwrap()) as usize;
             r.1 += 8;
-            mapped.push(Rc::new(MappedModule::deferred(crate::artifact::path(store_dir, &hash), offset, len, hash)));
+            mapped.push(Arc::new(MappedModule::deferred(crate::artifact::path(store_dir, &hash), offset, len, hash)));
         }
         let n_consts = r.u32() as usize;
         let consts_offset = r.1;
@@ -2843,12 +3227,14 @@ pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
     } else {
         (Arc::new(ImportedConstants::read(const_records(dir))), Vec::new(), Default::default(), Default::default())
     };
-    let env = Env { imported, consts: LocalConstants::default(),
-        mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
-        structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
-        structural_lazy, lane_decoded: None, lane_memos: None, lane_wf: None, lane_structural: None, revisions: MapVec::default(),
-        revision: 0, last_walk: None, repeated, kernel_only: Default::default(), commit_abandoned: Default::default() };
-    (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default(), aliased_roots: Default::default(), fvar_alias_ver: 0, aliased_root_events: Vec::new() }, env, stamp)
+    let tables = ConstantTables {
+        imported, mapped: mapped.into(), wf: read_wf(dir).expect("wf.bin").into(),
+        structural: read_structural(dir).expect("structural.bin").into(), wf_lazy, structural_lazy,
+        repeated: repeated.into(), ..Default::default()
+    };
+    let env = Env::from_parts(tables, LocalConstants::default(), index, Arc::new(IndexBase::File(index_file)),
+        Journal::default(), 0);
+    (Store::from_parts(names, lv, ex), env, stamp)
 }
 
 /// Recompute the hashes of a snapshot's nodes and its index (after a change of `hash_node`).
@@ -2884,7 +3270,7 @@ fn write_const(w: &mut W, env: &Env, st: &Store, c: &Const) {
         }
         Kind::Thm { value, all } => {
             w.u32(2);
-            w.u32(env.thm_value(st, value).0);
+            w.u32(env.thm_value(st, value).expect("completed theorem in snapshot").0);
             w.block(all);
         }
         Kind::Opaque { value, all } => {
@@ -3000,6 +3386,156 @@ mod structural_source_tests {
     use super::*;
 
     #[test]
+    fn recycled_reader_has_no_answers_for_reassigned_private_ids() {
+        let mut owner = Store::empty();
+        let base = owner.names.of("base");
+        owner.set_checkpoint();
+        let mut first = owner.publish().branch(Default::default());
+        let name = first.names.of("private");
+        let u = first.lv.param(name);
+        let levels = first.lv.list(&[u]);
+        let term = first.cnst_l(name, levels);
+        let buffers = first.into_buffers();
+
+        assert_eq!(owner.names.of("published"), name);
+        assert_eq!(owner.lv.param(base), u);
+        assert_eq!(owner.lv.list(&[u, u]), levels);
+        assert_eq!(owner.sort(u), term);
+        let mut next = owner.publish().branch(buffers);
+        assert_eq!(next.names.display(name), "published");
+        assert_ne!(next.names.of("private"), name);
+        assert_ne!(next.lv.param(name), u);
+        assert_eq!(next.lv.list_get(levels), &[u, u]);
+        assert_ne!(next.lv.list(&[u]), levels);
+        assert_eq!(next.get(term), expr::E::Sort(u));
+        assert_ne!(next.cnst_l(name, levels), term);
+    }
+
+    #[test]
+    fn proof_prefixes_respect_the_selected_installation_privacy_and_macro_scopes() {
+        let mut st = Store::empty();
+        let mut env = Env::new(Vec::new());
+        let outer = st.names.of("A");
+        let inner = st.names.str(outer, "B");
+        let private = st.names.of("_private.M");
+        let private = st.names.num(private, 0);
+        let private = st.names.append(private, inner);
+        let child = st.names.str(private, "match_1");
+        let scoped = st.names.str(inner, "_@");
+        let scoped = st.names.str(scoped, "M");
+        let scoped = st.names.str(scoped, "_hyg");
+        let scoped = st.names.num(scoped, 3);
+        assert_eq!(st.names.erase_macro_scopes(scoped), inner);
+        let ty = st.prop();
+        let mut writers = Vec::new();
+        let [a, b] = [outer, inner].map(|name| {
+            let (proof, writer) = Proof::channel();
+            writers.push(writer);
+            env.push_with_proof(Const {
+                name, lparams: Vec::new(), ty, unsafe_: false,
+                kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+            }, Some(proof))
+        });
+        let active = |n| env.index_of(n).map(|i| i as u32);
+        assert_eq!(env.proof_parent(&st, scoped, active), Some((inner, b)));
+        assert_eq!(env.proof_parent(&st, private, active), None);
+        assert_eq!(env.proof_parent(&st, child, active), Some((inner, b)));
+        assert_eq!(env.proof_parent(&st, child, |n| (n == outer).then_some(a as u32)), Some((outer, a)));
+    }
+
+    #[test]
+    fn proof_completion_keeps_the_signature_and_the_readers_store_prefix() {
+        let mut st = Store::empty();
+        let name = st.names.of("result");
+        let ty = st.prop();
+        let ty = st.persist(ty).unwrap();
+        st.set_checkpoint();
+        let mut env = Env::new(Vec::new());
+        let before = env.publish();
+        let mut worker = st.publish().branch(Default::default());
+        let (proof, writer) = Proof::channel();
+        let i = env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+        }, Some(proof));
+        assert!(before.branch(&mut None).index_of(name).is_none());
+        let revision = env.revision();
+        let reader = env.publish().branch(&mut None);
+        let mut reader_store = st.publish().branch(Default::default());
+        assert_eq!(reader.get(&reader_store, name).unwrap().ty, ty);
+        assert!(reader.get(&reader_store, name).unwrap().eager_value().is_none());
+        let proof_name = worker.names.of("proof");
+        let body = worker.cnst(proof_name, &[]);
+        let other_name = reader_store.names.of("another");
+        st.names.of("owner");
+        writer.finish(Some(ProofValue {
+            value: crate::branch_terms::BranchTerms::relative(&worker, &crate::branch_terms::TermRoots {
+                exprs: vec![body], ..Default::default()
+            }), nested: None,
+        }));
+        drop(worker);
+        assert!(env.complete_proof(&st, i));
+        assert_eq!(env.revision(), revision);
+        assert_eq!(env.index_of(name), Some(i));
+        assert_eq!(env.len(), 1);
+        assert!(env.at_eager(i).eager_value().is_some());
+        assert!(reader.at_eager(i).eager_value().is_none());
+        let read = reader.value(&reader_store, reader.at_eager(i)).unwrap();
+        let expr::E::Const(actual, _) = reader_store.get(read) else { panic!("proof term") };
+        assert_ne!(actual, other_name);
+        assert_eq!(reader_store.names.display(actual), "proof");
+    }
+
+    #[test]
+    fn an_interrupted_proof_keeps_its_signature_until_the_owner_completes_it() {
+        let mut st = Store::empty();
+        let name = st.names.of("interrupted");
+        let nested = st.names.of("interrupted.helper");
+        let ty = st.prop();
+        let ty = st.persist(ty).unwrap();
+        let mut env = Env::new(Vec::new());
+        let (proof, writer) = Proof::channel();
+        let i = env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+        }, Some(proof.clone()));
+        writer.request_owner();
+        let c = env.get(&st, name).unwrap();
+        assert_eq!(c.ty, ty);
+        assert!(env.value(&st, c).is_none());
+        assert!(env.nested_constant(&st, i, nested, false).is_none());
+        assert!(!env.is_commit_abandoned(i));
+        proof.finish_on_owner(Some(ProofValue {
+            value: crate::branch_terms::BranchTerms::relative(&st, &crate::branch_terms::TermRoots {
+                exprs: vec![ty], ..Default::default()
+            }), nested: None,
+        }));
+        assert_eq!(env.value(&st, c), Some(ty));
+        assert!(env.complete_proof(&st, i));
+        assert_eq!(env.len(), 1);
+    }
+
+    #[test]
+    fn dropping_a_proof_task_releases_all_signature_readers() {
+        let mut st = Store::empty();
+        let name = st.names.of("cancelled");
+        let ty = st.prop();
+        let ty = st.persist(ty).unwrap();
+        let mut env = Env::new(Vec::new());
+        let (proof, writer) = Proof::channel();
+        let i = env.push_with_proof(Const {
+            name, lparams: Vec::new(), ty, unsafe_: false,
+            kind: Kind::Thm { value: LazyExpr::Pending(0), all: Block::Alone },
+        }, Some(proof));
+        let reader = env.publish().branch(&mut None);
+        drop(writer);
+        assert!(reader.is_commit_abandoned(i));
+        assert!(!env.complete_proof(&st, i));
+        assert!(env.is_commit_abandoned(i));
+        assert_eq!(env.at_eager(i).ty, ty);
+    }
+
+    #[test]
     fn published_constant_index_switches_between_branches() {
         let declaration = |id| Const {
             name: Name(id), lparams: Vec::new(), ty: Expr(0), kind: Kind::Axiom, unsafe_: false,
@@ -3007,22 +3543,46 @@ mod structural_source_tests {
         let mut env = Env::new(vec![declaration(1)]);
         let first = env.push(declaration(2));
         let one = env.publish();
+        let hidden = env.push(declaration(999));
+        let hidden_revision = env.revision();
         env.select(0);
         let second = env.push(declaration(2));
         let third = env.push(declaration(3));
+        env.mark_kernel_only(third);
         let two = env.publish();
+        env.select(1);
+        let again = env.publish();
         drop(env);
         std::thread::spawn(move || {
-            let mut reader = one.reader();
-            assert_eq!(reader.find(Name(1)), Some(0));
-            assert_eq!(reader.find(Name(2)), Some(first));
-            assert_eq!(reader.find(Name(3)), None);
-            reader.select(&two);
-            assert_eq!(reader.find(Name(2)), Some(second));
-            assert_eq!(reader.find(Name(3)), Some(third));
-            reader.select(&one);
-            assert_eq!(reader.find(Name(2)), Some(first));
-            assert_eq!(reader.find(Name(3)), None);
+            let mut cursor = None;
+            let mut reader = one.branch(&mut cursor);
+            assert_eq!(reader.index_of(Name(1)), Some(0));
+            assert_eq!(reader.index_of(Name(2)), Some(first));
+            assert_eq!(reader.index_of(Name(3)), None);
+            assert!(!reader.has_kernel_only());
+            // The reader and the writer can allocate the same slot independently.
+            assert_eq!(reader.push(declaration(4)), hidden);
+            reader.mark_kernel_only(hidden);
+            reader.forget(Name(2));
+            cursor = Some(reader.into_reader());
+
+            let mut reader = two.branch(&mut cursor);
+            assert_eq!(reader.index_of(Name(2)), Some(second));
+            assert_eq!(reader.index_of(Name(3)), Some(third));
+            assert_eq!(reader.index_of(Name(4)), None);
+            assert!(!reader.is_kernel_only(hidden));
+            assert!(reader.is_kernel_only(third));
+            // An unselected branch can reference a name beyond the selected index.
+            let walk = reader.enter(hidden_revision);
+            assert_eq!(reader.index_of(Name(999)), Some(hidden));
+            assert_eq!(reader.at_eager(hidden).name, Name(999));
+            reader.leave(&walk);
+            assert_eq!(reader.index_of(Name(999)), None);
+            cursor = Some(reader.into_reader());
+
+            let reader = again.branch(&mut cursor);
+            assert_eq!(reader.index_of(Name(2)), Some(first));
+            assert_eq!(reader.index_of(Name(3)), None);
         }).join().unwrap();
     }
 
@@ -3040,10 +3600,11 @@ mod structural_source_tests {
         let address = env.at(&st, last) as *const Const as usize;
         drop(env);
         std::thread::spawn(move || {
-            let constant = view.at(last).unwrap();
+            let reader = view.branch(&mut None);
+            let constant = reader.at_eager(last);
             assert_eq!(constant as *const Const as usize, address);
             assert_eq!(constant.name, Name(last as u32 + 1));
-            assert!(view.at(last + 1).is_none());
+            assert_eq!(reader.len(), last + 1);
         }).join().unwrap();
     }
 
@@ -3232,7 +3793,7 @@ mod structural_source_tests {
             non_rec: wf_name, num_fixed: 1, perms: vec![vec![Some(0)]], rev_deps: vec![vec![vec![]]], module: 0,
         };
         let mut env = Env::new(vec![ax, thm]);
-        env.wf.insert(a_name, wf.clone());
+        env.tables.wf.insert(a_name, wf.clone());
         let cs: Vec<&Const> = (0..env.len()).map(|i| env.at(&st, i)).collect();
         let const_bytes = crate::build::const_section::write(&st, &cs, &env);
         assert_eq!(crate::build::const_section::ConstSection::parse(&const_bytes).unwrap().wf_count(), 1);
@@ -3279,15 +3840,36 @@ mod structural_source_tests {
         // `Meta::contains` checks constant presence without decoding lazy `Section::Constants` payloads.
         let m2 = crate::meta::Meta::new(st2, env2, crate::info::Info::default());
         assert!(m2.contains(a_name));
-        assert!(m2.env.imported.get_if_decoded(0).is_none(), "Meta::contains must not decode lazy constants");
+        assert!(m2.env.tables.imported.get_if_decoded(0).is_none(), "Meta::contains must not decode lazy constants");
         assert!(!m2.contains(wf_name));
-        let (st2, env2) = (m2.st, m2.env);
+        let (mut st2, mut env2) = (m2.st, m2.env);
+        st2.set_checkpoint();
         // Theorem decodes without materializing its proof; `thm_value` materializes it on demand.
         let c_thm = env2.get(&st2, thm_name).unwrap();
-        assert!(c_thm.value_if_ready().is_none(), "lazy theorem proof must stay unmaterialized until read");
+        assert!(c_thm.eager_value().is_none(), "lazy theorem proof must stay unmaterialized until read");
+        let shell = c_thm as *const Const as usize;
+        let store = st2.publish();
+        let constants = env2.publish();
+        let c_thm = env2.get(&st2, thm_name).unwrap();
         let materialized = env2.value(&st2, c_thm).unwrap();
+        std::thread::spawn(move || {
+            let mut st = store.branch(Default::default());
+            let reader = constants.branch(&mut None);
+            let c = reader.get(&st, thm_name).unwrap();
+            assert_eq!(c as *const Const as usize, shell);
+            let scratch = st.nat_lit(999);
+            let proof = reader.value(&st, c).unwrap();
+            assert_ne!(scratch, proof);
+            assert_ne!(proof, materialized);
+            assert_eq!(st.ex.get(proof), expr::E::Const(a_name, Levels(0)));
+            assert_eq!(reader.wf_get(&st, a_name).unwrap().non_rec, wf_name);
+            assert!(reader.tables.wf_lazy[&a_name].decoded.get().is_none());
+        }).join().unwrap();
         assert_eq!(st2.ex.get(materialized), expr::E::Const(a_name, Levels(0)));
-        assert_eq!(c_thm.value_if_ready(), Some(materialized));
+        let (module, node) = c_thm.value_identity().unwrap();
+        assert_eq!(env2.lane_memos.borrow()[&module].exprs.get(&node), Some(&materialized));
+        assert_eq!(env2.value(&st2, c_thm), Some(materialized));
+        assert!(c_thm.eager_value().is_none(), "shared constant keeps the artifact source");
         let wf2 = env2.wf_get(&st2, a_name).unwrap();
         assert_eq!(wf2.num_fixed, 1);
         assert_eq!(wf2.non_rec, wf_name);
@@ -3301,11 +3883,11 @@ mod structural_source_tests {
         assert!(env3.lane_constant_misses(0).is_empty());
         assert_eq!(env3.lane_constant_misses(1), vec![(0, hash)]);
         assert_eq!(c_a.name, a_name);
-        assert!(env3.imported.get_if_decoded(0).is_none(), "lane decode must not write inherited OnceLock");
+        assert!(env3.tables.imported.get_if_decoded(0).is_none(), "lane decode must not write inherited OnceLock");
         assert!(std::ptr::eq(c_a, env3.get(&st3, a_name).unwrap()));
         let wf3 = env3.wf_get(&st3, a_name).unwrap();
         assert_eq!(wf3.non_rec, wf_name);
-        assert!(env3.wf_lazy.get(&a_name).unwrap().decoded.get().is_none(), "lane wf decode must not write inherited OnceLock");
+        assert!(env3.tables.wf_lazy.get(&a_name).unwrap().decoded.get().is_none(), "lane wf decode must not write inherited OnceLock");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3359,29 +3941,33 @@ mod structural_source_tests {
     }
 
     #[test]
-    fn local_meta_is_12_bytes_chunked_and_handles_wide_lparams() {
+    fn local_meta_is_12_bytes_and_shares_wide_lparams_across_a_boundary() {
+        const ROWS: usize = 4096;
         assert_eq!(std::mem::size_of::<LocalMeta>(), 12);
         let mut lc = LocalConstants::default();
-        for i in 0..(LOCAL_META_CHUNK + 17) {
+        for i in 0..(ROWS + 17) {
             let lparams = if i == 3 { 0 } else if i == 5 { 254 } else if i == 7 { 255 } else if i == 9 { 1024 } else { (i % 12) as u32 };
             lc.push_lazy(Name(i as u32 + 1), ((i % 999) as u32, i as u32), lparams);
         }
-        assert_eq!(lc.len(), LOCAL_META_CHUNK + 17);
-        assert_eq!(lc.meta_chunks.len(), 2);
+        assert_eq!(lc.len(), ROWS + 17);
+        let reader = LocalConstants::branch(lc.publish());
+        assert_eq!(reader.lparam_count(9), 1024);
+        assert!(std::ptr::eq(&reader.meta[ROWS], &lc.meta[ROWS]));
         assert_eq!(lc.name_at(0), Name(1));
         assert_eq!(lc.lparam_count(3), 0);
         assert_eq!(lc.lparam_count(5), 254);
         assert_eq!(lc.lparam_count(7), 255);
         assert_eq!(lc.lparam_count(9), 1024);
-        assert_eq!(lc.meta_at(LOCAL_META_CHUNK + 16).source(), (((LOCAL_META_CHUNK + 16) % 999) as u32, (LOCAL_META_CHUNK + 16) as u32));
+        assert_eq!(lc.meta_at(ROWS + 16).source(), (((ROWS + 16) % 999) as u32, (ROWS + 16) as u32));
         lc.push(Const {
             name: Name(999_999),
             lparams: (0..300).map(|k| Name(k)).collect(),
             ty: Expr(0),
             kind: Kind::Axiom,
             unsafe_: false,
-        });
+        }, None);
         let eager_idx = lc.len() - 1;
+        assert_eq!(reader.len(), eager_idx);
         assert_eq!(lc.name_at(eager_idx), Name(999_999));
         assert_eq!(lc.lparam_count(eager_idx), 300);
         assert_eq!(lc.meta_at(eager_idx).source(), (u32::MAX, 0));
