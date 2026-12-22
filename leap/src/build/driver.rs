@@ -2220,7 +2220,14 @@ fn try_extend_parser_export(
     }
     let base_plan = bincode::serialize(&("plan-v1", meta.base_set_key)).ok()?;
     let base_export_key = super::cache::parser_plan(parse, &base_plan);
-    let base_plan_cache = base_dir.join(format!("parser-plan-{base_export_key}.bin"));
+    let plan_file = format!("parser-plan-{base_export_key}.bin");
+    let mut base_plan_cache = base_dir.join(&plan_file);
+    if !base_plan_cache.is_file() && base_lease.is_bundled() {
+        let base_canon = std::fs::canonicalize(base_dir).unwrap_or_else(|_| base_dir.to_path_buf());
+        if let Some(mirror) = crate::elab::lean_meta::existing_writable_snapshot(&base_canon) {
+            base_plan_cache = mirror.join(&plan_file);
+        }
+    }
     let export = crate::parse::cache::extend_export_from_base(
         &base_plan_cache,
         env_names as usize,
@@ -2576,7 +2583,7 @@ fn deps_snapshot_with_hook(
         Ok(())
     }).map_err(|e| snapshot_error(&lease.path, e))?;
     let target = std::fs::canonicalize(&lease.path).map_err(|e| snapshot_error(&lease.path, e))?;
-    let target = crate::elab::lean_meta::writable_snapshot(&target)?;
+    let target = crate::elab::lean_meta::writable_snapshot(&target, lease.is_bundled())?;
     if !std::fs::read_link(snap).is_ok_and(|p| p == target) {
         let link = snap.with_extension(format!("{}.tmp", std::process::id()));
         std::os::unix::fs::symlink(target, &link).map_err(|e| snapshot_error(&link, e))?;

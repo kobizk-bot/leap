@@ -242,9 +242,33 @@ pub(crate) fn bundled_startup_roots() -> Vec<PathBuf> {
     roots
 }
 
+/// Immutable read-only native slot sidecar roots shipped beside the executable (`<root>/programs/native-slots`)
+/// or inside `LEAP_TOOLCHAIN` (`$LEAP_TOOLCHAIN/native-slots`).
+pub(crate) fn bundled_native_slots_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(root) = crate::cli::exe_root() {
+        let p = root.join("programs/native-slots");
+        if p.is_dir() {
+            roots.push(p);
+        }
+    }
+    if let Some(tc) = std::env::var_os("LEAP_TOOLCHAIN") {
+        let p = PathBuf::from(tc).join("native-slots");
+        if p.is_dir() && !roots.contains(&p) {
+            roots.push(p);
+        }
+    }
+    roots
+}
+
 impl Lease {
     pub(super) fn reader(path: PathBuf, file: File) -> Self {
         Self { path, file: Some(file), writer: None, maker_slot: None, exclusive_lease: AtomicBool::new(false), owner: std::process::id() }
+    }
+
+    /// Whether this lease points at an immutable bundled/read-only snapshot (`file` is `None`).
+    pub(crate) fn is_bundled(&self) -> bool {
+        self.file.is_none()
     }
 
     /// Acquire a read-only lease on a complete snapshot bundled in `<root>/programs/snapshots` or
