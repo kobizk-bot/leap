@@ -25,9 +25,14 @@ pub const CLOSURE_VERSION: u8 = 0x83;
 pub struct Region {
     /// The address the file asks to be mapped at.
     pub base: usize,
-    /// Where it is mapped.
+    /// First byte of the image. A mapping that starts on an earlier page has this above [`Self::map_begin`].
     pub begin: usize,
     pub size: usize,
+    /// Page-aligned address passed to `mmap`. `munmap` uses this, not [`Self::begin`], when the file offset was
+    /// rounded down to the host page.
+    pub map_begin: usize,
+    /// Length passed to `mmap` and `munmap`.
+    pub map_len: usize,
     pub root: O,
     /// File identity of this image and the images its pointers refer to.
     pub fingerprint: [u8; 32],
@@ -136,10 +141,14 @@ impl CompactedMapping {
     pub fn of_object(o: crate::obj::Ref<'_>) -> CompactedMapping {
         let root = o.field(1);
         let (size, base, offset) = (o.scalar_field::<usize>(2, 0), o.scalar_field::<usize>(2, 8), o.scalar_field::<usize>(2, 16));
+        let begin = root.addr() - offset;
         CompactedMapping(Region {
             base,
-            begin: root.addr() - offset,
+            begin,
             size,
+            // Whole-file images are mapped at offset 0, so the image starts on the mapping.
+            map_begin: begin,
+            map_len: size,
             root: std::ptr::with_exposed_provenance_mut(root.addr()),
             fingerprint: [0; 32],
         })
@@ -164,7 +173,7 @@ impl CompactedMapping {
         // contract) and no Rust reference outlives (this value is consumed); the mapping is this region's.
         unsafe {
             ctor_set(std::ptr::with_exposed_provenance_mut(object.addr()), 1, bx(0));
-            libc::munmap(self.0.begin as *mut _, self.0.size);
+            libc::munmap(self.0.map_begin as *mut _, self.0.map_len);
         }
     }
 }
@@ -246,8 +255,40 @@ pub fn decode_ptr(region: &Region, rel: usize) -> Option<O> {
     Some(std::ptr::with_exposed_provenance_mut(addr))
 }
 
-/// Map the region of `size` bytes at the page-aligned `offset` of `file` (at `path`), whose bytes hash to `content`
-/// and point into nothing outside it.
+/// The host page size, read once from the auxiliary vector. It is a kernel setting: aarch64 kernels use 4, 16, or 64
+/// KiB, and `mmap` rejects a file offset that is not a multiple of it.
+fn page_size() -> usize {
+    static PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let cached = PAGE.load(std::sync::atomic::Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let page = auxv_page_size();
+    PAGE.store(page, std::sync::atomic::Ordering::Relaxed);
+    page
+}
+
+fn auxv_page_size() -> usize {
+    const AT_PAGESZ: usize = 6;
+    let auxv = std::fs::read("/proc/self/auxv").unwrap_or_default();
+    let w = std::mem::size_of::<usize>();
+    for pair in auxv.chunks_exact(2 * w) {
+        let key = usize::from_ne_bytes(pair[..w].try_into().unwrap());
+        let val = usize::from_ne_bytes(pair[w..].try_into().unwrap());
+        if key == AT_PAGESZ && val >= 4096 && val.is_power_of_two() {
+            return val;
+        }
+        if key == 0 {
+            break;
+        }
+    }
+    // Linux always publishes AT_PAGESZ. 4 KiB is the architectural minimum, and the only base page on x86-64.
+    4096
+}
+
+/// Map the region of `size` bytes at `offset` of `file` (at `path`), whose bytes hash to `content`
+/// and point into nothing outside it. `offset` need not be a host-page multiple: the mapping starts at the
+/// page that contains it.
 pub fn map_section(path: &std::path::Path, file: &File, offset: usize, size: usize, content: &[u8; 32]) -> Result<Region, Error> {
     map_section_cached(path, file, offset, size, content, None)
 }
@@ -265,9 +306,9 @@ pub fn map_section_cached(
     if let Some(hdr) = cached
         && size >= HEADER + 8
         && hdr.base != 0
-        && hdr.base % 4096 == 0
+        && hdr.base % page_size() == 0
     {
-        let probe = Region { base: hdr.base, begin: hdr.base, size, root: std::ptr::null_mut(), fingerprint };
+        let probe = Region { base: hdr.base, begin: hdr.base, size, map_begin: hdr.base, map_len: size, root: std::ptr::null_mut(), fingerprint };
         if let Some(root) = decode_ptr(&probe, hdr.root_rel) {
             return map_region_bytes(path, file, offset, size, hdr.base, root, fingerprint, &[]);
         }
@@ -275,34 +316,55 @@ pub fn map_section_cached(
     map_file(path, file, offset, size, fingerprint, &[])
 }
 
-fn map_file_range(f: &File, offset: usize, size: usize, base: usize, readonly_shared: bool) -> Result<usize, Error> {
+struct FileMap {
+    /// First byte of the requested range.
+    begin: usize,
+    /// Page-aligned address passed to `mmap`.
+    map_begin: usize,
+    /// Length passed to `mmap`.
+    map_len: usize,
+}
+
+fn map_file_range(f: &File, offset: usize, size: usize, base: usize, readonly_shared: bool) -> Result<FileMap, Error> {
     let fd = f.as_raw_fd();
     let prot = if readonly_shared { libc::PROT_READ } else { libc::PROT_READ | libc::PROT_WRITE };
     let flags = if readonly_shared { libc::MAP_SHARED } else { libc::MAP_PRIVATE };
-    let at = offset as libc::off_t;
+    // Round the file offset down to a host page and map that prefix with the requested bytes. The image stays
+    // file-backed. A fixed address can put the first requested byte at `base` only when `offset` is already a
+    // multiple of the page (so `base - prefix` is page-aligned). Otherwise the mapping is placed anywhere and the
+    // caller relocates.
+    let page = page_size();
+    let prefix = offset % page;
+    let map_off = offset - prefix;
+    let map_len = prefix + size;
+    let fixed = if prefix == 0 && base != 0 && base.is_multiple_of(page) { base } else { 0 };
     // SAFETY: `fd` is an open file descriptor; `mmap` + `MADV_RANDOM` establishes a process-lifetime mapping.
     unsafe {
-        let mut begin = libc::mmap(base as *mut libc::c_void, size, prot, flags | libc::MAP_FIXED_NOREPLACE, fd, at);
-        if begin == libc::MAP_FAILED || begin as usize != base {
-            if begin != libc::MAP_FAILED {
-                libc::munmap(begin, size);
+        let mut map_begin = if fixed == 0 {
+            libc::MAP_FAILED
+        } else {
+            libc::mmap(fixed as *mut libc::c_void, map_len, prot, flags | libc::MAP_FIXED_NOREPLACE, fd, map_off as libc::off_t)
+        };
+        if map_begin == libc::MAP_FAILED || map_begin as usize != fixed {
+            if map_begin != libc::MAP_FAILED {
+                libc::munmap(map_begin, map_len);
             }
             if readonly_shared {
                 return Err(std::io::Error::last_os_error().into());
             }
-            begin = libc::mmap(std::ptr::null_mut(), size, prot, flags, fd, at);
-            if begin == libc::MAP_FAILED {
+            map_begin = libc::mmap(std::ptr::null_mut(), map_len, prot, flags, fd, map_off as libc::off_t);
+            if map_begin == libc::MAP_FAILED {
                 return Err(std::io::Error::last_os_error().into());
             }
         }
         // Importers read a region's objects scattered over it: readahead around each fault would read the rest of the
         // file into the page cache with them.
-        if libc::madvise(begin, size, libc::MADV_RANDOM) != 0 {
+        if libc::madvise(map_begin, map_len, libc::MADV_RANDOM) != 0 {
             let e = std::io::Error::last_os_error();
-            libc::munmap(begin, size);
+            libc::munmap(map_begin, map_len);
             return Err(e.into());
         }
-        Ok(begin as usize)
+        Ok(FileMap { begin: map_begin as usize + prefix, map_begin: map_begin as usize, map_len })
     }
 }
 
@@ -310,8 +372,9 @@ fn map_region_bytes(
     path: &std::path::Path, f: &File, offset: usize, size: usize,
     base: usize, unrelocated_root: O, fingerprint: [u8; 32], deps: &[Region],
 ) -> Result<Region, Error> {
-    let begin = map_file_range(f, offset, size, base, false)?;
-    let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint };
+    let mapped = map_file_range(f, offset, size, base, false)?;
+    let begin = mapped.begin;
+    let mut r = Region { base, begin, size, map_begin: mapped.map_begin, map_len: mapped.map_len, root: std::ptr::null_mut(), fingerprint };
     if begin == base && deps.iter().all(|d| d.begin == d.base) {
         // The root word follows the header. Using the header/cached root leaves unused
         // image parts (including relocation dependencies) out of the resident set.
@@ -330,9 +393,9 @@ fn map_region_bytes(
 /// Map a pre-relocated packed region file read-only (`PROT_READ | MAP_SHARED`) at fixed address `base`
 /// and register the whole range once as an immutable compacted region.
 pub fn map_pack_readonly(f: &File, base: usize, size: usize) -> Result<RegionRange, Error> {
-    let begin = map_file_range(f, 0, size, base, true)?;
-    crate::obj::register_immutable_range(begin, size);
-    Ok(RegionRange { begin, size })
+    let mapped = map_file_range(f, 0, size, base, true)?;
+    crate::obj::register_immutable_range(mapped.begin, size);
+    Ok(RegionRange { begin: mapped.begin, size })
 }
 
 /// Construct a [`Region`] view over an already-mapped packed section at `begin` (pre-relocated to `begin`).
@@ -341,7 +404,7 @@ pub fn packed_region(begin: usize, size: usize, root_rel: usize, content: &[u8; 
     hash.update(content);
     hash.update(&0u64.to_le_bytes());
     let fingerprint = *hash.finalize().as_bytes();
-    let probe = Region { base: begin, begin, size, root: std::ptr::null_mut(), fingerprint };
+    let probe = Region { base: begin, begin, size, map_begin: begin, map_len: size, root: std::ptr::null_mut(), fingerprint };
     let root = decode_ptr(&probe, root_rel)?;
     Some(Region { root, ..probe })
 }
@@ -364,6 +427,8 @@ pub fn prepare_packed_section(buf: &mut [u8], target_base: usize) -> Result<Opti
         base: old_base,
         begin: buf.as_ptr() as usize,
         size: buf.len(),
+        map_begin: buf.as_ptr() as usize,
+        map_len: buf.len(),
         root: std::ptr::null_mut(),
         fingerprint: [0; 32],
     };
@@ -425,11 +490,11 @@ impl RegionArena {
         let path = dir.join(format!(".zygote-pack-{owner_pid}-{id}.tmp"));
         let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
         let _ = std::fs::remove_file(&path);
-        let begin = map_file_range(&file, 0, cap, base, true)?;
+        let mapped = map_file_range(&file, 0, cap, base, true)?;
         if register_immutable {
-            crate::obj::register_immutable_range(begin, cap);
+            crate::obj::register_immutable_range(mapped.begin, cap);
         }
-        Ok(Self { file, base: begin, cap, cursor: 0, owner_pid })
+        Ok(Self { file, base: mapped.begin, cap, cursor: 0, owner_pid })
     }
 
     pub fn open(dir: &std::path::Path, base: usize, cap: usize) -> Result<Self, Error> {
@@ -468,7 +533,7 @@ impl RegionArena {
         if !self.is_owner() {
             return Ok(None);
         }
-        let aligned = len.next_multiple_of(4096);
+        let aligned = len.next_multiple_of(page_size());
         if aligned == 0 || self.cursor.saturating_add(aligned) > self.cap {
             return Ok(None);
         }
@@ -488,7 +553,7 @@ impl RegionArena {
         if !self.is_owner() {
             return Ok(None);
         }
-        let aligned = len.next_multiple_of(4096);
+        let aligned = len.next_multiple_of(page_size());
         if aligned == 0 || self.cursor.saturating_add(aligned) > self.cap {
             return Ok(None);
         }
@@ -505,7 +570,7 @@ impl RegionArena {
 
 /// Release clean pages of a page-aligned arena slice back to the OS (`MADV_DONTNEED`).
 pub fn release_arena_slice(bytes: &[u8]) {
-    let aligned = bytes.len().next_multiple_of(4096);
+    let aligned = bytes.len().next_multiple_of(page_size());
     if aligned == 0 { return; }
     RegionRange { begin: bytes.as_ptr() as usize, size: aligned }.release_pages();
 }
@@ -1481,7 +1546,7 @@ mod tests {
 
     fn unmap(r: Region) {
         crate::obj::unregister_immutable_range(r.begin, r.size);
-        unsafe { libc::munmap(r.begin as *mut libc::c_void, r.size); }
+        unsafe { libc::munmap(r.map_begin as *mut libc::c_void, r.map_len); }
     }
 
     #[test]
@@ -1553,12 +1618,14 @@ mod tests {
         let arr = Obj::array([s.clone(), big, ext, Obj::scalar(5)].into_iter());
         let root = Obj::ctor(1, [arr, s], 0);
         let entries = compact(root.borrow(), 0x5a5a_0000_0000, &mut |o| Ok(if o.external_word().map(|(k, _)| k) == Some(7) { Obj::string("handle") } else { Obj::scalar(0) })).unwrap();
-        // The region at a page boundary inside a larger file, as module artifacts hold it.
-        let mut file = vec![9u8; 8192];
+        // The region at a host-page boundary inside a larger file, as module artifacts hold it.
+        let page = page_size();
+        let mut file = vec![9u8; page];
         file.extend_from_slice(&entries.bytes);
         std::fs::write(&path, &file).unwrap();
         let content = *blake3::hash(&entries.bytes).as_bytes();
-        let r = map_section(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
+        let r = map_section(&path, &File::open(&path).unwrap(), page, entries.bytes.len(), &content).unwrap();
+        assert_eq!(r.begin, r.map_begin);
         assert!(!holds_mutable_cells(&r));
         let root_rel = encode_ptr(&r, r.root).expect("encoded root");
         assert_eq!(decode_ptr(&r, root_rel), Some(r.root));
@@ -1566,7 +1633,7 @@ mod tests {
         assert_eq!(decode_ptr(&r, bx(5) as usize), Some(bx(5)));
         let cached = CachedHeader { base: r.base, root_rel };
         // Displaced cached map (while `r` still occupies `r.base`) must relocate and match.
-        let displaced = map_section_cached(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content, Some(cached)).unwrap();
+        let displaced = map_section_cached(&path, &File::open(&path).unwrap(), page, entries.bytes.len(), &content, Some(cached)).unwrap();
         assert_ne!(displaced.begin, displaced.base);
         assert_eq!(displaced.root().field(0).array_get(0).str(), "entry");
         let root = r.root();
@@ -1581,11 +1648,23 @@ mod tests {
         unmap(displaced);
         unmap(r);
         // Un-displaced cached map after freeing `r.base` must map at `base` with exact root.
-        let direct = map_section_cached(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content, Some(cached)).unwrap();
+        let direct = map_section_cached(&path, &File::open(&path).unwrap(), page, entries.bytes.len(), &content, Some(cached)).unwrap();
         assert_eq!(direct.begin, direct.base);
         assert_eq!(direct.root, r.root);
         assert_eq!(direct.root().field(0).array_get(0).str(), "entry");
         unmap(direct);
+        // A 4 KiB boundary that is not a host page still maps, file-backed, and relocates.
+        if 8192 % page != 0 {
+            let mis_path = dir.join("misaligned.olean");
+            let mut mis_file = vec![9u8; 8192];
+            mis_file.extend_from_slice(&entries.bytes);
+            std::fs::write(&mis_path, &mis_file).unwrap();
+            let mis = map_section(&mis_path, &File::open(&mis_path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
+            assert_ne!(mis.begin, mis.base);
+            assert_eq!(mis.map_begin + 8192 % page, mis.begin);
+            assert_eq!(mis.root().field(0).array_get(0).str(), "entry");
+            unmap(mis);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
