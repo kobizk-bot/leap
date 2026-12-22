@@ -34,6 +34,50 @@ class CheckpointsTest(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn('409 tests failed', failures[0][2])
 
+    KEY = '8f9d01c587b642969aaa26a58aa087b6'
+
+    def awaiting(self, d, requests, **result):
+        """A run in D/checkpoints whose a_test wants stock's export and b_test (when it failed) an assertion, with the
+        text REQUESTS as its requests file."""
+        block = lambda name, line: f"---- {name} stdout ----\n\nthread '{name}' (12) panicked at tests/checkpoints.rs:1:5:\n{line}\n\n"
+        c = Path(d, 'checkpoints')
+        c.mkdir()
+        names = result['failedTests']
+        (c / 'result.json').write_text(json.dumps({'completed': True, 'passed': 3, 'failed': len(names), **result}))
+        lines = {'a_test': f'no stock export of fixture X ({self.KEY}): made later', 'b_test': 'assertion failed'}
+        (c / 'checkpoints.log').write_text('\nfailures:\n\n' + ''.join(block(n, lines[n]) for n in names) + '\nfailures:\n' + ''.join(f'    {n}\n' for n in names))
+        (c / 'stock-requests.jsonl').write_text(requests)
+
+    def request(self):
+        return json.dumps({'test': 'a_test', 'key': self.KEY}) + '\n'
+
+    def test_a_missing_stock_export_is_unchecked_not_failed(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.awaiting(d, self.request(), failedTests=['a_test', 'b_test'])
+            failures = []
+            self.assertEqual(verdict.checkpoints(Path(d), failures), ['a_test'])
+        self.assertEqual([(i, f.split(' (')[0]) for _, i, f in failures], [('b_test', 'assertion failed')])
+
+    def test_requests_that_do_not_read_set_no_test_apart_and_hide_no_crash(self):
+        for broken in (self.request() + '{"test": "b_te', self.request() + '[1]\n', self.request() + '{"test": "x"}\n'):
+            with tempfile.TemporaryDirectory() as d:
+                self.awaiting(d, broken, failedTests=['a_test'])
+                failures = []
+                self.assertEqual(verdict.checkpoints(Path(d), failures), [])
+                self.assertEqual([i for _, i, _ in failures], ['a_test'])
+            with tempfile.TemporaryDirectory() as d:
+                self.awaiting(d, broken, failedTests=[], completed=False, detail='did not run to completion (exit 139)')
+                failures = []
+                self.assertEqual(verdict.checkpoints(Path(d), failures), [])
+                self.assertEqual(failures, [('checkpoints', '', 'did not run to completion (exit 139)')])
+
+    def test_a_rerun_says_which_tests_it_did_not_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.awaiting(d, self.request(), failedTests=['a_test'])
+            r = subprocess.run(['python3', '-B', HERE / 'verdict.py', '--rerun', d, 'checkpoints'], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.splitlines()),
+                         (0, ['rerun PASSES: checkpoints ', "  checkpoints a_test: unchecked, awaiting stock's export of a new fixture"]))
+
     def test_no_result_and_incomplete_fail(self):
         self.assertIn('no result', judge(None)[0][2])
         self.assertIn('did not run', judge({'completed': False, 'exit': 139, 'passed': 0, 'failed': 0,
