@@ -52,4 +52,4 @@ jobs:
       - name: The library's calls
         run: |
           tools=$(cd leap && rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin
-          find "$HOME/.cache/leap/native/objects" -name '*.o' -print0 | shuf -z --random-source=/dev/zero | xargs -0 -P "$(nproc)" -n 200 python3 -B bench/gate/aarch64-calls.py "$tools/llvm-objdump"
+          python3 -B bench/gate/aarch64-calls.py "$tools/llvm-objdump" "$HOME/.cache/leap/native/objects"
