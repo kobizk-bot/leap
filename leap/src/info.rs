@@ -2818,9 +2818,8 @@ impl Info {
                 if let Some(disk) = &views.disk {
                     let saved = views.layers[layer].as_ref().expect("live import view");
                     let bytes = bincode::serialize(saved).expect("serialize dependency view");
-                    if crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).is_ok() {
-                        views.disk_keys.insert(key);
-                    }
+                    crate::env::replace(&disk.join(format!("{key:016x}.bin")), &bytes).expect("save dependency view");
+                    views.disk_keys.insert(key);
                 }
             }
         }
@@ -3025,13 +3024,13 @@ impl Info {
         self.views = views;
     }
 
-    /// Cache dependency views alongside the dependency snapshot (best-effort when read-only).
+    /// Cache dependency views alongside the immutable dependency snapshot.
     pub fn cache_views(&mut self, snapshot: &std::path::Path) {
         let disk = snapshot.join("views");
-        let _ = std::fs::create_dir_all(&disk);
+        std::fs::create_dir_all(&disk).expect("create dependency view cache");
         self.views.base_sources = self.source_order.len();
-        self.views.disk_keys = std::fs::read_dir(&disk).ok().into_iter().flatten().filter_map(|entry| {
-            let path = entry.ok()?.path();
+        self.views.disk_keys = std::fs::read_dir(&disk).expect("dependency view cache").filter_map(|entry| {
+            let path = entry.expect("dependency view checkpoint").path();
             (path.extension()?.to_str()? == "bin").then_some(())?;
             u64::from_str_radix(path.file_stem()?.to_str()?, 16).ok()
         }).collect();
@@ -3330,37 +3329,5 @@ mod tests {
         assert!(info.add_record(&mut names, &rec(live, None), 2));
         assert_eq!(info.instance_record_count(), 3);
         assert_eq!(info.inst_keys(2).len(), 1);
-    }
-
-    #[test]
-    fn cache_views_tolerates_readonly_snapshot_directory() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = std::env::temp_dir().join(format!("leap-info-views-ro-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-
-        let mut names = Names::new();
-        let mut modules = crate::modules::Modules::empty();
-        let m0 = modules.add_module(names.of("A"), &[], false);
-        let a = names.of("target");
-        let mut info = Info::default();
-        info.apply_record(
-            &mut names,
-            &crate::record::Record::Reducibility { name: a, status: "reducible".into(), scope: None },
-            m0,
-            None,
-            false,
-        );
-        info.cache_views(&dir);
-        assert!(!dir.join("views").exists(), "read-only snapshot must not have views/ created");
-
-        info.module_view(&names, &modules, &modules.visible(m0));
-        assert_eq!(info.red(a), Red::Reducible);
-        assert!(info.views.disk_keys.is_empty(), "failed write must not register nonexistent disk key");
-
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
