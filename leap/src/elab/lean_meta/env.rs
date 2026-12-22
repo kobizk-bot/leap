@@ -11011,7 +11011,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: Ref<'_>) -> R<ImportState> {
     }
     ensure_import_layers(rt);
     let module = rt.elab().module;
-    let env_root = environment(rt, module)?;
+    let env_root = resolve_environment(rt, module)?;
     let opts = super::options::header(rt)?.erase();
     let ctx = Obj::ctor(0, [env_root.clone().into_obj(), opts], 0);
     // The current module's records of the extension are added as it makes them (`catch_up`).
