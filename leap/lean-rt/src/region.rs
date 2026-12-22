@@ -2051,6 +2051,11 @@ mod tests {
             }
             n
         };
+        let mk_skip_name = || -> Obj {
+            let n = mk_name(&["_private", "Lean", "OriginalConstKind"]);
+            let n = Obj::ctor(2, [n, Obj::scalar(0)], 8);
+            Obj::ctor(1, [n, Obj::string("ext")], 8)
+        };
         let mk_pair = |name: Obj, vals: Vec<Obj>| -> Obj {
             Obj::ctor(0, [name, Obj::array(vals.into_iter())], 0)
         };
@@ -2061,7 +2066,7 @@ mod tests {
         let shared_val = Obj::ctor(1, [Obj::string("payload"), Obj::scalar(42)], 0);
         let ext_a = || mk_pair(mk_name(&["Lean", "extA"]), vec![shared_val.clone(), Obj::big_int(num_bigint::BigInt::from(1u128 << 80))]);
         let ext_b = || mk_pair(mk_name(&["Lean", "extB"]), vec![Obj::string("hello")]);
-        let ext_skip = || mk_pair(mk_name(&["Skip", "ext"]), vec![Obj::scalar(99)]);
+        let ext_skip = || mk_pair(mk_skip_name(), vec![Obj::scalar(99)]);
         let ext_empty = || mk_pair(mk_name(&["Lean", "emptyExt"]), Vec::new());
 
         let r1 = mk_root(vec![ext_a(), ext_b()], Vec::new(), Vec::new());
@@ -2078,10 +2083,11 @@ mod tests {
         let c3 = compact(r3.borrow(), 0x1000_0000_0000, &mut |_| unreachable!()).unwrap();
         let ce = compact(r_empty.borrow(), 0x1000_0000_0000, &mut |_| unreachable!()).unwrap();
 
-        let h1 = hash_exported_entries(&c1.bytes, "Skip.ext").unwrap().expect("non-empty");
-        let h2 = hash_exported_entries(&c2.bytes, "Skip.ext").unwrap().expect("non-empty");
-        let h3 = hash_exported_entries(&c3.bytes, "Skip.ext").unwrap().expect("non-empty");
-        let he = hash_exported_entries(&ce.bytes, "Skip.ext").unwrap();
+        let skip = "_private.Lean.OriginalConstKind.0.ext";
+        let h1 = hash_exported_entries(&c1.bytes, skip).unwrap().expect("non-empty");
+        let h2 = hash_exported_entries(&c2.bytes, skip).unwrap().expect("non-empty");
+        let h3 = hash_exported_entries(&c3.bytes, skip).unwrap().expect("non-empty");
+        let he = hash_exported_entries(&ce.bytes, skip).unwrap();
 
         assert_eq!(h1, h2, "hash must ignore base, extension order, skipped/empty extensions, and server/private siblings");
         assert_ne!(h1, h3, "hash must change when an exported entry changes");

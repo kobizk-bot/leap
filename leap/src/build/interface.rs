@@ -1178,24 +1178,34 @@ impl<'a> ConstHasher<'a> {
         self.get_expr_id(e).unwrap()
     }
 
-    fn hash_name_slice(&mut self, h: &mut BufHasher, ns: &[Name]) {
+    fn resolve_name_slice(&mut self, h: &mut BufHasher, ns: &[Name]) -> SmallVec<[u32; 8]> {
         let mut ids: SmallVec<[u32; 8]> = SmallVec::with_capacity(ns.len());
         for &n in ns {
             ids.push(self.name_id(h, n));
         }
-        h.update(&[STREAM_CONST]);
+        ids
+    }
+
+    fn write_u32_slice(h: &mut BufHasher, ids: &[u32]) {
         h.update(&(ids.len() as u64).to_le_bytes());
-        for id in ids {
+        for &id in ids {
             h.update(&id.to_le_bytes());
         }
     }
 
-    fn hash_block(&mut self, h: &mut BufHasher, b: &Block) {
+    fn resolve_block(&mut self, h: &mut BufHasher, b: &Block) -> Option<SmallVec<[u32; 8]>> {
         match b {
-            Block::Alone => { h.update(&[0]); }
-            Block::Mutual(all) => {
+            Block::Alone => None,
+            Block::Mutual(all) => Some(self.resolve_name_slice(h, all)),
+        }
+    }
+
+    fn write_block(h: &mut BufHasher, b: &Option<SmallVec<[u32; 8]>>) {
+        match b {
+            None => h.update(&[0]),
+            Some(ids) => {
                 h.update(&[1]);
-                self.hash_name_slice(h, all);
+                Self::write_u32_slice(h, ids);
             }
         }
     }
@@ -1220,121 +1230,254 @@ impl<'a> ConstHasher<'a> {
         }
     }
 
+    /// Hash `consts` into a prefix-free stream of self-delimiting records (`STREAM_NAME`..`STREAM_EXPR` = `1..=7`
+    /// followed by one `STREAM_CONST` = `8` record per constant after all of that constant's IDs are resolved).
     fn hash_consts(&mut self, env: &Env, consts: &[(&Const, bool)], as_is: &FxHashSet<Name>) -> Hash {
+        enum ResolvedBody {
+            Axiom,
+            Def { partial: bool, hints: Hints, vid: u32, block: Option<SmallVec<[u32; 8]>> },
+            Thm { vid: u32, block: Option<SmallVec<[u32; 8]>> },
+            Opaque { vid: u32, block: Option<SmallVec<[u32; 8]>> },
+            Quot(u8),
+            Induct {
+                is_rec: bool,
+                reflexive: bool,
+                nparams: u32,
+                nindices: u32,
+                nnested: u32,
+                all: SmallVec<[u32; 8]>,
+                ctors: SmallVec<[u32; 8]>,
+            },
+            Ctor { iid: u32, cidx: u32, nparams: u32, nfields: u32 },
+            Rec {
+                k: bool,
+                nparams: u32,
+                nindices: u32,
+                nmotives: u32,
+                nminors: u32,
+                all: SmallVec<[u32; 8]>,
+                rules: SmallVec<[(u32, u32, u32); 4]>,
+            },
+        }
+        struct ResolvedWf<'b> {
+            lparams: SmallVec<[u32; 8]>,
+            ty_id: u32,
+            val_id: u32,
+            decl_names: SmallVec<[u32; 8]>,
+            non_rec_id: u32,
+            num_fixed: u32,
+            perms: &'b [Vec<Option<u32>>],
+            rev_deps: &'b [Vec<Vec<u32>>],
+        }
+        struct ResolvedStructural<'b> {
+            lparams: SmallVec<[u32; 8]>,
+            ty_id: u32,
+            val_id: u32,
+            decl_names: SmallVec<[u32; 8]>,
+            rec_arg_pos: u32,
+            num_fixed: u32,
+            perms: &'b [Vec<Option<u32>>],
+            rev_deps: &'b [Vec<Vec<u32>>],
+        }
+
         static H: std::sync::LazyLock<blake3::Hasher> =
             std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface public consts v2"));
         let mut h = BufHasher::new(H.clone());
         h.update(&(consts.len() as u64).to_le_bytes());
         for &(c, as_axiom) in consts {
+            // 1. Resolve every referenced ID first so only definition records (tags 1..=7) are emitted here.
             let nid = self.name_id(&mut h, c.name);
             let ty_id = self.expr_id(&mut h, c.ty);
-            let mut lparam_ids: SmallVec<[u32; 8]> = SmallVec::with_capacity(c.lparams.len());
-            for &lp in &c.lparams {
-                lparam_ids.push(self.name_id(&mut h, lp));
-            }
+            let lparam_ids = self.resolve_name_slice(&mut h, &c.lparams);
             let unsafe_ = if as_axiom { c.exported_axiom_unsafe() } else { c.unsafe_ };
-            h.update(&[STREAM_CONST]);
-            h.update(&nid.to_le_bytes());
-            h.update(&(lparam_ids.len() as u64).to_le_bytes());
-            for lp in lparam_ids {
-                h.update(&lp.to_le_bytes());
-            }
-            h.update(&ty_id.to_le_bytes());
-            h.update(&[u8::from(unsafe_)]);
-            if as_axiom {
-                h.update(&[0]);
+            let body = if as_axiom {
+                ResolvedBody::Axiom
             } else {
                 match &c.kind {
-                    Kind::Axiom => { h.update(&[0]); }
+                    Kind::Axiom => ResolvedBody::Axiom,
                     Kind::Def { value, hints, all, partial } => {
                         let vid = self.expr_id(&mut h, *value);
-                        h.update(&[STREAM_CONST, 1, u8::from(*partial)]);
-                        match *hints {
-                            Hints::Opaque => { h.update(&[0]); }
-                            Hints::Abbrev => { h.update(&[1]); }
-                            Hints::Regular(height) => {
-                                h.update(&[2]);
-                                h.update(&height.to_le_bytes());
-                            }
-                        }
-                        h.update(&vid.to_le_bytes());
-                        self.hash_block(&mut h, all);
+                        let block = self.resolve_block(&mut h, all);
+                        ResolvedBody::Def { partial: *partial, hints: *hints, vid, block }
                     }
                     Kind::Thm { value, all } => {
                         let vid = self.expr_id(&mut h, env.thm_value(self.st, value).expect("completed theorem in artifact"));
-                        h.update(&[STREAM_CONST, 2]);
-                        h.update(&vid.to_le_bytes());
-                        self.hash_block(&mut h, all);
+                        let block = self.resolve_block(&mut h, all);
+                        ResolvedBody::Thm { vid, block }
                     }
                     Kind::Opaque { value, all } => {
                         let vid = self.expr_id(&mut h, *value);
-                        h.update(&[STREAM_CONST, 3]);
-                        h.update(&vid.to_le_bytes());
-                        self.hash_block(&mut h, all);
+                        let block = self.resolve_block(&mut h, all);
+                        ResolvedBody::Opaque { vid, block }
                     }
-                    Kind::Quot(k) => { h.update(&[4, *k]); }
+                    Kind::Quot(k) => ResolvedBody::Quot(*k),
                     Kind::Induct { nparams, nindices, all, ctors, is_rec, reflexive, nnested } => {
-                        h.update(&[5, u8::from(*is_rec), u8::from(*reflexive)]);
-                        h.update(&nparams.to_le_bytes());
-                        h.update(&nindices.to_le_bytes());
-                        h.update(&nnested.to_le_bytes());
-                        self.hash_name_slice(&mut h, all);
-                        self.hash_name_slice(&mut h, ctors);
+                        let all = self.resolve_name_slice(&mut h, all);
+                        let ctors = self.resolve_name_slice(&mut h, ctors);
+                        ResolvedBody::Induct {
+                            is_rec: *is_rec,
+                            reflexive: *reflexive,
+                            nparams: *nparams,
+                            nindices: *nindices,
+                            nnested: *nnested,
+                            all,
+                            ctors,
+                        }
                     }
                     Kind::Ctor { induct, cidx, nparams, nfields } => {
                         let iid = self.name_id(&mut h, *induct);
-                        h.update(&[STREAM_CONST, 6]);
-                        h.update(&iid.to_le_bytes());
-                        h.update(&cidx.to_le_bytes());
-                        h.update(&nparams.to_le_bytes());
-                        h.update(&nfields.to_le_bytes());
+                        ResolvedBody::Ctor { iid, cidx: *cidx, nparams: *nparams, nfields: *nfields }
                     }
                     Kind::Rec { all, nparams, nindices, nmotives, nminors, rules, k } => {
-                        h.update(&[7, u8::from(*k)]);
-                        h.update(&nparams.to_le_bytes());
-                        h.update(&nindices.to_le_bytes());
-                        h.update(&nmotives.to_le_bytes());
-                        h.update(&nminors.to_le_bytes());
-                        self.hash_name_slice(&mut h, all);
-                        h.update(&(rules.len() as u64).to_le_bytes());
+                        let all = self.resolve_name_slice(&mut h, all);
+                        let mut resolved_rules: SmallVec<[(u32, u32, u32); 4]> = SmallVec::with_capacity(rules.len());
                         for r in rules {
                             let cid = self.name_id(&mut h, r.ctor);
                             let rid = self.expr_id(&mut h, r.rhs);
-                            h.update(&[STREAM_CONST]);
-                            h.update(&cid.to_le_bytes());
-                            h.update(&r.nfields.to_le_bytes());
-                            h.update(&rid.to_le_bytes());
+                            resolved_rules.push((cid, r.nfields, rid));
+                        }
+                        ResolvedBody::Rec {
+                            k: *k,
+                            nparams: *nparams,
+                            nindices: *nindices,
+                            nmotives: *nmotives,
+                            nminors: *nminors,
+                            all,
+                            rules: resolved_rules,
                         }
                     }
                 }
-            }
-            if as_is.contains(&c.name) {
-                if let Some(info) = env.wf_get(self.st, c.name) {
+            };
+            let include_eqns = as_is.contains(&c.name);
+            let resolved_wf = if include_eqns {
+                env.wf_get(self.st, c.name).map(|info| {
                     let ty_id = self.expr_id(&mut h, info.ty);
                     let val_id = self.expr_id(&mut h, info.value);
                     let non_rec_id = self.name_id(&mut h, info.non_rec);
-                    h.update(&[STREAM_CONST, 1]);
-                    self.hash_name_slice(&mut h, &info.lparams);
-                    h.update(&ty_id.to_le_bytes());
-                    h.update(&val_id.to_le_bytes());
-                    self.hash_name_slice(&mut h, &info.decl_names);
-                    h.update(&non_rec_id.to_le_bytes());
-                    h.update(&info.num_fixed.to_le_bytes());
-                    Self::hash_fixed_params(&mut h, &info.perms, &info.rev_deps);
+                    let lparams = self.resolve_name_slice(&mut h, &info.lparams);
+                    let decl_names = self.resolve_name_slice(&mut h, &info.decl_names);
+                    ResolvedWf {
+                        lparams,
+                        ty_id,
+                        val_id,
+                        decl_names,
+                        non_rec_id,
+                        num_fixed: info.num_fixed,
+                        perms: &info.perms,
+                        rev_deps: &info.rev_deps,
+                    }
+                })
+            } else {
+                None
+            };
+            let resolved_structural = if include_eqns {
+                env.structural_get(self.st, c.name).map(|info| {
+                    let ty_id = self.expr_id(&mut h, info.ty);
+                    let val_id = self.expr_id(&mut h, info.value);
+                    let lparams = self.resolve_name_slice(&mut h, &info.lparams);
+                    let decl_names = self.resolve_name_slice(&mut h, &info.decl_names);
+                    ResolvedStructural {
+                        lparams,
+                        ty_id,
+                        val_id,
+                        decl_names,
+                        rec_arg_pos: info.rec_arg_pos,
+                        num_fixed: info.num_fixed,
+                        perms: &info.perms,
+                        rev_deps: &info.rev_deps,
+                    }
+                })
+            } else {
+                None
+            };
+
+            // 2. Emit one self-delimiting `STREAM_CONST` record with no interleaved definition records.
+            h.update(&[STREAM_CONST]);
+            h.update(&nid.to_le_bytes());
+            Self::write_u32_slice(&mut h, &lparam_ids);
+            h.update(&ty_id.to_le_bytes());
+            h.update(&[u8::from(unsafe_)]);
+            match &body {
+                ResolvedBody::Axiom => h.update(&[0]),
+                ResolvedBody::Def { partial, hints, vid, block } => {
+                    h.update(&[1, u8::from(*partial)]);
+                    match *hints {
+                        Hints::Opaque => h.update(&[0]),
+                        Hints::Abbrev => h.update(&[1]),
+                        Hints::Regular(height) => {
+                            h.update(&[2]);
+                            h.update(&height.to_le_bytes());
+                        }
+                    }
+                    h.update(&vid.to_le_bytes());
+                    Self::write_block(&mut h, block);
+                }
+                ResolvedBody::Thm { vid, block } => {
+                    h.update(&[2]);
+                    h.update(&vid.to_le_bytes());
+                    Self::write_block(&mut h, block);
+                }
+                ResolvedBody::Opaque { vid, block } => {
+                    h.update(&[3]);
+                    h.update(&vid.to_le_bytes());
+                    Self::write_block(&mut h, block);
+                }
+                ResolvedBody::Quot(k) => h.update(&[4, *k]),
+                ResolvedBody::Induct { is_rec, reflexive, nparams, nindices, nnested, all, ctors } => {
+                    h.update(&[5, u8::from(*is_rec), u8::from(*reflexive)]);
+                    h.update(&nparams.to_le_bytes());
+                    h.update(&nindices.to_le_bytes());
+                    h.update(&nnested.to_le_bytes());
+                    Self::write_u32_slice(&mut h, all);
+                    Self::write_u32_slice(&mut h, ctors);
+                }
+                ResolvedBody::Ctor { iid, cidx, nparams, nfields } => {
+                    h.update(&[6]);
+                    h.update(&iid.to_le_bytes());
+                    h.update(&cidx.to_le_bytes());
+                    h.update(&nparams.to_le_bytes());
+                    h.update(&nfields.to_le_bytes());
+                }
+                ResolvedBody::Rec { k, nparams, nindices, nmotives, nminors, all, rules } => {
+                    h.update(&[7, u8::from(*k)]);
+                    h.update(&nparams.to_le_bytes());
+                    h.update(&nindices.to_le_bytes());
+                    h.update(&nmotives.to_le_bytes());
+                    h.update(&nminors.to_le_bytes());
+                    Self::write_u32_slice(&mut h, all);
+                    h.update(&(rules.len() as u64).to_le_bytes());
+                    for &(cid, nfields, rid) in rules {
+                        h.update(&cid.to_le_bytes());
+                        h.update(&nfields.to_le_bytes());
+                        h.update(&rid.to_le_bytes());
+                    }
+                }
+            }
+            if !include_eqns {
+                h.update(&[0]);
+            } else {
+                h.update(&[1]);
+                if let Some(wf) = resolved_wf {
+                    h.update(&[1]);
+                    Self::write_u32_slice(&mut h, &wf.lparams);
+                    h.update(&wf.ty_id.to_le_bytes());
+                    h.update(&wf.val_id.to_le_bytes());
+                    Self::write_u32_slice(&mut h, &wf.decl_names);
+                    h.update(&wf.non_rec_id.to_le_bytes());
+                    h.update(&wf.num_fixed.to_le_bytes());
+                    Self::hash_fixed_params(&mut h, wf.perms, wf.rev_deps);
                 } else {
                     h.update(&[0]);
                 }
-                if let Some(info) = env.structural_get(self.st, c.name) {
-                    let ty_id = self.expr_id(&mut h, info.ty);
-                    let val_id = self.expr_id(&mut h, info.value);
-                    h.update(&[STREAM_CONST, 1]);
-                    self.hash_name_slice(&mut h, &info.lparams);
-                    h.update(&ty_id.to_le_bytes());
-                    h.update(&val_id.to_le_bytes());
-                    self.hash_name_slice(&mut h, &info.decl_names);
-                    h.update(&info.rec_arg_pos.to_le_bytes());
-                    h.update(&info.num_fixed.to_le_bytes());
-                    Self::hash_fixed_params(&mut h, &info.perms, &info.rev_deps);
+                if let Some(st) = resolved_structural {
+                    h.update(&[1]);
+                    Self::write_u32_slice(&mut h, &st.lparams);
+                    h.update(&st.ty_id.to_le_bytes());
+                    h.update(&st.val_id.to_le_bytes());
+                    Self::write_u32_slice(&mut h, &st.decl_names);
+                    h.update(&st.rec_arg_pos.to_le_bytes());
+                    h.update(&st.num_fixed.to_le_bytes());
+                    Self::hash_fixed_params(&mut h, st.perms, st.rev_deps);
                 } else {
                     h.update(&[0]);
                 }
