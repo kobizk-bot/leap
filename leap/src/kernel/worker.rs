@@ -1239,6 +1239,14 @@ impl BuildKernel {
         }
     }
 
+    /// The module ends with constants `own`. Checks of any others, such as realizations every kept environment left,
+    /// are taken back. The module's submission checks again what was layered above them.
+    pub(crate) fn keep_module(&mut self, env: &Env, own: &FxHashSet<Name>) {
+        if let Self::Background(w) = self {
+            w.keep_module(env, own);
+        }
+    }
+
     /// A declaration the elaborator refuses before the kernel sees it, as the kernel refuses one it checks after its
     /// command (`addDeclCore`'s checking task): its error `message`, and `fallback` with the constant the kernel takes
     /// instead (`replacement`; none when the declaration's own constant, an axiom at its type, is the replacement).
@@ -2729,6 +2737,19 @@ impl Worker {
         let open = &self.kept.tentative;
         self.absent.retain(|n| open.iter().any(|layer| layer.names.contains(n)));
         retracted
+    }
+
+    fn keep_module(&mut self, env: &Env, own: &FxHashSet<Name>) {
+        // The recursors only the kernel has belong to their inductive block.
+        let keeps = |n: Name| own.contains(&n) || env.index_of(n).is_some_and(|i| env.is_kernel_only(i));
+        let discarded: Vec<Name> = self.kept.tentative.iter().flat_map(|layer| &layer.names)
+            .chain(self.pending.iter().flat_map(|batch| batch.names.iter().map(|(n, ..)| n)))
+            .copied().filter(|&n| !keeps(n)).collect();
+        if !discarded.is_empty() {
+            let retracted = self.retract(env, &discarded);
+            self.kept.parked.extend(retracted);
+        }
+        self.kept.parked.retain(|installation| keeps(installation.name));
     }
 
     /// Retract the absent names (`Self::absent`) once a request in this view for `cs` declares one, or mentions one in
