@@ -34,10 +34,13 @@ case $1 in
     format=$(cat "$set/format" 2> /dev/null) && [[ $format =~ ^[0-9a-f]{64}$ ]] && [ -s "$set/modules.txt" ] ||
       { echo "baseline.sh: $set has no artifact format (64 hex digits) or no modules" >&2; exit 1; }
     core=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
+    # The answers in a directory of this run's own: the CI's runner asks for several merges at once on one host.
+    tmp=$(mktemp -d) || { echo "baseline.sh: no temporary directory" >&2; exit 1; }
+    trap 'rm -rf "$tmp"' EXIT
     # No producer published for this Lean version and format: none fits. Any other failure is the job's error.
     main=$server/$lean/$format/producers/main.json
-    fetch "$main" /tmp/baseline-main.json || { [ $? = 1 ] && exit 0; exit 1; }
-    id=$(python3 - /tmp/baseline-main.json <<'PY'
+    fetch "$main" "$tmp/main.json" || { [ $? = 1 ] && exit 0; exit 1; }
+    id=$(python3 - "$tmp/main.json" <<'PY'
 import json, re, sys
 b = json.load(open(sys.argv[1])).get('buildId')
 if not (isinstance(b, str) and re.fullmatch('[0-9a-f]{64}', b)):
@@ -46,11 +49,11 @@ print(b)
 PY
     ) || { echo "baseline.sh: $main names no producer" >&2; exit 1; }
     producer=$server/$lean/$format/producers/$id.json release=$releases/$tag/metadata.json
-    fetch "$producer" /tmp/baseline-producer.json || { [ $? = 2 ] || echo "baseline.sh: $producer is missing" >&2; exit 1; }
-    fetch "$release" /tmp/baseline-release.json || { [ $? = 2 ] || echo "baseline.sh: $release is missing" >&2; exit 1; }
+    fetch "$producer" "$tmp/producer.json" || { [ $? = 2 ] || echo "baseline.sh: $producer is missing" >&2; exit 1; }
+    fetch "$release" "$tmp/release.json" || { [ $? = 2 ] || echo "baseline.sh: $release is missing" >&2; exit 1; }
     # Each identity read and checked (64 hex digits, as the cache's publisher writes them) before any is compared: only
     # a valid other core or format is no fit.
-    fits=$(python3 - "$id" "$core" "$format" /tmp/baseline-producer.json /tmp/baseline-release.json <<'PY'
+    fits=$(python3 - "$id" "$core" "$format" "$tmp/producer.json" "$tmp/release.json" <<'PY'
 import json, re, sys
 id, core, format = sys.argv[1:4]
 producer, release = json.load(open(sys.argv[4])), json.load(open(sys.argv[5]))
