@@ -1263,3 +1263,44 @@ fn dep_memo_small_workspace_uses_json_without_bin_when_unverified() {
     assert!(out2.contains("Dependencies cached (1 module)."), "expected cached dependency set via JSON:\n{out2}");
     assert!(!app_dir.join(".lake/leap/dependency-set.bin").exists(), "warm small workspace must stay JSON-only");
 }
+
+/// A folder of leap's own cache that cannot be written ends a build with one error that names it and says what to do,
+/// not with a crash.
+#[test]
+fn an_unwritable_cache_folder_is_a_plain_error() {
+    use std::{fs, os::unix::fs::{PermissionsExt, symlink}};
+    let fixture = Project::temporary("cache-folder");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let cache = leap_home.join(".cache/leap");
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("lean-toolchain"), concat!(env!("LEAN_TOOLCHAIN"), "\n")).unwrap();
+    fs::write(app.join("lakefile.toml"), "name = \"app\"\ndefaultTargets = [\"App\"]\n[[lean_lib]]\nname = \"App\"\n").unwrap();
+    fs::write(app.join("App.lean"), "def one := 1\n").unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(&leap);
+        command.env("HOME", &leap_home).env("ELAN_HOME", &elan).env("LEAP_TOOLCHAIN", toolchain_set())
+            .env("LEAP_BUILD_CACHE", run_cache()).env("LAKE_NO_CACHE", "1").env_remove("XDG_CACHE_HOME")
+            .env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH").current_dir(&app).args(args);
+        let out = run_fixture_command(&mut command);
+        (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let refused = |(code, text): (Option<i32>, String), folder: &std::path::Path| {
+        assert!(code.is_some_and(|c| c != 0 && c < 128), "exit {code:?}\n{text}");
+        assert!(!text.contains("panicked"), "{text}");
+        assert_eq!(text.matches("cannot write leap's cache folder").count(), 1, "{text}");
+        assert!(text.contains(folder.to_str().unwrap()) && text.contains("Make it writable for your user, or remove it"), "{text}");
+    };
+
+    let startup = cache.join("startup");
+    fs::create_dir(&startup).unwrap();
+    fs::set_permissions(&startup, fs::Permissions::from_mode(0o500)).unwrap();
+    refused(run(&["build"]), &startup);
+    fs::set_permissions(&startup, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let native = cache.join("native");
+    fs::remove_file(&native).unwrap();
+    symlink(root.join("missing"), &native).unwrap();
+    refused(run(&["native-env", "--cache"]), &native);
+}

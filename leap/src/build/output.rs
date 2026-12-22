@@ -128,6 +128,31 @@ pub(crate) fn fatal(what: impl std::fmt::Display, error: io::Error) -> ! {
     stop(None, &message)
 }
 
+/// Make `dir`, a folder of leap's own cache. One that cannot be made or written stops the process with an error that
+/// says what to do ([`cache_folder_error`]).
+pub(crate) fn create_cache_dir(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap_or_else(|e| cache_folder_error(dir, e));
+}
+
+pub(crate) fn cache_folder_error(dir: &Path, error: io::Error) -> ! {
+    let message = cache_folder_message(dir, &error);
+    fail_if_supervised(&message);
+    stop(None, &message)
+}
+
+fn cache_folder_message(dir: &Path, error: &io::Error) -> String {
+    format!("cannot write leap's cache folder {}: {error}. Make it writable for your user, or remove it: leap makes it again when it needs it", dir.display())
+}
+
+/// Whether a child leap process ended with `status` after it reported why, as [`fatal`] and [`cache_folder_error`] do.
+/// Its error is this process's: it ends here too, without another.
+pub(crate) fn end_with_reported(status: std::process::ExitStatus) {
+    if status.code() == Some(EXIT) {
+        check();
+        leap_sys::process::exit_now(EXIT);
+    }
+}
+
 /// Abort a supervised build with a single diagnostic. An editor handles the error in its own session.
 pub(crate) fn fail_if_supervised(message: &str) {
     if let Some(s) = supervisor() {

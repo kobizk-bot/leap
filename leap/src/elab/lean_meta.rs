@@ -2991,7 +2991,7 @@ impl<C: Core> Meta<C> {
         // Code prepared ahead of time, by content in this machine's cache: native code compiled from the IR of the
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
-        std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+        crate::build::output::create_cache_dir(&cache);
         // Resolved native slots map directly to function ids and are trusted: an isolated run whose run cache is
         // project-writable reads only from the immutable home cache and bundled distribution, and writes nothing.
         let slots_cache = if let Some(base) = cache_base_dir() {
@@ -5998,7 +5998,7 @@ pub(crate) fn read_only_home() -> Result<Option<std::path::PathBuf>, String> {
         let home = home_cache_dir();
         match writable(&home) {
             Ok(writable) => Ok((!writable).then_some(home)),
-            Err(e) => Err(format!("cannot tell whether {} is writable: {e}", home.display())),
+            Err(e) => Err(format!("cannot use leap's cache folder {}: {e}. Remove whatever is at that path, or make it a folder your user can write", home.display())),
         }
     }).clone()
 }
@@ -6293,7 +6293,7 @@ pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
     let now = std::time::SystemTime::now();
     // A pruning process may remove an idle directory between its creation and its use mark: then it is made again.
     loop {
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        crate::build::output::create_cache_dir(&dir);
         match std::fs::File::open(&dir).and_then(|d| d.set_modified(now)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             r => r.unwrap_or_else(|e| panic!("{}: {e}", dir.display())),
@@ -6541,6 +6541,7 @@ fn build_toolchain_library(lib: &std::path::Path, in_cache: bool, profile: bool)
             .args(profile.then_some("profile"))
             .status()
             .expect("running leap-elab native-env");
+        crate::build::output::end_with_reported(status);
         assert!(status.success(), "building the toolchain's native library failed ({status}); LEAP_NATIVE=off runs without native code");
     }
     assert!(lib.exists(), "building the toolchain's native library made no {}", lib.display());
@@ -6581,14 +6582,14 @@ pub fn native_env(args: &[String]) {
     assert!(!in_cache || cache_base_dir().is_none(), "cannot build a cached toolchain native library into an isolated run cache");
     let path = runtime_search_path().expect("LEAP_TOOLCHAIN or LEAP_LEAN_PATH");
     let cache = cache_dir();
-    std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+    crate::build::output::create_cache_dir(&cache);
     let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
     let key = toolchain_library_key(&path, &mut hashes, profile);
     let lib = if in_cache { cached_toolchain_library_path(&cache, &key) } else { bundled_toolchain_library_path(&key) };
     hashes.save();
     let dir = lib.parent().unwrap();
-    std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    let lock = std::fs::File::create(lib.with_extension("lock")).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    crate::build::output::create_cache_dir(dir);
+    let lock = std::fs::File::create(lib.with_extension("lock")).unwrap_or_else(|e| crate::build::output::cache_folder_error(dir, e));
     lock.lock().unwrap_or_else(|e| panic!("locking {}: {e}", dir.display()));
     if !lean_native::used(&lib) {
         let names: Vec<String> = toolchain_images(&path).into_iter().map(|(name, _)| name).collect();
