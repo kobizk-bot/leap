@@ -37,7 +37,11 @@ cutoff_ok=0
 if bash bench/leap-build/early-cutoff.sh; then
   cutoff_ok=1
 fi
-if [ "$smoke_ok" = 1 ] && [ "$cutoff_ok" = 1 ]; then
+readonly_ok=0
+if bash bench/leap-build/readonly-dist.sh; then
+  readonly_ok=1
+fi
+if [ "$smoke_ok" = 1 ] && [ "$cutoff_ok" = 1 ] && [ "$readonly_ok" = 1 ]; then
   touch "$out/smoke-passed"
 fi
 test -f "$out/smoke-passed"

@@ -62,6 +62,9 @@ impl Drop for SetLock {
 }
 
 fn lock_set_file(dir: &Path, name: &str, exclusive: bool, nonblocking: bool) -> Option<SetLock> {
+    if !exclusive && crate::cli::is_in_distribution(dir) {
+        return None;
+    }
     let path = dir.join(name);
     let file = std::fs::File::options()
         .read(true)
