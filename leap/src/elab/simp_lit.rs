@@ -148,7 +148,6 @@ impl<C: Core> Elab<C> {
             (k.hand, "And"),
             (k.hor, "Or"),
             (k.hxor, "Xor"),
-            (k.hshl, "ShiftLeft"),
             (k.hshr, "ShiftRight"),
         ];
         if n == 6 && let Some(&(_, op)) = bin_ops.iter().find(|(h, _)| *h == c) {
@@ -163,8 +162,7 @@ impl<C: Core> Elab<C> {
                     "And" => x & y,
                     "Or" => x | y,
                     "Xor" => x ^ y,
-                    "ShiftLeft" => x << y.to_usize()?,
-                    _ => x >> y.to_usize()?,
+                    _ => y.to_usize().map_or_else(BigUint::zero, |s| x >> s),
                 };
                 return Some(self.nat_expr(r));
             }
@@ -236,6 +234,14 @@ impl<C: Core> Elab<C> {
         let k = self.m.k().clone();
         let (nat, int) = (k.nat, k.int);
         let n = a.len();
+        if c == k.hshl && n == 6 && self.typed(a, &[0, 1, 2], nat) && self.simproc_on(ctx, "Nat.reduceShiftLeft") {
+            let (x, y) = (self.lit_nat(a[4])?, self.lit_nat(a[5])?);
+            if !self.m.check_shift_left(&x, &y, ctx.cfg.warn_exponents) {
+                return None;
+            }
+            let r = if x.is_zero() { BigUint::zero() } else { x << y.to_usize()? };
+            return Some(self.nat_expr(r));
+        }
         if c == k.hpow && n == 6 {
             if self.typed(a, &[0, 1, 2], nat) && self.simproc_on(ctx, "Nat.reducePow") {
                 let (x, y) = (self.lit_nat(a[4])?, self.lit_nat(a[5])?);

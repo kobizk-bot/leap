@@ -172,7 +172,12 @@ impl MsgData {
 
     /// `mkTacticExMsg tactic goal msg`.
     pub fn tactic_ex(tactic: &str, goal: u32, msg: MsgData) -> MsgData {
-        MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed: ")), msg, MsgData::from("\n\n"), MsgData::Goal(goal)])
+        match &msg {
+            MsgData::Text(s) if s.is_empty() => {
+                MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed\n\n")), MsgData::Goal(goal)])
+            }
+            _ => MsgData::Compose(vec![MsgData::Text(format!("Tactic `{tactic}` failed: ")), msg, MsgData::from("\n\n"), MsgData::Goal(goal)]),
+        }
     }
 
     /// The terms the message mentions (goals as their metavariables), which Lean's metavariable context must have.

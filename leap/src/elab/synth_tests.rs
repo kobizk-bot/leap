@@ -4,7 +4,7 @@ use crate::{
     env::{Const, Env, Kind, Store},
     expr::{BI, E},
     info::ClassInfo,
-    meta::{MKind, Meta, synth::Cached},
+    meta::{MKind, Meta, synth::{Cached, SynthDeps}},
 };
 
 #[test]
@@ -20,7 +20,7 @@ fn pending_instance_assignment_keeps_its_local_context() {
     let instance = m.n("instance");
     m.env.push(Const { name: instance, lparams: vec![], ty: class_expr, kind: Kind::Axiom, unsafe_: false });
     let value = m.st.cnst(instance, &[]);
-    m.synth.cache.insert((m.synth.view, vec![], class_expr, 0, m.synth_cache_flags()), Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }));
+    m.synth.cache.insert((m.synth.view, vec![], class_expr, 0, m.synth_cache_flags()), (Some(Cached { expr: value, num_mvars: 0, lparams: vec![] }), SynthDeps::default()));
     let (x_name, i_name, h_name) = (m.n("x"), m.n("i"), m.n("h"));
     let zero = m.st.bvar(0);
     let body = m.st.pi(h_name, BI::Default, zero, class_expr);

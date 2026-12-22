@@ -41,45 +41,6 @@ impl<'a> crate::pretty::format::Document<'a> for Ref<'a, lean::Format> {
 }
 
 lean_rt::prim! {
-    /// `Std.Format.pretty` borrows the document until layout is complete.
-    fn format_pretty[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatPretty => (f, width, indent, column) -> Obj<Str> {
-        if let (Some(w), Some(i), Some(c)) = (width.to_machine(), indent.borrow().to_machine(), column.borrow().to_machine())
-            && let Some(s) = crate::pretty::format::pretty(f.borrow(), w, i, c)
-        {
-            return Ok(Obj::string_of(&s));
-        }
-        rt.fallback_fn((f, width, indent, column))
-    }
-}
-
-lean_rt::prim! {
-    /// `String.Slice.trimAscii` trims the start first, so an all-whitespace slice
-    /// ends up empty at its original end. All four whitespace characters are single bytes.
-    fn trim_ascii[C: Core](rt: MetaHost<C>) for lean_rt::overrides::TrimAscii => (s) -> Obj<lean::StringSlice> {
-        use crate::parse::chars::is_whitespace;
-        let slice = s.borrow();
-        rt.observe_str(slice.str().addr());
-        let bytes = slice.str().bytes();
-        let start = slice.start_inclusive().small().expect("slice start fits the string");
-        let end = slice.end_exclusive().small().expect("slice end fits the string");
-        let (mut lo, mut hi) = (start, end);
-        while lo < hi && is_whitespace(char::from(bytes[lo])) {
-            lo += 1;
-        }
-        while lo < hi && is_whitespace(char::from(bytes[hi - 1])) {
-            hi -= 1;
-        }
-        if (lo, hi) == (start, end) {
-            return Ok(s);
-        }
-        let mut s = s.into_mut();
-        s.set_start_inclusive(Obj::small(lo));
-        s.set_end_exclusive(Obj::small(hi));
-        Ok(s.into_obj())
-    }
-}
-
-lean_rt::prim! {
     /// `Syntax.Traverser.left` is `t.up.down (i - 1)`. The formatter and
     /// parenthesizer visit siblings right to left, leaving a hole at the focus.
     fn syntax_left[C: Core](rt: MetaHost<C>) for lean_rt::overrides::SyntaxLeft => (t) -> Obj<lean::SyntaxTraverser> {
@@ -177,20 +138,66 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `Std.Format.pretty` borrows the document until layout is complete.
+    fn format_pretty[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FormatPretty => (f, width, indent, column) -> Obj<Str> {
+        if let (Some(w), Some(i), Some(c)) = (width.to_machine(), indent.borrow().to_machine(), column.borrow().to_machine())
+            && let Some(s) = crate::pretty::format::pretty(f.borrow(), w, i, c)
+        {
+            return Ok(Obj::string_of(&s));
+        }
+        rt.fallback_fn((f, width, indent, column))
+    }
+}
+
+lean_rt::prim! {
+    /// `String.Slice.trimAscii` trims the start first, so an all-whitespace slice
+    /// ends up empty at its original end. All four whitespace characters are single bytes.
+    fn trim_ascii[C: Core](rt: MetaHost<C>) for lean_rt::overrides::TrimAscii => (s) -> Obj<lean::StringSlice> {
+        use crate::parse::chars::is_whitespace;
+        let slice = s.borrow();
+        rt.observe_str(slice.str().addr());
+        let bytes = slice.str().bytes();
+        let start = slice.start_inclusive().small().expect("slice start fits the string");
+        let end = slice.end_exclusive().small().expect("slice end fits the string");
+        let (mut lo, mut hi) = (start, end);
+        while lo < hi && is_whitespace(char::from(bytes[lo])) {
+            lo += 1;
+        }
+        while lo < hi && is_whitespace(char::from(bytes[hi - 1])) {
+            hi -= 1;
+        }
+        if (lo, hi) == (start, end) {
+            return Ok(s);
+        }
+        let mut s = s.into_mut();
+        s.set_start_inclusive(Obj::small(lo));
+        s.set_end_exclusive(Obj::small(hi));
+        Ok(s.into_obj())
+    }
+}
+
+lean_rt::prim! {
     /// `FileMap.ofString (s)`.
     fn file_map[C: Core](rt: MetaHost<C>) for lean_rt::overrides::FileMapOfString => (s) -> Obj<lean::FileMap> {
-        Ok(file_map_of(s))
+        if let Some((cached_s, cached_fm)) = &rt.host.parsing.file_map_cache
+            && cached_s.borrow().addr() == s.borrow().addr()
+        {
+            return Ok(cached_fm.clone());
+        }
+        let fm = file_map_of(s.clone());
+        rt.host.parsing.file_map_cache = Some((s, fm.clone()));
+        Ok(fm)
     }
 }
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
+    rt.over_sig(syntax_left::<C>());
+    rt.over_sig(formatter_concat::<C>());
     rt.over_sig(find::has_missing::<C>());
     rt.over_sig(find::global_attribute_in::<C>());
     rt.over_sig(find::find::<C>());
     rt.over_sig(file_map::<C>());
     rt.over_sig(trim_ascii::<C>());
-    rt.over_sig(syntax_left::<C>());
-    rt.over_sig(formatter_concat::<C>());
     rt.over_sig(format_pretty::<C>());
 }
 
@@ -438,6 +445,20 @@ pub(super) fn info_of(i: Ref<'_, lean::SourceInfo>) -> R<Info> {
     })
 }
 
+/// The source information of a Lean `SourceInfo` of syntax entering the native elaborator. Native positions are the
+/// module's text's: original information spanning another text (syntax a metaprogram parsed from a string) is
+/// synthetic and canonical, with no text the module's source would wrongly supply.
+fn info_in<C: Core>(h: &MetaHost<C>, i: Ref<'_, lean::SourceInfo>) -> R<Info> {
+    if let SourceInfoView::Original(x) = i.view() {
+        let text = x.leading().str();
+        let source = h.source.borrow();
+        if !text.same(source) && text.as_str() != source.as_str() {
+            return Ok(Info::Synth { pos: synth_pos_of_lean(x.pos().erase())?, end: synth_pos_of_lean(x.end_pos().erase())?, canonical: true });
+        }
+    }
+    info_of(i)
+}
+
 fn syntax_eq(a: &Stx, b: &Stx) -> bool {
     if a.1 != b.1 { return false; }
     if std::sync::Arc::ptr_eq(&a.0, &b.0) { return true; }
@@ -519,16 +540,16 @@ fn of<C: Core>(h: &mut MetaHost<C>, s: Ref<'_, lean::Syntax>) -> R<Stx> {
         SyntaxView::Node(x) => {
             let k = native_name_ref(h, x.kind());
             let v = x.args().iter().map(|a| of(h, a)).collect::<R<_>>()?;
-            Stx::with_info(Node::Node(k, v), info_of(x.info())?)
+            Stx::with_info(Node::Node(k, v), info_in(h, x.info())?)
         }
-        SyntaxView::Atom(x) => Stx::with_info(Node::Atom(x.val().as_str().into()), info_of(x.info())?),
+        SyntaxView::Atom(x) => Stx::with_info(Node::Atom(x.val().as_str().into()), info_in(h, x.info())?),
         SyntaxView::Ident(x) => {
             let n = native_name_ref(h, x.val());
             let pre = x.preresolved().iter().map(|p| match p.view() {
                 PreresolvedView::Namespace(ns) => Pre::Namespace(native_name_ref(h, ns.ns())),
                 PreresolvedView::Decl(d) => Pre::Decl(native_name_ref(h, d.n()), d.fields().iter().map(|f| f.as_str().into()).collect()),
             }).collect();
-            Stx::with_info(Node::Ident(n, pre), info_of(x.info())?)
+            Stx::with_info(Node::Ident(n, pre), info_in(h, x.info())?)
         }
     })
 }

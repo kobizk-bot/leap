@@ -59,7 +59,7 @@ enum AKey {
     App(Expr, Expr),
     Lam(Expr, Expr),
     Pi(Expr, Expr),
-    Let(bool, Expr, Expr),
+    Let(bool, Expr, Expr, Expr),
     MData(KV, Expr),
     Proj(Name, crate::expr::ProjIndex, Expr),
 }
@@ -226,7 +226,7 @@ impl<C: Core> Elab<C> {
                 let v2 = self.share_go(s, v, red, proj)?;
                 let b2 = self.share_go(s, b, red, proj)?;
                 let r = if t2 == t && v2 == v && b2 == b { e } else { self.m.st().mk(E::Let(x, t2, v2, b2, nd)) };
-                (AKey::Let(nd, v2, b2), r)
+                (AKey::Let(nd, t2, v2, b2), r)
             }
             E::MData(kv, b) => {
                 let kv_key = s.keys.kv_key(st, kv);

@@ -128,13 +128,8 @@ impl<C: Core> crate::elab::Elab<C> {
                 Some(opt) => opt,
                 None => {
                     let Some(find_fn) = rt.find_str("Lean.MapDeclarationExtension.find?._redArg") else { return Ok(None) };
-                    let inst = match rt.find_str("Lean.Meta.instInhabitedFunIndInfo") {
-                        Some(f) => rt.call_values(f, Vec::new())?,
-                        None => Obj::scalar(0),
-                    };
                     let async_mode = ext_ref.field(0).field(2).to_owned();
                     rt.call_ir_values(find_fn, vec![
-                        Value::Obj(inst),
                         Value::Obj(ext_ref.to_owned()),
                         Value::Obj(env.into_obj()),
                         Value::Obj(lean_name.erase()),

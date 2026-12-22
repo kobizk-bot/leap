@@ -807,9 +807,6 @@ fn build_with(
     }
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
-    if matches!(inputs, super::Inputs::Plan { .. }) && !toolchain {
-        crate::elab::lean_meta::set_parser_ft_cache_dir(Some(snap.clone()));
-    }
     if lanes.is_none() {
         set_digests.clear();
         set_digests.shrink_to_fit();
@@ -1582,10 +1579,16 @@ fn build_with(
                     && (in_process_single || stripe.is_none() || lane.is_none())
                     && sequential.len() == 0
                     && cx.reference.is_none();
-                let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), drop_export_after_start, &mut stages, None);
+                let forget_lane_state = recovery::in_lane()
+                    && !batch_has_more
+                    && run_main.is_none()
+                    && cx.reference.is_none();
+                let s = module(&mut cx, &layout.files[k], m, k, layout.stock[k], start, settings.as_deref().map(|raw| raw.get()), drop_export_after_start, forget_lane_state, &mut stages, None);
                 let reads = if cache.is_some() { crate::elab::lean_meta::take_file_reads(&mut cx.e) } else { None };
                 let file_name = if cache.is_some() { crate::elab::lean_meta::take_file_name_verdict(&mut cx.e) } else { None };
-                cx.e.leave_local_simp_scope(0);
+                if !(forget_lane_state && matches!(s, Status::Built { .. })) {
+                    cx.e.leave_local_simp_scope(0);
+                }
                 // The module's messages (`M.messages`, `line:column: severity: text`), as Lean's build prints them.
                 let msgs = cx.e.take_module_messages();
                 let messages = if msgs.is_empty() { String::new() } else { msgs.join("\n") + "\n" };
@@ -3708,7 +3711,7 @@ pub(super) fn enter_module_lean_meta(cx: &Cx) {
 /// With `stop_after`, it stops after that top-level command and its linters, as [`Status::Probed`], its declarations
 /// not submitted to the kernel.
 #[allow(clippy::too_many_arguments)]
-fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, drop_export_after_start: bool, stages: &mut Stages, stop_after: Option<usize>) -> Status {
+fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usize, settings: Option<&str>, drop_export_after_start: bool, forget_lane_state: bool, stages: &mut Stages, stop_after: Option<usize>) -> Status {
     use crate::parse::module::Frontend;
     use crate::parse::parsers::Src;
     let mut mod_phase = crate::instr::raw();
@@ -3787,6 +3790,29 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             cx.retire_kernel(why);
         }
     };
+    // Lean's frontend stops at a header whose parse logged errors: they are the module's messages, and neither its
+    // imports nor its commands are processed. The messages are positioned in the file without importing anything.
+    if !fe.file.errors.is_empty() {
+        if let Err(reason) = crate::elab::lean_meta::diagnostic_file(&mut cx.e, &file.to_string_lossy(), &text) {
+            drain_pending_begin(cx);
+            return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason };
+        }
+        for (pos, end, msg) in std::mem::take(&mut fe.file.errors) {
+            if let Err(x) = cx.e.log_parse_error(pos, end, msg) {
+                let reason = message(&mut cx.e, x);
+                drain_pending_begin(cx);
+                return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason };
+            }
+        }
+        let errors = cx.e.command_logged_errors();
+        drain_pending_begin(cx);
+        return Status::Failed { stage: "parse", command: None, line: None, kind: None, reason: errors.join("\n") };
+    }
+    // Lean's environment construction finds a declaration two imports both define, once the header is processed.
+    if let Some(reason) = cx.e.m.import_conflict() {
+        drain_pending_begin(cx);
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
     if let Err(reason) = crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings) {
         drain_pending_begin(cx);
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
@@ -4413,7 +4439,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
         return failed;
     }
-    let imports = fe.imports.clone();
+    let imports = std::mem::take(&mut fe.imports);
     if drop_export_after_start {
         fe.scopes.clear();
         fe.scopes.shrink_to_fit();
@@ -4423,6 +4449,10 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         cx.ps = Lent::new(empty_ps);
         crate::elab::return_freed_memory();
         startup_phase("module drop parsers", &mut mod_phase);
+    } else if forget_lane_state {
+        // Single-module forked lanes `_exit` right after publishing without dropping `cx`: forgetting `fe` avoids
+        // CoW-dirtying inherited zygote `Arc`/`Rc` refcounts in `fe.scopes` (`discr::Node`, `TokenStr`) on drop.
+        std::mem::forget(fe);
     }
     let e = &mut cx.e;
     let mut entries = std::mem::take(&mut e.module_records);
@@ -4495,7 +4525,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let parser = crate::parse::state::Module { imports, entries: parser_entries };
     let s = finish(cx, m, k, stock, start, &refs, &entries, &parser, region, drop_export_after_start, stages);
     startup_phase("module finish", &mut mod_phase);
-    if !drop_export_after_start && !matches!(s, Status::Incompatible { .. }) {
+    if !drop_export_after_start && !forget_lane_state && !matches!(s, Status::Incompatible { .. }) {
         cx.export.add(m.to_string(), parser);
     }
     s
@@ -4909,6 +4939,7 @@ impl LintResults {
             None => Vec::new(),
         };
         stages.check += delta(crate::instr::count_with_workers(), i0);
+        let refusals = e.filter_realized_kernel_refusals(refusals);
         let DriverPendingLint { lint, target, report, recycle: _recycle } = pending;
         if refusals.is_empty() && let LintTarget::Reader(input) = target {
             self.ensure_reader(e);
@@ -4997,6 +5028,7 @@ pub(super) fn lint_command_sync<T>(
             }
             None => Vec::new(),
         };
+        let refusals = e.filter_realized_kernel_refusals(refusals);
         let (own_r, rest): (Vec<_>, Vec<_>) = refusals.into_iter().partition(|r| own.contains(&r.name(&mut e.m.st)));
         own_refusals = own_r;
         later = rest;
@@ -5085,7 +5117,7 @@ fn verify_prefix(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, star
     // holds; a command that asks the kernel for a check or query fails the verification.
     let kernel = cx.e.m.kernel.take();
     cx.e.m.kernel_missed = false;
-    let s = module(cx, file, m, k, stock, start, settings, false, stages, Some(last));
+    let s = module(cx, file, m, k, stock, start, settings, false, false, stages, Some(last));
     cx.e.m.kernel = kernel;
     let kernel_missed = std::mem::take(&mut cx.e.m.kernel_missed);
     let reads = crate::elab::lean_meta::take_file_reads(&mut cx.e);

@@ -106,7 +106,7 @@ pub(super) mod testing {
         let traces = Obj::<lean::HashMapRaw<lean::Name, Any>>::new(Obj::small(0), Obj::array_of(std::iter::once(Obj::<lean::AssocList<lean::Name, Any>>::nil())));
         let cold = Obj::<lean::CoreColdContext>::new(Obj::<Str>::string_of(""), Obj::<lean::FileMap>::new(Obj::<Str>::string_of(""), Obj::array_of(std::iter::once(Obj::small(0)))), options, Obj::small(limit), anonymous(), Obj::list_of(std::iter::empty()),
             Obj::small(0), Obj::small(0), anonymous(), Obj::small(0), Obj::none(), traces);
-        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), super::super::options::OPT_FLAGS_DEFAULT, false, false)
+        Obj::<lean::CoreContext>::new(cold, Obj::small(0), Obj::<lean::Syntax>::missing(), super::super::options::OPT_FLAGS_DEFAULT, false, 0, false)
     }
 
     /// A state cell with Lean's default fields and the engine's initial metavariable context.

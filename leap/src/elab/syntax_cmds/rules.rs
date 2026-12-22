@@ -243,16 +243,19 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         let k = resolve_syntax_kind(h, raw_kind)?;
         let name = aux_def_name(h, &[raw_kind, raw_kind], matches!(kind, Kind::Local));
         let rhs = arg(alt, 3);
-        aux_def(h, name, |h| {
-            let mut q = Q::new(&mut *h);
-            let quoted = q.is_quot(&rhs).then(|| q.quot_content_pub(&rhs));
-            let value = q.conv(&rhs)?;
-            let value = q.fun_pub(*binder, value);
-            publish_macro(h, kind, k, name, &value, &attrs, out)?;
-            if let Some(quoted) = quoted {
-                native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
-            }
-            Ok(())
+        let deprecated = h.is_deprecated_syntax(k);
+        h.with_deprecation_context(deprecated, |h| {
+            aux_def(h, name, |h| {
+                let mut q = Q::new(&mut *h);
+                let quoted = q.is_quot(&rhs).then(|| q.quot_content_pub(&rhs));
+                let value = q.conv(&rhs)?;
+                let value = q.fun_pub(*binder, value);
+                publish_macro(h, kind, k, name, &value, &attrs, out)?;
+                if let Some(quoted) = quoted {
+                    native(h, kind, k, name, &[(Pat::Var(*binder), quoted)], out);
+                }
+                Ok(())
+            })
         })?;
         // `withRef (mkNullNode #[tk, rhs])`: the range leaves out the documentation and modifiers.
         let range = span([&keyword, &rhs].into_iter());
@@ -271,29 +274,32 @@ pub fn macro_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
         });
         h.take_macro_scopes(if explicit_kind { 0 } else { no_kind_group_scopes(i, n) });
         let name = rules_name(h, kind, k);
-        aux_def(h, name, |h| {
-            let mut q = Q::new(&mut *h);
-            let mut compiled = Vec::new();
-            // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
-            let mut pure = Some(Vec::new());
-            for alt in &alts {
-                let pats = rule_patterns(&mut q, alt, k, "macro_rules")?;
-                let rhs_stx = arg(alt, 3);
-                pure = match (pure, pats.as_slice()) {
-                    (Some(mut v), [p]) if q.is_quot(&rhs_stx) => {
-                        v.push((p.clone(), q.quot_content_pub(&rhs_stx)));
-                        Some(v)
-                    }
-                    _ => None,
-                };
-                let rhs = q.conv(&rhs_stx)?;
-                compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
-            }
-            rules(h, kind, k, name, compiled, &attrs, out)?;
-            if let Some(alts) = pure {
-                native(h, kind, k, name, &alts, out);
-            }
-            Ok(())
+        let deprecated = h.is_deprecated_syntax(k);
+        h.with_deprecation_context(deprecated, |h| {
+            aux_def(h, name, |h| {
+                let mut q = Q::new(&mut *h);
+                let mut compiled = Vec::new();
+                // The alternatives with one pattern and a syntax quotation on the right, for native expansion.
+                let mut pure = Some(Vec::new());
+                for alt in &alts {
+                    let pats = rule_patterns(&mut q, alt, k, "macro_rules")?;
+                    let rhs_stx = arg(alt, 3);
+                    pure = match (pure, pats.as_slice()) {
+                        (Some(mut v), [p]) if q.is_quot(&rhs_stx) => {
+                            v.push((p.clone(), q.quot_content_pub(&rhs_stx)));
+                            Some(v)
+                        }
+                        _ => None,
+                    };
+                    let rhs = q.conv(&rhs_stx)?;
+                    compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
+                }
+                rules(h, kind, k, name, compiled, &attrs, out)?;
+                if let Some(alts) = pure {
+                    native(h, kind, k, name, &alts, out);
+                }
+                Ok(())
+            })
         })?;
         // `withRef (mkNullNode #[tk, mkNullNode alts])`: the range leaves out the documentation and modifiers.
         let range = span(std::iter::once(&keyword).chain(&alts));
@@ -377,14 +383,17 @@ pub fn elab_rules<H: Host>(h: &mut H, stx: &Stx, out: &mut Out) -> R<()> {
     let explicit_kind = !is_none(h, &arg(stx, 4));
     elab_rule_groups(h, groups, out, |h, i, n, RuleGroup { kind: k, alts, .. }, out| {
         h.take_macro_scopes(if explicit_kind { 0 } else { no_kind_group_scopes(i, n) });
-        elab_aux(h, kind, &arg(stx, 2), k, cat, expty, &arg(stx, 0), &arg(stx, 1), out, |q| {
-            let mut compiled = Vec::new();
-            for alt in &alts {
-                let pats = rule_patterns(q, alt, k, "elab_rules")?;
-                let rhs = q.conv(&arg(alt, 3))?;
-                compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
-            }
-            Ok(compiled)
+        let deprecated = h.is_deprecated_syntax(k);
+        h.with_deprecation_context(deprecated, |h| {
+            elab_aux(h, kind, &arg(stx, 2), k, cat, expty, &arg(stx, 0), &arg(stx, 1), out, |q| {
+                let mut compiled = Vec::new();
+                for alt in &alts {
+                    let pats = rule_patterns(q, alt, k, "elab_rules")?;
+                    let rhs = q.conv(&arg(alt, 3))?;
+                    compiled.push(Alternative { patterns: pats, rhs, reference: Some(arg(alt, 0).to_syntax()) });
+                }
+                Ok(compiled)
+            })
         })
     })
 }

@@ -86,6 +86,9 @@ instance : TEUCFrame nbe.Engine.conv_pis.closure where
 instance : TEUCFrame nbe.Engine.conv_lambdas.closure where
   holds := fun t₀ env₀ ctx₀ c => TEUCFrame.holds t₀ env₀ ctx₀ c.2.2.1
 
+instance : TEUCFrame nbe.Engine.conv_structure_eta.closure where
+  holds := fun t₀ env₀ ctx₀ c => TEUCFrame.holds t₀ env₀ ctx₀ c.2.2.2.2.2.1
+
 instance {α β : Type} [TEUCFrame α] [TEUCFrame β] : TEUCFrame (α × β) where
   holds := fun t₀ env₀ ctx₀ p => TEUCFrame.holds t₀ env₀ ctx₀ p.1 ∧ TEUCFrame.holds t₀ env₀ ctx₀ p.2
 
@@ -222,7 +225,8 @@ meta def mentionsTEUCTy (ty : Expr) : Bool :=
   ty.foldConsts false fun c acc =>
     acc || c == ``nbe.Engine || c == ``nbe.Store || c == ``term.Universes ||
       c == ``term.Terms || c == ``env.Environment || c == ``synthetic.Context ||
-      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure
+      c == ``nbe.Engine.conv_pis.closure || c == ``nbe.Engine.conv_lambdas.closure ||
+      c == ``nbe.Engine.conv_structure_eta.closure
 
 private meta def unfoldTEUC (e : Expr) : MetaM Expr := do
   let e := e.consumeMData.headBeta
@@ -351,10 +355,18 @@ private meta partial def proveTEUCWith (hypsRef : IO.Ref (Option (Array (Expr ×
       if let some (_, hlN, hrN) := tyN.eq? then
         if hlN == lN && hrN == rN then return some e
         if hlN == rN && hrN == lN then return some (← mkEqSymm e)
+  -- An equation between values of another type, such as a run hypothesis `MBody.evalWith … = ok …`, cannot prove
+  -- an equation goal; comparing its sides with the goal's would only fail, at the size of the run.
+  let sameType (ty : Expr) : MetaM Bool := do
+    match goal.eq?, ty.eq? with
+    | some (α, _, _), some (hα, _, _) => withReducible (isDefEq hα α)
+    | _, _ => return true
   for (e, ty, _) in hyps do
+    unless ← sameType ty do continue
     if ← withReducible (isDefEq ty goal) then return some e
   if let some (_, l, r) := goal.eq? then
     for (e, ty, _) in hyps do
+      unless ← sameType ty do continue
       if let some (_, hl, hr) := ty.eq? then
         if (← withReducible (isDefEq hl l)) && (← withReducible (isDefEq hr r)) then
           return some e
@@ -537,7 +549,13 @@ meta partial def solveTEUC (fuel : Nat) (t₀ env₀ ctx₀ : Expr) (ihInfo : Op
     if let some d := m.discrs[0]? then
       let (discrFVar, hUse, goal) ← goal.withContext do
         if d.isFVar then return (d.fvarId!, h, goal)
-        let (reverted, g1) ← goal.revert #[h]
+        -- Frame facts about the scrutinee follow it into the cases.
+        let frames ← (← getLCtx).foldlM (init := #[]) fun acc ld => do
+          if ld.isImplementationDetail || ld.fvarId == h then return acc
+          let ty ← instantiateMVars ld.type
+          if ty.isAppOf ``TEUCFrame.holds && (ty.find? (· == d)).isSome then return acc.push ld.fvarId
+          return acc
+        let (reverted, g1) ← goal.revert (#[h] ++ frames)
         let (fvs, g2) ← g1.generalize #[{ expr := d, xName? := `discr, hName? := some `hdiscr }]
         let (reintros, g3) ← g2.introNP reverted.size
         let hIdx := reverted.idxOf? h |>.getD 0
@@ -766,11 +784,6 @@ derive_teuc_wf Kernel.nbe.Engine.never_zero
 derive_teuc_wf Kernel.nbe.Engine.pi_uses_binder
 derive_teuc_wf Kernel.nbe.Engine.same_closure
 derive_teuc_wf Kernel.nbe.Engine.same_head
-derive_teuc_wf Kernel.nbe.Engine.absent_pair_loop
-derive_teuc_wf Kernel.nbe.Engine.absent_pair
-derive_teuc_wf Kernel.nbe.Engine.congruent_chain_loop0_loop0
-derive_teuc_wf Kernel.nbe.Engine.congruent_chain_loop0
-derive_teuc_wf Kernel.nbe.Engine.congruent_chain
 derive_teuc_wf Kernel.nbe.Engine.apply_stuck
 derive_teuc_wf Kernel.nbe.Engine.check_proj_opaque
 private noncomputable def sameOpaqueWFBody (en0 : nbe.Engine) (x y : nbe.V)

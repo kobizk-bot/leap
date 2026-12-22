@@ -1635,7 +1635,7 @@ impl Exprs {
                     return Expr(cached);
                 }
                 let h = hash_packed(tag_a, b_c, d);
-                let e = self.intern_slow(lv, Node { tag: T_BVAR, a: idx as u32, b: 0, c: 0, d: 0 }, h);
+                let e = self.intern_non_app(lv, Node { tag: T_BVAR, a: idx as u32, b: 0, c: 0, d: 0 }, h);
                 self.bvar_cache[idx] = e.0;
                 return e;
             }
@@ -1649,7 +1649,7 @@ impl Exprs {
             return Expr(entry.res);
         }
         let n = Node { tag: tag_a as u32, a: (tag_a >> 32) as u32, b: b_c as u32, c: (b_c >> 32) as u32, d };
-        let e = self.intern_slow(lv, n, h);
+        let e = self.intern_non_app(lv, n, h);
         self.front_misses += 1;
         if self.front_misses > self.front.len() && self.front.len() < FRONT_SIZE {
             self.grow_front();
@@ -1711,6 +1711,13 @@ impl Exprs {
     }
 
     #[inline(never)]
+    fn intern_non_app(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
+        self.intern_slow(lv, n, h)
+    }
+
+    // Keep application misses in the caller so an exact-table miss on an open term
+    // can append its node directly, without passing a full Node or probing the local index.
+    #[inline(always)]
     fn intern_slow(&mut self, lv: &LevelStore, n: Node, h: u32) -> Expr {
         enum Insert {
             LocalApp(usize),

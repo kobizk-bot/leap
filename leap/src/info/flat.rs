@@ -1096,6 +1096,13 @@ impl<'a> MatcherRef<'a> {
         }
     }
 
+    pub fn num_discr_eqs(self) -> usize {
+        match self.inner {
+            MatcherRefInner::Owned(m) => m.discr_hnames.iter().filter(|h| h.is_some()).count(),
+            MatcherRefInner::Flat { discr_hnames, .. } => discr_hnames.iter().filter(|&&n| n != u32::MAX).count(),
+        }
+    }
+
     pub fn to_owned(self) -> MatcherInfo {
         match self.inner {
             MatcherRefInner::Owned(m) => m.clone(),

@@ -3187,6 +3187,25 @@ def ConvPisSpec (W : World)
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
+def BodyTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {lam v : nbe.V} {d b : U32} {σ : CEnv} {a : CVal}
+    {r : core.result.Result nbe.V nbe.Fail},
+    Inv W G Δ en → ReadsVal (EngineRd en) lam (.lam d σ b) → ReadsVal (EngineRd en) v a →
+    (CVal.lam d σ b).Below en.d.val → a.Below en.d.val →
+    (G.handles.val lam).Allows Δ → (G.handles.val v).Allows Δ →
+    fn en lam v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok ty =>
+        ∃ τ, ReadsVal (EngineRd en') ty τ ∧
+          ScopedBy (fun k => (CVal.lam d σ b).Below k ∧ a.Below k) τ ∧
+          UsableBy ((G.handles.val lam).join (G.handles.val v)) (G'.handles.val ty) ∧
+          ScopedEvidence W G' ((G.handles.val lam).join (G.handles.val v)) Δ.scope
+            (.infer .full (σ.push a) b τ)
+
 def ConvLambdasLoopSpec (W : World)
     (fn : nbe.V → nbe.V → nbe.Engine → U32 →
       Result ((core.result.Result Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine)) : Prop :=
@@ -3256,9 +3275,12 @@ def ConvEtaClosureSpec (W : World)
       | .Err f => FailureIn W G' Δ en' f
       | .Ok bRes =>
         bRes = true →
-          ∃ bl bo,
+          ∃ bl bo tl tb,
             Evidence W G'.locals o (.apply (.lam d σ b) vx bl) ∧
             Evidence W G'.locals o (.apply (.neutral h args) vx bo) ∧
+            ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) b tl) ∧
+            ScopedEvidence W G' o Δ.scope (.vtype .full bo tb) ∧
+            ConversionEvidence W G'.locals o tl tb ∧
             ConversionEvidence W G'.locals o bl bo
 
 def ConvEtaSpec (W : World)
@@ -3281,7 +3303,7 @@ def ConvEtaSpec (W : World)
           ConversionEvidence W G'.locals ((G.handles.val lam).join (G.handles.val other))
             (.lam d σ b) (.neutral h args)
 
-def ConvStructureEtaLoopSpec (W : World)
+def ConvStructureFieldsLoopSpec (W : World)
     (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → U32 → Usize → Usize →
       Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Fail) × nbe.Engine ×
         core.ops.range.Range Usize × (core.ops.range.Range Usize → core.ops.range.Range Usize)))) : Prop :=
@@ -3307,6 +3329,75 @@ def ConvStructureEtaLoopSpec (W : World)
     (∀ r en' it' bk, out = .inr (r, en', it', bk) →
       ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false) ∧
         ∀ f, r = .Err f → FailureIn W G' Δ en' f)
+
+/-- The fields of the constructor application `y` against the projections of `x`, when `y` is
+applied to all its parameters and fields. -/
+def ConvStructureFieldsSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → U32 → Usize → Usize →
+      Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {induct : U32} {params fields : Usize}
+    {ax ay : CVal} {o : LocalOrigin} {r : core.result.Result Bool nbe.Fail},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.val x) → UsableBy o (G.handles.val y) →
+    fn en x y induct params fields = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ en' f
+      | .Ok b =>
+        b = true → ∃ h yargs, ay = .neutral h yargs ∧ yargs.length = params.val + fields.val ∧
+          Evidence W G'.locals o (.etaConvFields ax induct 0 (yargs.drop params.val))
+
+/-- The binder loop of structure eta: `x` and the constructor application `y`, both of type `t`, are
+applied to a fresh variable for each binder the range counts, then the fields are compared. When the
+range is empty the constructor application is saturated. -/
+def ConvStructureEtaLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → U32 → U32 → Usize → Usize → nbe.V → nbe.V → nbe.V →
+      Result ((core.result.Result Bool nbe.Fail) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en en' : nbe.Engine} {saved induct : U32}
+    {params fields : Usize} {x y t : nbe.V} {ax vt : CVal} {c : U32} {cus : List Lvl} {ys : List CVal}
+    {cd : DeclInfo} {o : LocalOrigin} {r : core.result.Result Bool nbe.Fail},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y (.neutral (.const c cus .Constructor) ys) →
+    ReadsVal (EngineRd en) t vt →
+    ax.Below en.d.val → (CVal.neutral (.const c cus .Constructor) ys).Below en.d.val → vt.Below en.d.val →
+    W.decl c = some cd → cd.kind = .Constructor induct params fields → NonrecStructure W induct →
+    o.Allows Δ → UsableBy o (G.handles.val x) → UsableBy o (G.handles.val y) → UsableBy o (G.handles.val t) →
+    fn iter en saved induct params fields x y t = ok (r, en') →
+    ∃ G', EnginePost W G Δ en { en' with d := en.d } G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ { en' with d := en.d } f
+      | .Ok b =>
+        b = true →
+          Evidence W G'.locals o (.etaConvUnder ax (.neutral (.const c cus .Constructor) ys) vt) ∧
+          (iter.«end».val ≤ iter.start.val → ys.length = params.val + fields.val ∧
+            Evidence W G'.locals o (.etaConvFields ax induct 0 (ys.drop params.val)))
+
+def ConvStructureEtaClosureSpec (W : World)
+    (fn : nbe.Engine.conv_structure_eta.closure → Unit →
+      Result ((core.result.Result Bool nbe.Fail) × nbe.Engine.conv_structure_eta.closure ×
+        (nbe.Engine.conv_structure_eta.closure → nbe.Engine.conv_structure_eta.closure))) : Prop :=
+  ∀ {G Δ} {x y t : nbe.V} {applied arity : Usize} {en : nbe.Engine} {saved induct : U32}
+    {params fields : Usize} {ax vt : CVal} {c : U32} {cus : List Lvl} {ys : List CVal}
+    {cd : DeclInfo} {o : LocalOrigin} {r : core.result.Result Bool nbe.Fail}
+    {c' : nbe.Engine.conv_structure_eta.closure}
+    {bk : nbe.Engine.conv_structure_eta.closure → nbe.Engine.conv_structure_eta.closure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y (.neutral (.const c cus .Constructor) ys) →
+    ReadsVal (EngineRd en) t vt →
+    ax.Below en.d.val → (CVal.neutral (.const c cus .Constructor) ys).Below en.d.val → vt.Below en.d.val →
+    W.decl c = some cd → cd.kind = .Constructor induct params fields → NonrecStructure W induct →
+    o.Allows Δ → UsableBy o (G.handles.val x) → UsableBy o (G.handles.val y) → UsableBy o (G.handles.val t) →
+    fn (x, y, t, applied, arity, en, saved, induct, params, fields) () = ok (r, c', bk) →
+    (∀ c1, (bk c1).2.2.2.2.2.1 = c1.2.2.2.2.2.1) ∧
+    ∃ G', EnginePost W G Δ en { c'.2.2.2.2.2.1 with d := en.d } G' ∧
+      match r with
+      | .Err f => FailureIn W G' Δ { c'.2.2.2.2.2.1 with d := en.d } f
+      | .Ok b =>
+        b = true →
+          Evidence W G'.locals o (.etaConvUnder ax (.neutral (.const c cus .Constructor) ys) vt) ∧
+          (arity.val ≤ applied.val → ys.length = params.val + fields.val ∧
+            Evidence W G'.locals o (.etaConvFields ax induct 0 (ys.drop params.val)))
 
 def InferForConvSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result Unit nbe.Fail) × nbe.Engine)) : Prop :=
@@ -3581,13 +3672,17 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   conv_pis_loop : ConvPisLoopSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop fs)
   conv_pis_c : ConvPisClosureSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut fs)
   conv_pis : ConvPisSpec W (Proof.Core.conv_pis fs)
+  body_type : BodyTypeSpec W (Proof.Core.body_type fs)
   conv_lambdas_loop : ConvLambdasLoopSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop fs)
   conv_lambdas_c : ConvLambdasClosureSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut fs)
   conv_lambdas : ConvLambdasSpec W (Proof.Core.conv_lambdas fs)
   conv_eta_c : ConvEtaClosureSpec W (Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once fs)
   conv_eta : ConvEtaSpec W (Proof.Core.conv_eta fs)
-  conv_structure_eta_loop : ConvStructureEtaLoopSpec W (Proof.Core.conv_structure_eta_loop fs)
   conv_structure_eta : ConvTypesSpec W (Proof.Core.conv_structure_eta fs)
+  conv_structure_eta_loop : ConvStructureEtaLoopSpec W (Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop fs)
+  conv_structure_eta_c : ConvStructureEtaClosureSpec W (Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut fs)
+  conv_structure_fields_loop : ConvStructureFieldsLoopSpec W (Proof.Core.conv_structure_fields_loop fs)
+  conv_structure_fields : ConvStructureFieldsSpec W (Proof.Core.conv_structure_fields fs)
   conv_unit : ConvTypesSpec W (Proof.Core.conv_unit fs)
   infer_for_conv : InferForConvSpec W (Proof.Core.infer_for_conv fs)
   conv_cold : ConvStepSpec W (Proof.Core.conv_cold fs)
@@ -3974,6 +4069,9 @@ private theorem ConvPisClosureSpec_adm (W : World) : @Lean.Order.admissible _ (b
 private theorem ConvPisSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvPisSpec W) := by
   unfold ConvPisSpec; admissible_call_eq_ok
 
+private theorem BodyTypeSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (BodyTypeSpec W) := by
+  unfold BodyTypeSpec; admissible_call_eq_ok
+
 private theorem ConvLambdasLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvLambdasLoopSpec W) := by
   unfold ConvLambdasLoopSpec; admissible_call_eq_ok
 
@@ -3989,8 +4087,17 @@ private theorem ConvEtaClosureSpec_adm (W : World) : @Lean.Order.admissible _ (b
 private theorem ConvEtaSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvEtaSpec W) := by
   unfold ConvEtaSpec; admissible_call_eq_ok
 
+private theorem ConvStructureFieldsLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvStructureFieldsLoopSpec W) := by
+  unfold ConvStructureFieldsLoopSpec; admissible_call_eq_ok
+
+private theorem ConvStructureFieldsSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvStructureFieldsSpec W) := by
+  unfold ConvStructureFieldsSpec; admissible_call_eq_ok
+
 private theorem ConvStructureEtaLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvStructureEtaLoopSpec W) := by
   unfold ConvStructureEtaLoopSpec; admissible_call_eq_ok
+
+private theorem ConvStructureEtaClosureSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvStructureEtaClosureSpec W) := by
+  unfold ConvStructureEtaClosureSpec; admissible_call_eq_ok
 
 private theorem InferForConvSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (InferForConvSpec W) := by
   unfold InferForConvSpec; admissible_call_eq_ok
@@ -4149,13 +4256,17 @@ contract_adm probe_spines Proof.Core.probe_spines ConvSpinesSpec
 contract_adm conv_pis_loop Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop ConvPisLoopSpec
 contract_adm conv_pis_c Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ConvPisClosureSpec
 contract_adm conv_pis Proof.Core.conv_pis ConvPisSpec
+contract_adm body_type Proof.Core.body_type BodyTypeSpec
 contract_adm conv_lambdas_loop Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop ConvLambdasLoopSpec
 contract_adm conv_lambdas_c Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ConvLambdasClosureSpec
 contract_adm conv_lambdas Proof.Core.conv_lambdas ConvLambdasSpec
 contract_adm conv_eta_c Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once ConvEtaClosureSpec
 contract_adm conv_eta Proof.Core.conv_eta ConvEtaSpec
-contract_adm conv_structure_eta_loop Proof.Core.conv_structure_eta_loop ConvStructureEtaLoopSpec
 contract_adm conv_structure_eta Proof.Core.conv_structure_eta ConvTypesSpec
+contract_adm conv_structure_eta_loop Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop ConvStructureEtaLoopSpec
+contract_adm conv_structure_eta_c Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ConvStructureEtaClosureSpec
+contract_adm conv_structure_fields_loop Proof.Core.conv_structure_fields_loop ConvStructureFieldsLoopSpec
+contract_adm conv_structure_fields Proof.Core.conv_structure_fields ConvStructureFieldsSpec
 contract_adm conv_unit Proof.Core.conv_unit ConvTypesSpec
 contract_adm infer_for_conv Proof.Core.infer_for_conv InferForConvSpec
 contract_adm conv_cold Proof.Core.conv_cold ConvStepSpec
@@ -4303,13 +4414,17 @@ theorem CoreContract_admissible (W : World) :
       conv_pis_loop := conv_pis_loop_chain W hch hmem,
       conv_pis_c := conv_pis_c_chain W hch hmem,
       conv_pis := conv_pis_chain W hch hmem,
+      body_type := body_type_chain W hch hmem,
       conv_lambdas_loop := conv_lambdas_loop_chain W hch hmem,
       conv_lambdas_c := conv_lambdas_c_chain W hch hmem,
       conv_lambdas := conv_lambdas_chain W hch hmem,
       conv_eta_c := conv_eta_c_chain W hch hmem,
       conv_eta := conv_eta_chain W hch hmem,
-      conv_structure_eta_loop := conv_structure_eta_loop_chain W hch hmem,
       conv_structure_eta := conv_structure_eta_chain W hch hmem,
+      conv_structure_eta_loop := conv_structure_eta_loop_chain W hch hmem,
+      conv_structure_eta_c := conv_structure_eta_c_chain W hch hmem,
+      conv_structure_fields_loop := conv_structure_fields_loop_chain W hch hmem,
+      conv_structure_fields := conv_structure_fields_chain W hch hmem,
       conv_unit := conv_unit_chain W hch hmem,
       infer_for_conv := infer_for_conv_chain W hch hmem,
       conv_cold := conv_cold_chain W hch hmem,

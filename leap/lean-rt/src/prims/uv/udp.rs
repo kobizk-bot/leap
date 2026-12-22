@@ -89,6 +89,9 @@ crate::prim! {
     pub(crate) fn udp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<Any>>, addr: Ref<Opt<Any>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let data = data.downcast_elements::<ByteArray>().map_err(crate::interp::Trap)?;
+        if let Some(err) = super::send_buf_size_error(data.borrow()) {
+            return err;
+        }
         let s = sock.state();
         let promise = new_promise(rt);
         if data.borrow().is_empty() {

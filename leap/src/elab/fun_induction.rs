@@ -216,11 +216,15 @@ impl<C: Core> Elab<C> {
             }
             return Ok(candidates[0]);
         }
-        let e = if self.tactic_recover {
-            self.with_synthesize(|el| el.elab_term(stx, None, true, true))?
-        } else {
-            self.without_err_to_sorry(|el| el.with_synthesize(|el| el.elab_term(stx, None, true, true)))?
-        };
+        // Lean 4.37 `elabFunTargetCall`: the call is already in the goal, so deprecated constants
+        // are not reported (`Term.withoutCheckDeprecated <| elabTerm stx none`).
+        let e = self.with_deprecation_context(true, |me| {
+            if me.tactic_recover {
+                me.with_synthesize(|el| el.elab_term(stx, None, true, true))
+            } else {
+                me.without_err_to_sorry(|el| el.with_synthesize(|el| el.elab_term(stx, None, true, true)))
+            }
+        })?;
         Ok(self.m.instantiate_mvars(e))
     }
 

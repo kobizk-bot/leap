@@ -8,15 +8,17 @@
 # reason: native work units at pinned measured path costs (units::PATH_COST; rules 2-4 of ideas/heartbeats.md) replace legacy engine charges (WHNF/DEFEQ/AC_LT/charge_recomputed) and add State/Eqv paths; IO.getNumHeartbeats, IO.setNumHeartbeats, fiber swap_context, and check_system_of synchronize host work units with the runtime counter and Rt::code restores heartbeats around lazy IR decoding so command counts are lane-independent (rules 5-6 of ideas/heartbeats.md)
 # reason: realizations (realizeConst, equation generation, and compiling realized definitions) run in their own heartbeat budget and restore the caller's counter on exit, matching stock Lean's Environment.realizeValue and Meta.realizeConst (rule 5 of ideas/heartbeats.md): enter_realization_heartbeats and leave_realization_heartbeats
 # reason: remove the Meta::uncounted_match interim exemption via visibility-gated trie pruning on shared InstTrie/SimpMatchTree, and charge previously uncounted native traversals, discrimination-tree cached key hits and visible trie walks, simp/dsimp loops, tactic steps, and omega elimination (rules 3, 4 and 6 of ideas/heartbeats.md)
-# reason: The approved import scanner on next uses the native Lean.parseImports' scanner to charge scanned header blocks at their measured Scan cost (rules 3 and 4 of lab/ideas/heartbeats.md)
-# reason: The approved header reuse on next charges the source blocks inspected at their measured Compare cost (rules 3 and 4 of lab/ideas/heartbeats.md)
-# reason: As approved in #288, the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
-# reason: As approved in #294, the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
-# reason: As approved in #333, the borrowed find?, hasMissing and global attribute searches share one SyntaxVisit per syntax node examined, including the match (lab/ideas/heartbeats.md, rules 2–4).
-# reason: approved in #317 on next. rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
-# reason: approved in #300 on next. A fold of constants over a mapped expression visits one node per traversal-cache probe, including hits, as for a traversal of an interned expression (lab/ideas/heartbeats.md, rules 3 and 4).
-# reason: approved in #328 on next. The frontend formats trace.Elab.info after the command sample, when Lean.Language.Lean reports the finished info tree. In-command traces and diagnostics still count toward elaboration (lab/ideas/heartbeats.md, G2).
-# reason: approved in #365 on next. A fiber switch transfers the whole counter and preserves the task's fractional native work in its registers. Only a public set clears the fraction (lab/ideas/heartbeats.md, rules 1, 5 and 6).
+# reason: forcing a shared or persistent thunk does not count toward the forcing thread's heartbeats, matching Lean 4.37 lean_thunk_get_core (src/runtime/object.cpp:558-571) and rules 5-6 of lab/ideas/heartbeats.md: force_shared_thunk saves and restores heartbeats
+# reason: the native Lean.parseImports' scanner charges scanned header blocks at their measured Scan cost (rules 3 and 4 of lab/ideas/heartbeats.md)
+# reason: header reuse charges the source blocks inspected at their measured Compare cost (rules 3 and 4 of lab/ideas/heartbeats.md)
+# reason: rules 5 and 6 of lab/ideas/heartbeats.md give module constants and shared thunks their own initialization work. initialize_shared preserves the caller's counter, native units and fractional remainder across a first force.
+# reason: the borrowed Syntax.find? search examines one Syntax node at a time without the term traversal cache (lab/ideas/heartbeats.md, rules 2–4).
+# reason: the whitespace transforms in Lean.Elab.Tactic.GuardMsgs visit each input character once, including a marker they remove (lab/ideas/heartbeats.md, rules 2–4).
+# reason: a fold of constants over a mapped expression visits one node per traversal-cache probe, including hits, as for a traversal of an interned expression (lab/ideas/heartbeats.md, rules 3 and 4).
+# reason: rule 5 of lab/ideas/heartbeats.md assigns LazyDiscrTree construction from imported constants to the import, as in Lean's createImportedDiscrTree tasks. Local entries, query selection, key extraction and matching stay with the command.
+# reason: the frontend formats trace.Elab.info after the command sample, when Lean.Language.Lean reports the finished info tree. In-command traces and diagnostics still count toward elaboration (lab/ideas/heartbeats.md, G2).
+# reason: the borrowed find?, hasMissing and global attribute searches share one SyntaxVisit per syntax node examined, including the match (lab/ideas/heartbeats.md, rules 2–4).
+# reason: A fiber switch transfers the whole counter and preserves the task's fractional native work in its registers. Only a public set clears the fraction (lab/ideas/heartbeats.md, rules 1, 5 and 6).
 # reason: Measure checker instructions once per endpoint reply in read_done, including across restage and replace_lost, without changing any heartbeat costs in lab/ideas/heartbeats.md
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
@@ -24,8 +26,8 @@ leap/lean-rt/src/externs.rs	table	set		1
 leap/lean-rt/src/interp.rs	code	read		1
 leap/lean-rt/src/interp.rs	drop	set	self.0	1
 leap/lean-rt/src/interp.rs	heartbeats	read		1
-leap/lean-rt/src/interp.rs	initialized_constant	read		1
-leap/lean-rt/src/interp.rs	initialized_constant	set	beats	1
+leap/lean-rt/src/interp.rs	initialize_shared	read		1
+leap/lean-rt/src/interp.rs	initialize_shared	set	beats	1
 leap/lean-rt/src/interp.rs	set_heartbeats	set	n	1
 leap/lean-rt/src/obj.rs	add_heartbeats	beats	n	1
 leap/lean-rt/src/obj.rs	count_object	add	1	1
