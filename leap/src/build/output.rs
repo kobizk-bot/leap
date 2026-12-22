@@ -131,6 +131,13 @@ pub(crate) fn fatal(what: impl std::fmt::Display, error: io::Error) -> ! {
     stop(std::env::var(DESTINATION).ok().as_deref(), &message)
 }
 
+/// Preserve bad readings on the unit that used them, including the shared startup
+/// and zygote work that runs outside any module's own counters.
+pub(super) fn trace_line(mut unit: serde_json::Value) -> String {
+    if !crate::instr::counters_sound() { unit["countersSound"] = serde_json::json!(false); }
+    format!("{unit}\n")
+}
+
 pub(super) fn write(path: impl AsRef<Path>, data: impl AsRef<[u8]>) {
     let path = path.as_ref();
     std::fs::write(path, data).required("write", || path.to_owned());
@@ -166,6 +173,16 @@ pub(crate) fn cache_failure(path: &Path, error: impl std::fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_preserves_bad_counters_across_a_lane_reset() {
+        crate::instr::invalidate();
+        let startup = trace_line(serde_json::json!({"unit": "startup", "instructions": 0}));
+        crate::instr::after_fork();
+        assert!(crate::instr::counters_sound());
+        let unit: serde_json::Value = serde_json::from_str(&startup).unwrap();
+        assert_eq!(unit["countersSound"], false);
+    }
 
     #[test]
     fn diagnostic_is_one_line_and_rejects_truncated_datagrams() {

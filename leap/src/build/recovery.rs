@@ -940,7 +940,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), track_m
     if crate::instr::enabled() {
         let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup.0,
             "cycles": startup.1, "after": [], "resource": null});
-        output::write(lanes.root.join("startup.jsonl"), format!("{unit}\n"));
+        output::write(lanes.root.join("startup.jsonl"), output::trace_line(unit));
     }
     let mut recorder = track_mem.then(|| super::memory::Recorder::new(out, false));
     let mut oom_tracker = OomTracker::new();
@@ -1808,14 +1808,18 @@ mod lanes {
     fn merge_traces(root: &Path, out: &Path, lanes: usize) {
         use serde_json::Value;
         let mut startups: Vec<(u64, u64)> = Vec::new();
+        let mut startups_sound = true;
         let mut units = Vec::new();
         for i in 0..lanes {
             let Ok(text) = fs::read_to_string(root.join(i.to_string()).join("trace.jsonl")) else { continue };
             for line in text.lines() {
                 let unit: Value = serde_json::from_str(line).expect("lane trace unit");
                 match unit["stage"].as_str() {
-                    Some("startup") => startups.push((unit["instructions"].as_u64().expect("startup instructions"),
-                        unit["cycles"].as_u64().expect("startup cycles"))),
+                    Some("startup") => {
+                        startups_sound &= unit["countersSound"] != false;
+                        startups.push((unit["instructions"].as_u64().expect("startup instructions"),
+                            unit["cycles"].as_u64().expect("startup cycles")));
+                    }
                     _ => units.push(unit),
                 }
             }
@@ -1839,9 +1843,10 @@ mod lanes {
                 "after": [], "resource": null}));
         }
         startups.sort_unstable();
-        let startup = startups.get(startups.len() / 2).map(|&(instructions, cycles)| serde_json::json!({"unit": "lane-startup",
+        let mut startup = startups.get(startups.len() / 2).map(|&(instructions, cycles)| serde_json::json!({"unit": "lane-startup",
             "module": null, "stage": "startup", "instructions": instructions, "cycles": cycles, "after": [], "resource": null,
             "perModule": true}));
+        if let Some(unit) = &mut startup && !startups_sound { unit["countersSound"] = serde_json::json!(false); }
         for unit in startup.into_iter().chain(units) { text += &format!("{unit}\n"); }
         output::write(out.join("trace.jsonl"), text);
     }

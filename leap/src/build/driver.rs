@@ -14,14 +14,15 @@
 //! project module: its status, the stage and command it stopped at and why, whether stock's export stood in for it,
 //! whether its import closure holds a stand-in, the import that blocked it, whether a built module equals stock's and
 //! whether its public interface is compatible with stock's (`equiv::compatible`), its artifact, and the user
-//! instructions of each stage. `OUT/deps/roots.txt` lists the dependency modules the project's modules import, one
-//! per line.
+//! instructions of each stage. A row marked `countersSound: false` has unusable counts. `OUT/deps/roots.txt` lists
+//! the dependency modules the project's modules import, one per line.
 use super::output::{self, Required};
 use super::cache::KernelImageKeys;
 use super::checkpoint::Stripe;
 use super::module_data::ModuleData;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
+use crate::instr::{delta, difference};
 use crate::kernel::worker::RequestError;
 use crate::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -121,20 +122,20 @@ impl Trace {
         let mut unit = json!({"unit": "startup", "module": null, "stage": "startup", "instructions": startup, "cycles": startup_cycles,
             "after": [], "resource": null});
         if striped { unit["perModule"] = json!(true); }
-        trace.write(&unit);
+        trace.write(unit);
         trace
     }
 
     /// A module this process restored from its artifact: published by another, so it waits for nothing here.
     fn restore(&mut self, module: &str, instructions: u64, cycles: u64) {
         if self.file.is_none() { return; }
-        self.write(&json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions,
+        self.write(json!({"unit": format!("{module}/restore"), "module": module, "stage": "restore", "instructions": instructions,
             "cycles": cycles, "after": [], "resource": null}));
     }
 
-    fn write(&mut self, unit: &serde_json::Value) {
+    fn write(&mut self, unit: serde_json::Value) {
         let Some(file) = &mut self.file else { return };
-        std::io::Write::write_all(file, format!("{unit}\n").as_bytes()).required("write", || self.path.clone());
+        std::io::Write::write_all(file, output::trace_line(unit).as_bytes()).required("write", || self.path.clone());
     }
 
     /// The units of `module` from its status row's `instructions` and its kernel worker's: elaboration is the rest of
@@ -168,7 +169,7 @@ impl Trace {
                 "check" => cycles[1],
                 _ => (cycles[0] as u128 * n as u128 / (elaborate + compile + write).max(1) as u128) as u64,
             });
-            self.write(&record);
+            self.write(record);
         }
     }
 }
@@ -187,13 +188,13 @@ impl Stages {
     /// The stages since `start` (this thread's instructions), `meta` and `workers` (the checker process's and the native
     /// compiler's tools' totals then): the checker's instructions are the check, the tools' are compiling.
     fn elaborated(&mut self, start: u64, meta: [u64; 2], workers: (u64, u64)) {
-        self.check += crate::instr::background() - workers.0;
+        self.check += delta(crate::instr::background(), workers.0);
         let compile = crate::elab::lean_meta::take_compile_instructions();
-        self.elaborate += (crate::instr::raw() - start).saturating_sub(compile.total);
-        self.compile += compile.total + (crate::instr::tools() - workers.1);
+        self.elaborate += delta(crate::instr::raw(), start).saturating_sub(compile.total);
+        self.compile += compile.total + delta(crate::instr::tools(), workers.1);
         let end = meta_instructions();
         for i in 0..2 {
-            self.meta[i] += end[i].saturating_sub(meta[i]).saturating_sub(compile.runs[i]);
+            self.meta[i] += delta(end[i], meta[i]).saturating_sub(compile.runs[i]);
             self.compile_meta[i] += compile.runs[i];
         }
     }
@@ -264,6 +265,12 @@ fn build_with(
         tail.extend(only.iter().cloned());
         (head, tail)
     }) };
+    if matches!(inputs, super::Inputs::Plan { .. })
+        && std::env::var_os("LEAP_PROFILE_BUILD").is_none()
+        && std::env::var_os("LEAP_PROFILE_META").is_none()
+    {
+        crate::instr::disable();
+    }
     let mut startup = crate::instr::count_with_workers();
     let mut startup_cycles = crate::instr::cycles_with_workers();
     // The lanes' parent starts no thread, kernel worker or memory sampler: each lane starts its own after the fork.
@@ -274,12 +281,6 @@ fn build_with(
     let kernel_start = crate::instr::count_with_workers();
     // A probe checks too: Lean code that catches the kernel's refusal of a declaration takes another path. A lanes
     // build's worker is the zygote's, which forks one for each of the lanes' processes.
-    if matches!(inputs, super::Inputs::Plan { .. })
-        && std::env::var_os("LEAP_PROFILE_BUILD").is_none()
-        && std::env::var_os("LEAP_PROFILE_META").is_none()
-    {
-        crate::instr::disable();
-    }
     let mut kernel_worker = crate::kernel::worker::BuildKernel::start();
     if let Err(e) = &kernel_worker { eprintln!("kernel check: {e}"); }
     let dependency_start = crate::instr::count_with_workers();
@@ -698,7 +699,7 @@ fn build_with(
     crate::elab::lean_meta::set_multi_module_build(uncached_build_count >= 16 && !bundled);
     crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images);
     crate::elab::lean_meta::set_direct_imports(direct_fallback.zip(reachable_names));
-    eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
+    eprintln!("dependency snapshot prepared: {:.3} G instructions", delta(crate::instr::count_with_workers(), dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
     let mut m = crate::load_with_artifacts(snap.to_str().expect("a path in UTF-8"), &set.dir.join("artifacts"));
@@ -979,7 +980,7 @@ fn build_with(
     }
     drop(parser_prefixes);
     startup_phase("parser binding", &mut phase);
-    let load = crate::instr::raw() - i0;
+    let load = delta(crate::instr::raw(), i0);
     eprintln!("dependencies loaded: {} constants, {:.2} G instructions", cx.e.m.env.len(), load as f64 / 1e9);
     // Held to the end of the build, as the dependency snapshot's lease is.
     let has_early_bootstrap = bootstrap_lease_early.is_some();
@@ -1125,7 +1126,7 @@ fn build_with(
         }
         crate::elab::return_freed_memory();
         super::startup_files::record(inputs, &mut started_list);
-        let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
+        let shared = (difference(crate::instr::count_with_workers(), startup), difference(crate::instr::cycles_with_workers(), startup_cycles));
         if *startup_only {
             drop(zygote);
             drop(cx.e.m.kernel.take());
@@ -1163,7 +1164,7 @@ fn build_with(
             if crate::instr::enabled() {
                 let unit = serde_json::json!({"unit": "startup", "module": null, "stage": "startup", "instructions": shared.0,
                     "cycles": shared.1, "after": [], "resource": null});
-                output::write(lanes.root.join("startup.jsonl"), format!("{unit}\n"));
+                output::write(lanes.root.join("startup.jsonl"), output::trace_line(unit));
             }
             cx.ps.layer_for_lane();
             startup = crate::instr::count_with_workers();
@@ -1266,7 +1267,7 @@ fn build_with(
                 }
                 Err(reason) => panic!("{}: {reason}", crate::kernel::worker::LOST_IDLE),
             }
-            kernel_setup = crate::instr::count_with_workers() - kernel_start;
+            kernel_setup = delta(crate::instr::count_with_workers(), kernel_start);
         }
         stripe = Stripe::from_env();
         let modules: Vec<usize> = match std::env::var("LEAP_BUILD_MODULES") {
@@ -1302,8 +1303,8 @@ fn build_with(
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
         .open(out.join("status.jsonl")).required("open", || out.join("status.jsonl"));
-    let mut trace = Trace::start(out, stripe.is_some(), crate::instr::count_with_workers() - startup,
-        crate::instr::cycles_with_workers() - startup_cycles);
+    let mut trace = Trace::start(out, stripe.is_some(), difference(crate::instr::count_with_workers(), startup),
+        difference(crate::instr::cycles_with_workers(), startup_cycles));
     // Stand-ins count among the project's own modules: the dependency board counts the set's. A module installed from
     // its artifact, by the zygote or here, is a unit of the build's trace: its importers' units wait for it.
     let mut installed = if recovery::in_lane() { Vec::new() } else { held.present.clone() };
@@ -1350,7 +1351,7 @@ fn build_with(
                 if let Some(slot) = installed.get_mut(k) { *slot = restored; }
                 recovery.leave();
                 if restored {
-                    trace.restore(m, crate::instr::count_with_workers() - start.0, crate::instr::cycles_with_workers() - start.1);
+                    trace.restore(m, delta(crate::instr::count_with_workers(), start.0), delta(crate::instr::cycles_with_workers(), start.1));
                     continue;
                 }
             }
@@ -1507,7 +1508,7 @@ fn build_with(
                         let i0 = crate::instr::count_with_workers();
                         let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
                             &leap_built, start, &mut stages, batch_has_more, crate::elab::lean_meta::is_precompiled_module(m));
-                        stages.stand_in += crate::instr::count_with_workers() - i0;
+                        stages.stand_in += delta(crate::instr::count_with_workers(), i0);
                         match r {
                             Ok(stood) => {
                                 recovery.leave();
@@ -1647,7 +1648,7 @@ fn build_with(
                 if let Some(kernel) = &mut cx.e.m.kernel {
                     kernel.rollback_module().expect("rollback the kernel module transaction");
                 }
-                stages.check += crate::instr::count_with_workers() - i0;
+                stages.check += delta(crate::instr::count_with_workers(), i0);
                 let i0 = crate::instr::count_with_workers();
                 if prior_fault.is_some() || cached_stand_in.is_some() {
                     enter_module(&mut cx, m);
@@ -1656,7 +1657,7 @@ fn build_with(
                 let parse = reference.parse.remove(m).unwrap_or_default();
                 let visibility = reference.visibility.remove(&layout.stock[k]).expect("project visibility");
                 let r = stand_in(&mut cx, m, k, layout.stock[k], &visibility, start, parse, &mut stages);
-                stages.stand_in += crate::instr::count_with_workers() - i0 - stages.stand_in_check;
+                stages.stand_in += difference(delta(crate::instr::count_with_workers(), i0), stages.stand_in_check);
                 r
             };
             held.present[k] = r.is_ok();
@@ -1719,14 +1720,14 @@ fn build_with(
         // Runtime exceptions a step that cannot fail left to the next limit check (`Runtime::defer`).
         line["runtimeDeferred"] = json!(crate::meta::take_deferred());
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
-            "total": crate::instr::count_with_workers() - module_start});
+            "total": delta(crate::instr::count_with_workers(), module_start)});
         line["instructionParts"] = InstructionParts::now().since(&parts_start);
         // The outermost runs of Lean's own elaborators, tactics and commands on the meta layer in the module, each with
         // every instruction of its run, nested work included: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
         if profiling {
             let meta_end = meta_instructions();
-            line["metaRuns"] = json!({"native": meta_end[0] - meta_start[0], "irRuntime": meta_end[1] - meta_start[1]});
+            line["metaRuns"] = json!({"native": delta(meta_end[0], meta_start[0]), "irRuntime": delta(meta_end[1], meta_start[1])});
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
@@ -1739,6 +1740,10 @@ fn build_with(
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
+        let cycles_end = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
+        let cycles = std::array::from_fn(|i| delta(cycles_end[i], cycles_start[i]));
+        let kernel_instructions = delta(crate::instr::background(), kernel_start);
+        if !crate::instr::counters_sound() { line["countersSound"] = json!(false); }
         line["elapsedMs"] = json!(wall_start.elapsed().as_millis() as u64);
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).required("write", || out.join("status.jsonl"));
         status.flush().required("flush", || out.join("status.jsonl"));
@@ -1748,11 +1753,10 @@ fn build_with(
         }).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
         let (main_end, kernel_end) = (main_cpu_times(), crate::instr::background_cpu_times());
-        let cycles_end = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
-        trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
+        trace.module(m, &imports, &line["instructions"], kernel_instructions,
                      std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
                      std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])),
-                     std::array::from_fn(|i| cycles_end[i].saturating_sub(cycles_start[i])));
+                     cycles);
         if let Some(stripe) = &stripe {
             if let Some(row) = cached {
                 if line["status"] != row["status"] || line["standIn"] != row["standIn"] {
@@ -1841,8 +1845,9 @@ fn build_with(
     drop(memory);
     if recovery::in_lane() {
     }
-    eprintln!("build state released: {:.3} G instructions", (crate::instr::count_with_workers() - teardown) as f64 / 1e9);
-    let build_instructions = crate::instr::count_with_workers() - startup - kernel_setup;
+    eprintln!("build state released: {:.3} G instructions", delta(crate::instr::count_with_workers(), teardown) as f64 / 1e9);
+    let build_total = difference(crate::instr::count_with_workers(), startup);
+    let build_instructions = difference(build_total, kernel_setup);
     if let Some(stripe) = &stripe { stripe.report_restores(); }
     eprintln!("file build: {:.3} G instructions", build_instructions as f64 / 1e9);
     if crate::instr::multiplexed() {
@@ -3724,7 +3729,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
     });
     let name = enter_module(cx, m);
-    stages.load += crate::instr::raw() - i0;
+    stages.load += delta(crate::instr::raw(), i0);
     let text = match text {
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
@@ -3743,7 +3748,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
     }
-    stages.check += crate::instr::count_with_workers() - i0;
+    stages.check += delta(crate::instr::count_with_workers(), i0);
     let boot = cx.parser_boot.as_deref().map(|(ex, env)| (ex, env));
     let i0 = crate::instr::raw();
     let (fe, header) = {
@@ -3755,7 +3760,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         (fe, header)
     };
     let mut fe = Box::new(fe);
-    stages.parse += crate::instr::raw() - i0;
+    stages.parse += delta(crate::instr::raw(), i0);
     cx.e.new_file(name, header.to_syntax().has_atom("module"));
     cx.e.file_text = fe.file.src.clone();
     cx.e.file_lines.clone_from(&fe.file.lines);
@@ -3828,7 +3833,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         }
     }
     startup_phase("module fe.start", &mut mod_phase);
-    stages.parse += crate::instr::raw() - i0;
+    stages.parse += delta(crate::instr::raw(), i0);
     let i0 = crate::instr::count_with_workers();
     if let Some(kernel) = &mut cx.e.m.kernel
         && let Err(error) = kernel.begin_module_finish()
@@ -3842,7 +3847,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         };
         return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
     }
-    stages.check += crate::instr::count_with_workers() - i0;
+    stages.check += delta(crate::instr::count_with_workers(), i0);
     let e = &mut cx.e;
     crate::tactic_dump::options(e);
     e.m.project_opts = crate::meta::Opts::default();
@@ -3887,7 +3892,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             let mut src = Src::new(&mut *e, boot);
             fe.next_command(&mut cx.ps, &mut src)
         };
-        stages.parse += crate::instr::raw() - i0;
+        stages.parse += delta(crate::instr::raw(), i0);
         if let Some((d, _)) = fe.file.unsupported.iter().next() {
             flush_pending_lint!();
             let mut reason = format!("parser {} is not supported", e.m.st.names.display(*d));
@@ -4204,10 +4209,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             // instructions for them are the command's.
             if profiling && let Some(kernel) = &mut e.m.kernel {
                 let b0 = crate::instr::background();
-                if let Err(reason) = kernel.finish() {
+                let result = kernel.finish();
+                let checked = delta(crate::instr::background(), b0);
+                stages.check += checked;
+                if let Err(reason) = result {
                     return first_error.unwrap_or(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
                 }
-                eprintln!("command kernel: {m}:{cmd_line}:{k} instructions {}", crate::instr::background() - b0);
+                eprintln!("command kernel: {m}:{cmd_line}:{k} instructions {checked}");
             }
             // A refused declaration is replaced (`addAsAxiom`) and the module goes on, failing at its end as Lean's
             // logged kernel error fails it.
@@ -4292,7 +4300,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
             (Some(k), _) => k.submit(&m.st, &m.env, &own_refs),
             (None, e) => Err(e.clone().unwrap_or_else(|| "no kernel".into())),
         };
-        stages.check += crate::instr::count_with_workers() - i0;
+        stages.check += delta(crate::instr::count_with_workers(), i0);
         if let Err(reason) = r {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
@@ -4311,12 +4319,12 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let i0 = crate::instr::raw();
     let names: Vec<crate::name::Name> = refs.iter().map(|c| c.name).collect();
     let region = crate::elab::lean_meta::export_module_entries(&mut cx.e, &names);
-    stages.write += crate::instr::raw() - i0;
+    stages.write += delta(crate::instr::raw(), i0);
     startup_phase("module export entries", &mut mod_phase);
     if !refs.is_empty() {
         let i0 = crate::instr::count_with_workers();
         let checked = cx.e.m.kernel.as_mut().expect("submitted kernel check").finish();
-        stages.check += crate::instr::count_with_workers() - i0;
+        stages.check += delta(crate::instr::count_with_workers(), i0);
         if let Err(reason) = checked {
             return Status::Failed { stage: "check", command: None, line: None, kind: None, reason };
         }
@@ -4423,14 +4431,14 @@ fn flush_driver_pending_lint(
     let refusals = match &mut e.m.kernel {
         Some(kernel) => {
             if let Err(reason) = kernel.finish_through(through) {
-                stages.check += crate::instr::count_with_workers() - i0;
+                stages.check += delta(crate::instr::count_with_workers(), i0);
                 return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason });
             }
             kernel.take_refusals_of(&e.m.st, &pending.lint.all)
         }
         None => Vec::new(),
     };
-    stages.check += crate::instr::count_with_workers() - i0;
+    stages.check += delta(crate::instr::count_with_workers(), i0);
     let refusals = e.filter_realized_kernel_refusals(refusals);
     if !refusals.is_empty() {
         e.apply_refusal_fallbacks(&refusals, consts);
@@ -4560,7 +4568,7 @@ pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<S
         Some(kernel) => kernel.submit(&m.st, &m.env, &pending),
         None => Err(unloaded.clone().unwrap_or_else(|| "no kernel".into())),
     };
-    stages.check += crate::instr::count_with_workers() - i0;
+    stages.check += delta(crate::instr::count_with_workers(), i0);
     if result.is_ok() { m.kernel_pending.clear(); }
     result
 }
@@ -5444,7 +5452,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, limits: &crate::
             }
             (None, e) => Err(OleanError::retryable(e.clone().unwrap_or_else(|| "no kernel".into()))),
         };
-        stages.stand_in_check += crate::instr::count_with_workers() - i0;
+        stages.stand_in_check += delta(crate::instr::count_with_workers(), i0);
         let section = section?;
         // Point of no return: the kernel worker has committed module `m`. Any failure from here on CANNOT be
         // rolled back in-process and must return `OleanError::Irreversible`.
@@ -5733,7 +5741,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let bin = super::write::Writer::module_in(&cx.e.m.st, &cx.e.m.env, consts, &cx.e.m.env.structural);
     output::write(cx.out.join(format!("{m}.bin")), &bin);
     output::write(cx.out.join(format!("{m}.jsonl")), &jsonl);
-    stages.write += crate::instr::raw() - i0;
+    stages.write += delta(crate::instr::raw(), i0);
     let i0 = crate::instr::raw();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
     let stock_bin = read(reference.export.join(format!("{stock}.bin")));
@@ -5749,7 +5757,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     let (names, r, incompatibility) = super::equiv::module(&mut cx.e.m, consts,
         ModuleOutput { constants: &stock_bin, records: &stock_jsonl, visibility: &stock_visibility, parser: &stock_parser },
         ModuleOutput { constants: &bin, records: &jsonl, visibility: &our_visibility, parser: &our_parser }, &known);
-    stages.compare += crate::instr::raw() - i0;
+    stages.compare += delta(crate::instr::raw(), i0);
     let display = |ns: &[crate::name::Name]| ns.iter().map(|n| names.display(*n)).collect::<Vec<_>>();
     let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,
         "differ": r.differ.iter().map(|(n, f)| json!({"name": names.display(*n), "field": f})).collect::<Vec<_>>(),
@@ -5777,7 +5785,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     // The IR the module exports, which importers' Lean code runs, against stock's `.ir`.
     let (ir_compatible, ir_difference) = compare_ir(&mut cx.e, m, &known);
     output::write(cx.out.join(format!("{m}.diff.json")), format!("{}\n", diff(ir_difference.clone())));
-    stages.compare += crate::instr::raw() - i0;
+    stages.compare += delta(crate::instr::raw(), i0);
     Status::Built { compared: Some(Compared { compatible: incompatibility.is_none(), first_difference: incompatibility, ir_compatible, ir_difference }) }
 }
 
@@ -5800,13 +5808,13 @@ fn commit_module(cx: &mut Cx, m: &str, k: usize, start: usize, consts: &[&crate:
         }
         None => return Err(Status::Failed { stage: "check", command: None, line: None, kind: None, reason: cx.unloaded.clone().unwrap_or_else(|| "no kernel".into()) }),
     };
-    stages.check += crate::instr::count_with_workers() - i0;
+    stages.check += delta(crate::instr::count_with_workers(), i0);
     let i0 = crate::instr::raw();
     if let Err(reason) = write_artifact(cx, m, k, start, consts, records, parser, our_parser, our_visibility, region, section, terminal_single) {
         cx.retire_kernel(format!("writing {m} after kernel commit: {reason}"));
         return Err(Status::Failed { stage: "write", command: None, line: None, kind: None, reason });
     }
-    stages.write += crate::instr::raw() - i0;
+    stages.write += delta(crate::instr::raw(), i0);
     Ok(())
 }
 
@@ -6036,6 +6044,17 @@ mod tests {
     use crate::expr::{BI, Base, E, Expr, Exprs, KVal};
     use crate::level::LevelStore;
     use crate::name::{Name, Names};
+
+    #[test]
+    fn falling_checker_total_invalidates_the_module_without_wrapping() {
+        crate::instr::after_fork();
+        crate::instr::add_background(90, 0, [0; 2]);
+        let mut stages = super::Stages::default();
+        stages.check = 12;
+        stages.elaborated(0, [0; 2], (100, 0));
+        assert_eq!(stages.check, 12);
+        assert!(!crate::instr::counters_sound());
+    }
 
     #[test]
     fn settings_share_identical_bytes_only() {

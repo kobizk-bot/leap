@@ -8,7 +8,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 enum CounterSlot {
     Unopened,
     Unavailable,
-    Open(OwnedFd),
+    Open(Counter),
 }
 
 impl CounterSlot {
@@ -20,13 +20,15 @@ impl CounterSlot {
             };
         }
         match self {
-            Self::Open(fd) => read_fd(fd.as_raw_fd()),
+            Self::Open(counter) => counter.read(),
             _ => 0,
         }
     }
 }
 
 thread_local! {
+    // All subsequent spans on this thread share the same cumulative counters.
+    static UNSOUND: Cell<bool> = const { Cell::new(false) };
     static FD: RefCell<CounterSlot> = const { RefCell::new(CounterSlot::Unopened) };
     /// A counter that also takes in the threads this one starts, once they end.
     static FD_THREADS: RefCell<CounterSlot> = const { RefCell::new(CounterSlot::Unopened) };
@@ -57,12 +59,30 @@ pub fn enabled() -> bool { ENABLED.load(std::sync::atomic::Ordering::Relaxed) }
 /// counts undercount.
 pub fn multiplexed() -> bool { MULTIPLEXED.load(std::sync::atomic::Ordering::Relaxed) }
 
+pub fn counters_sound() -> bool { !UNSOUND.get() }
+
+pub fn invalidate() { UNSOUND.set(true); }
+
+/// A cumulative counter less work included in it. Lifetime totals need no upper bound.
+pub fn difference(end: u64, start: u64) -> u64 {
+    end.checked_sub(start).unwrap_or_else(|| { invalidate(); 0 })
+}
+
+/// A stage cannot retire half a 48-bit counter of instructions. A guest PMU overflow can
+/// add multiples of that much, even when both endpoints are increasing.
+pub fn delta(end: u64, start: u64) -> u64 {
+    let n = difference(end, start);
+    if n >= 1 << 47 { invalidate(); return 0; }
+    n
+}
+
 /// In a forked process: the inherited counters count the parent's thread, so this thread counts afresh from here.
 pub fn after_fork() {
     for fd in [&FD, &FD_THREADS, &CYCLES_THREADS] {
         fd.with_borrow_mut(|slot| *slot = CounterSlot::Unopened);
     }
     for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &TOOLS, &TOOLS_CYCLES, &BACKGROUND_CYCLES] { total.set(0); }
+    UNSOUND.set(false);
     EXCLUDING.set(0);
     BACKGROUND_CPU.set([0; 2]);
     TOOLS_CPU.set([0; 2]);
@@ -75,9 +95,9 @@ enum Scope { Thread, Threads, ProcessTree }
 #[derive(Clone, Copy)]
 enum Event { Instructions, Cycles }
 
-fn open(scope: Scope) -> Option<OwnedFd> { open_event(scope, Event::Instructions) }
+fn open(scope: Scope) -> Option<Counter> { open_event(scope, Event::Instructions) }
 
-fn open_event(scope: Scope, event: Event) -> Option<OwnedFd> {
+fn open_event(scope: Scope, event: Event) -> Option<Counter> {
     let scope = match scope {
         Scope::Thread => leap_sys::perf::EventScope::Thread,
         Scope::Threads => leap_sys::perf::EventScope::Threads,
@@ -87,13 +107,17 @@ fn open_event(scope: Scope, event: Event) -> Option<OwnedFd> {
         Event::Instructions => leap_sys::perf::EventKind::Instructions,
         Event::Cycles => leap_sys::perf::EventKind::Cycles,
     };
-    leap_sys::perf::open_event(scope, event)
+    let Some(fd) = leap_sys::perf::open_event(scope, event) else {
+        invalidate();
+        return None;
+    };
+    Some(Counter { fd, last: Cell::new(0) })
 }
 
 /// Instructions retired in user mode by this thread since the first call (0 if unavailable), without those of
 /// excluded spans.
 pub fn count() -> u64 {
-    raw() - EXCLUDED.get()
+    difference(raw(), EXCLUDED.get())
 }
 
 /// Run `f` with its instructions excluded from [`count`]: work stock Lean does when it imports an environment
@@ -105,7 +129,7 @@ pub fn excluding<T>(f: impl FnOnce() -> T) -> (T, u64) {
     EXCLUDING.set(EXCLUDING.get() + 1);
     let a = raw();
     let r = f();
-    let d = raw() - a;
+    let d = delta(raw(), a);
     EXCLUDING.set(EXCLUDING.get() - 1);
     if outer {
         EXCLUDED.set(EXCLUDED.get() + d);
@@ -129,15 +153,13 @@ pub fn cycles_with_threads() -> u64 {
 /// Cycles reported by the build's checker process.
 pub fn background_cycles() -> u64 { BACKGROUND_CYCLES.get() }
 
-pub fn set_background_cycles(value: u64) { BACKGROUND_CYCLES.set(value); }
-
 /// The cycles of the build thread, its checker threads, its separate kernel process and the native compiler's tools.
 pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles() + tools_cycles() }
 
 /// Inherited instruction and cycle counters, including children that exec. Open them before starting any workers.
 /// Sampling after joining them includes work performed by all of their descendants. Each takes one of the processor's
 /// few counters in every thread it is inherited by, so only short-lived trees (a native compiler's) count this way.
-pub struct ProcessTree(Option<OwnedFd>, Option<OwnedFd>);
+pub struct ProcessTree(Option<Counter>, Option<Counter>);
 
 impl ProcessTree {
     pub fn start() -> Self {
@@ -145,9 +167,9 @@ impl ProcessTree {
         Self(open(Scope::ProcessTree), open_event(Scope::ProcessTree, Event::Cycles))
     }
 
-    pub fn count(&self) -> Option<u64> { self.0.as_ref().map(|fd| read_fd(fd.as_raw_fd())) }
+    pub fn count(&self) -> Option<u64> { self.0.as_ref().map(Counter::read) }
 
-    pub fn cycles(&self) -> Option<u64> { self.1.as_ref().map(|fd| read_fd(fd.as_raw_fd())) }
+    pub fn cycles(&self) -> Option<u64> { self.1.as_ref().map(Counter::read) }
 }
 
 /// The user and kernel CPU time of this process, all its threads, in nanoseconds (getrusage): diagnostics beside the
@@ -162,16 +184,20 @@ fn children_cpu_times() -> [u64; 2] { if !enabled() { return [0; 2]; } leap_sys:
 /// [`cpu_times`] reported by the build's checker process.
 pub fn background_cpu_times() -> [u64; 2] { BACKGROUND_CPU.get() }
 
-pub fn set_background_cpu_times(value: [u64; 2]) { BACKGROUND_CPU.set(value); }
-
-/// Instructions reported by the build's checker process, which the thread counter does not inherit: its latest total.
+/// Instructions reported by all checker endpoints on this thread.
 pub fn background() -> u64 { BACKGROUND.get() }
 
-pub fn set_background(value: u64) { BACKGROUND.set(value); }
+/// Charge only new work since this endpoint's previous reply. Other endpoints can
+/// report between the two replies, including while a worker is being replaced.
+pub fn add_background(instructions: u64, cycles: u64, cpu: [u64; 2]) {
+    BACKGROUND.set(background() + instructions);
+    BACKGROUND_CYCLES.set(background_cycles() + cycles);
+    let before = background_cpu_times();
+    BACKGROUND_CPU.set(std::array::from_fn(|i| before[i] + cpu[i]));
+}
 
 /// Instructions of the native compiler's tools this thread ran (opt, llc, the linker): processes of their own, which
-/// the thread counter does not inherit. A total of its own, so that the checker process's reports, each its latest
-/// total, do not replace it.
+/// the thread counter does not inherit.
 pub fn tools() -> u64 { TOOLS.get() }
 
 /// User and kernel cycles of the native compiler's tools this thread ran, as [`tools`] counts their instructions.
@@ -188,8 +214,8 @@ pub fn charged_tools<T>(f: impl FnOnce() -> T) -> (T, u64) {
     let tree = ProcessTree::start();
     let (own, own_cycles, children) = (raw(), cycles_with_threads(), children_cpu_times());
     let r = f();
-    let instructions = tree.count().unwrap_or(0).saturating_sub(raw() - own);
-    let cycles = tree.cycles().unwrap_or(0).saturating_sub(cycles_with_threads() - own_cycles);
+    let instructions = tree.count().unwrap_or(0).saturating_sub(delta(raw(), own));
+    let cycles = tree.cycles().unwrap_or(0).saturating_sub(delta(cycles_with_threads(), own_cycles));
     let (after, before) = (children_cpu_times(), TOOLS_CPU.get());
     TOOLS.set(TOOLS.get() + instructions);
     TOOLS_CYCLES.set(TOOLS_CYCLES.get() + cycles);
@@ -199,7 +225,7 @@ pub fn charged_tools<T>(f: impl FnOnce() -> T) -> (T, u64) {
 
 /// The build thread, its checker threads, its separate kernel process and the native compiler's tools, without
 /// [`uncharged`] spans.
-pub fn count_with_workers() -> u64 { count_with_threads() + background() + tools() - UNCHARGED.get() }
+pub fn count_with_workers() -> u64 { difference(count_with_threads() + background() + tools(), UNCHARGED.get()) }
 
 /// Run `f` without charging its instructions to [`count_with_workers`]: work a machine does once per content and
 /// keeps (native code compiled for a module), which a build does or skips depending on what is cached. The span is
@@ -209,7 +235,7 @@ pub fn uncharged<T>(f: impl FnOnce() -> T) -> T {
     if !enabled() { return f(); }
     let a = count_with_threads();
     let r = f();
-    UNCHARGED.set(UNCHARGED.get() + (count_with_threads() - a));
+    UNCHARGED.set(UNCHARGED.get() + delta(count_with_threads(), a));
     r
 }
 
@@ -219,12 +245,34 @@ pub fn raw() -> u64 {
     FD.with(|f| f.borrow_mut().read_or_open(Scope::Thread, Event::Instructions))
 }
 
-fn read_fd(fd: i32) -> u64 {
-    let Some((count, multiplexed)) = leap_sys::perf::read_event_fd(fd) else { return 0 };
-    if multiplexed {
-        MULTIPLEXED.store(true, std::sync::atomic::Ordering::Relaxed);
+struct Counter {
+    fd: OwnedFd,
+    last: Cell<u64>,
+}
+
+impl Counter {
+    fn read(&self) -> u64 {
+        let Some((count, multiplexed)) = leap_sys::perf::read_event_fd(self.fd.as_raw_fd()) else {
+            invalidate();
+            return self.last.get();
+        };
+        if multiplexed {
+            MULTIPLEXED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.observe(count)
     }
-    count
+
+    fn observe(&self, count: u64) -> u64 {
+        // Allow headroom on either side of the PMU overflow step. Keep nested timers
+        // monotone even if a read fails, jumps or goes backwards.
+        let last = self.last.get();
+        if count < last || count - last >= 1 << 46 {
+            invalidate();
+            return last;
+        }
+        self.last.set(count);
+        count
+    }
 }
 
 #[cfg(test)]
@@ -241,21 +289,60 @@ mod tests {
         std::array::from_fn(|i| u64::from_ne_bytes(buf[8 * i..8 * i + 8].try_into().unwrap()))
     }
 
+    fn counter() -> Counter {
+        Counter { fd: std::fs::File::open("/dev/null").unwrap().into(), last: Cell::new(0) }
+    }
+
+    #[test]
+    fn rejects_discontinuities_and_keeps_nested_timers_monotone() {
+        for bad in [9, 10 + (1 << 46), 10 + (1 << 47) - 7, 10 + 3 * (1 << 47)] {
+            after_fork();
+            let c = counter();
+            assert_eq!(c.observe(10), 10);
+            assert!(counters_sound());
+            assert_eq!(c.observe(bad), 10);
+            assert_eq!(c.observe(20), 20);
+            assert!(!counters_sound());
+        }
+    }
+
+    #[test]
+    fn short_and_failed_reads_do_not_reset_the_counter() {
+        for path in ["/dev/null", "/"] {
+            after_fork();
+            let c = Counter { fd: std::fs::File::open(path).unwrap().into(), last: Cell::new(123) };
+            assert!(counters_sound());
+            assert_eq!(c.read(), 123);
+            assert!(!counters_sound());
+        }
+    }
+
+    #[test]
+    fn limits_apply_to_samples_and_stages_not_lifetime_totals() {
+        crate::instr::after_fork();
+        let c = counter();
+        for n in 1..=5 { assert_eq!(c.observe(n << 45), n << 45); }
+        assert_eq!(difference(c.last.get(), 0), 5 << 45);
+        assert!(counters_sound());
+        assert_eq!(delta(1 << 47, 0), 0);
+        assert!(!counters_sound());
+    }
+
     #[test]
     fn process_tree_counts_a_child_after_exec() {
         let tree = ProcessTree::start();
         let Some(start) = tree.count() else { return };
         let Some(fd) = open(Scope::Thread) else { return };
-        let thread = File::from(fd);
-        let parent = read_fd(thread.as_raw_fd());
+        let thread = File::from(fd.fd.try_clone().unwrap());
+        let parent = fd.read();
         let status = std::process::Command::new("/bin/sh")
             .args(["-c", "i=0; while [ \"$i\" -lt 10000 ]; do i=$((i + 1)); done"])
             .status().unwrap();
         assert!(status.success());
-        let own = read_fd(thread.as_raw_fd()) - parent;
+        let own = fd.read() - parent;
         let total = tree.count().unwrap() - start;
         // Only these two counters matter. Other tests can set the global multiplexed flag.
-        let tree_sample = read_counter(&File::from(tree.0.unwrap()));
+        let tree_sample = read_counter(&File::from(tree.0.unwrap().fd));
         let thread_sample = read_counter(&thread);
         if tree_sample[2] < tree_sample[1] || thread_sample[2] < thread_sample[1] {
             eprintln!("time-shared counters: tree {tree_sample:?}, thread {thread_sample:?}");
@@ -267,14 +354,13 @@ mod tests {
     #[test]
     fn counter_reads_match_libc_across_scheduling() {
         let Some(fd) = open(Scope::Thread) else { return };
-        let file = File::from(fd);
+        let file = File::from(fd.fd.try_clone().unwrap());
         for i in 0..1000 {
             let before = read_counter(&file);
-            let current = read_fd(file.as_raw_fd());
+            let current = fd.read();
             let after = read_counter(&file);
             assert!(before[0] <= current && current <= after[0], "{before:?} <= {current} <= {after:?}");
             if i % 10 == 0 { std::thread::yield_now(); }
         }
-        assert_eq!(read_fd(-1), 0);
     }
 }
