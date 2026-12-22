@@ -1352,10 +1352,12 @@ private theorem l014_cancel_conv_lambdas_step (own : Option InputId) (x : In Eng
       (members Engine.conv_lambdas.index x) := by
   intro calls ih q out rest run
   refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  rcases x with ⟨en, left, right⟩
   intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   rw [show members Engine.conv_lambdas.index = Engine.conv_lambdas.member from
     member_eq% Engine.conv_lambdas.index] at run
-  rcases x with ⟨en, left, right⟩
   unfold Engine.conv_lambdas.member at run
   dsimp only at run
   obtain ⟨⟨res, c, backArg₀, backArg₁, back⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
@@ -1386,10 +1388,12 @@ private theorem l014_cancel_conv_pis_step (own : Option InputId) (x : In Engine.
       (members Engine.conv_pis.index x) := by
   intro calls ih q out rest run
   refine ⟨member_prefix (fun i y q w mid call => (ih i y q w mid call).1) _ _ run, ?_⟩
+  rcases x with ⟨en, left, right⟩
   intro legal ready
+  change en.aborted = false at ready
+  change CancelMemberPost (cancelExit (resultFailed out.1) out.2) q rest
   rw [show members Engine.conv_pis.index = Engine.conv_pis.member from
     member_eq% Engine.conv_pis.index] at run
-  rcases x with ⟨en, left, right⟩
   unfold Engine.conv_pis.member at run
   dsimp only at run
   obtain ⟨⟨res, c, backArg₀, backArg₁, back⟩, mid, call, finish⟩ := MBody.evalWith_bind_ok run
