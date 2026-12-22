@@ -486,6 +486,11 @@ fn mctx_floor_reconciles_mutations_and_compression() {
     check_project(&[("CompPoly", include_str!("../fixtures/mctx_floor_reconcile.lean"))]);
 }
 
+#[test]
+fn erased_declarations_and_kept_assignments_match_lean() {
+    check_project(&[("CompPoly", include_str!("../fixtures/kept_assignments.lean"))]);
+}
+
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
 /// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
 /// instance, though its instance search names a metavariable as the first run named another.
@@ -779,4 +784,14 @@ fn solve_by_elim_edge_cases_match_stock() {
 #[test]
 fn wrapper_builtins_match_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/wrapper_builtins.lean"))]);
+}
+
+/// The first search opens imported telescopes in the scope that initialized the tree.
+/// A hidden binder type fails even if the result is a single wildcard.
+#[test]
+fn library_search_checks_binder_visibility_when_exporting() {
+    check_project(&[
+        ("CompPoly.Fields.BN254", include_str!("../fixtures/library_search_visibility_import.lean")),
+        ("CompPoly", include_str!("../fixtures/library_search_visibility.lean")),
+    ]);
 }

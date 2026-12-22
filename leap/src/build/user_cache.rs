@@ -869,7 +869,9 @@ impl UserCache {
     ) -> Hash {
         let mk = Self::module_key_of_digest(env!("LEAP_BUILD_ID"), base, module, source_digest, settings);
         let Some(nk) = native_key else { return mk };
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: module+natives");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3: module+natives"));
+        let mut h = H.clone();
         h.update(&mk);
         h.update(&(nk.len() as u64).to_le_bytes());
         h.update(nk.as_bytes());
@@ -883,7 +885,9 @@ impl UserCache {
     }
 
     fn module_key_of_digest(build: &str, base: &Hash, module: &str, source_digest: &Hash, settings: &str) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v4: module");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v4: module"));
+        let mut h = H.clone();
         h.update(build.as_bytes());
         h.update(base);
         for part in [module.as_bytes(), source_digest.as_slice(), settings.as_bytes()] {
@@ -895,7 +899,9 @@ impl UserCache {
 
     /// The key of the module of module key `module` with direct imports' artifacts `imports`.
     pub(crate) fn key(module: &Hash, imports: &[Hash]) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3"));
+        let mut h = H.clone();
         h.update(module);
         for import in imports {
             h.update(import);
@@ -906,7 +912,9 @@ impl UserCache {
     /// The interface-keyed cache key of the module of module key `module`, module-system flag `is_module`, and
     /// visibility-projected `import_trace` (`build::interface::compute_import_and_trans`).
     pub(crate) fn interface_key(module: &Hash, is_module: bool, import_trace: &Hash) -> Hash {
-        let mut h = blake3::Hasher::new_derive_key("leap module cache v3: iface");
+        static H: std::sync::LazyLock<blake3::Hasher> =
+            std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3: iface"));
+        let mut h = H.clone();
         h.update(module);
         h.update(&[u8::from(is_module)]);
         h.update(import_trace);
@@ -1971,7 +1979,9 @@ pub(crate) fn canonicalize_sources(sources: &[&Path]) -> Vec<(PathBuf, PathBuf)>
 }
 
 fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap module cache v3: path");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v3: path"));
+    let mut h = H.clone();
     h.update(key);
     for part in [source.as_os_str().as_encoded_bytes(), real_source.as_os_str().as_encoded_bytes()] {
         h.update(&(part.len() as u64).to_le_bytes());
@@ -1981,7 +1991,9 @@ fn key_for_path(key: &Hash, source: &Path, real_source: &Path) -> Hash {
 }
 
 fn stand_in_key(key: &Hash, workspace: &Path, source: &Path, real_source: &Path) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap module cache v4: stand-in");
+    static H: std::sync::LazyLock<blake3::Hasher> =
+        std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap module cache v4: stand-in"));
+    let mut h = H.clone();
     h.update(key);
     for part in [
         workspace.as_os_str().as_encoded_bytes(),
