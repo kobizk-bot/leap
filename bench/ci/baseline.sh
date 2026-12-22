@@ -28,26 +28,43 @@ fetch() {
 case $1 in
   choose)
     set=$2
-    [ -s "$set/modules.txt" ] && [ -s "$set/format" ] || exit 0
-    core=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
-    format=$(cat "$set/format")
     read -r tag lean < <(tail -1 release/tags.txt)
     # A merge of another Lean version than the latest release's (next's, before its series ships) takes none.
     [ "$(sed -n 's/.*:v//p' leap/lean-meta/lean-toolchain)" = "$lean" ] || exit 0
+    format=$(cat "$set/format" 2> /dev/null) && [[ $format =~ ^[0-9a-f]{64}$ ]] && [ -s "$set/modules.txt" ] ||
+      { echo "baseline.sh: $set has no artifact format (64 hex digits) or no modules" >&2; exit 1; }
+    core=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
     # No producer published for this Lean version and format: none fits. Any other failure is the job's error.
-    fetch "$server/$lean/$format/producers/main.json" /tmp/baseline-main.json || { [ $? = 1 ] && exit 0; exit 1; }
-    id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["buildId"])' /tmp/baseline-main.json) ||
-      { echo "baseline.sh: no buildId in $server/$lean/$format/producers/main.json" >&2; exit 1; }
-    for url in "$server/$lean/$format/producers/$id.json" "$releases/$tag/metadata.json"; do
-      fetch "$url" "/tmp/baseline-$(basename "$(dirname "$url")")-$(basename "$url")" ||
-        { [ $? = 2 ] || echo "baseline.sh: $url is missing" >&2; exit 1; }
-    done
-    fits=$(python3 - "$core" "$format" "/tmp/baseline-producers-$id.json" "/tmp/baseline-$tag-metadata.json" <<'PY'
-import json, sys
-core, format, producer, release = sys.argv[1], sys.argv[2], json.load(open(sys.argv[3])), json.load(open(sys.argv[4]))
-print('yes' if producer['coreId'] == release['coreId'] == core and release['artifactFormat'] == format else 'no')
+    main=$server/$lean/$format/producers/main.json
+    fetch "$main" /tmp/baseline-main.json || { [ $? = 1 ] && exit 0; exit 1; }
+    id=$(python3 - /tmp/baseline-main.json <<'PY'
+import json, re, sys
+b = json.load(open(sys.argv[1])).get('buildId')
+if not (isinstance(b, str) and re.fullmatch('[0-9a-f]{64}', b)):
+    sys.exit('no build ID (64 hex digits)')
+print(b)
 PY
-    ) || { echo "baseline.sh: reading the producer's and the release's metadata failed" >&2; exit 1; }
+    ) || { echo "baseline.sh: $main names no producer" >&2; exit 1; }
+    producer=$server/$lean/$format/producers/$id.json release=$releases/$tag/metadata.json
+    fetch "$producer" /tmp/baseline-producer.json || { [ $? = 2 ] || echo "baseline.sh: $producer is missing" >&2; exit 1; }
+    fetch "$release" /tmp/baseline-release.json || { [ $? = 2 ] || echo "baseline.sh: $release is missing" >&2; exit 1; }
+    # Each identity read and checked (64 hex digits, as the cache's publisher writes them) before any is compared: only
+    # a valid other core or format is no fit.
+    fits=$(python3 - "$id" "$core" "$format" /tmp/baseline-producer.json /tmp/baseline-release.json <<'PY'
+import json, re, sys
+id, core, format = sys.argv[1:4]
+producer, release = json.load(open(sys.argv[4])), json.load(open(sys.argv[5]))
+fields = {'producer buildId': producer.get('buildId'), 'producer coreId': producer.get('coreId'),
+          'release coreId': release.get('coreId'), 'release artifactFormat': release.get('artifactFormat')}
+bad = [k for k, v in fields.items() if not (isinstance(v, str) and re.fullmatch('[0-9a-f]{64}', v))]
+if bad:
+    sys.exit('not 64 hex digits: ' + ', '.join(bad))
+if producer['buildId'] != id:
+    sys.exit(f"the producer's build ID {producer['buildId']} is not main.json's {id}")
+fit = producer['coreId'] == core and release['coreId'] == core and release['artifactFormat'] == format
+print('yes' if fit else 'no')
+PY
+    ) || { echo "baseline.sh: the producer's ($producer) or the release's ($release) metadata is not readable" >&2; exit 1; }
     [ "$fits" = yes ] || exit 0
     echo "$id $tag"
     ;;
