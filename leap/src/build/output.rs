@@ -141,7 +141,10 @@ pub(crate) fn cache_folder_error(dir: &Path, error: io::Error) -> ! {
 }
 
 fn cache_folder_message(dir: &Path, error: &io::Error) -> String {
-    format!("cannot write leap's cache folder {}: {error}. Make it writable for your user, or remove it: leap makes it again when it needs it", dir.display())
+    // What stands in the way: the folder itself, or the nearest thing above it that exists, a broken link among them.
+    let at = dir.ancestors().find(|p| p.symlink_metadata().is_ok()).unwrap_or(dir);
+    format!("cannot write leap's cache folder {}: {error}. Make {} writable for your user, or remove it: leap makes it again when it needs it",
+        dir.display(), at.display())
 }
 
 /// Whether a child leap process ended with `status` after it reported why, as [`fatal`] and [`cache_folder_error`] do.

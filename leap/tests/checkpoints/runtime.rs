@@ -1290,7 +1290,7 @@ fn an_unwritable_cache_folder_is_a_plain_error() {
         assert!(code.is_some_and(|c| c != 0 && c < 128), "exit {code:?}\n{text}");
         assert!(!text.contains("panicked"), "{text}");
         assert_eq!(text.matches("cannot write leap's cache folder").count(), 1, "{text}");
-        assert!(text.contains(folder.to_str().unwrap()) && text.contains("Make it writable for your user, or remove it"), "{text}");
+        assert!(text.contains(&format!("Make {} writable for your user, or remove it", folder.display())), "{text}");
     };
 
     let startup = cache.join("startup");
