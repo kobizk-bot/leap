@@ -2015,6 +2015,7 @@ impl Fun<'_> {
                 self.line(&format!("{c} = and i1 {e}, {room}"));
                 self.line(&format!("br i1 {c}, label %{fast}, label %{slow}, !prof !2"));
                 self.begin(&fast);
+                self.forget_children(arr);
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {n}, 3"));
                 let base = self.at(arr, layout::ARRAY_DATA);
@@ -2055,6 +2056,7 @@ impl Fun<'_> {
                 self.line(&format!("{e} = icmp eq i32 {rc}, 1"));
                 self.line(&format!("br i1 {e}, label %{fast}, label %{shared}"));
                 self.begin(&fast);
+                self.forget_children(arr);
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {i}, 3"));
                 let base = self.at(arr, layout::ARRAY_DATA);
@@ -2387,34 +2389,6 @@ impl Fun<'_> {
                 self.line(&format!("{x} = load i64, ptr {p}"));
                 if owned { self.inc_n(&x, 1); }
                 x
-            }
-            Form::Push => {
-                self.forget_children(&vs[1]);
-                let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
-                let off = self.t();
-                self.line(&format!("{off} = shl i64 {n}, 3"));
-                let base = self.at(&vs[1], layout::ARRAY_DATA);
-                let p = self.t();
-                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
-                self.line(&format!("store i64 {}, ptr {p}", vs[2]));
-                let n1 = self.t();
-                self.line(&format!("{n1} = add i64 {n}, 1"));
-                self.store("i64", &vs[1], layout::ARRAY_SIZE, &n1);
-                vs[1].clone()
-            }
-            Form::Set { usize } => {
-                self.forget_children(&vs[1]);
-                let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
-                let off = self.t();
-                self.line(&format!("{off} = shl i64 {i}, 3"));
-                let base = self.at(&vs[1], layout::ARRAY_DATA);
-                let p = self.t();
-                self.line(&format!("{p} = getelementptr i8, ptr {base}, i64 {off}"));
-                let old = self.t();
-                self.line(&format!("{old} = load i64, ptr {p}"));
-                self.dec_obj(&old);
-                self.line(&format!("store i64 {}, ptr {p}", vs[3]));
-                vs[1].clone()
             }
             Form::ArraySwap => {
                 let i = self.unbx(&vs[2]);
