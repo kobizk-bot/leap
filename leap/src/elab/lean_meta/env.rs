@@ -14146,6 +14146,7 @@ fn realize_const_in<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize:
 }
 
 fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realize: Obj) -> R<Obj> {
+    use crate::elab::hygiene;
     let n = super::syntax::native_name_ref(&mut rt.host, call.const_name);
     let core_state = call.core_state;
     // On the caller's branch already (Lean's `containsOnBranch`): nothing to realize or report.
@@ -14199,8 +14200,11 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     };
     let realizing_stack = Obj::ctor(1, [call.const_name.to_owned(), prev_stack], 0);
     let realizing_async_ctx = Obj::ctor(1, [Obj::ctor(0, [Obj::scalar(0), realizing_stack], 0)], 0);
-    let begun = lean_rt::calls::realization_state(rt, outer.clone())?;
-    core_state.update_in_place(rt, |_, _| Ok((begun, ())))?;
+    // The first request runs the realization, later requests replay it.
+    // Neither consumes any of the caller's macro scopes.
+    let mut begun = lean_rt::calls::realization_state(rt, outer.clone())?.into_mut();
+    begun.set_next_macro_scope(Obj::<lean_rt::view::Nat>::small(hygiene::FIRST_SCOPE as usize));
+    core_state.update_in_place(rt, |_, _| Ok((begun.into_obj(), ())))?;
     update_state_environment(rt, core_state, |_, env| replace_field(env, 4, realizing_async_ctx))?;
     let prefix = super::syntax::lean_name_owned(&mut rt.host, prefix);
     let nil = Obj::<lean_rt::view::List<lean_rt::view::Nat>>::list_of(std::iter::empty());
@@ -14212,6 +14216,8 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let mut realize_ctx = call.core_context.to_owned().into_mut();
     realize_ctx.update_to_cold(|cold| {
         let mut cold = cold.into_mut();
+        cold.set_quot_context(Obj::<lean::Name>::anonymous_impl());
+        cold.set_curr_macro_scope(Obj::<lean_rt::view::Nat>::small(hygiene::FRONTEND_SCOPE as usize));
         cold.set_init_heartbeats(Obj::<lean_rt::view::Nat>::of_u64(init_hb));
         cold.into_obj()
     });
@@ -14222,7 +14228,7 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let start_env_len = rt.elab().m.env().len();
     rt.elab().realizing.push(for_const);
     rt.elab().realizing_env_len.push(start_env_len);
-    let r: R<Obj> = rt.apply_obj(realize, args);
+    let r: R<Obj> = hygiene::with_realization_scope(|| rt.apply_obj(realize, args));
     rt.elab().realizing_env_len.pop();
     rt.elab().realizing.pop();
     let mut snapshot = None;
@@ -14230,6 +14236,9 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
     let r = (|| {
         match ended {
             Ok(s) => {
+                let mut s = s.into_mut();
+                s.set_next_macro_scope(outer.borrow().next_macro_scope().to_owned());
+                let s = s.into_obj();
                 core_state.update_in_place(rt, |_, _| Ok((s.clone(), ())))?;
                 update_state_environment(rt, core_state, |_, env| replace_field(env, 4, outer_async_ctx))?;
                 lean_rt::calls::realization_snapshot(rt, outer.borrow(), s.borrow()).and_then(|task| {

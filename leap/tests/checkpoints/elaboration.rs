@@ -1248,3 +1248,10 @@ fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
 fn exporting_unknown_constant_preserves_exporting_reader() {
     check_project(&[("CompPoly", include_str!("../fixtures/exporting_unknown_constant.lean"))]);
 }
+
+/// Lean callbacks in a realization take hygienic names from the
+/// realization's anonymous quotation context and private scope counter.
+#[test]
+fn a_realization_has_its_own_macro_scopes() {
+    check_project(&[("Aeneas", include_str!("../fixtures/realization_scope.lean"))]);
+}
