@@ -2725,6 +2725,7 @@ impl<C: Core> Meta<C> {
         // closure's modules (`lean-native`), and the interpreter's prepared code for the rest.
         let cache = cache_dir();
         std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+        rt.set_slots_cache_dir(cache.join("native-slots"));
         let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
         // Hashing an image is once per file on a machine (`image-hashes`), uncharged as compiling native code is.
         // An artifact image's IR is its artifact's, which its hash names.
@@ -5684,16 +5685,37 @@ fn make_run_cache(base: &std::path::Path, workspace: &std::path::Path) -> std::i
 /// caches apart from its read-only home cache, for a snapshot outside the run's own cache (the home cache's, or one
 /// bundled with the installation), its mirror in the run's own cache ([`link_tree`]), whose files are the snapshot's
 /// and whose additions are the run's. The kernel image and the snapshot's own data are read from the snapshot itself.
-pub(crate) fn writable_snapshot(snapshot: &std::path::Path) -> std::io::Result<std::path::PathBuf> {
-    if cache_base_dir().is_none() {
+/// Cache mirror directory for `snapshot` inside `cache_dir()/snapshot-mirrors/`, keyed by both the canonical snapshot
+/// path and its `env.bin` identity so replacing a distribution in place never reuses stale symlinks.
+fn snapshot_mirror_path(snapshot: &std::path::Path) -> std::path::PathBuf {
+    let mut h = blake3::Hasher::new();
+    h.update(snapshot.as_os_str().as_encoded_bytes());
+    if let Ok(meta) = std::fs::metadata(snapshot.join("env.bin")) {
+        h.update(&lean_rt::region::file_identity(&meta));
+    }
+    let key = h.finalize().to_hex();
+    cache_dir().join("snapshot-mirrors").join(&key[..32])
+}
+
+/// The existing writable mirror of `snapshot`, if one has already been created in `cache_dir()/snapshot-mirrors/`.
+pub(crate) fn existing_writable_snapshot(snapshot: &std::path::Path) -> Option<std::path::PathBuf> {
+    let mirror = snapshot_mirror_path(snapshot);
+    mirror.is_dir().then_some(mirror)
+}
+
+/// A writable view of `snapshot`: returned directly when `snapshot` is already in this process's own writable cache
+/// and not an immutable bundled snapshot, or else mirrored via symlinks in `cache_dir()/snapshot-mirrors/` so sidecar
+/// files (`views/`, `parser-plan-*.bin`, `parsers-base-*.bin`, `module-visibility.bin`) never touch the distribution
+/// or a read-only base cache.
+pub(crate) fn writable_snapshot(snapshot: &std::path::Path, always_mirror: bool) -> std::io::Result<std::path::PathBuf> {
+    if !always_mirror && cache_base_dir().is_none() {
         return Ok(snapshot.to_path_buf());
     }
     let own = cache_dir();
-    if snapshot.starts_with(std::fs::canonicalize(&own).unwrap_or(own)) {
+    if !always_mirror && snapshot.starts_with(std::fs::canonicalize(&own).unwrap_or(own)) {
         return Ok(snapshot.to_path_buf());
     }
-    let key = blake3::hash(snapshot.as_os_str().as_encoded_bytes()).to_hex();
-    let mirror = cache_dir().join("snapshot-mirrors").join(&key[..32]);
+    let mirror = snapshot_mirror_path(snapshot);
     if mirror.is_dir() {
         return Ok(mirror);
     }
@@ -5805,6 +5827,44 @@ mod run_cache_tests {
         assert!(make_run_cache(&home, &ws3).is_err());
         assert!(elsewhere.join("leap/planted").is_dir());
         assert_eq!(writable(&root).ok(), Some(true));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn bundled_readonly_snapshot_mirrors_into_writable_cache_without_touching_distribution() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("leap-bundled-mirror-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dist_snap = root.join("dist/programs/snapshots/abc123");
+        std::fs::create_dir_all(dist_snap.join("views")).unwrap();
+        std::fs::write(dist_snap.join("env.bin"), b"env-v1").unwrap();
+        std::fs::write(dist_snap.join("views/0000000000000001.bin"), b"prebaked").unwrap();
+
+        // Lock down the bundled snapshot directory tree read-only.
+        std::fs::set_permissions(dist_snap.join("env.bin"), std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::set_permissions(dist_snap.join("views/0000000000000001.bin"), std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::set_permissions(dist_snap.join("views"), std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(&dist_snap, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let snap_canon = std::fs::canonicalize(&dist_snap).unwrap();
+        let mirror = super::writable_snapshot(&snap_canon, true).unwrap();
+        assert_ne!(mirror, snap_canon, "bundled snapshot must mirror into user cache");
+        assert_eq!(super::existing_writable_snapshot(&snap_canon).as_deref(), Some(mirror.as_path()));
+        // Pre-baked files are symlinked into the mirror and readable.
+        assert_eq!(std::fs::read(mirror.join("env.bin")).unwrap(), b"env-v1");
+        assert_eq!(std::fs::read(mirror.join("views/0000000000000001.bin")).unwrap(), b"prebaked");
+        // New sidecars write into the mirror while the read-only distribution stays untouched.
+        std::fs::write(mirror.join("views/0000000000000002.bin"), b"new-view").unwrap();
+        std::fs::write(mirror.join("parser-plan-test.bin"), b"plan").unwrap();
+        assert!(!dist_snap.join("views/0000000000000002.bin").exists());
+        assert!(!dist_snap.join("parser-plan-test.bin").exists());
+
+        let _ = std::fs::remove_dir_all(&mirror);
+        std::fs::set_permissions(&dist_snap, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dist_snap.join("views"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(dist_snap.join("env.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(dist_snap.join("views/0000000000000001.bin"), std::fs::Permissions::from_mode(0o644)).unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -6009,49 +6069,89 @@ fn toolchain_images(path: &str) -> Vec<(String, std::path::PathBuf)> {
 
 /// The native library of the toolchain on the Lean path `path` (`toolchain_images`) for this binary: in `native/` next
 /// to the binary, keyed by the binary's content, the toolchain's images and `profile`. Installing leap builds it
-/// (`leap/native.sh`); a run that finds it missing builds it first, by `leap-elab native-env` in a process of its own
-/// (uncharged to the run).
+/// (`leap/native.sh`); in a release distribution it is read without mutating mtimes, and any unbundled variant
+/// (e.g. `LEAP_NATIVE=profile`) is built into the user's writable cache instead of the distribution.
 fn toolchain_library(path: &str, hashes: &mut lean_rt::native::HashCache, profile: bool) -> std::path::PathBuf {
-    let lib = toolchain_library_path(path, hashes, profile);
-    if lean_native::used(&lib) { return lib; }
+    let key = toolchain_library_key(path, hashes, profile);
+    let bundled = bundled_toolchain_library_path(&key);
+    if crate::cli::distribution_root().is_some() {
+        if bundled.is_file() {
+            return bundled;
+        }
+        let cached = cached_toolchain_library_path(&key);
+        if lean_native::used(&cached) {
+            return cached;
+        }
+        build_toolchain_library(&cached, true, profile);
+        return cached;
+    }
+    if lean_native::used(&bundled) {
+        return bundled;
+    }
+    build_toolchain_library(&bundled, false, profile);
+    bundled
+}
+
+fn build_toolchain_library(lib: &std::path::Path, in_cache: bool, profile: bool) {
     // Unit tests run in the test harness's executable, which has no leap-elab commands: they build in process.
     #[cfg(test)]
-    native_env(&if profile { vec!["profile".to_string()] } else { Vec::new() });
+    {
+        let mut args = Vec::new();
+        if in_cache { args.push("--cache".to_string()); }
+        if profile { args.push("profile".to_string()); }
+        native_env(&args);
+    }
     #[cfg(not(test))]
     {
         let exe = std::env::current_exe().expect("this executable");
-        let status = std::process::Command::new(exe).arg("native-env").args(profile.then_some("profile")).status().expect("running leap-elab native-env");
+        let status = std::process::Command::new(exe)
+            .arg("native-env")
+            .args(in_cache.then_some("--cache"))
+            .args(profile.then_some("profile"))
+            .status()
+            .expect("running leap-elab native-env");
         assert!(status.success(), "building the toolchain's native library failed ({status}); LEAP_NATIVE=off runs without native code");
     }
     assert!(lib.exists(), "building the toolchain's native library made no {}", lib.display());
-    lib
 }
 
-fn toolchain_library_path(path: &str, hashes: &mut lean_rt::native::HashCache, profile: bool) -> std::path::PathBuf {
+fn toolchain_library_key(path: &str, hashes: &mut lean_rt::native::HashCache, profile: bool) -> String {
     let exe = std::env::current_exe().expect("this executable");
     let binary = hashes.file(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
     let images = toolchain_images(path).into_iter().map(|(name, p)| {
         let hash = artifact_ir_hash(&name).unwrap_or_else(|| hashes.hash(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())));
         (name, hash)
     });
-    let key = lean_native::toolchain_key(&binary, images, profile);
+    lean_native::toolchain_key(&binary, images, profile)
+}
+
+fn bundled_toolchain_library_path(key: &str) -> std::path::PathBuf {
+    let exe = std::env::current_exe().expect("this executable");
     exe.parent().expect("the binary's directory").join("native").join(format!("{key}.so"))
 }
 
-/// `leap-elab native-env [profile]`: build the native library of the toolchain on `LEAP_LEAN_PATH` for this binary
-/// (`toolchain_library`), each function marking that it ran with `profile` (`LEAP_NATIVE=profile`), unless it exists;
-/// one process at a time. Then removes the other libraries next to it unused for an hour.
+fn cached_toolchain_library_path(key: &str) -> std::path::PathBuf {
+    cache_dir().join("native-libraries").join(format!("{key}.so"))
+}
+
+/// `leap-elab native-env [--cache] [profile]`: build the native library of the toolchain on `LEAP_LEAN_PATH` for this
+/// binary (`toolchain_library`), each function marking that it ran with `profile` (`LEAP_NATIVE=profile`), unless it
+/// exists; one process at a time. With `--cache`, writes into the user's cache (`native-libraries/`) rather than
+/// beside the executable. Then removes the other libraries next to it unused for an hour.
 pub fn native_env(args: &[String]) {
-    let profile = match args {
-        [] => false,
-        [p] if p == "profile" => true,
-        _ => panic!("leap-elab native-env [profile]"),
+    let (in_cache, profile) = match args {
+        [] => (false, false),
+        [p] if p == "profile" => (false, true),
+        [c] if c == "--cache" => (true, false),
+        [c, p] if c == "--cache" && p == "profile" => (true, true),
+        _ => panic!("leap-elab native-env [--cache] [profile]"),
     };
     let path = runtime_search_path().expect("LEAP_TOOLCHAIN or LEAP_LEAN_PATH");
     let cache = cache_dir();
     std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
     let mut hashes = lean_rt::native::HashCache::open(cache.join("image-hashes"));
-    let lib = toolchain_library_path(&path, &mut hashes, profile);
+    let key = toolchain_library_key(&path, &mut hashes, profile);
+    let lib = if in_cache { cached_toolchain_library_path(&key) } else { bundled_toolchain_library_path(&key) };
     hashes.save();
     let dir = lib.parent().unwrap();
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));

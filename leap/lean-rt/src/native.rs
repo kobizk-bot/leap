@@ -183,11 +183,56 @@ struct Library {
     resolved_loaded: bool,
 }
 
-/// Where the slots of library `lib` resolved under function directory `key` are kept.
+/// Where the slots of library `lib` resolved under function directory `key` are kept beside `lib`.
 fn resolved_path(lib: &std::path::Path, key: &blake3::Hash) -> std::path::PathBuf {
     let mut name = lib.file_name().expect("a library file").to_os_string();
     name.push(format!(".slots-{}", hex(&key.as_bytes()[..16])));
     lib.with_file_name(name)
+}
+
+/// Where the slots of library `lib` resolved under function directory `key` are kept in the writable cache `cache_dir`.
+fn cached_resolved_path(cache_dir: &std::path::Path, lib: &std::path::Path, key: &blake3::Hash) -> std::path::PathBuf {
+    let mut name = lib.file_name().expect("a library file").to_os_string();
+    let mut h = blake3::Hasher::new();
+    h.update(lib.as_os_str().as_encoded_bytes());
+    if let Ok(meta) = std::fs::metadata(lib) {
+        h.update(&crate::region::file_identity(&meta));
+    }
+    name.push(format!("-{}.slots-{}", hex(&h.finalize().as_bytes()[..8]), hex(&key.as_bytes()[..16])));
+    cache_dir.join(name)
+}
+
+/// Read persisted resolved slots for `lib`: prefers the writable cache directory when configured, falling back to any
+/// pre-bundled sidecar beside `lib`.
+fn read_resolved_for(
+    slots_cache_dir: Option<&std::path::Path>,
+    lib: &std::path::Path,
+    key: &blake3::Hash,
+    nslots: &[usize],
+) -> Option<Vec<Box<[u32]>>> {
+    if let Some(dir) = slots_cache_dir {
+        if let Some(r) = read_resolved(&cached_resolved_path(dir, lib, key), nslots) {
+            return Some(r);
+        }
+    }
+    read_resolved(&resolved_path(lib, key), nslots)
+}
+
+/// Write merged resolved slots to `path` atomically, ignoring write failures and cleaning up any temp file.
+fn write_resolved(path: &std::path::Path, resolved: &[Box<[u32]>]) {
+    if let Some(parent) = path.parent()
+        && std::fs::create_dir_all(parent).is_err()
+    {
+        return;
+    }
+    let payload = bincode::serialize(resolved).expect("encode resolved slots");
+    let tmp = path.with_extension(format!("tmp{}", std::process::id()));
+    let mut bytes = blake3::hash(&payload).as_bytes().to_vec();
+    bytes.extend(payload);
+    if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+        return;
+    }
+    let _ = std::fs::remove_file(&tmp);
 }
 
 /// The resolved slots kept at `path`, when they are intact and of a library with modules of `nslots` slots (none kept
@@ -602,10 +647,11 @@ impl<H: Host> Rt<H> {
         };
         if !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded {
             let key = self.directory_key;
+            let slots_cache = self.slots_cache_dir.as_deref();
             let st = self.native.as_mut().unwrap();
             let lib = &mut st.libraries[lib_idx];
             lib.resolved_loaded = true;
-            lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
+            lib.resolved_slots = key.as_ref().and_then(|k| read_resolved_for(slots_cache, &lib.path, k, &lib.nslots));
         }
         let mut table = make_table(self, d, begin, lib_idx, position, prefill);
         let ptr = table.as_mut_ptr();
@@ -628,10 +674,11 @@ impl<H: Host> Rt<H> {
         for lib_idx in 0..nlibs {
             let need_load = !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded;
             if need_load {
+                let slots_cache = self.slots_cache_dir.as_deref();
                 let st = self.native.as_mut().unwrap();
                 let lib = &mut st.libraries[lib_idx];
                 lib.resolved_loaded = true;
-                lib.resolved_slots = key.as_ref().and_then(|k| read_resolved(&resolved_path(&lib.path, k), &lib.nslots));
+                lib.resolved_slots = key.as_ref().and_then(|k| read_resolved_for(slots_cache, &lib.path, k, &lib.nslots));
             }
             let to_warm: Vec<usize> = {
                 let st = self.native.as_ref().unwrap();
@@ -943,10 +990,15 @@ impl<H: Host> Rt<H> {
             if k >= lib.nslots[m.position] { continue; }
             anew[m.library].push((m.position, k, w));
         }
+        let slots_cache = self.slots_cache_dir.as_deref();
         for (lib, anew) in st.libraries.iter().zip(anew) {
             if anew.is_empty() { continue; }
-            let path = resolved_path(&lib.path, key);
-            let mut resolved = read_resolved(&path, &lib.nslots).unwrap_or_else(|| vec![Box::default(); lib.nslots.len()]);
+            let path = match slots_cache {
+                Some(dir) => cached_resolved_path(dir, &lib.path, key),
+                None => resolved_path(&lib.path, key),
+            };
+            let mut resolved = read_resolved_for(slots_cache, &lib.path, key, &lib.nslots)
+                .unwrap_or_else(|| vec![Box::default(); lib.nslots.len()]);
             let mut gained = false;
             for (position, k, w) in anew {
                 let r = &mut resolved[position];
@@ -954,11 +1006,7 @@ impl<H: Host> Rt<H> {
                 if r[k] != w { r[k] = w; gained = true; }
             }
             if !gained { continue; }
-            let payload = bincode::serialize(&resolved).expect("encode resolved slots");
-            let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-            let mut bytes = blake3::hash(&payload).as_bytes().to_vec();
-            bytes.extend(payload);
-            if std::fs::write(&tmp, bytes).is_ok() { let _ = std::fs::rename(&tmp, &path); }
+            write_resolved(&path, &resolved);
         }
     }
 
@@ -1188,5 +1236,47 @@ mod tests {
         assert!(!rt.runs_from_ir(plain.borrow()));
         assert!(!rt.runs_from_ir(host_name.borrow()));
         let _ = host_id;
+    }
+
+    #[test]
+    fn resolved_slots_use_writable_cache_dir_without_touching_readonly_lib_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("leap-native-slots-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dist_native = root.join("dist/bin/native");
+        let cache_slots = root.join("cache/native-slots");
+        std::fs::create_dir_all(&dist_native).unwrap();
+        let lib = dist_native.join("0123456789abcdef.so");
+        std::fs::write(&lib, b"fake-so").unwrap();
+        let key = blake3::hash(b"dir-key");
+        let nslots = [3usize, 2usize];
+
+        // Pre-bundled sidecar beside the library is still readable when cache is empty.
+        let bundled = vec![vec![11u32, 0, 12].into_boxed_slice(), Box::default()];
+        write_resolved(&resolved_path(&lib, &key), &bundled);
+
+        // Lock down the distribution directory read-only.
+        std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::set_permissions(&dist_native, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let from_bundled = read_resolved_for(Some(&cache_slots), &lib, &key, &nslots).expect("read bundled slots");
+        assert_eq!(from_bundled, bundled);
+
+        // Writing updated slots goes strictly into `cache_slots` and never touches `dist_native`.
+        let merged = vec![vec![11u32, 13, 12].into_boxed_slice(), vec![21, 0].into_boxed_slice()];
+        let cache_path = cached_resolved_path(&cache_slots, &lib, &key);
+        write_resolved(&cache_path, &merged);
+        assert!(cache_path.is_file(), "slots sidecar written to cache dir");
+        let from_cache = read_resolved_for(Some(&cache_slots), &lib, &key, &nslots).expect("read cached slots");
+        assert_eq!(from_cache, merged);
+
+        // Only the original `.so` and pre-bundled `.slots-*` exist in `dist_native`.
+        let dist_entries: Vec<_> = std::fs::read_dir(&dist_native).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(dist_entries.len(), 2);
+
+        std::fs::set_permissions(&dist_native, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

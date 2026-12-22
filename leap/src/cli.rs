@@ -924,6 +924,22 @@ pub(crate) fn exe_root() -> Option<PathBuf> {
     bin.parent().map(Path::to_path_buf)
 }
 
+/// The installed release root when the executable lives in a release layout (`<root>/bin/leap-elab`
+/// alongside `<root>/toolchain` or `<root>/programs`).
+pub(crate) fn distribution_root() -> Option<PathBuf> {
+    let root = exe_root()?;
+    (root.join("toolchain").is_dir() || root.join("programs").is_dir())
+        .then(|| std::fs::canonicalize(&root).unwrap_or(root))
+}
+
+/// Whether `path` lies inside the running release distribution, which builds and the language server treat as
+/// immutable read-only inputs.
+pub(crate) fn is_in_distribution(path: &Path) -> bool {
+    let Some(root) = distribution_root() else { return false };
+    let p = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    p.starts_with(&root)
+}
+
 /// Format a concise summary of distinct non-root package names (up to 4) for phase banners.
 fn format_dep_packages(deps: &[&crate::build::plan::Module]) -> String {
     let mut pkgs: Vec<&str> = Vec::new();
