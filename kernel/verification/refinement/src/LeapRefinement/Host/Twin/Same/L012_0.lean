@@ -29,6 +29,6 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.ho
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.konst
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.lit
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.native.Verifier.prop
+derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.nbe.Engine.congruent_chain
 derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.nbe.string_schema.supported
-derive_same_for LeapRefinement.Host.Twin.Bodies.L012_0 Kernel.parse.Input.node
 derive_same_histories LeapRefinement.Host.Twin.Bodies.L012_0

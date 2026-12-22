@@ -90,7 +90,6 @@ split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResul
 split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 16
 split_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop 8
 derive_l014_step Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
-derive_l014_step Engine.body_type
 derive_l014_step Engine.string_constructor
 derive_l014_step Engine.string_list
 derive_l014_step Engine.string_list_loop

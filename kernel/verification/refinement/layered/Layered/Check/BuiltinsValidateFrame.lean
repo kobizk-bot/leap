@@ -1689,8 +1689,7 @@ private theorem restrict_natRes {W₁ : Nbe.World}
 
 private theorem restrict_convEta_arm {W₀ : Nbe.World} {N : Nat}
     {Δ : Ctx} {d : U32} {σ : CEnv} {b : U32} {h : CHead} {args : List CVal}
-    {t P dl dt bl bo tl tb : CVal} {k : Nat} {ps : List U32} {sc : Nat} {u pa : Bool}
-    {dirD dirT dirB : Bool}
+    {t P dl dt bl bo : CVal} {k : Nat} {dirD dirB : Bool}
     (hLoc : LocalsInBase N Δ) (hl : InBaseVal N (.lam d σ b)) (hn : InBaseVal N (.neutral h args))
     (ih1 : LocalsInBase N Δ → InBaseVal N (.neutral h args) → Derives W₀ Δ (.vtype .io (.neutral h args) t) ∧ InBaseVal N t)
     (ih2 : LocalsInBase N Δ → InBaseVal N t → Derives W₀ Δ (.whnf t P) ∧ InBaseVal N P)
@@ -1702,12 +1701,8 @@ private theorem restrict_convEta_arm {W₀ : Nbe.World} {N : Nat}
     (h8 : σ.Below k) (h9 : (CVal.neutral h args).Below k) (h10 : P.Below k) (h11 : dl.Below k) (h12 : dt.Below k)
     (ih7 : LocalsInBase N Δ → InBaseVal N (.lam d σ b) ∧ InBaseVal N (.rigidVar k dl) → Derives W₀ Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) ∧ InBaseVal N bl)
     (ih8 : LocalsInBase N Δ → InBaseVal N (.neutral h args) ∧ InBaseVal N (.rigidVar k dl) → Derives W₀ Δ (.apply (.neutral h args) (.rigidVar k dl) bo) ∧ InBaseVal N bo)
-    (ih9 : LocalsInBase N (Δ.rescope ps sc u pa) → InBaseEnv N (σ.push (.rigidVar k dl)) ∧ b.val < N → Derives W₀ (Δ.rescope ps sc u pa) (.infer .full (σ.push (.rigidVar k dl)) b tl) ∧ InBaseVal N tl)
-    (ih10 : LocalsInBase N (Δ.rescope ps sc u pa) → InBaseVal N bo → Derives W₀ (Δ.rescope ps sc u pa) (.vtype .full bo tb) ∧ InBaseVal N tb)
-    (ih11 : dirT = true → LocalsInBase N Δ → InBaseVal N tl ∧ InBaseVal N tb → Derives W₀ Δ (.conv tl tb) ∧ True)
-    (ih12 : dirT = false → LocalsInBase N Δ → InBaseVal N tb ∧ InBaseVal N tl → Derives W₀ Δ (.conv tb tl) ∧ True)
-    (ih13 : dirB = true → LocalsInBase N Δ → InBaseVal N bl ∧ InBaseVal N bo → Derives W₀ Δ (.conv bl bo) ∧ True)
-    (ih14 : dirB = false → LocalsInBase N Δ → InBaseVal N bo ∧ InBaseVal N bl → Derives W₀ Δ (.conv bo bl) ∧ True) :
+    (ih9 : dirB = true → LocalsInBase N Δ → InBaseVal N bl ∧ InBaseVal N bo → Derives W₀ Δ (.conv bl bo) ∧ True)
+    (ih10 : dirB = false → LocalsInBase N Δ → InBaseVal N bo ∧ InBaseVal N bl → Derives W₀ Δ (.conv bo bl) ∧ True) :
     Derives W₀ Δ (.conv (.lam d σ b) (.neutral h args)) ∧
     Derives W₀ Δ (.conv (.neutral h args) (.lam d σ b)) := by
   have p_d1 := ih1 hLoc hn
@@ -1716,18 +1711,14 @@ private theorem restrict_convEta_arm {W₀ : Nbe.World} {N : Nat}
   have p_d4 := ih4 hLoc p_d2.2
   have p_d7 := ih7 hLoc ⟨hl, inBaseVal_rigidVar p_d3.2⟩
   have p_d8 := ih8 hLoc ⟨hn, inBaseVal_rigidVar p_d3.2⟩
-  have p_d9 := ih9 (localsInBase_rescope hLoc) ⟨inBaseEnv_push hl.2.2 (inBaseVal_rigidVar p_d3.2), hl.2.1⟩
-  have p_d10 := ih10 (localsInBase_rescope hLoc) p_d8.2
   exact ⟨.convEta p_d1.1 p_d2.1 h3 p_d3.1 p_d4.1
       (fun ht => (ih5 ht hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun hf => (ih6 hf hLoc ⟨p_d4.2, p_d3.2⟩).1)
-      h8 h9 h10 h11 h12 p_d7.1 p_d8.1 p_d9.1 p_d10.1
-      (fun ht => (ih11 ht hLoc ⟨p_d9.2, p_d10.2⟩).1) (fun hf => (ih12 hf hLoc ⟨p_d10.2, p_d9.2⟩).1)
-      (fun ht => (ih13 ht hLoc ⟨p_d7.2, p_d8.2⟩).1) (fun hf => (ih14 hf hLoc ⟨p_d8.2, p_d7.2⟩).1),
+      h8 h9 h10 h11 h12 p_d7.1 p_d8.1
+      (fun ht => (ih9 ht hLoc ⟨p_d7.2, p_d8.2⟩).1) (fun hf => (ih10 hf hLoc ⟨p_d8.2, p_d7.2⟩).1),
     .convEtaR p_d1.1 p_d2.1 h3 p_d3.1 p_d4.1
       (fun ht => (ih5 ht hLoc ⟨p_d3.2, p_d4.2⟩).1) (fun hf => (ih6 hf hLoc ⟨p_d4.2, p_d3.2⟩).1)
-      h8 h9 h10 h11 h12 p_d7.1 p_d8.1 p_d9.1 p_d10.1
-      (fun ht => (ih11 ht hLoc ⟨p_d9.2, p_d10.2⟩).1) (fun hf => (ih12 hf hLoc ⟨p_d10.2, p_d9.2⟩).1)
-      (fun ht => (ih13 ht hLoc ⟨p_d7.2, p_d8.2⟩).1) (fun hf => (ih14 hf hLoc ⟨p_d8.2, p_d7.2⟩).1)⟩
+      h8 h9 h10 h11 h12 p_d7.1 p_d8.1
+      (fun ht => (ih9 ht hLoc ⟨p_d7.2, p_d8.2⟩).1) (fun hf => (ih10 hf hLoc ⟨p_d8.2, p_d7.2⟩).1)⟩
 
 private theorem restrict_appFullLamClosed_arm {W₀ : Nbe.World} {N : Nat}
     {Δ : Ctx} {σ : CEnv} {e f dom body a : U32} {dt d bt ta : CVal} {u : Lvl} {k : Nat} {dir : Bool}
@@ -2719,12 +2710,12 @@ private theorem derives_restrict_core {W₁ : Nbe.World}
     have p_d3 := ih3 hLoc hin.2
     exact ⟨.convProof h1 h2 p_d1.1 p_d2.1 p_d3.1 (fun ht => (ih4 ht hLoc ⟨p_d1.2, p_d3.2⟩).1)
       (fun hf => (ih5 hf hLoc ⟨p_d3.2, p_d1.2⟩).1), trivial⟩
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     rintro hLoc ⟨hl, hn⟩
-    exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14).1, trivial⟩
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10).1, trivial⟩
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     rintro hLoc ⟨hn, hl⟩
-    exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14).2, trivial⟩
+    exact ⟨(restrict_convEta_arm hLoc hl hn ih1 ih2 h3 ih3 ih4 ih5 ih6 h8 h9 h10 h11 h12 ih7 ih8 ih9 ih10).2, trivial⟩
   | convNatL h1 _ ih =>
     rintro hLoc ⟨_, hn⟩
     have p := hNatCtorP _ _ h1

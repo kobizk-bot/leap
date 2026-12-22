@@ -421,6 +421,18 @@ theorem nbe.Engine.same_head.ext_rec
   have hrm := Rec.nbe.Engine.same_head.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
   exact ⟨WF.nbe.Engine.same_head.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
 
+theorem nbe.Engine.congruent_chain.ext_rec
+    (hst : StaticTransferWF t₀ env₀) (strict : Bool)
+    {en : nbe.Engine} {x y : nbe.V} {r : Bool × nbe.Engine}
+    (he : TEUCFrame.holds t₀ env₀ ctx₀ en) (hrec : HasRecMode strict en)
+    (hleg : AllReplies (LegalReply pureClosures own) q)
+    (run : (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).eval
+      (Twin.Body.Kernel.nbe.Engine.congruent_chain en x y).entry q = Result.ok (r, rest)) :
+    TEUCFrame.holds t₀ env₀ ctx₀ r ∧ RecOutStrict.holds strict r := by
+  have hsrc := congruent_chain_src (evalTransferWF_of_teuc hst he) hleg run
+  have hrm := Rec.nbe.Engine.congruent_chain.rec_mode en.native en.wanted en.aborted en.probe en x y r ⟨rfl, rfl, rfl, rfl⟩ hsrc
+  exact ⟨WF.nbe.Engine.congruent_chain.teuc_wf t₀ env₀ ctx₀ en x y r he hsrc, ⟨trivial, hrec.of_recModeFrame hrm.2⟩⟩
+
 theorem nbe.Engine.string_parts.ext_rec
     (hst : StaticTransferWF t₀ env₀) (strict : Bool)
     {en : nbe.Engine} {r : core.result.Result (U32 × U32 × U32 × U32 × U32) nbe.Fail × nbe.Engine}

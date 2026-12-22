@@ -23,6 +23,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.Input.node
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.artifact.arena.read_terms
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.artifact.decls.write_decl
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L012_1 Kernel.parse.transaction.Input.rollback

@@ -479,11 +479,11 @@ mod tests {
         // Companion to `tests/stock-defeq-lambdas.lean` on stock Lean 4.36:
         // - `is_def_eq_under` matches stock (true in both orders) on both untyped-beta lambda
         //   pairs;
-        // - declaring the ill-typed lambdas as definitions at their intended function types fails
-        //   while the well-typed controls succeed;
-        // - on the ill-typed `conv_eta` pair (`eta_ill` vs axiom `BoundaryFamily`), stock answers
-        //   true in both orders whereas Leap refuses in both orders (`conv_eta` keeps its
-        //   body-type check).
+        // - declaring the ill-typed lambdas (including `eta_ill`) as definitions at their intended
+        //   function types fails while the well-typed controls succeed;
+        // - on `conv_eta` (`eta_ill` vs axiom `BoundaryFamily`, domain mismatch, two-level lambda
+        //   against neutral, and neutral whose type unfolds via `whnf` to a `Π`), Leap matches
+        //   stock 4.36 (`tests/stock-defeq-lambdas.lean`) in both orders.
         let mut input = Input::new(NonZeroUsize::MIN);
         let one = input.t.succ(0);
         let type0 = input.t.node(Node::Sort(one));
@@ -534,7 +534,8 @@ mod tests {
         assert!(input.is_def_eq_under(vec![], nested_left, nested_right, 0).unwrap());
         assert!(input.is_def_eq_under(vec![], nested_right, nested_left, 0).unwrap());
 
-        // `conv_eta` keeps its body-type check on `fun x => (fun _ : F x => F x) az` vs axiom `F`.
+        // `conv_eta` matches stock 4.36 on `eta_ill` vs axiom `F` in both orders while full
+        // inference still rejects `eta_ill`.
         let f_b1 = input.t.app(f, b1);
         let eta_inner = input.t.node(Node::Lam(fibre, f_b1));
         let eta_inner_az = input.t.app(eta_inner, az);
@@ -544,8 +545,82 @@ mod tests {
         assert!(input.infer_under(vec![], eta_ill, 0).is_err());
         assert!(input.is_def_eq_under(vec![], eta_ctrl, f, 0).unwrap());
         assert!(input.is_def_eq_under(vec![], f, eta_ctrl, 0).unwrap());
-        assert!(input.is_def_eq_under(vec![], eta_ill, f, 0).is_err());
-        assert!(input.is_def_eq_under(vec![], f, eta_ill, 0).is_err());
+        assert!(input.is_def_eq_under(vec![], eta_ill, f, 0).unwrap());
+        assert!(input.is_def_eq_under(vec![], f, eta_ill, 0).unwrap());
+
+        // Additional `conv_eta` parity cases: domain mismatch (false), two-level lambda against
+        // neutral (true), and neutral whose type needs `whnf` to become a `Π` (true).
+        let n_b = input.env.str_name(0, "BoundaryB");
+        let n_g = input.env.str_name(0, "BoundaryG");
+        let n_h2 = input.env.str_name(0, "BoundaryH2");
+        let n_alias = input.env.str_name(0, "BoundaryAlias");
+        let n_f_alias = input.env.str_name(0, "BoundaryFAlias");
+        let two = input.t.succ(one);
+        let type1 = input.t.node(Node::Sort(two));
+        let a_to_a_eta = input.t.node(Node::Pi(a, a));
+        let a_to_a_to_a_eta = input.t.node(Node::Pi(a, a_to_a_eta));
+        input.declare(Declaration::Axiom {
+            signature: Signature { name: n_b, params: vec![], ty: type0 },
+            unsafe_: false,
+        }).unwrap();
+        input.declare(Declaration::Axiom {
+            signature: Signature { name: n_g, params: vec![], ty: a_to_a_eta },
+            unsafe_: false,
+        }).unwrap();
+        input.declare(Declaration::Axiom {
+            signature: Signature { name: n_h2, params: vec![], ty: a_to_a_to_a_eta },
+            unsafe_: false,
+        }).unwrap();
+        input.declare(Declaration::Definition {
+            signature: Signature { name: n_alias, params: vec![], ty: type1 },
+            value: f_ty,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        }).unwrap();
+        let alias_c = input.t.constant(n_alias, &[]);
+        input.declare(Declaration::Axiom {
+            signature: Signature { name: n_f_alias, params: vec![], ty: alias_c },
+            unsafe_: false,
+        }).unwrap();
+        input.flush().unwrap();
+        let b_ty = input.t.constant(n_b, &[]);
+        let g_ax = input.t.constant(n_g, &[]);
+        let h2_ax = input.t.constant(n_h2, &[]);
+        let f_alias = input.t.constant(n_f_alias, &[]);
+        let eta_dom_mismatch = input.t.node(Node::Lam(b_ty, az));
+        let h2_b1 = input.t.app(h2_ax, b1);
+        let h2_b1_b0 = input.t.app(h2_b1, b0);
+        let eta_two_inner = input.t.node(Node::Lam(a, h2_b1_b0));
+        let eta_two_level = input.t.node(Node::Lam(a, eta_two_inner));
+        let f_alias_b0 = input.t.app(f_alias, b0);
+        let eta_whnf_pi = input.t.node(Node::Lam(a, f_alias_b0));
+        assert!(!input.is_def_eq_under(vec![], eta_dom_mismatch, g_ax, 0).unwrap());
+        assert!(!input.is_def_eq_under(vec![], g_ax, eta_dom_mismatch, 0).unwrap());
+        assert!(input.is_def_eq_under(vec![], eta_two_level, h2_ax, 0).unwrap());
+        assert!(input.is_def_eq_under(vec![], h2_ax, eta_two_level, 0).unwrap());
+        assert!(input.is_def_eq_under(vec![], eta_whnf_pi, f_alias, 0).unwrap());
+        assert!(input.is_def_eq_under(vec![], f_alias, eta_whnf_pi, 0).unwrap());
+
+        // Declaration acceptance for `eta_ctrl` and rejection for `eta_ill` even after the
+        // positive `is_def_eq_under` query above.
+        let n_eta_ok = input.env.str_name(0, "EtaCtrlOk");
+        input.declare(Declaration::Definition {
+            signature: Signature { name: n_eta_ok, params: vec![], ty: f_ty },
+            value: eta_ctrl,
+            hints: Hints::Regular(0),
+            safety: Safety::Safe,
+        }).unwrap();
+        input.flush().unwrap();
+        let cp_eta_bad = input.checkpoint().unwrap();
+        let n_eta_bad = input.env.str_name(0, "EtaIllBad");
+        let eta_bad_res = input.declare(Declaration::Definition {
+            signature: Signature { name: n_eta_bad, params: vec![], ty: f_ty },
+            value: eta_ill,
+            hints: Hints::Regular(0),
+            safety: Safety::Safe,
+        }).and_then(|()| input.flush());
+        assert!(eta_bad_res.is_err(), "EtaIllBad declaration must be rejected");
+        input.rollback(cp_eta_bad).unwrap();
 
         // Well-typed dependent lambdas, empty domains, and proof irrelevance under lambdas.
         let n_dep_g = input.env.str_name(0, "DepG");

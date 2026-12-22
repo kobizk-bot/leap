@@ -734,6 +734,11 @@ derive_tok_ok Kernel.nbe.Engine.never_zero
 derive_tok_ok Kernel.nbe.Engine.pi_uses_binder
 derive_tok_ok Kernel.nbe.Engine.same_closure
 derive_tok_ok Kernel.nbe.Engine.same_head
+derive_tok_ok Kernel.nbe.Engine.absent_pair_loop
+derive_tok_ok Kernel.nbe.Engine.absent_pair
+derive_tok_ok Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_tok_ok Kernel.nbe.Engine.congruent_chain_loop0
+derive_tok_ok Kernel.nbe.Engine.congruent_chain
 derive_tok_ok Kernel.nbe.Engine.apply_stuck
 derive_tok_ok Kernel.nbe.Engine.cached_proj_receiver
 derive_tok_ok Kernel.nbe.Engine.check_proj_opaque_loop

@@ -1168,20 +1168,18 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     exact .convProof (fun h => h1 ((isTypeOrLit_retag_iff S_new _).mp h))
       (fun h => h2 ((isTypeOrLit_retag_iff S_new _).mp h)) ih1 ih2 ih3 ih4 ih5
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     exact .convEta ih1 ih2 ((isPi_retag_iff S_new _).mpr h3) ih3 ih4 ih5 ih6
       (retagEnv_below S_new _ _ h8) (retagVal_below S_new _ _ h9) (retagVal_below S_new _ _ h10)
       (retagVal_below S_new _ _ h11) (retagVal_below S_new _ _ h12)
-      ih7 ih8 (by dsimp only [RekindMotive, retagForm] at ih9; rw [retagEnv_push] at ih9; exact ih9)
-      ih10 ih11 ih12 ih13 ih14
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+      ih7 ih8 ih9 ih10
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     exact .convEtaR ih1 ih2 ((isPi_retag_iff S_new _).mpr h3) ih3 ih4 ih5 ih6
       (retagEnv_below S_new _ _ h8) (retagVal_below S_new _ _ h9) (retagVal_below S_new _ _ h10)
       (retagVal_below S_new _ _ h11) (retagVal_below S_new _ _ h12)
-      ih7 ih8 (by dsimp only [RekindMotive, retagForm] at ih9; rw [retagEnv_push] at ih9; exact ih9)
-      ih10 ih11 ih12 ih13 ih14
+      ih7 ih8 ih9 ih10
   | convNatL h1 _ ih => exact .convNatL (hS1.natCtor_retag h1) ih
   | convNatR h1 _ ih => exact .convNatR (hS1.natCtor_retag h1) ih
   | convStrL _ _ _ ih1 ih2 ih3 => exact .convStrL ih1 ih2 ih3

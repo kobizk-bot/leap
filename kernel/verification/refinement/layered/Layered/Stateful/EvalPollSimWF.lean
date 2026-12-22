@@ -784,6 +784,11 @@ derive_teuc_wf Kernel.nbe.Engine.never_zero
 derive_teuc_wf Kernel.nbe.Engine.pi_uses_binder
 derive_teuc_wf Kernel.nbe.Engine.same_closure
 derive_teuc_wf Kernel.nbe.Engine.same_head
+derive_teuc_wf Kernel.nbe.Engine.absent_pair_loop
+derive_teuc_wf Kernel.nbe.Engine.absent_pair
+derive_teuc_wf Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_teuc_wf Kernel.nbe.Engine.congruent_chain_loop0
+derive_teuc_wf Kernel.nbe.Engine.congruent_chain
 derive_teuc_wf Kernel.nbe.Engine.apply_stuck
 derive_teuc_wf Kernel.nbe.Engine.check_proj_opaque
 private noncomputable def sameOpaqueWFBody (en0 : nbe.Engine) (x y : nbe.V)

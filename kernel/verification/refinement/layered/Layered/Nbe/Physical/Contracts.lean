@@ -3187,25 +3187,6 @@ def ConvPisSpec (W : World)
       | .Ok b =>
         b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
-def BodyTypeSpec (W : World)
-    (fn : nbe.Engine → nbe.V → nbe.V →
-      Result ((core.result.Result nbe.V nbe.Fail) × nbe.Engine)) : Prop :=
-  ∀ {G Δ} {en en' : nbe.Engine} {lam v : nbe.V} {d b : U32} {σ : CEnv} {a : CVal}
-    {r : core.result.Result nbe.V nbe.Fail},
-    Inv W G Δ en → ReadsVal (EngineRd en) lam (.lam d σ b) → ReadsVal (EngineRd en) v a →
-    (CVal.lam d σ b).Below en.d.val → a.Below en.d.val →
-    (G.handles.val lam).Allows Δ → (G.handles.val v).Allows Δ →
-    fn en lam v = ok (r, en') →
-    ∃ G', EnginePost W G Δ en en' G' ∧
-      match r with
-      | .Err f => FailureIn W G' Δ en' f
-      | .Ok ty =>
-        ∃ τ, ReadsVal (EngineRd en') ty τ ∧
-          ScopedBy (fun k => (CVal.lam d σ b).Below k ∧ a.Below k) τ ∧
-          UsableBy ((G.handles.val lam).join (G.handles.val v)) (G'.handles.val ty) ∧
-          ScopedEvidence W G' ((G.handles.val lam).join (G.handles.val v)) Δ.scope
-            (.infer .full (σ.push a) b τ)
-
 def ConvLambdasLoopSpec (W : World)
     (fn : nbe.V → nbe.V → nbe.Engine → U32 →
       Result ((core.result.Result Bool nbe.Fail) × nbe.V × nbe.V × nbe.Engine)) : Prop :=
@@ -3275,12 +3256,9 @@ def ConvEtaClosureSpec (W : World)
       | .Err f => FailureIn W G' Δ en' f
       | .Ok bRes =>
         bRes = true →
-          ∃ bl bo tl tb,
+          ∃ bl bo,
             Evidence W G'.locals o (.apply (.lam d σ b) vx bl) ∧
             Evidence W G'.locals o (.apply (.neutral h args) vx bo) ∧
-            ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) b tl) ∧
-            ScopedEvidence W G' o Δ.scope (.vtype .full bo tb) ∧
-            ConversionEvidence W G'.locals o tl tb ∧
             ConversionEvidence W G'.locals o bl bo
 
 def ConvEtaSpec (W : World)
@@ -3672,7 +3650,6 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   conv_pis_loop : ConvPisLoopSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop fs)
   conv_pis_c : ConvPisClosureSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut fs)
   conv_pis : ConvPisSpec W (Proof.Core.conv_pis fs)
-  body_type : BodyTypeSpec W (Proof.Core.body_type fs)
   conv_lambdas_loop : ConvLambdasLoopSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop fs)
   conv_lambdas_c : ConvLambdasClosureSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut fs)
   conv_lambdas : ConvLambdasSpec W (Proof.Core.conv_lambdas fs)
@@ -4069,9 +4046,6 @@ private theorem ConvPisClosureSpec_adm (W : World) : @Lean.Order.admissible _ (b
 private theorem ConvPisSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvPisSpec W) := by
   unfold ConvPisSpec; admissible_call_eq_ok
 
-private theorem BodyTypeSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (BodyTypeSpec W) := by
-  unfold BodyTypeSpec; admissible_call_eq_ok
-
 private theorem ConvLambdasLoopSpec_adm (W : World) : @Lean.Order.admissible _ (by mk_ccpo) (ConvLambdasLoopSpec W) := by
   unfold ConvLambdasLoopSpec; admissible_call_eq_ok
 
@@ -4256,7 +4230,6 @@ contract_adm probe_spines Proof.Core.probe_spines ConvSpinesSpec
 contract_adm conv_pis_loop Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop ConvPisLoopSpec
 contract_adm conv_pis_c Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ConvPisClosureSpec
 contract_adm conv_pis Proof.Core.conv_pis ConvPisSpec
-contract_adm body_type Proof.Core.body_type BodyTypeSpec
 contract_adm conv_lambdas_loop Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop ConvLambdasLoopSpec
 contract_adm conv_lambdas_c Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut ConvLambdasClosureSpec
 contract_adm conv_lambdas Proof.Core.conv_lambdas ConvLambdasSpec
@@ -4414,7 +4387,6 @@ theorem CoreContract_admissible (W : World) :
       conv_pis_loop := conv_pis_loop_chain W hch hmem,
       conv_pis_c := conv_pis_c_chain W hch hmem,
       conv_pis := conv_pis_chain W hch hmem,
-      body_type := body_type_chain W hch hmem,
       conv_lambdas_loop := conv_lambdas_loop_chain W hch hmem,
       conv_lambdas_c := conv_lambdas_c_chain W hch hmem,
       conv_lambdas := conv_lambdas_chain W hch hmem,
