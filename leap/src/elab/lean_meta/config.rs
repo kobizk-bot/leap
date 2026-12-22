@@ -4,8 +4,8 @@ use super::*;
 use lean_rt::views::MetaConfig;
 
 pub(super) fn key_in(c: Ref<MetaConfig>) -> u64 {
-    // Config's twenty fields, in declaration order.
-    const SHIFTS: [u8; 20] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 17, 16, 12, 13, 19, 14, 15, 22, 21, 23];
+    // Config's twenty-one fields, in declaration order.
+    const SHIFTS: [u8; 21] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 0, 17, 16, 12, 13, 19, 14, 15, 22, 21, 23, 24];
     let values = [
         u64::from(c.fo_approx()),
         u64::from(c.ctx_approx()),
@@ -27,6 +27,7 @@ pub(super) fn key_in(c: Ref<MetaConfig>) -> u64 {
         u64::from(c.zeta_unused()),
         u64::from(c.zeta_have()),
         u64::from(c.can_unfold_predicate_config() != 0),
+        u64::from(c.string_lit_to_ctor()),
     ];
     values.into_iter().zip(SHIFTS).fold(0, |key, (value, shift)| key | value << shift)
 }
@@ -59,10 +60,10 @@ mod tests {
             for transparency in 0u8..6 {
                 for eta in 0u8..3 {
                     for proj in 0u8..4 {
-                        for pattern in 0..=20 {
-                            let mut config = Obj::ctor::<0>(0, [], 20);
-                            for i in 0..20 {
-                                config.set_scalar_field(0, i, u8::from(pattern == 20 || i == pattern));
+                        for pattern in 0..=21 {
+                            let mut config = Obj::ctor::<0>(0, [], 21);
+                            for i in 0..21 {
+                                config.set_scalar_field(0, i, u8::from(pattern == 21 || i == pattern));
                             }
                             config.set_scalar_field(0, 9, transparency);
                             config.set_scalar_field(0, 10, eta);

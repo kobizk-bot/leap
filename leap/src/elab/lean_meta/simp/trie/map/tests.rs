@@ -45,6 +45,8 @@ fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() 
         layer.rt.with_test_elab(&mut elab, |rt| {
             let f = rt.find_str("Lean.Meta.addInstanceEntry").unwrap();
             force_ir(rt, f);
+            let imported = rt.find_str("Lean.Meta.addImportedInstanceEntry").unwrap();
+            force_ir(rt, imported);
             let init = rt.find_str("Lean.Meta.instInhabitedInstances").unwrap();
             let erase_fn = rt.find_str("Lean.Meta.Instances.eraseCore").unwrap();
 
@@ -54,7 +56,11 @@ fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() 
                 .map(|j| named_with_hash(&format!("InstanceTest.n{j}"), (j < 30).then_some(42)))
                 .collect();
             let keys: Vec<Obj> = (0..35)
-                .map(|j| Obj::array([super::super::tests::test_key(j), Obj::scalar(j % 2)].into_iter()))
+                .map(|j| {
+                    let class = named_with_hash(&format!("InstanceTest.C{}", j % 9), Some(42));
+                    let root = Obj::<lean::DiscrKey>::const_(class.downcast().unwrap(), Obj::small(1));
+                    Obj::array([root.erase(), super::super::tests::test_key(j)].into_iter())
+                })
                 .collect();
             let mut saved = Vec::new();
             for j in 0..500 {
@@ -65,15 +71,17 @@ fn instance_insertion_matches_lean_with_erasure_collisions_and_saved_versions() 
                 }
                 let global = if j % 3 == 0 { Obj::scalar(0) } else { Obj::ctor(1, [name.clone()], 0) };
                 let value = Obj::ctor(4, [names[j % names.len()].clone(), Obj::scalar(0)], 8);
+                // One non-constant root exercises keyClass's panic path and its change log.
+                let path = if j == 499 { Obj::array([Obj::scalar(0)].into_iter()) } else { keys[j % keys.len()].clone() };
                 let mut entry = Obj::ctor(
                     0,
-                    [keys[j % keys.len()].clone(), value, Obj::scalar(j), global, Obj::array([Obj::scalar(j % 2)].into_iter())],
+                    [path, value, Obj::scalar(j), global, Obj::array([Obj::scalar(j % 2)].into_iter())],
                     1,
                 );
                 entry.set_scalar_field::<u8>(5, 0, (j % 3) as u8);
                 expected = rt.call_objs(f, vec![expected, entry.clone()]).unwrap();
                 actual = call_prim_obj(rt, f, add_instance::<Native>().typed(), vec![Value::Obj(actual), Value::Obj(entry)]);
-                assert!(same_obj(expected.borrow(), actual.borrow()));
+                assert!(same_obj(expected.borrow(), actual.borrow()), "insertion {j}");
                 if j % 53 == 0 {
                     saved.push((expected.clone(), actual.clone()));
                 }
@@ -232,16 +240,21 @@ fn simp_theorem_insertion_equals_lean_including_converse_erasure() {
                 let entry = Obj::ctor(0, [theorem], 0);
                 b = call_prim_obj(rt, add_entry_fn, add_entry::<Native>().typed(), vec![Value::Obj(b), Value::Obj(entry)]);
                 assert!(same_obj(a.borrow(), b.borrow()));
-                for field in [2, 4] {
+                let left = a.borrow().downcast::<lean::MetaSimpTheorems>().unwrap();
+                let right = b.borrow().downcast::<lean::MetaSimpTheorems>().unwrap();
+                for (ma, mb) in [
+                    (left.lemma_names().added(), right.lemma_names().added()),
+                    (left.lemma_names().removed(), right.lemma_names().removed()),
+                    (left.erased(), right.erased()),
+                ] {
                     let (mut av, mut bv) = (Vec::new(), Vec::new());
-                    super::super::super::super::phm::phm_all::<Any, Any>(a.borrow().field(field).downcast().unwrap(), &mut av);
-                    super::super::super::super::phm::phm_all::<Any, Any>(b.borrow().field(field).downcast().unwrap(), &mut bv);
+                    phm::phm_all(ma, &mut av);
+                    phm::phm_all(mb, &mut bv);
                     assert_eq!(av.len(), bv.len());
                     for ((a, _), (b, _)) in av.into_iter().zip(bv) {
                         assert_eq!(a.tag(), b.tag());
-                        if a.tag() == 0 {
-                            assert_eq!(a.scalar_field::<u8>(1, 0), b.scalar_field::<u8>(1, 0));
-                            assert_eq!(a.scalar_field::<u8>(1, 1), b.scalar_field::<u8>(1, 1));
+                        if let (SimpOriginView::Decl(a), SimpOriginView::Decl(b)) = (a.view(), b.view()) {
+                            assert_eq!((a.post(), a.inv()), (b.post(), b.inv()));
                         }
                     }
                 }
@@ -349,6 +362,107 @@ fn trie_root_alter_equals_lean_with_collisions_replacement_and_shared_versions()
                     same(a.borrow(), b.borrow());
                 }
                 drop((versions, a, b, keys));
+            }
+        });
+    }).unwrap().join().unwrap();
+}
+
+#[test]
+fn name_in_phm_matches_inserted_and_missing_names() {
+    let mut map: Obj<lean::PersistentHashMap<lean::Name, Any>> = empty();
+    let a = Obj::<lean::Name>::of_str("SimpMembershipTest.a");
+    let b = Obj::<lean::Name>::of_str("SimpMembershipTest.b");
+    let c = Obj::<lean::Name>::of_str("SimpMembershipTest.c");
+    assert!(!name_in_phm(map.borrow(), a.borrow()));
+    map = phm::phm_insert(&mut NameKey, map, a.borrow().hash(), 1, a.clone(), Obj::scalar(0))
+        .unwrap_or_else(|never| match never {});
+    map = phm::phm_insert(&mut NameKey, map, b.borrow().hash(), 1, b.clone(), Obj::scalar(0))
+        .unwrap_or_else(|never| match never {});
+    assert!(name_in_phm(map.borrow(), a.borrow()));
+    assert!(name_in_phm(map.borrow(), b.borrow()));
+    assert!(!name_in_phm(map.borrow(), c.borrow()));
+}
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn simp_membership_overrides_match_lean_ir() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::super::super::Meta::<Native>::load().expect("meta image");
+        let mut elab = crate::elab::Elab::new(Native::new(
+            crate::env::Store::empty(),
+            crate::env::Env::new(Vec::new()),
+            crate::info::Info::default(),
+        ));
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let init = rt.find_str("Lean.Meta.instInhabitedSimpTheorems").unwrap();
+            let add_unfold = rt.find_str("Lean.Meta.SimpTheorems.addDeclToUnfoldCore").unwrap();
+            let insert_lemma = rt.find_str("Lean.Meta.SimpLemmaNames.insert").unwrap();
+            let erase_lemma = rt.find_str("Lean.Meta.SimpLemmaNames.erase").unwrap();
+            let is_lemma_fn = rt.typed_fn::<(Ref<'static, lean::MetaSimpTheorems>, Ref<'static, lean::SimpOrigin>), bool>(
+                rt.find_str("Lean.Meta.SimpTheorems.isLemma").unwrap(),
+            );
+            let contains_fn = rt.typed_fn::<(Ref<'static, lean::SimpLemmaNames>, Ref<'static, lean::SimpOrigin>), bool>(
+                rt.find_str("Lean.Meta.SimpLemmaNames.contains").unwrap(),
+            );
+            let is_unfold_fn = rt.typed_fn::<(Ref<'static, lean::MetaSimpTheorems>, Ref<'static, lean::Name>), bool>(
+                rt.find_str("Lean.Meta.SimpTheorems.isDeclToUnfold").unwrap(),
+            );
+            let is_let_unfold_fn = rt.typed_fn::<(Ref<'static, lean::MetaSimpTheorems>, Ref<'static, lean::Name>), bool>(
+                rt.find_str("Lean.Meta.SimpTheorems.isLetDeclToUnfold").unwrap(),
+            );
+            let mut thms = rt.call_objs(init, Vec::new()).unwrap();
+            let n1 = Obj::<lean::Name>::of_str("SimpMem.n1");
+            let n2 = Obj::<lean::Name>::of_str("SimpMem.n2");
+            let n3 = Obj::<lean::Name>::of_str("SimpMem.n3");
+            let n4 = Obj::<lean::Name>::of_str("SimpMem.n4");
+            thms = rt.call_objs(add_unfold, vec![thms, n1.clone().erase()]).unwrap();
+            thms = rt.call_objs(add_unfold, vec![thms, n3.clone().erase()]).unwrap();
+            // Build a DeclKeyedMap with entries in `added`, `removed`, and `imported.foreign`.
+            let o1_fwd = Obj::<lean::SimpOrigin>::decl(n1.clone(), 1, 0);
+            let o1_inv = Obj::<lean::SimpOrigin>::decl(n1.clone(), 1, 1);
+            let o2_fwd = Obj::<lean::SimpOrigin>::decl(n2.clone(), 1, 0);
+            let o3_fvar = Obj::<lean::SimpOrigin>::fvar(n3.clone());
+            let o3_other = Obj::<lean::SimpOrigin>::other(n3.clone());
+            let o4_miss = Obj::<lean::SimpOrigin>::decl(n4.clone(), 1, 0);
+            let mut ln = thms.borrow().field(2).to_owned();
+            // Put o2_fwd and o3_other into imported.foreign directly, then remove o2_fwd via erase.
+            let imp = ln.borrow().field(0).to_owned();
+            let mut foreign = imp.borrow().field(3).downcast::<lean::PersistentHashMap<lean::SimpOrigin, Any>>().unwrap().to_owned();
+            for o in [&o2_fwd, &o3_other] {
+                let h = OriginKey::hash_key(o.borrow());
+                foreign = phm::phm_insert(&mut OriginKey, foreign, h, 1, o.clone(), Obj::scalar(0))
+                    .unwrap_or_else(|never| match never {});
+            }
+            let imp2 = Obj::ctor(0, [imp.borrow().field(0).to_owned(), imp.borrow().field(1).to_owned(), imp.borrow().field(2).to_owned(), foreign.erase()], 0);
+            ln = Obj::ctor(0, [imp2, ln.borrow().field(1).to_owned(), ln.borrow().field(2).to_owned()], 0);
+            ln = rt.call_objs(insert_lemma, vec![ln, o1_fwd.clone().erase()]).unwrap();
+            ln = rt.call_objs(erase_lemma, vec![ln, o2_fwd.clone().erase()]).unwrap();
+            let thms_typed = Obj::ctor(0, [
+                thms.borrow().field(0).to_owned(),
+                thms.borrow().field(1).to_owned(),
+                ln.clone(),
+                thms.borrow().field(3).to_owned(),
+                thms.borrow().field(4).to_owned(),
+                thms.borrow().field(5).to_owned(),
+            ], 0).downcast::<lean::MetaSimpTheorems>().unwrap();
+            let ln_typed = ln.downcast::<lean::SimpLemmaNames>().unwrap();
+            for o in [&o1_fwd, &o1_inv, &o2_fwd, &o3_fvar, &o3_other, &o4_miss] {
+                let exp_c = rt.call_fn_ir(contains_fn, (ln_typed.borrow(), o.borrow())).unwrap();
+                let act_c = rt.call_fn(contains_fn, (ln_typed.borrow(), o.borrow())).unwrap();
+                assert_eq!(act_c, exp_c, "SimpLemmaNames.contains mismatch");
+                let exp_l = rt.call_fn_ir(is_lemma_fn, (thms_typed.borrow(), o.borrow())).unwrap();
+                let act_l = rt.call_fn(is_lemma_fn, (thms_typed.borrow(), o.borrow())).unwrap();
+                assert_eq!(act_l, exp_l, "SimpTheorems.isLemma mismatch");
+            }
+            for n in [&n1, &n2, &n3, &n4] {
+                let exp_u = rt.call_fn_ir(is_unfold_fn, (thms_typed.borrow(), n.borrow())).unwrap();
+                let act_u = rt.call_fn(is_unfold_fn, (thms_typed.borrow(), n.borrow())).unwrap();
+                assert_eq!(act_u, exp_u, "isDeclToUnfold mismatch");
+                let exp_lu = rt.call_fn_ir(is_let_unfold_fn, (thms_typed.borrow(), n.borrow())).unwrap();
+                let act_lu = rt.call_fn(is_let_unfold_fn, (thms_typed.borrow(), n.borrow())).unwrap();
+                assert_eq!(act_lu, exp_lu, "isLetDeclToUnfold mismatch");
             }
         });
     }).unwrap().join().unwrap();

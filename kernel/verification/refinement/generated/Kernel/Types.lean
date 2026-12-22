@@ -1273,7 +1273,7 @@ def inductive.generate_nested.closure_1 :=
   inductive.Ctor × alloc.vec.Vec Std.U32 × alloc.vec.Vec (Std.U32 × Std.U32)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::congruent_step::{closure}]
-    Source: 'src/nbe.rs', lines 6709:31-6720:17 -/
+    Source: 'src/nbe.rs', lines 6650:31-6661:17 -/
 def nbe.Engine.congruent_step.closure := Bool × nbe.V × nbe.V × Std.U32
 
 /-- [leap_kernel::parse::{leap_kernel::parse::Input}::params_within_fast::{closure}]
@@ -1863,20 +1863,26 @@ structure scope_backend.PackedMeta where
   flags : Std.U8
   rng : Std.U16
 
+/-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_structure_eta::{closure}]
+    Source: 'src/nbe.rs', lines 7237:19-7255:9 -/
+def nbe.Engine.conv_structure_eta.closure :=
+  nbe.V × nbe.V × nbe.V × Std.Usize × Std.Usize × nbe.Engine × Std.U32 ×
+  Std.U32 × Std.Usize × Std.Usize
+
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_eta::{closure}]
-    Source: 'src/nbe.rs', lines 7226:23-7230:9 -/
+    Source: 'src/nbe.rs', lines 7187:23-7196:9 -/
 def nbe.Engine.conv_eta.closure := nbe.V × nbe.V
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_lambdas::{closure}]
-    Source: 'src/nbe.rs', lines 7181:19-7207:9 -/
+    Source: 'src/nbe.rs', lines 7142:19-7168:9 -/
 def nbe.Engine.conv_lambdas.closure := nbe.V × nbe.V × nbe.Engine × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::conv_pis::{closure}]
-    Source: 'src/nbe.rs', lines 7146:19-7172:9 -/
+    Source: 'src/nbe.rs', lines 7098:19-7124:9 -/
 def nbe.Engine.conv_pis.closure := nbe.V × nbe.V × nbe.Engine × Std.U32
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::telescope_signature::{closure}]
-    Source: 'src/nbe.rs', lines 7134:35-7137:9 -/
+    Source: 'src/nbe.rs', lines 7086:35-7089:9 -/
 def nbe.Engine.telescope_signature.closure := nbe.V × Std.U32
 
 /-- [leap_kernel::nbe::View]
@@ -2640,7 +2646,7 @@ structure nbe.reduction.ReductionCheckpoint where
   local_values : alloc.vec.Vec (Option nbe.V)
 
 /-- [leap_kernel::nbe::{leap_kernel::nbe::Engine<'a>}::quote::{closure}]
-    Source: 'src/nbe.rs', lines 7310:21-7372:9 -/
+    Source: 'src/nbe.rs', lines 7314:21-7376:9 -/
 @[reducible]
 def nbe.Engine.quote.closure := nbe.V
 
@@ -2871,7 +2877,7 @@ structure small_args.Arguments where
   repr : small_args.Repr
 
 /-- [leap_kernel::native::Verifier]
-    Source: 'src/native.rs', lines 425:0-436:1 -/
+    Source: 'src/native.rs', lines 426:0-437:1 -/
 structure native.Verifier where
   en : nbe.Engine
   next : Std.U32
@@ -2916,7 +2922,7 @@ structure native.Logic where
   reflects_decide : Std.U32
 
 /-- [leap_kernel::native::Bits]
-    Source: 'src/native.rs', lines 405:0-414:1 -/
+    Source: 'src/native.rs', lines 405:0-415:1 -/
 structure native.Bits where
   l : native.Logic
   f : native.Fuel
@@ -2926,6 +2932,7 @@ structure native.Bits where
   add : Std.U32
   decide : Std.U32
   proof : Std.U32
+  proof_takes_m : Bool
 
 /-- [leap_kernel::native::Closure]
     Source: 'src/native.rs', lines 264:0-266:1 -/
@@ -2934,7 +2941,7 @@ structure native.Closure where
     rustc_hash.FxBuildHasher alloc.alloc.Global
 
 /-- [leap_kernel::native::Relation]
-    Source: 'src/native.rs', lines 418:0-421:1 -/
+    Source: 'src/native.rs', lines 419:0-422:1 -/
 @[discriminant isize]
 inductive native.Relation where
 | Le : native.Fuel → native.Relation

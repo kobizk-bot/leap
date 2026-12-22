@@ -590,7 +590,47 @@ fn result<T: Param>(w: u64) -> T {
     unsafe { T::take(w) }
 }
 
+/// A checked 2-object-argument function returning an object, with each parameter's borrow convention cached.
+#[derive(Clone, Copy)]
+pub struct Obj2Fn {
+    f: u32,
+    borrow0: bool,
+    borrow1: bool,
+}
+
 impl<H: Host> crate::interp::Rt<H> {
+    /// Function `f` if its declaration takes two object parameters and returns an object.
+    pub fn obj2_fn(&self, f: u32) -> Option<Obj2Fn> {
+        let idx = f as usize;
+        if idx >= self.fns.len() {
+            return None;
+        }
+        let (borrow0, borrow1) = self.fns[idx].head.as_ref()?.obj2_signature()?;
+        Some(Obj2Fn { f, borrow0, borrow1 })
+    }
+
+    /// Call a validated [`Obj2Fn`] without heap allocation, respecting each parameter's borrow convention.
+    #[inline(always)]
+    pub fn call_obj2(&mut self, f: Obj2Fn, a0: Obj, a1: Obj) -> crate::interp::R<Obj> {
+        match (f.borrow0, f.borrow1) {
+            (false, false) => self.call_fn(Fun::<(Obj, Obj), Obj>(f.f, std::marker::PhantomData), (a0, a1)),
+            (false, true) => self.call_fn(Fun::<(Obj, Ref<'_>), Obj>(f.f, std::marker::PhantomData), (a0, a1.borrow())),
+            (true, false) => self.call_fn(Fun::<(Ref<'_>, Obj), Obj>(f.f, std::marker::PhantomData), (a0.borrow(), a1)),
+            (true, true) => self.call_fn(Fun::<(Ref<'_>, Ref<'_>), Obj>(f.f, std::marker::PhantomData), (a0.borrow(), a1.borrow())),
+        }
+    }
+
+    /// Call a validated [`Obj2Fn`] with a borrowed second argument, cloning it only when `f` takes it owned.
+    #[inline(always)]
+    pub fn call_obj2_ref(&mut self, f: Obj2Fn, a0: Obj, a1: Ref<'_>) -> crate::interp::R<Obj> {
+        match (f.borrow0, f.borrow1) {
+            (false, false) => self.call_fn(Fun::<(Obj, Obj), Obj>(f.f, std::marker::PhantomData), (a0, a1.to_owned())),
+            (false, true) => self.call_fn(Fun::<(Obj, Ref<'_>), Obj>(f.f, std::marker::PhantomData), (a0, a1)),
+            (true, false) => self.call_fn(Fun::<(Ref<'_>, Obj), Obj>(f.f, std::marker::PhantomData), (a0.borrow(), a1.to_owned())),
+            (true, true) => self.call_fn(Fun::<(Ref<'_>, Ref<'_>), Obj>(f.f, std::marker::PhantomData), (a0.borrow(), a1)),
+        }
+    }
+
     /// Function `f`, which takes `A` and gives `T`: its declaration passes each parameter as `A` does (borrowed for a
     /// [`Ref`], owned for an [`Obj`], else a scalar) and returns an object exactly when `T` is one.
     pub fn typed_fn<A: Args, T: Param>(&self, f: u32) -> Fun<A, T> {

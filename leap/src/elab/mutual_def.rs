@@ -2,13 +2,13 @@
 //! the section variables, every function a local under its short name (`withFunLocalDecls`), the bodies elaborated
 //! against their headers, then the functions' locals replaced by their constants applied to the section variables
 //! the block uses (`MutualClosure`), and the block's pre-definitions added together (`addPreDefinitions`).
-use super::decl::{DeclKind, Elaborated, Var};
+use super::decl::{DeclKind, FinishedDefs, Var};
 use super::predef::{ComputeKind, Modifiers, PreDef, TerminationHints};
 use super::{Elab, Postpone};
 use crate::core::Core;
 use crate::expr::{E, Expr};
 use crate::level::Level;
-use crate::meta::{R, err};
+use crate::meta::R;
 use crate::name::Name;
 use crate::syntax::Syntax;
 
@@ -21,10 +21,10 @@ pub(super) struct MutualView {
     pub kind: DeclKind,
     short: Name,
     decl: Syntax,
+    header_ref: Syntax,
     sig: Syntax,
     decl_id: Syntax,
     val: Syntax,
-    unsafe_: bool,
     modifiers: Modifiers,
     termination: TerminationHints,
 }
@@ -151,29 +151,18 @@ impl<C: Core> Elab<C> {
     }
 
     /// The view of the declaration command `c` of a `mutual` block, named `name`.
-    pub(super) fn mutual_view(&mut self, c: &Syntax, name: Name, private: bool, example: bool) -> R<MutualView> {
+    pub(super) fn mutual_view(&mut self, c: &Syntax, source: &Syntax, name: Name, private: bool, example: bool) -> R<MutualView> {
         let mods = c.arg(0);
-        let d = c.arg(1);
-        let k = d.kind();
-        let kind = if k == self.k.theorem {
-            DeclKind::Theorem
-        } else if k == self.k.definition {
-            DeclKind::Def
-        } else if k == self.k.abbrev {
-            DeclKind::Abbrev
-        } else if k == self.k.instance {
-            DeclKind::Instance
-        } else {
-            return err(format!("mutual: declaration not supported: {}", self.m.st_ref().names.display(k)));
-        };
-        // `instance attrKind prio? declId? sig val`.
-        let (decl_id, sig, val) = if kind == DeclKind::Instance { (d.arg(3).arg(0), d.arg(4), d.arg(5)) } else { (d.arg(1), d.arg(2), d.arg(3)) };
+        let d = source.arg(1);
+        let (kind, decl_id, sig, val) = self.definition_parts(c)?;
         let id = decl_id.arg(0).ident_name().unwrap_or(Name::ANON);
         let short = self.short_decl_name(&decl_id, id, mods.arg(3).has_atom("protected"))?;
         let header_ref = self.header_ref(&d);
         self.check_not_section_var(&header_ref, short)?;
-        let mut attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
-        self.mark_defeq_syntax(&val, &mut attrs);
+        let mut attrs = self.elab_decl_attrs(&mods.arg(1).arg(0))?;
+        if !example {
+            self.mark_defeq_syntax(&val, &mut attrs);
+        }
         let termination = self.termination_hints(&val)?;
         let modifiers = Modifiers {
             compute_kind: self.decl_compute_kind(&mods, kind),
@@ -183,12 +172,12 @@ impl<C: Core> Elab<C> {
             attrs,
             doc: (mods.arg(0).nargs() > 0).then(|| mods.arg(0).arg(0)),
         };
-        Ok(MutualView { name, private, example, kind, short, decl: d, sig, decl_id, val, unsafe_: modifiers.unsafe_, modifiers, termination })
+        Ok(MutualView { name, private, example, kind, short, decl: d, header_ref, sig, decl_id, val, modifiers, termination })
     }
 
     /// Lean's `elabMutualDef` on the views of a `mutual` block: the block's definitions, the first returned and the
     /// others added as auxiliary declarations in the order `addPreDefinitions` adds them.
-    pub(super) fn elab_mutual_defs(&mut self, views: &mut [MutualView], vars: &[Var]) -> R<Elaborated> {
+    pub(super) fn elab_mutual_defs(&mut self, views: &mut [MutualView], vars: &[Var]) -> R<FinishedDefs> {
         self.decl_short = Name::ANON;
         std::rc::Rc::make_mut(&mut self.aux_rec_decls).clear();
         self.section_fvars.clear();
@@ -216,12 +205,12 @@ impl<C: Core> Elab<C> {
         r
     }
 
-    fn elab_mutual_defs_core(&mut self, views: &mut [MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<Elaborated> {
+    fn elab_mutual_defs_core(&mut self, views: &mut [MutualView], vars: &[Var], scope_univs: Vec<Name>) -> R<FinishedDefs> {
         self.level_names = scope_univs;
         self.with_section_vars(vars, |me, var_fvars| me.elab_mutual_with_section_vars(views, vars, var_fvars))
     }
 
-    fn elab_mutual_with_section_vars(&mut self, views: &mut [MutualView], vars: &[Var], var_fvars: Vec<Expr>) -> R<Elaborated> {
+    fn elab_mutual_with_section_vars(&mut self, views: &mut [MutualView], vars: &[Var], var_fvars: Vec<Expr>) -> R<FinishedDefs> {
         self.section_fvars = vars.iter().map(|v| v.uid).zip(var_fvars[var_fvars.len() - vars.len()..].iter().copied()).collect();
         self.decl_doc_lctx = Some((self.m.lctx(), self.reset_generation));
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
@@ -254,9 +243,8 @@ impl<C: Core> Elab<C> {
                 None
             };
             infer_types.push(ty_stx.is_none());
-            let header_ref = self.header_ref(&v.decl);
             let (((ids, bfvars), ty), autos) = self.with_public_def_view(|me| {
-                me.with_reuse_context(&header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
+                me.with_reuse_context(&v.header_ref, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_auto_bound_forbidding(&shorts, |me| me.elab_binders_ex_then(&binders, |me, xs| {
                     let (ids, bfvars): (Vec<Syntax>, Vec<Expr>) = xs.into_iter().unzip();
                     let ty = me.elab_def_header_type(ty_stx.as_ref(), &v.val)?;
                     me.register_def_type_error(ty, &v.decl, ty_stx.as_ref(), v.kind);
@@ -265,19 +253,18 @@ impl<C: Core> Elab<C> {
                 })))))
             })?;
             binder_ids.push(ids);
-            let mut ty = ty;
-            let bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
-            let header = self.m.mk_forall(&bfvars, ty)?;
+            let bound = self.collect_auto_bound(autos, bfvars)?;
+            let header = self.mk_forall_bound(&bound, ty, true)?;
             let header = self.m.instantiate_mvars(header);
             if ty_stx.is_some() {
                 self.log_header_errors(header, views.iter().all(|v| v.kind == DeclKind::Theorem), views.len() == 1 && v.kind == DeclKind::Opaque, &binders)?;
             }
             let checked = super::decl::HeaderCheck::new(v.kind, &v.modifiers, self.level_names.clone(), v.example);
-            self.check_def_header(&header_ref, &checked, first.as_ref())?;
+            self.check_def_header(&v.header_ref, &checked, first.as_ref())?;
             first.get_or_insert(checked);
             header_levels.push(self.level_names.clone());
-            headers.push((header, bfvars.len()));
+            headers.push((header, bound.len()));
             self.m.set_lctx(saved);
         }
         for (i, (header, _)) in headers.iter_mut().enumerate() {
@@ -289,6 +276,14 @@ impl<C: Core> Elab<C> {
             *header = self.m.instantiate_mvars(*header);
         }
         self.in_example = block_example;
+        if self.info.enabled {
+            for (v, &(header, _)) in views.iter().zip(&headers) {
+                let is_proof = self.m.is_prop(header)?;
+                self.push_info_leaf(super::info_tree::Info::DeclValue {
+                    stx: v.val.clone(), decl_name: v.name, header_ref: v.header_ref.clone(), is_proof,
+                });
+            }
+        }
         for (v, &(header, _)) in views.iter().zip(&headers) {
             self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs)?;
         }
@@ -297,7 +292,7 @@ impl<C: Core> Elab<C> {
         self.level_names = user_univs.clone();
         // `withFunLocalDecls`: every function a local under its short name, for the calls between them.
         let saved = self.m.lctx();
-        let mut fun_locals = Vec::new();
+        let mut fun_locals = smallvec::SmallVec::<[u32; 1]>::new();
         for (v, &(header, _)) in views.iter().zip(&headers) {
             let t = self.m.instantiate_mvars(header);
             fun_locals.push(self.push_fun_local(v.short, v.name, t));
@@ -350,9 +345,9 @@ impl<C: Core> Elab<C> {
                     me.add_local_var_info(id, x);
                 }
                 let ty = me.m.st().instantiate_rev(rest, &xs);
-                let (kind, val, unsafe_) = (v.kind, v.val.clone(), v.unsafe_);
+                let (kind, val) = (v.kind, v.val.clone());
                 let body = me.with_reuse_context(&val, |me| me.with_deprecation_attrs(&v.modifiers.attrs, |me| me.with_aux_name_base(v.name, |me| me.with_fresh_aux_names(Vec::new(), |me| {
-                    me.elab_fun_value(kind, &val, unsafe_, header, ty)
+                    me.elab_fun_value(kind, &val, header, ty)
                 }))))?;
                 let value = me.m.mk_lambda(&xs, body)?;
                 if infer_types[i] {
@@ -400,12 +395,12 @@ impl<C: Core> Elab<C> {
             for (i, v) in views.iter().enumerate() {
                 let mut termination = v.termination.clone();
                 termination.extra_params = {
-                    let (mut n, mut e) = (0, values[i]);
+                    let (mut n, mut e) = (0usize, values[i]);
                     while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
                         n += 1;
                         e = b;
                     }
-                    n - headers[i].1
+                    n.saturating_sub(headers[i].1)
                 };
                 mains.push(super::let_rec::MainDef {
                     ref_: self.pre_def_ref(&v.decl),
@@ -426,7 +421,7 @@ impl<C: Core> Elab<C> {
             self.decl_name = views[0].name;
             let r = self.let_rec_closure(mains);
             self.m.set_lctx(saved);
-            return r;
+            return r.map(|declarations| FinishedDefs { declarations, locals: fun_locals, lctx: funs_lctx });
         }
         // `MutualClosure`: the section variables the block uses; each function's local is its constant applied to
         // them.
@@ -455,12 +450,12 @@ impl<C: Core> Elab<C> {
             self.m.set_lctx(funs_lctx);
             let mut termination = v.termination.clone();
             termination.extra_params = {
-                let (mut n, mut e) = (0, values[i]);
+                let (mut n, mut e) = (0usize, values[i]);
                 while let E::Lam(_, _, _, b) = self.m.st_ref().get(e) {
                     n += 1;
                     e = b;
                 }
-                n - headers[i].1
+                n.saturating_sub(headers[i].1)
             };
             preds.push(PreDef {
                 ref_: self.pre_def_ref(&v.decl),
@@ -500,6 +495,7 @@ impl<C: Core> Elab<C> {
             p.lparams = lparams.clone();
         }
         self.decl_name = views[0].name;
-        self.add_pre_definitions(preds)
+        let declarations = self.add_pre_definitions(preds)?;
+        Ok(FinishedDefs { declarations, locals: fun_locals, lctx: funs_lctx })
     }
 }

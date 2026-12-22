@@ -23,6 +23,10 @@ thread_local! {
     static INHERITED: RefCell<Option<(Obj<lean::Options>, usize, u64)>> = const { RefCell::new(None) };
     static SMART_UNFOLDING: Obj<lean::Name> = Obj::<lean::Name>::of_str("smartUnfolding");
     static IGNORE_BORROW_ANNOTATION: Obj<lean::Name> = Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("compiler"), Obj::string_of("ignoreBorrowAnnotation"));
+    static CHECK_CACHE_HITS: Obj<lean::Name> = Obj::<lean::Name>::str(
+        Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("debug"), Obj::string_of("synthInstance")),
+        Obj::string_of("checkCacheHits"),
+    );
 }
 
 /// The options Lean code's snapshot installs while native work runs, with where its source scope starts.
@@ -44,6 +48,10 @@ pub(super) fn core_diag(core: Ref<'_, lean::CoreContext>) -> bool {
 
 pub(super) fn ignore_borrow_annotation(core: Ref<'_, lean::CoreContext>) -> bool {
     IGNORE_BORROW_ANNOTATION.with(|key| bool_in(core.to_cold().options(), key.borrow(), false))
+}
+
+pub(super) fn check_cache_hits(core: Ref<'_, lean::CoreContext>) -> bool {
+    CHECK_CACHE_HITS.with(|key| bool_in(core.to_cold().options(), key.borrow(), false))
 }
 
 /// `Core.Context.optionFlags.smartUnfolding`.
@@ -99,32 +107,31 @@ impl SavedOptions {
     }
 }
 
-/// A command scope's native settings and the immutable Lean Options they project.
-#[derive(Clone, Default)]
-pub struct ScopeOptions {
-    entries: Arc<Vec<(String, String)>>,
-    snapshot: Option<Forwarded>,
-}
-
-/// The native literal settings depend on both immutable inputs. The roots travel together
-/// when this scope moves to a command worker. Each lexical scope keeps its own sequence.
+/// The first `prefix` entries of the native scope project `value` relative to `project`.
 #[derive(Clone)]
-struct Forwarded {
-    roots: Arc<Mutex<ScopeRoots>>,
+struct Forwarded<V> {
+    project: V,
+    value: V,
     prefix: usize,
     seq: u64,
 }
 
-struct ScopeRoots {
-    project: PublishedObj<lean::Options>,
-    value: PublishedObj<lean::Options>,
+fn next_snapshot() -> u64 {
+    SNAPSHOTS.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+/// A command scope's native settings and the immutable Lean Options they project.
+#[derive(Clone, Default)]
+pub struct ScopeOptions {
+    entries: Arc<Vec<(String, String)>>,
+    snapshot: Option<Forwarded<Arc<Mutex<PublishedObj<lean::Options>>>>>,
 }
 
 /// The active Core reader, if a Lean call entered the command.
 pub(in crate::elab) struct PublishedOptions(Option<(PublishedObj<lean::Options>, usize, u64)>);
 
 fn publish<C: Core>(rt: &mut Rt<MetaHost<C>>, value: Ref<'_, lean::Options>) -> R<PublishedObj<lean::Options>> {
-    let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, value.erase(), bx(0) as usize)?;
+    let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, 0, value.erase(), bx(0) as usize)?;
     let lasting = lasting.downcast::<lean::Options>().map_err(lean_rt::interp::Trap)?;
     PublishedObj::pure(lasting).map_err(lean_rt::interp::Trap)
 }
@@ -153,12 +160,13 @@ impl ScopeOptions {
     /// Accept Lean's options as a new snapshot even when only the rest of the scope changed.
     /// The native literals are a projection of two immutable values, the project and the scope.
     pub(super) fn forward<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, project: Ref<lean::Options>, value: Ref<lean::Options>) -> R<()> {
-        if let Some(s) = &mut self.snapshot && s.prefix == self.entries.len() {
-            let roots = s.roots.lock().unwrap();
-            if roots.project.acquire().borrow().same(project) && roots.value.acquire().borrow().same(value) {
-                s.seq = SNAPSHOTS.fetch_add(1, Ordering::Relaxed) + 1;
-                return Ok(());
-            }
+        if let Some(s) = &mut self.snapshot
+            && s.prefix == self.entries.len()
+            && s.project.lock().unwrap().acquire().borrow().same(project)
+            && s.value.lock().unwrap().acquire().borrow().same(value)
+        {
+            s.seq = next_snapshot();
+            return Ok(());
         }
         let entries = if value.same(project) {
             Vec::new()
@@ -173,9 +181,11 @@ impl ScopeOptions {
             };
             pairs.borrow().iter().map(|kv| (kv.fst().as_str().to_owned(), kv.snd().as_str().to_owned())).collect()
         };
-        let roots = ScopeRoots { project: publish(rt, project)?, value: publish(rt, value)? };
-        let seq = SNAPSHOTS.fetch_add(1, Ordering::Relaxed) + 1;
-        self.snapshot = Some(Forwarded { roots: Arc::new(Mutex::new(roots)), prefix: entries.len(), seq });
+        let pub_project = Arc::new(Mutex::new(publish(rt, project)?));
+        let pub_value = if value.same(project) { pub_project.clone() } else { Arc::new(Mutex::new(publish(rt, value)?)) };
+        self.snapshot = Some(Forwarded {
+            project: pub_project, value: pub_value, prefix: entries.len(), seq: next_snapshot(),
+        });
         self.entries = Arc::new(entries);
         Ok(())
     }
@@ -482,7 +492,7 @@ pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptio
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
 pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean::Options>> {
     if let Some(s) = &scope.snapshot {
-        let base = s.roots.lock().unwrap().value.acquire();
+        let base = s.value.lock().unwrap().acquire();
         extend(rt, base, scope.source())
     } else {
         memoized(rt, scope.entries.as_ref().clone())

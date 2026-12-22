@@ -150,6 +150,17 @@ impl<C: Core> Elab<C> {
     /// module's environment has where available.
     pub(super) fn publish_realized_const(&mut self, c: Const, exported: Exported) -> R<()> {
         let name = c.name;
+        // A realization already committed on the current module's main branch keeps its main-branch
+        // export view (`asyncConstsMap.public` shadows `allRealizations` in Lean).
+        let existing_main_export = if self.async_proof.is_some() && !self.command.dropped_realized.contains(&name) && !self.command.async_realized.contains(&name) {
+            self.m.loaded_copy(name).and_then(|i| {
+                let modules = self.m.engine().modules.as_ref()?;
+                modules.exported_form(modules.current?, i)
+            })
+        } else {
+            None
+        };
+        let exported = existing_main_export.unwrap_or(exported);
         // Our own modules' realizations are identical; a stock stand-in's is taken when ours equals it up to
         // binder names (a measurement on stand-ins).
         if self.m.branch_hides(name) || self.m.loaded_copy(name).is_none() {
@@ -257,7 +268,15 @@ impl<C: Core> Elab<C> {
         let mut added_projection = false;
         self.branch_realized.insert(n);
         if self.async_proof.is_some() {
-            self.command.async_realized.insert(n);
+            let on_main = !self.command.dropped_realized.contains(&n)
+                && !self.command.async_realized.contains(&n)
+                && self.m.loaded_copy(n).and_then(|i| {
+                    let modules = self.m.engine().modules.as_ref()?;
+                    modules.exported_form(modules.current?, i)
+                }).is_some();
+            if !on_main {
+                self.command.async_realized.insert(n);
+            }
             self.unlinted_realizations.insert(n);
         } else if !self.in_example && self.projected_realization(n) {
             added_projection = self.command.main_projections.insert(n).is_none();
@@ -383,14 +402,15 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build a constant of the module proved as
-    /// `proveCondEqThm` proves it, otherwise realized as its statement.
-    pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
+    /// A matcher's equation `name : ty` (`∀ xs, hs → m … = alt …`): in a file build proved by `proveEqThm`
+    /// (`rfl`, else via `m.congr_eq_{alt_idx+1}`), otherwise realized as its statement.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::elab) fn add_match_eqn(&mut self, for_const: Name, alt_idx: usize, num_discrs: usize, num_overlaps: usize, name: Name, lparams: Vec<Name>, ty: Expr) -> R<()> {
         if !self.in_file {
             self.add_realized(Const { name, lparams, ty, kind: Kind::Axiom, unsafe_: false });
             return Ok(());
         }
-        let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
+        let value = self.prove_match_eqn(for_const, alt_idx, num_discrs, num_overlaps, ty)?;
         self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         self.fork_on_add(super::decl::AuxKind::Thm, false);
         Ok(())
@@ -791,7 +811,7 @@ pub(in crate::elab) enum Reserved {
     UnfoldEqn(Name),
     ConstUnfoldEqn(Name),
     MatchEqn(Name),
-    MatchCongrEq(Name),
+    MatchCongrEq(Name, usize),
     FunInd(Name, bool),
     FunCases(Name, bool),
     /// A lattice-theoretic fixpoint's (co)induction principle: its function, whether the clique's, whether strong.
@@ -860,10 +880,10 @@ impl<C: Core> Elab<C> {
         if s == "else_eq" {
             return self.m.info().sparse_cases_on.contains_key(&p).then_some(Reserved::SparseCasesOnEq(p));
         }
-        if s.strip_prefix("congr_eq_").is_some_and(|k| super::lean_meta::reserved::is_lean_nat(k.as_bytes())) {
-            return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p));
+        if let Some(idx) = s.strip_prefix("congr_eq_").and_then(slice_to_nat) {
+            return self.m.info().matchers.contains_key(&p).then_some(Reserved::MatchCongrEq(p, idx));
         }
-        let eqn = s.strip_prefix("eq_").is_some_and(|idx| super::lean_meta::reserved::is_lean_nat(idx.as_bytes()));
+        let eqn = s.strip_prefix("eq_").is_some_and(|idx| slice_to_nat(idx).is_some());
         if !eqn && !matches!(s.as_str(), "eq_def" | "eq_unfold" | "splitter") {
             return None;
         }
@@ -927,8 +947,12 @@ impl<C: Core> Elab<C> {
             Some(Reserved::MatchEqn(m)) => {
                 self.match_eqns(m)?;
             }
-            Some(Reserved::MatchCongrEq(m)) => {
-                self.match_congr_eqns(m)?;
+            Some(Reserved::MatchCongrEq(m, idx)) => {
+                // `registerReservedNameAction`'s: a name past the matcher's alternatives is not realized.
+                let num_alts = self.m.info().matchers.get(&m).map_or(0, |mi| mi.alt_num_params.len());
+                if 0 < idx && idx <= num_alts {
+                    self.match_congr_eqn(m, idx - 1)?;
+                }
             }
             Some(Reserved::FunInd(d, unfolding)) => {
                 self.derive_induction(unfolding, d)?;
@@ -962,4 +986,25 @@ impl<C: Core> Elab<C> {
         }
         Ok(())
     }
+}
+
+/// Lean's `String.Slice.toNat?`: decimal digits with `_` separators between them, the separators ignored. A value
+/// past `usize` saturates, which no index reaches.
+fn slice_to_nat(s: &str) -> Option<usize> {
+    let mut last_was_digit = false;
+    let mut n: usize = 0;
+    for c in s.chars() {
+        if c == '_' {
+            if !last_was_digit {
+                return None;
+            }
+            last_was_digit = false;
+        } else if let Some(d) = c.to_digit(10) {
+            last_was_digit = true;
+            n = n.saturating_mul(10).saturating_add(d as usize);
+        } else {
+            return None;
+        }
+    }
+    last_was_digit.then_some(n)
 }

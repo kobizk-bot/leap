@@ -15,6 +15,14 @@ use std::cmp::Ordering;
 /// Lean's `EvalStepConfig.maxExponent`.
 const MAX_EXPONENT: u64 = 255;
 
+/// Lean's `EvalStepConfig.maxShiftLeft`.
+const MAX_SHIFT_LEFT: u64 = 65536;
+
+/// Lean's `isSafeShiftLeft a n maxShift`.
+fn is_safe_shift_left(a: &BigUint, n: &BigUint) -> bool {
+    a.is_zero() || (n <= &BigUint::from(MAX_SHIFT_LEFT) && n.to_u32().is_some())
+}
+
 /// A builtin type `evalGround` dispatches on, as `match_expr` on the type sees it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ty {
@@ -663,14 +671,25 @@ impl<C: Core> Elab<C> {
             let (Some(x), Some(y)) = (self.read(cx, ta, a), self.read(cx, ta, b)) else { return Ok(SymRes::RFL) };
             let r = match (&x, &y) {
                 (Val::Nat(x), Val::Nat(y)) => {
-                    let Some(k) = y.to_usize() else { return Ok(SymRes::RFL) };
-                    Val::Nat(if left { x << k } else { x >> k })
+                    if left {
+                        if !is_safe_shift_left(x, y) { return Ok(SymRes::RFL); }
+                        Val::Nat(if x.is_zero() { BigUint::zero() } else { x << y.to_usize().expect("safe shift fits usize") })
+                    } else {
+                        Val::Nat(y.to_usize().map_or_else(BigUint::zero, |k| x >> k))
+                    }
                 }
                 (Val::Fin(n, x), Val::Fin(m, y)) if n == m => {
-                    let Some(k) = y.to_usize() else { return Ok(SymRes::RFL) };
-                    Val::Fin(n.clone(), if left { (x << k) % n } else { (x >> k) % n })
+                    if left {
+                        if !is_safe_shift_left(x, y) { return Ok(SymRes::RFL); }
+                        let v = if x.is_zero() { BigUint::zero() } else { (x << y.to_usize().expect("safe shift fits usize")) % n };
+                        Val::Fin(n.clone(), v)
+                    } else {
+                        let v = y.to_usize().map_or_else(BigUint::zero, |k| (x >> k) % n);
+                        Val::Fin(n.clone(), v)
+                    }
                 }
                 (Val::BitVec(w, x), Val::BitVec(v, y)) if w == v => {
+                    if left && !is_safe_shift_left(x, y) { return Ok(SymRes::RFL); }
                     Val::BitVec(*w, if left { bv_shl(*w, x, y) } else { bv_lshr(x, y) })
                 }
                 (Val::UInt(w, x), Val::UInt(v, y)) if w == v => {
@@ -695,17 +714,27 @@ impl<C: Core> Elab<C> {
         match (tb, ta) {
             (Ty::Nat, Ty::Int) => {
                 let (Some(x), Some(y)) = (self.sym_int_value(cx.sym, a), self.sym_nat_value(cx.sym, b)) else { return Ok(SymRes::RFL) };
-                let Some(k) = y.to_usize() else { return Ok(SymRes::RFL) };
-                let r = Val::Int(if left { x << k } else { x >> k });
+                let r = if left {
+                    if !is_safe_shift_left(x.magnitude(), &y) { return Ok(SymRes::RFL); }
+                    Val::Int(if x.is_zero() { BigInt::zero() } else { x << y.to_usize().expect("safe shift fits usize") })
+                } else {
+                    let v = match y.to_usize() {
+                        Some(k) => x >> k,
+                        None => if x.is_negative() { BigInt::from(-1) } else { BigInt::zero() },
+                    };
+                    Val::Int(v)
+                };
                 self.ground_val(cx, Some(alpha), &r)
             }
             (Ty::Nat, Ty::BitVec) => {
                 let (Some((w, x)), Some(y)) = (self.read_bitvec(cx, a), self.sym_nat_value(cx.sym, b)) else { return Ok(SymRes::RFL) };
+                if left && !is_safe_shift_left(&x, &y) { return Ok(SymRes::RFL); }
                 let r = Val::BitVec(w, if left { bv_shl(w, &x, &y) } else { bv_lshr(&x, &y) });
                 self.ground_val(cx, Some(alpha), &r)
             }
             (Ty::BitVec, Ty::BitVec) => {
                 let (Some((w, x)), Some((_, y))) = (self.read_bitvec(cx, a), self.read_bitvec(cx, b)) else { return Ok(SymRes::RFL) };
+                if left && !is_safe_shift_left(&x, &y) { return Ok(SymRes::RFL); }
                 let r = Val::BitVec(w, if left { bv_shl(w, &x, &y) } else { bv_lshr(&x, &y) });
                 self.ground_val(cx, Some(alpha), &r)
             }
@@ -771,7 +800,7 @@ impl<C: Core> Elab<C> {
             let h = self.m.st().apps(es, &[st, a]);
             return Ok(SymRes::Step { e: cx.sym.shared.true_, proof: h, done: true, cd: false });
         }
-        let ne = self.string_lit_ne_proof(cx, &x, &y);
+        let ne = self.mk_string_lit_ne_proof(&x, &y);
         let eq = self.m.st().cnst(cx.sym.ns.eq, &[one]);
         let eq = self.m.st().apps(eq, &[st, a, b]);
         let eq_false = self.cnst0("eq_false");
@@ -779,108 +808,6 @@ impl<C: Core> Elab<C> {
         Ok(SymRes::Step { e: cx.sym.shared.false_, proof: h, done: true, cd: false })
     }
 
-    /// `toExpr` of a `List Char`.
-    fn char_list_expr(&mut self, cx: &SimpCx<'_, C>, cs: &[char]) -> Expr {
-        let ch = self.cnst0("Char");
-        let nil = self.m.n("List.nil");
-        let nil = self.m.st().cnst(nil, &[Level(0)]);
-        let cons = self.m.n("List.cons");
-        let cons = self.m.st().cnst(cons, &[Level(0)]);
-        let mut l = self.m.st().app(nil, ch);
-        for &c in cs.iter().rev() {
-            let c = self.val_to_expr(cx, &Val::Char(c as u32));
-            l = self.m.st().apps(cons, &[ch, c, l]);
-        }
-        l
-    }
-
-    /// Lean's `mkStringLitNeProof s₁ s₂`: a proof of `String.ofList l₁ ≠ String.ofList l₂` for distinct strings.
-    fn string_lit_ne_proof(&mut self, cx: &SimpCx<'_, C>, s1: &str, s2: &str) -> Expr {
-        let l1: Vec<char> = s1.chars().collect();
-        let l2: Vec<char> = s2.chars().collect();
-        let l1e = self.char_list_expr(cx, &l1);
-        let l2e = self.char_list_expr(cx, &l2);
-        let ch = self.cnst0("Char");
-        let list = self.m.n("List");
-        let list = self.m.st().cnst(list, &[Level(0)]);
-        let list_char = self.m.st().app(list, ch);
-        let min_len = l1.len().min(l2.len());
-        let diff = (0..min_len).find(|&i| l1[i] != l2[i]).unwrap_or(min_len);
-        let one = self.m.st().lv.one();
-        let eq = self.m.st().cnst(cx.sym.ns.eq, &[one]);
-        let list_eq = self.m.st().apps(eq, &[list_char, l1e, l2e]);
-        let congr_arg = self.m.n("congrArg");
-        let congr_arg = self.m.st().cnst(congr_arg, &[one, one]);
-        let mt = self.cnst0("mt");
-        let l_name = self.m.n("l");
-        let list_ne = if diff < min_len {
-            let inhab = self.cnst0("Char.instInhabited");
-            let nat = self.cnst0("Nat");
-            let i = self.sym_mk_nat_lit(BigUint::from(diff));
-            let to_nat = self.cnst0("Char.toNat");
-            let get = self.m.n("List.get!Internal");
-            let get = self.m.st().cnst(get, &[Level(0)]);
-            let bv = self.m.st().bvar(0);
-            let body = self.m.st().apps(get, &[ch, inhab, bv, i]);
-            let body = self.m.st().app(to_nat, body);
-            let proj = self.m.st().lam(l_name, BI::Default, list_char, body);
-            let get_to_nat = |me: &mut Self, l: Expr| {
-                let g = me.m.st().apps(get, &[ch, inhab, l, i]);
-                me.m.st().app(to_nat, g)
-            };
-            let p1 = get_to_nat(self, l1e);
-            let p2 = get_to_nat(self, l2e);
-            let proj_eq = self.m.st().apps(eq, &[nat, p1, p2]);
-            let congr = self.m.st().apps(congr_arg, &[list_char, nat, l1e, l2e, proj]);
-            let bool_t = self.cnst0("Bool");
-            let ff = cx.sym.shared.bfalse;
-            let er = self.m.st().cnst(cx.sym.ns.eq_refl, &[one]);
-            let refl = self.m.st().apps(er, &[bool_t, ff]);
-            let ne_of_beq = self.cnst0("Nat.ne_of_beq_eq_false");
-            let proj_ne = self.m.st().apps(ne_of_beq, &[p1, p2, refl]);
-            self.m.st().apps(mt, &[list_eq, proj_eq, congr, proj_ne])
-        } else {
-            let n = self.sym_mk_nat_lit(BigUint::from(min_len));
-            let drop = self.m.n("List.drop");
-            let drop = self.m.st().cnst(drop, &[Level(0)]);
-            let bv = self.m.st().bvar(0);
-            let body = self.m.st().apps(drop, &[ch, n, bv]);
-            let drop_fn = self.m.st().lam(l_name, BI::Default, list_char, body);
-            let d1 = self.m.st().apps(drop, &[ch, n, l1e]);
-            let d2 = self.m.st().apps(drop, &[ch, n, l2e]);
-            let drop_eq = self.m.st().apps(eq, &[list_char, d1, d2]);
-            let congr = self.m.st().apps(congr_arg, &[list_char, list_char, l1e, l2e, drop_fn]);
-            let longer = if l1.len() <= l2.len() { &l2 } else { &l1 };
-            let dropped = &longer[min_len..];
-            let hd = self.val_to_expr(cx, &Val::Char(dropped[0] as u32));
-            let tl = self.char_list_expr(cx, &dropped[1..]);
-            let cons_ne_nil = self.m.n("List.cons_ne_nil");
-            let cons_ne_nil = self.m.st().cnst(cons_ne_nil, &[Level(0)]);
-            let cons_ne_nil = self.m.st().apps(cons_ne_nil, &[ch, hd, tl]);
-            let drop_ne = if l1.len() <= l2.len() {
-                let cons = self.m.n("List.cons");
-                let cons = self.m.st().cnst(cons, &[Level(0)]);
-                let cons = self.m.st().apps(cons, &[ch, hd, tl]);
-                let nil = self.m.n("List.nil");
-                let nil = self.m.st().cnst(nil, &[Level(0)]);
-                let nil = self.m.st().app(nil, ch);
-                let symm = self.m.n("Ne.symm");
-                let symm = self.m.st().cnst(symm, &[one]);
-                self.m.st().apps(symm, &[list_char, cons, nil, cons_ne_nil])
-            } else {
-                cons_ne_nil
-            };
-            self.m.st().apps(mt, &[list_eq, drop_eq, congr, drop_ne])
-        };
-        let st = self.cnst0("String");
-        let of_list = self.cnst0("String.ofList");
-        let s1e = self.m.st().app(of_list, l1e);
-        let s2e = self.m.st().app(of_list, l2e);
-        let str_eq = self.m.st().apps(eq, &[st, s1e, s2e]);
-        let inj = self.cnst0("String.ofList_injective");
-        let inj = self.m.st().apps(inj, &[l1e, l2e]);
-        self.m.st().apps(mt, &[str_eq, list_eq, inj, list_ne])
-    }
 
     /// Lean's `evalBinBoolPred` (`==`, `!=`).
     fn ground_bool_pred(&mut self, cx: &mut SimpCx<'_, C>, ne: bool, alpha: Expr, a: Expr, b: Expr) -> R<SymRes> {
@@ -985,10 +912,14 @@ impl<C: Core> Elab<C> {
         Some(match (name, n) {
             ("BitVec.append", 4) => {
                 let ((wa, a), (wb, b)) = (bv!(args[2]), bv!(args[3]));
-                self.ground_bitvec(cx, wa + wb, (a << wb) | b)
+                let Some(w) = wa.checked_add(wb) else { return rfl() };
+                self.ground_bitvec(cx, w, (a << wb) | b)
             }
             ("BitVec.shiftLeft" | "BitVec.ushiftRight" | "BitVec.sshiftRight" | "BitVec.rotateLeft" | "BitVec.rotateRight", 3) => {
                 let ((w, a), i) = (bv!(args[1]), nat!(args[2]));
+                if name == "BitVec.shiftLeft" && !is_safe_shift_left(&a, &i) {
+                    return rfl();
+                }
                 let r = match name {
                     "BitVec.shiftLeft" => bv_shl(w, &a, &i),
                     "BitVec.ushiftRight" => bv_lshr(&a, &i),
@@ -1074,8 +1005,11 @@ impl<C: Core> Elab<C> {
             }
             ("BitVec.shiftLeftZeroExtend", 3) => {
                 let (w, a) = bv!(args[1]);
-                let m = eval_nat!(args[2]);
-                self.ground_bitvec(cx, w + m, a << m)
+                let Some(m) = self.m.eval_nat(args[2]) else { return rfl() };
+                if !is_safe_shift_left(&a, &m) { return rfl(); }
+                let Some(m) = m.to_u32() else { return rfl() };
+                let Some(nw) = w.checked_add(m) else { return rfl() };
+                self.ground_bitvec(cx, nw, if a.is_zero() { BigUint::zero() } else { a << m })
             }
             ("BitVec.extractLsb'", 4) => {
                 let (_, a) = bv!(args[3]);
@@ -1085,11 +1019,12 @@ impl<C: Core> Elab<C> {
             ("BitVec.replicate", 3) => {
                 let (w, a) = bv!(args[2]);
                 let i = eval_nat!(args[1]);
+                let Some(nw) = w.checked_mul(i) else { return rfl() };
                 let mut r = BigUint::zero();
                 for _ in 0..i {
                     r = (r << w) | &a;
                 }
-                self.ground_bitvec(cx, w * i, r)
+                self.ground_bitvec(cx, nw, r)
             }
             ("BitVec.allOnes", 1) => {
                 let w = eval_nat!(args[0]);
@@ -1380,7 +1315,8 @@ impl<C: Core> Elab<C> {
                     return Ok(SymRes::RFL);
                 }
                 let (Some((wa, a)), Some((wb, b))) = (self.read_bitvec(cx, args[4]), self.read_bitvec(cx, args[5])) else { return Ok(SymRes::RFL) };
-                self.ground_bitvec(cx, wa + wb, (a << wb) | b)
+                let Some(w) = wa.checked_add(wb) else { return Ok(SymRes::RFL) };
+                self.ground_bitvec(cx, w, (a << wb) | b)
             }
             ("GetElem.getElem", 8) => {
                 if self.ground_type(args[0]) != Some(Ty::BitVec) {

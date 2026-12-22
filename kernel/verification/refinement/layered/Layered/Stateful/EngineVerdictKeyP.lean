@@ -40,6 +40,8 @@ instance : Fits nbe.Engine.conv_lambdas.closure :=
   ⟨fun k c => Fits.fits k c.2.2.1⟩
 instance : Fits nbe.Engine.conv_pis.closure :=
   ⟨fun k c => Fits.fits k c.2.2.1⟩
+instance : Fits nbe.Engine.conv_structure_eta.closure :=
+  ⟨fun k c => Fits.fits k c.2.2.2.2.2.1⟩
 
 abbrev EIn := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 abbrev EOut := Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
@@ -441,7 +443,6 @@ derive_source_key Kernel.nbe.region.Engine.insert_type
 derive_source_key Kernel.nbe.region.Engine.insert_infer
 derive_source_key Kernel.nbe.region.Engine.record_expensive_whnf
 
-derive_source_key Kernel.nbe.Engine.absent_pair_loop
 derive_source_key Kernel.nbe.Engine.push
 derive_source_key Kernel.nbe.Engine.nat
 derive_source_key Kernel.nbe.Engine.sort
@@ -840,11 +841,11 @@ elab_rules : tactic
 
 
 
-@[instance_reducible] def memberInput (i : Fin 149) : Fits (EIn i) := (key_carrier% Fits EIn) i
-@[instance_reducible] def memberOutput (i : Fin 149) : Fits (EOut i) := (key_carrier% Fits EOut) i
+@[instance_reducible] def memberInput (i : _) : Fits (EIn i) := (key_carrier% Fits EIn) i
+@[instance_reducible] def memberOutput (i : _) : Fits (EOut i) := (key_carrier% Fits EOut) i
 
 
-def MemberSpec (i : Fin 149) (x : EIn i) (_ : Cursor pureSignature)
+def MemberSpec (i : _) (x : EIn i) (_ : Cursor pureSignature)
     (out : EOut i) (_ : Cursor pureSignature) : Prop :=
   ∀ k, @Fits.fits _ (memberInput i) k x → @Fits.fits _ (memberOutput i) k out
 
@@ -897,10 +898,6 @@ derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_proj_opaque
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head
-derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_pair
-derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain_loop0_loop0
-derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain_loop0
-derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain
 private theorem evalWith_ite_body {p : Prop} [Decidable p]
     {In : Unit → Type} {cc : ∀ i : Unit, In i → Core pureSignature (Bool × nbe.Engine)}
     {a b : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine)}
@@ -1050,12 +1047,11 @@ theorem _root_.WorkerStoreKey.Leap.Host.Twin.Body.Kernel.nbe.Engine.same_opaque_
         i1, i2, i3, b2, a, b3, i4, v4, i5, o2, hm, hm1, hm2, o3, b4, o4, sx, sy))
       hs (fun sx sy hcall => ih () _ _ out finish hcall hs) run
 
-elab "derive_key_members " membersName:ident specName:ident inputName:ident count:num : command => do
+elab "derive_key_members " membersName:ident specName:ident inputName:ident : command => do
   let group ← liftTermElabM (realizeGlobalConstNoOverloadWithInfo membersName)
   let names ← liftTermElabM do
     let some value := (← getConstInfo group).value? | throwError "missing group body"
     Layered.Stateful.KeyDispatch.keyMemberNames value
-  unless names.size == count.getNat do throwError "wrong number of members ({names.size})"
   for i in [:names.size] do
     let memberName := names[i]!
     let idxIdent := mkIdent (memberName.getPrefix ++ `index)
@@ -1071,7 +1067,7 @@ elab "derive_key_members " membersName:ident specName:ident inputName:ident coun
         keep_key_member run ih k))
 
 
-derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn 149
+derive_key_members Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.members MemberSpec EIn
 
 elab "close_scoped_key_members " group:ident : tactic => withMainContext do
   let groupName ← realizeGlobalConstNoOverloadWithInfo group

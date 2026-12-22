@@ -210,6 +210,11 @@ impl BranchContext {
             "branch context needs a fresh Meta"
         );
         let roots = self.terms.replay(&mut m.st);
+        // FVar IDs survive replay, but their expression nodes have indices in the receiving store.
+        m.st.clear_fvar_aliases();
+        for (&alias, &root) in &self.fvar_alias {
+            m.st.add_fvar_alias(alias, root);
+        }
         let names = &roots.names;
         let exprs = &roots.exprs;
         let levels = &roots.levels;
@@ -242,10 +247,16 @@ impl BranchContext {
         }
         m.clear_ctx_membership();
         let mut ctx_nodes: Vec<CtxNode> = Vec::with_capacity(self.ctx_nodes.len());
+        let mut custom_inst_ctxs = rustc_hash::FxHashSet::default();
         for (i, (fvar, name, prev, len, last_inst, run, jump)) in self.ctx_nodes.iter().copied().enumerate() {
             let max_root = if i == 0 {
                 0
             } else {
+                if (last_inst == Ctx(i as u32)) != m.fvars[fvar as usize].inst_class.is_some()
+                    || custom_inst_ctxs.contains(&prev.0)
+                {
+                    custom_inst_ctxs.insert(i as u32);
+                }
                 ctx_nodes[prev.0 as usize].max_root.max(m.st.fvar_root(fvar))
             };
             ctx_nodes.push(CtxNode {
@@ -260,6 +271,7 @@ impl BranchContext {
             });
         }
         m.ctx_nodes = ctx_nodes;
+        m.custom_inst_ctxs = custom_inst_ctxs;
         m.ctx_names = self
             .ctx_names
             .iter()
@@ -326,6 +338,7 @@ impl BranchContext {
             .map(|i| if m.massign[i].is_some() || m.dassign.contains_key(&(i as u32)) { ep } else { 0 })
             .collect();
         m.lassign_epoch = m.lassign.iter().map(|l| if l.is_some() { ep } else { 0 }).collect();
+        m.clear_ctx_membership();
         TermRoots {
             names: roots.names.into_iter().take(self.body_names).collect(),
             levels: roots.levels.into_iter().take(self.body_levels).collect(),

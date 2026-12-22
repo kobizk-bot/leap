@@ -286,9 +286,10 @@ impl<C: Core> Elab<C> {
     /// `@[no_expose]` when `no_expose`, the declaration modifiers otherwise empty.
     fn ds_modifiers(&mut self, no_expose: bool, partial: bool) -> Syntax {
         let attrs = if no_expose {
+            let no_expose = self.ds_q("no_expose", &[]);
             vec![self.stx(
-                r#"(Lean.Parser.Term.attributes "@[" (null (Lean.Parser.Term.attrInstance (Lean.Parser.Term.attrKind (null)) (Lean.Parser.Attr.simple `no_expose (null)))) "]")"#,
-                &[],
+                r#"(Lean.Parser.Term.attributes "@[" (null (Lean.Parser.Term.attrInstance (Lean.Parser.Term.attrKind (null)) (Lean.Parser.Attr.simple $ne (null)))) "]")"#,
+                &[("ne", One(no_expose))],
             )]
         } else {
             Vec::new()
@@ -349,8 +350,8 @@ impl<C: Core> Elab<C> {
     /// The command `set_option name value`.
     pub(super) fn ds_set_option_cmd(&mut self, name: &str, value: &str) -> Syntax {
         let k = self.k.set_option;
-        let n = self.m.n(name);
-        Syntax::node(k, vec![Syntax::atom("set_option"), Syntax::ident(n), Syntax::node(self.k.null, Vec::new()), Syntax::atom(value)])
+        let n = self.ds_q(name, &[]);
+        Syntax::node(k, vec![Syntax::atom("set_option"), n, Syntax::node(self.k.null, Vec::new()), Syntax::atom(value)])
     }
 
     /// `set_option match.ignoreUnusedAlts true in cmd`.

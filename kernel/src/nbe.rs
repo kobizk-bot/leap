@@ -6561,65 +6561,6 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Two applications differing only at binders absent from the exposed
-    /// definition and its residual type need no argument reductions.
-    fn absent_pair(&mut self, x: V, y: V) -> bool {
-        let (Val::Neutral(Head::Const(n, _, Class::Definition), sx), Val::Neutral(_, sy)) =
-            (self.view().val(x), self.view().val(y)) else {
-            return false;
-        };
-        if self.view().spine_len(sx) > 64 || self.view().spine_len(sx) != self.view().spine_len(sy)
-            || !self.same_head(x, y)
-        {
-            return false;
-        }
-        let absent = self.absent_arguments(n);
-        let mut i = 0;
-        while i < self.view().args(sx).len() {
-            if (i >= 64 || (absent >> i) & 1 == 0) && self.view().args(sx)[i] != self.view().args(sy)[i] {
-                return false;
-            }
-            i += 1;
-        }
-        true
-    }
-
-    /// Follow the single outstanding argument of equally headed applications.
-    /// A miss leaves the ordinary argument comparison available.
-    fn congruent_chain(&mut self, mut x: V, mut y: V) -> bool {
-        // Every descent goes to an older value, so the value count bounds the walk.
-        let mut fuel = self.s.vals.len();
-        while x != y {
-            if fuel == 0 {
-                return false;
-            }
-            fuel -= 1;
-            let (Val::Neutral(_, sx), Val::Neutral(_, sy)) = (self.view().val(x), self.view().val(y)) else {
-                return false;
-            };
-            if !self.same_head(x, y) || self.view().spine_len(sx) != self.view().spine_len(sy) {
-                return false;
-            }
-            let mut next = None;
-            let mut i = 0;
-            while i < self.view().args(sx).len() {
-                let a = self.view().args(sx)[i];
-                let b = self.view().args(sy)[i];
-                if a != b && !self.absent_pair(a, b) {
-                    if next.is_some() {
-                        return false;
-                    }
-                    next = Some((a, b));
-                }
-                i += 1;
-            }
-            let Some((a, b)) = next else { return true };
-            x = a;
-            y = b;
-        }
-        true
-    }
-
     /// Whether `x` and `y` are equal by structure, comparing at most `budget`
     /// pairs: known equal, or equal heads with congruent spines, closures with
     /// congruent domains and bodies, equal sorts and literals. Nothing is
@@ -6859,9 +6800,7 @@ impl<'a> Engine<'a> {
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
-            && (self.congruent(x, y, &mut budget)?
-                || (budget == 0 && !unfolded && self.probe.is_none() && self.congruent_chain(x, y))
-                || self.probe_spines(x, y)?)
+            && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
         {
             return Ok(Step::Done(true));
         }
@@ -6963,8 +6902,21 @@ impl<'a> Engine<'a> {
         }
         match (self.view().val(x), self.view().val(y)) {
             (Val::Lam(..), Val::Lam(..)) => return self.conv_lambdas(x, y).map(Step::Done),
-            (Val::Lam(..), Val::Neutral(..)) => return self.conv_eta(x, y).map(Step::Done),
-            (Val::Neutral(..), Val::Lam(..)) => return self.conv_eta(y, x).map(Step::Done),
+            // Eta for functions first; when it fails, eta for structures, as
+            // stock's `is_def_eq_core` orders `try_eta_expansion` and
+            // `try_eta_struct`.
+            (Val::Lam(..), Val::Neutral(..)) => {
+                if self.conv_eta(x, y)? {
+                    return Ok(Step::Done(true));
+                }
+                return self.conv_structure_eta(x, y).map(Step::Done);
+            }
+            (Val::Neutral(..), Val::Lam(..)) => {
+                if self.conv_eta(y, x)? {
+                    return Ok(Step::Done(true));
+                }
+                return self.conv_structure_eta(y, x).map(Step::Done);
+            }
             (Val::Nat(_), Val::Neutral(..)) => {
                 let c = self.nat_constructor(x)?;
                 return Ok(Step::Next(c, y));
@@ -7174,6 +7126,15 @@ impl<'a> Engine<'a> {
         res
     }
 
+    /// The type of a lambda's body at variable `v`, by full inference.
+    fn body_type(&mut self, lam: V, v: V) -> Result<V> {
+        let Val::Lam(_, env, body) = self.view().val(lam) else {
+            unreachable!("body_type of a non-lambda")
+        };
+        let env = self.extend(env, v);
+        self.infer(true, env, body)
+    }
+
     /// Compare two lambdas binder by binder, checking domain equality and
     /// instantiating both bodies at a fresh rigid variable.
     fn conv_lambdas(&mut self, mut x: V, mut y: V) -> Result<bool> {
@@ -7209,9 +7170,9 @@ impl<'a> Engine<'a> {
         res
     }
 
-    /// Eta: a lambda against a neutral `other`, whose function type has a
-    /// convertible domain; then the bodies at a fresh rigid variable of the
-    /// lambda's domain.
+    /// Eta: a lambda against a neutral `other`, whose function type must have
+    /// the lambda's domain, with fully inferred convertible body types and
+    /// convertible bodies.
     fn conv_eta(&mut self, lam: V, other: V) -> Result<bool> {
         let t = self.value_type(other)?;
         let t = self.whnf(t)?;
@@ -7226,12 +7187,20 @@ impl<'a> Engine<'a> {
         self.under(dl, |en, v| {
             let bl = en.apply(lam, v)?;
             let bo = en.apply(other, v)?;
+            let tl = en.body_type(lam, v)?;
+            let to = en.checked_type(bo)?;
+            if !en.conv_types(tl, to)? {
+                return Ok(false);
+            }
             en.conv(bl, bo)
         })
     }
 
-    /// Eta for structures: a constructor application `y` against any `x` of
-    /// the same structure type.
+    /// Eta for structures: a constructor application `y`, applied to at most
+    /// its parameters and fields, against any `x` of the same type. When `y`
+    /// is under-applied, `x` and `y` are both applied to fresh variables for
+    /// `y`'s remaining binders before the fields are compared
+    /// (`try_eta_struct_core`).
     fn conv_structure_eta(&mut self, x: V, y: V) -> Result<bool> {
         let Val::Neutral(Head::Const(c, _, class), sp) = self.view().val(y) else {
             return Ok(false);
@@ -7254,12 +7223,47 @@ impl<'a> Engine<'a> {
         else {
             return Ok(false);
         };
-        if !self.view().nonrec_structure(induct) || self.view().spine_len(sp) as usize != add_arity(params, fields) {
+        let arity = add_arity(params, fields);
+        let applied = self.view().spine_len(sp) as usize;
+        if !self.view().nonrec_structure(induct) || applied > arity {
             return Ok(false);
         }
         let tx = self.value_type(x)?;
         let ty = self.value_type(y)?;
         if !self.conv_types(tx, ty)? {
+            return Ok(false);
+        }
+        let saved_d = self.d;
+        let res = (|| -> Result<bool> {
+            let (mut x, mut y, mut t) = (x, y, ty);
+            for _ in applied..arity {
+                if self.depth + (self.d - saved_d) >= self.depth_limit {
+                    return Err(self.fail_depth_limit());
+                }
+                t = self.whnf(t)?;
+                if !self.view().is_pi(t) {
+                    return Ok(false);
+                }
+                let dom = self.lam_domain(t)?;
+                let v = self.fresh(self.d, dom);
+                self.d += 1;
+                x = self.apply(x, v)?;
+                y = self.apply(y, v)?;
+                t = self.instantiate(t, v)?;
+            }
+            self.conv_structure_fields(x, y, induct, params, fields)
+        })();
+        self.d = saved_d;
+        res
+    }
+
+    /// The fields of the saturated constructor application `y` against the
+    /// projections of `x`.
+    fn conv_structure_fields(&mut self, x: V, y: V, induct: Name, params: usize, fields: usize) -> Result<bool> {
+        let Val::Neutral(_, sp) = self.view().val(y) else {
+            return Ok(false);
+        };
+        if self.view().spine_len(sp) as usize != add_arity(params, fields) {
             return Ok(false);
         }
         let start = self.s.spines[sp as usize].start as usize;

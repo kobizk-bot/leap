@@ -3,9 +3,9 @@
 #![forbid(unsafe_code)]
 use super::addr::{of_sockaddr, to_sockaddr};
 use super::handles::buffers;
-use leap_sys::uv::{Req, SockAddr, UV_CONNECT, UV_EAGAIN, UV_ENOBUFS, UV_EOF, UV_SHUTDOWN, UV_WRITE, Writes, set_buf, uv_buf_t, uv_handle_t,
+use leap_sys::uv::{Req, SockAddr, UV_CONNECT, UV_EAGAIN, UV_ECANCELED, UV_ENOBUFS, UV_EOF, UV_SHUTDOWN, UV_WRITE, Writes, set_buf, uv_buf_t, uv_handle_t,
     uv_req_t, uv_stream_t};
-use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, recv_size_error, resolve_with_code, uv_error, uv_fail,
+use super::{Handle, UvHandle, UvState, except_error, except_ok, handle_ref, in_callback, new_handle, ok_value, recv_size_error, resolve_with_code, send_buf_size_error, uv_error, uv_fail,
     uv_status};
 use crate::containers::ByteArray;
 use crate::interp::{Host, R};
@@ -36,12 +36,14 @@ pub(crate) struct Socket {
     accepting: Cell<Option<SocketObj>>,
     shutdown_requested: Cell<bool>,
     listening: Cell<bool>,
+    closed: Cell<bool>,
     pending_connections: Cell<usize>,
 }
 
 impl UvState for Socket {
     const KIND: usize = K_TCP;
     fn handle(&self) -> UvHandle { self.uv }
+    fn is_closed(&self) -> bool { self.closed.get() }
 }
 
 /// Whether `cell` holds a value.
@@ -57,7 +59,11 @@ fn new_socket() -> Result<SocketObj, i32> {
     let uv = UvHandle::tcp()?;
     Ok(new_handle(Socket { uv, accept: Cell::new(None), read: Cell::new(None), shutdown: Cell::new(None), bytes: Cell::new(None),
         client: Cell::new(None), reading: Cell::new(None), accepting: Cell::new(None), shutdown_requested: Cell::new(false),
-        listening: Cell::new(false), pending_connections: Cell::new(0) }))
+        listening: Cell::new(false), closed: Cell::new(false), pending_connections: Cell::new(0) }))
+}
+
+fn closed_err() -> R<Obj> {
+    uv_fail(-libc::EBADF)
 }
 
 /// `IO.Error.otherError code details`.
@@ -92,6 +98,7 @@ crate::prim! {
     pub(crate) fn tcp_connect(rt, sock: Ref<Handle<Socket>>, addr: Ref, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         let sa = to_sockaddr(addr);
         let promise = new_promise(rt);
         let req = Req::new(UV_CONNECT, Pending { promise: promise.clone(), _socket: sock.to_owned() });
@@ -122,7 +129,11 @@ crate::prim! {
     pub(crate) fn tcp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<Any>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let data = data.downcast_elements::<ByteArray>().map_err(crate::interp::Trap)?;
+        if let Some(err) = send_buf_size_error(data.borrow()) {
+            return err;
+        }
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         let promise = new_promise(rt);
         if data.borrow().is_empty() {
             resolve_with_code(rt, promise.borrow(), 0)?;
@@ -176,6 +187,7 @@ crate::prim! {
     pub(crate) fn tcp_recv(rt, sock: Ref<Handle<Socket>>, size: u64, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         if is_set(&s.read) {
             return already();
         }
@@ -224,6 +236,7 @@ crate::prim! {
     pub(crate) fn tcp_wait_readable(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         if is_set(&s.read) {
             return already();
         }
@@ -243,7 +256,7 @@ crate::prim! {
     pub(crate) fn tcp_cancel_recv(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
-        if !is_set(&s.read) {
+        if s.closed.get() || !is_set(&s.read) {
             return unit();
         }
         s.uv.read_stop();
@@ -255,7 +268,9 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn tcp_bind(rt, sock: Ref<Handle<Socket>>, addr: Ref, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
-        uv_status(sock.state().uv.tcp_bind(&to_sockaddr(addr)))
+        let s = sock.state();
+        if s.closed.get() { return closed_err(); }
+        uv_status(s.uv.tcp_bind(&to_sockaddr(addr)))
     }
 }
 
@@ -295,6 +310,7 @@ crate::prim! {
     pub(crate) fn tcp_listen(rt, sock: Ref<Handle<Socket>>, backlog: u32, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         let r = s.uv.listen(backlog as i32, on_connection::<H>);
         if r == 0 {
             s.listening.set(true);
@@ -319,6 +335,7 @@ crate::prim! {
     pub(crate) fn tcp_accept(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         if is_set(&s.accept) {
             return parallel_accept_error();
         }
@@ -351,6 +368,7 @@ crate::prim! {
     pub(crate) fn tcp_try_accept(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         if is_set(&s.accept) {
             return parallel_accept_error();
         }
@@ -371,6 +389,7 @@ crate::prim! {
     pub(crate) fn tcp_wait_acceptable(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         if is_set(&s.accept) {
             return already();
         }
@@ -411,6 +430,7 @@ crate::prim! {
     pub(crate) fn tcp_shutdown(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
         let s = sock.state();
+        if s.closed.get() { return closed_err(); }
         if s.shutdown_requested.get() {
             return fail(other_error(libc::EALREADY, "shutdown already requested"));
         }
@@ -425,6 +445,30 @@ crate::prim! {
         ok_value(promise)
     }
 }
+crate::prim! {
+    /// `Socket.close (socket : @&) : IO Unit`.
+    pub(crate) fn tcp_close(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
+        let s = sock.state();
+        if s.closed.replace(true) {
+            return unit();
+        }
+        let read = s.read.take();
+        let bytes = s.bytes.take();
+        let reading = s.reading.take();
+        let accept = s.accept.take();
+        let client = s.client.take();
+        let accepting = s.accepting.take();
+        s.uv.close();
+        if let Some(p) = read {
+            resolve_with_code(rt, p.borrow(), UV_ECANCELED)?;
+        }
+        if let Some(p) = accept {
+            resolve_with_code(rt, p.borrow(), UV_ECANCELED)?;
+        }
+        drop((bytes, client, reading, accepting));
+        unit()
+    }
+}
 /// The `SocketAddress` of a name query's answer, or its error.
 pub(crate) fn name_of(name: Result<SockAddr, i32>) -> R<Obj> {
     match name {
@@ -435,25 +479,33 @@ pub(crate) fn name_of(name: Result<SockAddr, i32>) -> R<Obj> {
 crate::prim! {
     pub(crate) fn tcp_getpeername(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
-        name_of(sock.state().uv.tcp_peername())
+        let s = sock.state();
+        if s.closed.get() { return closed_err(); }
+        name_of(s.uv.tcp_peername())
     }
 }
 crate::prim! {
     pub(crate) fn tcp_getsockname(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
-        name_of(sock.state().uv.tcp_sockname())
+        let s = sock.state();
+        if s.closed.get() { return closed_err(); }
+        name_of(s.uv.tcp_sockname())
     }
 }
 crate::prim! {
     pub(crate) fn tcp_nodelay(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
-        uv_status(sock.state().uv.tcp_nodelay(true))
+        let s = sock.state();
+        if s.closed.get() { return closed_err(); }
+        uv_status(s.uv.tcp_nodelay(true))
     }
 }
 crate::prim! {
     /// `Socket.keepAlive (socket : @&) (enable : Int8) (delay : UInt32)`.
     pub(crate) fn tcp_keepalive(rt, sock: Ref<Handle<Socket>>, enable: u8, delay: u32, _w: Erased) -> Obj {
         rt.check_reader_side_effect()?;
-        uv_status(sock.state().uv.tcp_keepalive(enable as i8 as i32, delay))
+        let s = sock.state();
+        if s.closed.get() { return closed_err(); }
+        uv_status(s.uv.tcp_keepalive(enable as i8 as i32, delay))
     }
 }

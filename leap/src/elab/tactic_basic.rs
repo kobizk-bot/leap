@@ -1030,8 +1030,9 @@ impl<C: Core> Elab<C> {
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
             // `mkAuxLemma` under `Elab.async := false`: the kernel's verdict on a new lemma is the tactic's.
             // Check the actual queued `AuxDecl` (never `m.find`, which may return an exported axiom or provisional
-            // overlay). For a closed, safe, standalone theorem, keep the checked lemma in an owned pending tentative
-            // layer so identical publication consumes it without re-checking.
+            // overlay). For a closed, safe, standalone theorem with no un-submitted auxiliary dependencies, keep the
+            // checked lemma in an owned pending tentative layer so identical publication consumes it without re-checking;
+            // otherwise probe via `check_staged_aux` so staged auxiliary dependencies are visible without leaking.
             if self.module_aux_lemmas.len() > made {
                 let a = self.aux_decls.last().filter(|a| a.name == n)
                     .expect("new aux lemma must be queued at the end of aux_decls")
@@ -1061,12 +1062,12 @@ impl<C: Core> Elab<C> {
                 let verdict = if !a.unsafe_
                     && a.kind == super::decl::AuxKind::Thm
                     && a.kernel_replacement.is_none()
+                    && !self.has_staged_aux_dep(&c)
                 {
                     self.m.check_pending_decide(&c)
                 } else {
-                    let verdict = self.m.check_declarations(&[&c]);
-                    self.m.retract_declarations(&[n])?;
-                    verdict
+                    let limits = crate::kernel::worker::Limits::from_options(self.m.opts());
+                    self.check_staged_aux(&[&c], false, &limits)
                 };
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
@@ -1234,10 +1235,33 @@ impl<C: Core> Elab<C> {
     pub(super) fn tac_contradiction(&mut self, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
         if !self.contradiction_core(g)? {
-            return err("contradiction: failed");
+            return self.throw_tactic_ex("contradiction", g, MsgData::Text(String::new()));
         }
         goals.remove(0);
         Ok(())
+    }
+
+    /// Lean's `MVarId.closeIfDistinctFloatLits`.
+    pub(super) fn close_if_distinct_float_lits(&mut self, g: u32, h_fvar: u32, lhs: Expr, rhs: Expr) -> R<bool> {
+        if self.m.float_lit_values_eq(lhs, rhs)? != Some(false) {
+            return Ok(false);
+        }
+        let target = self.goal_type(g);
+        let eq = self.mk_eq(lhs, rhs)?;
+        let not_eq = self.mk_const_app("Not", &[], &[eq]);
+        let hne = self.decide_proof(not_eq)?;
+        let u = self.m.get_level(target)?;
+        let h = self.m.st().fvar(h_fvar);
+        let h_ty = self.m.fdecl(h_fvar).ty;
+        let h_eq = if let Some((a, l, _b, r)) = self.match_heq(h_ty)? {
+            let ua = self.m.get_level(a)?;
+            self.mk_const_app("eq_of_heq", &[ua], &[a, l, r, h])
+        } else {
+            h
+        };
+        let v = self.mk_const_app("absurd", &[u], &[eq, target, h_eq, hne]);
+        self.m.assign(g, v);
+        Ok(true)
     }
 
     /// Lean's `MVarId.contradictionCore` with the default configuration: whether `g` was closed.
@@ -1246,6 +1270,10 @@ impl<C: Core> Elab<C> {
     }
 
     pub(super) fn contradiction_with_gen_diseq(&mut self, g: u32, gen_diseq: bool) -> R<bool> {
+        self.contradiction_with_opts(g, true, true, gen_diseq)
+    }
+
+    pub(super) fn contradiction_with_opts(&mut self, g: u32, use_decide: bool, empty_type: bool, gen_diseq: bool) -> R<bool> {
         let target = self.goal_type(g);
         let u = self.m.get_level(target)?;
         if let Some(p) = self.nested_false_elim(target) {
@@ -1298,7 +1326,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : p)` with `decide p` evaluating to `false`.
-            if !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t)? {
+            if use_decide && !self.m.st_ref().has_fvar(t) && !self.m.st_ref().has_mvar(t) && self.m.is_prop(t)? {
                 let dec = self.mk_const_app("Decidable", &[], &[t]);
                 if let Ok(Some(inst)) = self.m.synth_instance(dec) {
                     let d = self.mk_const_app("Decidable.decide", &[], &[t, inst]);
@@ -1336,7 +1364,7 @@ impl<C: Core> Elab<C> {
                 return Ok(true);
             }
             // `(h : T)` for an inductive `T` without constructors or with indices.
-            if !is_eq && !is_heq && self.elim_empty_candidate(t)? {
+            if empty_type && !is_eq && !is_heq && self.elim_empty_candidate(t)? {
                 let s = self.save_elab();
                 let g2 = self.exfalso_goal(g)?;
                 let mut fuel = 16;
@@ -1351,7 +1379,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Instantiate a generalized disequality, using reflexivity only for equalities without forward dependencies.
-    fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
+    pub(super) fn process_gen_diseq(&mut self, h: Expr, ty: Expr) -> R<Option<Expr>> {
         let (args, _) = self.forall_meta_telescope(ty);
         let mut ty = ty;
         for &arg in &args {
@@ -1376,7 +1404,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `ElimEmptyInductive.elim`: `cases` on `x` leaves only goals with a field that is itself eliminated.
-    fn elim_empty_inductive(&mut self, g: u32, x: u32, fuel: &mut usize) -> R<bool> {
+    pub(super) fn elim_empty_inductive(&mut self, g: u32, x: u32, fuel: &mut usize) -> R<bool> {
         if *fuel == 0 {
             return Ok(false);
         }
@@ -1441,20 +1469,26 @@ impl<C: Core> Elab<C> {
         Ok(Some(self.mk_const_app("Nat.eq_of_beq_eq_true", &[], &[lhs, rhs, rfl])))
     }
 
-    /// Lean's `nestedFalseElim`: the proof `p` of some `False.elim p` in `e` without loose bound
-    /// variables.
+    /// Lean's `nestedFalseElim`: `Expr.find?` visits a shared subterm once, in preorder,
+    /// including partial applications. The proof must be independent of enclosing binders.
     fn nested_false_elim(&mut self, e: Expr) -> Option<Expr> {
         let fe = self.m.n("False.elim");
+        let st = self.m.st_ref();
+        let mut seen = rustc_hash::FxHashSet::default();
         let mut stack = vec![e];
         while let Some(e) = stack.pop() {
-            let (f, args) = self.m.st_ref().app_args(e);
-            if self.m.st_ref().const_name(f) == Some(fe) && args.len() == 2 && self.m.st_ref().ex.lbr(args[1]) == 0 {
-                return Some(args[1]);
-            }
-            match self.m.st_ref().get(e) {
-                E::App(f, a) => stack.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([d, b]),
-                E::Let(_, t, v, b, _) => stack.extend([t, v, b]),
+            if !seen.insert(e) { continue; }
+            match st.get(e) {
+                E::App(f, a) => {
+                    if let E::App(head, _) = st.get(f)
+                        && st.is_const_of(head, fe) && st.ex.lbr(a) == 0
+                    {
+                        return Some(a);
+                    }
+                    stack.extend([a, f]);
+                }
+                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => stack.extend([b, d]),
+                E::Let(_, t, v, b, _) => stack.extend([b, v, t]),
                 E::Proj(_, _, x) | E::MData(_, x) => stack.push(x),
                 _ => {}
             }
@@ -1494,7 +1528,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `matchNe?`: `a ≠ b` or `¬ a = b`, as `(α, a, b)`, of `t` or its weak head normal form.
-    fn match_ne(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr)>> {
+    pub(super) fn match_ne(&mut self, t: Expr) -> R<Option<(Expr, Expr, Expr)>> {
         let w = self.m.whnf(t)?;
         for e in [t, w] {
             let (f, args) = self.m.st_ref().app_args(e);
@@ -1518,7 +1552,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `isElimEmptyInductiveCandidate`: an inductive type without constructors, or with
     /// indices.
-    fn elim_empty_candidate(&mut self, t: Expr) -> R<bool> {
+    pub(super) fn elim_empty_candidate(&mut self, t: Expr) -> R<bool> {
         let t = self.m.with_transparency(T::Default, |m| m.whnf(t))?;
         let f = self.m.st_ref().app_fn(t);
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(false) };
@@ -1572,5 +1606,35 @@ impl<C: Core> Elab<C> {
         let new = self.apply_core(g, ctor)?;
         goals.splice(0..1, new);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::meta::Meta;
+
+    #[test]
+    fn nested_false_elim_uses_the_first_closed_proof() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let one = e.m.st.lv.one();
+        let fls = e.mk_const_app("False", &[], &[]);
+        let x = e.m.n("x");
+        let p = e.m.push_local(x, fls, None, BI::Default, false);
+        let q = e.m.push_local(x, fls, None, BI::Default, false);
+        let bvar = e.m.st.bvar(0);
+        let body = e.mk_const_app("False.elim", &[one], &[prop, bvar]);
+        let bound = e.m.st.pi(x, BI::Default, fls, body);
+        let left = e.mk_const_app("False.elim", &[one], &[prop, p]);
+        let right = e.mk_const_app("False.elim", &[one], &[prop, q]);
+        let both = e.mk_const_app("And", &[], &[left, right]);
+        let mut shared = bound;
+        for _ in 0..24 {
+            shared = e.mk_const_app("And", &[], &[shared, shared]);
+        }
+        let target = e.mk_const_app("And", &[], &[shared, both]);
+        assert_eq!(e.nested_false_elim(target), Some(p));
     }
 }

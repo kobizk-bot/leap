@@ -129,12 +129,14 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
     intro c; exact .convNatPred h1 h2 (fun hd => ih1 hd c) (fun hd => ih2 hd c)
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro c; exact .convProof h1 h2 (ih1 c) (ih2 c) (ih3 c) (fun hd => ih4 hd c) (fun hd => ih5 hd c)
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     intro c; exact .convEta (ih1 c) (ih2 c) h3 (ih3 c) (ih4 c) (fun hd => ih5 hd c) (fun hd => ih6 hd c)
-      h8 h9 h10 h11 h12 (ih7 c) (ih8 c) (fun hd => ih9 hd c) (fun hd => ih10 hd c)
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+      h8 h9 h10 h11 h12 (ih7 c) (ih8 c) (ih9 c) (ih10 c)
+      (fun hd => ih11 hd c) (fun hd => ih12 hd c) (fun hd => ih13 hd c) (fun hd => ih14 hd c)
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     intro c; exact .convEtaR (ih1 c) (ih2 c) h3 (ih3 c) (ih4 c) (fun hd => ih5 hd c) (fun hd => ih6 hd c)
-      h8 h9 h10 h11 h12 (ih7 c) (ih8 c) (fun hd => ih9 hd c) (fun hd => ih10 hd c)
+      h8 h9 h10 h11 h12 (ih7 c) (ih8 c) (ih9 c) (ih10 c)
+      (fun hd => ih11 hd c) (fun hd => ih12 hd c) (fun hd => ih13 hd c) (fun hd => ih14 hd c)
   | convNatL h1 _ ih => intro c; exact .convNatL h1 (ih c)
   | convNatR h1 _ ih => intro c; exact .convNatR h1 (ih c)
   | convStrL _ _ _ ih1 ih2 ih3 => intro c; exact .convStrL (ih1 c) (ih2 c) (ih3 c)
@@ -148,6 +150,11 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | etaConvFieldsNil => intro c; exact .etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
     intro c; exact .etaConvFieldsCons (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c) (ih4 c)
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro c; exact .etaConvPartial h1 h2 h3 h4 h5 (ih1 c) (ih2 c) (fun hd => ih3 hd c) (fun hd => ih4 hd c) (ih5 c)
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro c; exact .etaConvUnderStep (ih1 c) h2 (ih2 c) h4 h5 h6 h7 h8 (ih3 c) (ih4 c) (ih5 c) (ih6 c)
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 => intro c; exact .etaConvUnderDone h1 h2 h3 h4 (ih1 c)
   | spinesNil => intro c; exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 => intro c; exact .spinesApp (ih1 c) (fun hd => ih2 hd c) (fun hd => ih3 hd c)
   | spinesProof _ h2 _ ih1 ih2 => intro c; exact .spinesProof (ih1 c) h2 (ih2 c)

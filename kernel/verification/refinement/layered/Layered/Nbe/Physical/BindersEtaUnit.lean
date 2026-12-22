@@ -9,18 +9,22 @@ import SessionTheory.ListLemmas
 /-!
 # Batch E (3/4): Binders, Eta, Structure Eta, and Unit Conversion Step Proofs
 
-Proves the `Proof.Core.body` step theorems for the 12 binder/eta/unit components of `Proof.Core`:
+Proves the `Proof.Core.body` step theorems for the 15 binder/eta/unit components of `Proof.Core`:
 1. `conv_pis_loop_step` (`ConvPisLoopSpec`)
 2. `conv_pis_closure_step` (`ConvPisClosureSpec`)
 3. `conv_pis_step` (`ConvPisSpec`)
-4. `conv_lambdas_loop_step` (`ConvLambdasLoopSpec`)
+4. `body_type_step` (`BodyTypeSpec`)
+5. `conv_lambdas_loop_step` (`ConvLambdasLoopSpec`)
 6. `conv_lambdas_closure_step` (`ConvLambdasClosureSpec`)
 7. `conv_lambdas_step` (`ConvLambdasSpec`)
 8. `conv_eta_closure_step` (`ConvEtaClosureSpec`)
 9. `conv_eta_step` (`ConvEtaSpec`)
-10. `conv_structure_eta_loop_step` (`ConvStructureEtaLoopSpec`)
-11. `conv_structure_eta_step` (`ConvTypesSpec`)
-12. `conv_unit_step` (`ConvTypesSpec`)
+10. `conv_structure_fields_loop_step` (`ConvStructureFieldsLoopSpec`)
+11. `conv_structure_fields_step` (`ConvStructureFieldsSpec`)
+12. `conv_structure_eta_loop_step` (`ConvStructureEtaLoopSpec`)
+13. `conv_structure_eta_closure_step` (`ConvStructureEtaClosureSpec`)
+14. `conv_structure_eta_step` (`ConvTypesSpec`)
+15. `conv_unit_step` (`ConvTypesSpec`)
 -/
 
 set_option autoImplicit false
@@ -128,6 +132,10 @@ private theorem LocalTable.Grows.trans {L1 L2 L3 : LocalTable}
     LocalTable.Grows L1 L3 :=
   fun c i l h => h23 c i l (h12 c i l h)
 
+private theorem origin_allows_rescope {o : LocalOrigin} {Δ : Ctx} {ps sc u pa}
+    (h : o.Allows Δ) : o.Allows (Δ.rescope ps sc u pa) := by
+  cases o <;> exact h
+
 private theorem v_eq_iff_be {x y : nbe.V} {b : Bool}
     (h : nbe.V.Insts.CoreCmpPartialEqV.eq x y = ok b) : b = true ↔ x = y := by
   unfold nbe.V.Insts.CoreCmpPartialEqV.eq at h
@@ -149,6 +157,30 @@ private theorem v_ne_iff_be {x y : nbe.V} {b : Bool}
   | false =>
     have hNe : x ≠ y := fun heq => by cases hiff.mpr heq
     simp [hNe]
+
+private theorem evalOrigin_refines_join_be {W : World} {Δ : Ctx} {H : Handles}
+    {f a : nbe.V} {env1 env2 : nbe.EnvId} {body : U32}
+    (hallowF : (H.val f).Allows Δ) (hallowA : (H.val a).Allows Δ)
+    (hlamUs : UsableBy (H.val f) (H.env env1))
+    (hlamFree : HasFree W body → ∃ c, H.val f = .dependent c)
+    (henv2 : UsableBy ((H.env env1).join (H.val a)) (H.env env2)) :
+    (evalOrigin W Δ H env2 body).Refines ((H.val f).join (H.val a)) := by
+  intro Δ' hΔ'
+  have hfa := LocalOrigin.join_allows_refines hallowF hallowA
+  have hF' : (H.val f).Allows Δ' := hfa.2.1 Δ' hΔ'
+  have hA' : (H.val a).Allows Δ' := hfa.2.2 Δ' hΔ'
+  unfold evalOrigin
+  by_cases hfree : HasFree W body
+  · simp only [hfree, ↓reduceIte]
+    obtain ⟨c, hfc⟩ := hlamFree hfree
+    have hcΔ : Δ.context = c := by rw [hfc] at hallowF; exact hallowF
+    have hcΔ' : Δ'.context = c := by rw [hfc] at hF'; exact hF'
+    change Δ'.context = Δ.context
+    omega
+  · simp only [hfree, ↓reduceIte]
+    have he1A' : ((H.env env1).join (H.val a)).Allows Δ' :=
+      (LocalOrigin.join_allows_refines (hlamUs Δ' hF') hA').1
+    exact henv2 Δ' he1A'
 
 private theorem neu_spine_info_be {W G Δ} {en : nbe.Engine} {v : nbe.V} {hd : nbe.Head}
     {sp : U32} {ch : CHead} {args : List CVal}
@@ -199,6 +231,18 @@ private theorem conv_ev_mono_be {W} {L1 L2 : LocalTable} {o : LocalOrigin} {a b 
     ConversionEvidence W L2 o a b := fun Δ hcur hal => by
   have h0 := hev { Δ with locals := L1 Δ.context } (fun _ => rfl) (by cases o <;> exact hal)
   exact h0.imp (derives_lift_locals_be hL hcur) (derives_lift_locals_be hL hcur)
+
+private theorem scoped_evidence_mono_be {W G1 G2} {o1 o2 : LocalOrigin} {sc : Nat} {f : Form}
+    (hL : LocalTable.Grows G1.locals G2.locals)
+    (hS : ∀ s info, G1.scopes s = some info → G2.scopes s = some info)
+    (href : o1.Refines o2)
+    (hev : ScopedEvidence W G1 o1 sc f) :
+    ScopedEvidence W G2 o2 sc f := by
+  obtain ⟨info, hinfo, hder⟩ := hev
+  refine ⟨info, hS sc info hinfo, fun Δ hcur hp hsc hu hpa hal => ?_⟩
+  have h0 := hder { Δ with locals := G1.locals Δ.context } (fun _ => rfl) hp hsc hu hpa
+    (by have := href Δ hal; cases o1 <;> exact this)
+  exact derives_lift_locals_be hL hcur h0
 
 /-! ### 1. `conv_pis_loop` -/
 
@@ -272,6 +316,21 @@ private theorem convStructureEta_finish {W : World} {Δ : Ctx} {x tx ty : CVal}
       (fun _ => eq) (fun h => nomatch h) convFields)
   · exact .convStructEta (.etaConv (dir := false) notType decl kind nonrecFields len typeX typeY
       (fun h => nomatch h) (fun _ => eq) convFields)
+
+private theorem convStructureEtaPartial_finish {W : World} {Δ : Ctx} {x tx ty : CVal}
+    {c induct : U32} {levels : List Lvl} {args : List CVal} {cd : DeclInfo} {params fields : Usize}
+    (notType : ¬ IsTypeV x) (decl : W.decl c = some cd) (kind : cd.kind = .Constructor induct params fields)
+    (nonrecFields : NonrecStructure W induct) (len : args.length < params.val + fields.val)
+    (typeX : Derives W Δ (.vtype .io x tx))
+    (typeY : Derives W Δ (.vtype .io (.neutral (.const c levels .Constructor) args) ty))
+    (types : Derives W Δ (.conv tx ty) ∨ Derives W Δ (.conv ty tx))
+    (under : Derives W Δ (.etaConvUnder x (.neutral (.const c levels .Constructor) args) ty)) :
+    Derives W Δ (.conv x (.neutral (.const c levels .Constructor) args)) := by
+  rcases types with eq | eq
+  · exact .convStructEta (.etaConvPartial (dir := true) notType decl kind nonrecFields len typeX typeY
+      (fun _ => eq) (fun h => nomatch h) under)
+  · exact .convStructEta (.etaConvPartial (dir := false) notType decl kind nonrecFields len typeX typeY
+      (fun h => nomatch h) (fun _ => eq) under)
 
 private theorem convUnit_finish {W : World} {Δ : Ctx} {x y t ty : CVal} {i ctor : U32}
     {levels : List Lvl} {args : List CVal} {d cd : DeclInfo} {params indices cparams : Usize}
@@ -649,6 +708,51 @@ theorem conv_pis_step {W : World} {fs : Proof.Core.Functions}
   rw [heq]
   exact ⟨G', hp', hpost⟩
 
+/-! ### 4. `body_type` -/
+
+theorem body_type_step {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs) :
+    BodyTypeSpec W (Proof.Core.body_type (Proof.Core.body fs)) := by
+  unfold BodyTypeSpec
+  intro G Δ en en' lam v d b σ a r hinv hlamR hvR hlamB haB hlamA hvA h
+  rw [Proof.Core.body_type.eq_body] at h
+  core_opaque dsimp only [Proof.Core.body_type.body] at h
+  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  obtain ⟨v2, hv2, h⟩ := bind_eq_ok h
+  have hslot := view_val_slot hvw hv2
+  cases hlamR with
+  | lam hsv hrep =>
+    rw [hslot] at hsv; cases hsv
+    obtain ⟨henvUs, _, hbodyFree⟩ := hinv.closureOrigin.1 lam d _ b (.inl hslot)
+    obtain ⟨⟨env2, self1⟩, hext, h⟩ := bind_eq_ok h
+    obtain ⟨G1, hp1, hrep2, henv2Us⟩ :=
+      Inv.of_extend hinv hrep hvR (henvUs Δ hlamA) hvA hext
+    have hσB : σ.Below en.d.val := by cases hlamB; assumption
+    have hσPushB : (σ.push a).Below self1.d.val :=
+      hp1.sameD.symm ▸ CEnv.Below.push hσB haB
+    have hG1lam : G1.handles.val lam = G.handles.val lam := hp1.ghost.valOrigin (.lam hslot hrep)
+    have hG1v : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hvR
+    have hG1env1 : G1.handles.env _ = G.handles.env _ := hp1.ghost.envOrigin hrep
+    have hEnv2Allow : (G1.handles.env env2).Allows Δ :=
+      henv2Us Δ (LocalOrigin.join_allows_refines (henvUs Δ hlamA) hvA).1
+    obtain ⟨G2, hp2, hinferPost⟩ := ih.infer hp1.inv hrep2 hσPushB hEnv2Allow h
+    have hp12 := hp1.trans hp2
+    refine ⟨G2, hp12, ?_⟩
+    cases r with
+    | Err _ => receipt
+    | Ok ty =>
+      obtain ⟨τ, hτR, hτSc, hτUs, hτEv⟩ := hinferPost
+      simp only [↓reduceIte] at hτEv
+      have hevRef : (evalOrigin W Δ G1.handles env2 b).Refines ((G.handles.val lam).join (G.handles.val v)) := by
+        rw [← hG1lam, ← hG1v]
+        exact evalOrigin_refines_join_be (hG1lam.symm ▸ hlamA) (hG1v.symm ▸ hvA)
+          (by rw [hG1lam, hG1env1]; exact henvUs)
+          (by rw [hG1lam]; exact hbodyFree)
+          (by rw [hG1env1, hG1v]; exact henv2Us)
+      refine ⟨τ, hτR, fun k ⟨hlamBk, haBk⟩ => ?_, hτUs.trans hevRef, ?_⟩
+      · cases hlamBk with | lam hσBk => exact hτSc k (CEnv.Below.push hσBk haBk)
+      · exact scoped_evidence_mono_be (LocalTable.Grows.refl _) (fun _ _ h => h) hevRef hτEv
+
 /-! ### 5. `conv_lambdas_loop` -/
 
 theorem conv_lambdas_loop_step {W : World} {fs : Proof.Core.Functions}
@@ -1012,31 +1116,101 @@ theorem conv_eta_closure_step {W : World} {fs : Proof.Core.Functions}
     | Ok boV =>
       obtain ⟨bo, hboR, hboSc, hboUs, hboEv⟩ := happ2Post
       rw [hG1oth, hG1xv] at hboUs hboEv
-      have hblR2 : ReadsVal (EngineRd e2) blV bl := hblR.mono hp2.ext
-      have hG2bl : G2.handles.val blV = G1.handles.val blV := hp2.ghost.valOrigin hblR
-      have hblUsO : UsableBy o (G2.handles.val blV) := by
-        rw [hG2bl]; intro Δ' hal'
-        exact hblUs Δ' (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
-      have hboUsO : UsableBy o (G2.handles.val boV) := fun Δ' hal' =>
-        hboUs Δ' (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
-      obtain ⟨G3, hp3, hconvPost⟩ := ih.conv hp2.inv hblR2 hboR
-        (hp12.sameD.symm ▸ hblSc en.d.val ⟨hlamB, hxvB⟩)
-        (hp12.sameD.symm ▸ hboSc en.d.val ⟨hothB, hxvB⟩)
-        (hblUsO Δ hoA) (hboUsO Δ hoA) h
-      refine ⟨G3, hp12.trans hp3, ?_⟩
-      cases r with
-      | Err _ => exact hconvPost
-      | Ok bRes =>
-        intro hbRes
-        have hblEv3 : Evidence W G3.locals o (.apply (.lam d σ b) vx bl) := fun Δ' hcur hal' =>
-          (Evidence.mono_locals (LocalTable.Grows.trans hp2.ghost.locals hp3.ghost.locals) hblEv) Δ' hcur
-            (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
-        have hboEv3 : Evidence W G3.locals o (.apply (.neutral ch args) vx bo) := fun Δ' hcur hal' =>
-          (Evidence.mono_locals hp3.ghost.locals hboEv) Δ' hcur
-            (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
-        have hbodyConv3 : ConversionEvidence W G3.locals o bl bo := fun Δ' hcur hal' =>
-          hconvPost hbRes Δ' hcur (LocalOrigin.join_allows_refines (hblUsO Δ' hal') (hboUsO Δ' hal')).1
-        exact ⟨bl, bo, hblEv3, hboEv3, hbodyConv3⟩
+      have hlamR2 : ReadsVal (EngineRd e2) lam (.lam d σ b) := hlamR.mono hp12.ext
+      have hxvR2 : ReadsVal (EngineRd e2) xv vx := hxvR.mono hp12.ext
+      have hG2lam : G2.handles.val lam = G.handles.val lam := hp12.ghost.valOrigin hlamR
+      have hG2xv : G2.handles.val xv = G.handles.val xv := hp12.ghost.valOrigin hxvR
+      obtain ⟨⟨r2, e3⟩, hbt, h⟩ := bind_eq_ok h
+      obtain ⟨G3, hp3, hbtPost⟩ := ih.body_type hp2.inv hlamR2 hxvR2
+        (hp12.sameD.symm ▸ hlamB) (hp12.sameD.symm ▸ hxvB)
+        (hG2lam.symm ▸ hlamUs Δ hoA) (hG2xv.symm ▸ hxvUs Δ hoA) hbt
+      have hp13 := hp12.trans hp3
+      cases r2 with
+      | Err eErr =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G3, hp13, hbtPost⟩
+      | Ok tlV =>
+        obtain ⟨tl, htlR, htlSc, htlUs, htlEv⟩ := hbtPost
+        rw [hG2lam, hG2xv] at htlUs htlEv
+        have hboR3 : ReadsVal (EngineRd e3) boV bo := hboR.mono hp3.ext
+        have hG3bo : G3.handles.val boV = G2.handles.val boV := hp3.ghost.valOrigin hboR
+        have hboUsO : UsableBy o (G3.handles.val boV) := by
+          rw [hG3bo]; intro Δ' hal'
+          exact hboUs Δ' (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
+        obtain ⟨⟨r3, e4⟩, hchk, h⟩ := bind_eq_ok h
+        obtain ⟨G4, hp4, hchkPost⟩ := ih.checked_type hp3.inv hboR3
+          (hp13.sameD.symm ▸ hboSc en.d.val ⟨hothB, hxvB⟩) (hboUsO Δ hoA) hchk
+        have hp14 := hp13.trans hp4
+        cases r3 with
+        | Err eErr =>
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G4, hp14, hchkPost⟩
+        | Ok tbV =>
+          obtain ⟨tb, htbR, htbSc, htbUs, htbEv⟩ := hchkPost
+          have htlR4 : ReadsVal (EngineRd e4) tlV tl := htlR.mono hp4.ext
+          have hG4tl : G4.handles.val tlV = G3.handles.val tlV := hp4.ghost.valOrigin htlR
+          have htlUsO : UsableBy o (G4.handles.val tlV) := by
+            rw [hG4tl]; intro Δ' hal'
+            exact htlUs Δ' (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
+          have htbUsO : UsableBy o (G4.handles.val tbV) := htbUs.trans hboUsO
+          obtain ⟨⟨r4, e5⟩, hct, h⟩ := bind_eq_ok h
+          obtain ⟨G5, hp5, hctPost⟩ := ih.conv_types hp4.inv htlR4 htbR
+            (hp14.sameD.symm ▸ htlSc en.d.val ⟨hlamB, hxvB⟩)
+            (hp14.sameD.symm ▸ htbSc en.d.val (hboSc en.d.val ⟨hothB, hxvB⟩))
+            (htlUsO Δ hoA) (htbUsO Δ hoA) hct
+          have hp15 := hp14.trans hp5
+          cases r4 with
+          | Err eErr =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G5, hp15, hctPost⟩
+          | Ok b4 =>
+            cases b4 with
+            | false =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G5, hp15, fun hc => by cases hc⟩
+            | true =>
+              have htyConv := hctPost rfl
+              have hp25 := hp2.trans (hp3.trans (hp4.trans hp5))
+              have hp35 := hp3.trans (hp4.trans hp5)
+              have hblR5 : ReadsVal (EngineRd e5) blV bl := hblR.mono hp25.ext
+              have hboR5 : ReadsVal (EngineRd e5) boV bo := hboR.mono hp35.ext
+              have hG5bl : G5.handles.val blV = G1.handles.val blV := hp25.ghost.valOrigin hblR
+              have hG5bo : G5.handles.val boV = G2.handles.val boV := hp35.ghost.valOrigin hboR
+              have hblUsO : UsableBy o (G5.handles.val blV) := by
+                rw [hG5bl]; intro Δ' hal'
+                exact hblUs Δ' (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
+              have hboUsO5 : UsableBy o (G5.handles.val boV) := by
+                rw [hG5bo]; intro Δ' hal'
+                exact hboUs Δ' (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
+              obtain ⟨G6, hp6, hconvPost⟩ := ih.conv hp5.inv hblR5 hboR5
+                (hp15.sameD.symm ▸ hblSc en.d.val ⟨hlamB, hxvB⟩)
+                (hp15.sameD.symm ▸ hboSc en.d.val ⟨hothB, hxvB⟩)
+                (hblUsO Δ hoA) (hboUsO5 Δ hoA) h
+              refine ⟨G6, hp15.trans hp6, ?_⟩
+              cases r with
+              | Err _ => exact hconvPost
+              | Ok bRes =>
+                intro hbRes
+                have hblEv6 : Evidence W G6.locals o (.apply (.lam d σ b) vx bl) := fun Δ' hcur hal' =>
+                  (Evidence.mono_locals (LocalTable.Grows.trans hp25.ghost.locals hp6.ghost.locals) hblEv) Δ' hcur
+                    (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
+                have hboEv6 : Evidence W G6.locals o (.apply (.neutral ch args) vx bo) := fun Δ' hcur hal' =>
+                  (Evidence.mono_locals (LocalTable.Grows.trans hp35.ghost.locals hp6.ghost.locals) hboEv) Δ' hcur
+                    (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
+                have htlEv6 : ScopedEvidence W G6 o Δ.scope (.infer .full (σ.push vx) b tl) :=
+                  scoped_evidence_mono_be
+                    (LocalTable.Grows.trans hp4.ghost.locals (LocalTable.Grows.trans hp5.ghost.locals hp6.ghost.locals))
+                    (fun s info h => hp6.ghost.scopes s info (hp5.ghost.scopes s info (hp4.ghost.scopes s info h)))
+                    (fun Δ' hal' => (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1) htlEv
+                have htbEv6 : ScopedEvidence W G6 o Δ.scope (.vtype .full bo tb) :=
+                  scoped_evidence_mono_be (LocalTable.Grows.trans hp5.ghost.locals hp6.ghost.locals)
+                    (fun s info h => hp6.ghost.scopes s info (hp5.ghost.scopes s info h)) hboUsO htbEv
+                have htyConv6 : ConversionEvidence W G6.locals o tl tb := fun Δ' hcur hal' =>
+                  conv_ev_mono_be hp6.ghost.locals htyConv Δ' hcur
+                    (LocalOrigin.join_allows_refines (htlUsO Δ' hal') (htbUsO Δ' hal')).1
+                have hbodyConv6 : ConversionEvidence W G6.locals o bl bo := fun Δ' hcur hal' =>
+                  hconvPost hbRes Δ' hcur (LocalOrigin.join_allows_refines (hblUsO Δ' hal') (hboUsO5 Δ' hal')).1
+                exact ⟨bl, bo, tl, tb, hblEv6, hboEv6, htlEv6, htbEv6, htyConv6, hbodyConv6⟩
 
 /-! ### 9. `conv_eta` -/
 
@@ -1160,7 +1334,7 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
                 | Ok bRes =>
                   subst hrEq
                   intro hbRes Δ' hcur hal'
-                  obtain ⟨bl, bo, hblEv, hboEv, hbodyConv⟩ := hcallPost hbRes
+                  obtain ⟨bl, bo, tl, tb, hblEv, hboEv, htlEv, htbEv, htyConv, hbodyConv⟩ := hcallPost hbRes
                   have hG5to7 : LocalTable.Grows G5.locals G7.locals :=
                     LocalTable.Grows.trans hp6.ghost.locals hp7.ghost.locals
                   have hG2to7 : LocalTable.Grows G2.locals G7.locals :=
@@ -1179,32 +1353,65 @@ theorem conv_eta_step {W : World} {fs : Proof.Core.Functions}
                       ((hdtUs.trans hPUsOth) Δ' (huOth Δ' hal'))).1
                   have hbl' := hblEv Δ' hcur hal'
                   have hbo' := hboEv Δ' hcur hal'
+                  obtain ⟨info1, hinfo1, hder1⟩ := htlEv
+                  obtain ⟨info2, hinfo2, hder2⟩ := htbEv
+                  have hinfoEq : info1 = info2 := Option.some.inj (hinfo1.symm.trans hinfo2)
+                  subst hinfoEq
+                  have htl' : Derives W (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_)
+                      (.infer .full (σ.push (.rigidVar en.d.val dl)) b tl) :=
+                    hder1 (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_) hcur rfl rfl rfl rfl
+                      (origin_allows_rescope hal')
+                  have htb' : Derives W (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_)
+                      (.vtype .full bo tb) :=
+                    hder2 (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_) hcur rfl rfl rfl rfl
+                      (origin_allows_rescope hal')
+                  have htyC' := htyConv Δ' hcur hal'
                   have hbodyC' := hbodyConv Δ' hcur hal'
                   have hσB0 : σ.Below en.d.val := by cases hlamB; assumption
-                  rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-                  · exact .inl (.convEta (dirD := true) (dirB := true)
+                  rcases hdomC' with hD | hD <;> rcases htyC' with hT | hT <;> rcases hbodyC' with hB | hB
+                  · exact .inl (.convEta (dirD := true) (dirT := true) (dirB := true)
                       hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun _ => hB) (fun hc => by cases hc))
-                  · exact .inl (.convEta (dirD := true) (dirB := false)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := true) (dirT := true) (dirB := false)
                       hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun hc => by cases hc) (fun _ => hB))
-                  · exact .inl (.convEta (dirD := false) (dirB := true)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun hc => by cases hc) (fun _ => hB))
+                  · exact .inl (.convEta (dirD := true) (dirT := false) (dirB := true)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := true) (dirT := false) (dirB := false)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun hc => by cases hc) (fun _ => hB))
+                  · exact .inl (.convEta (dirD := false) (dirT := true) (dirB := true)
                       hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun _ => hB) (fun hc => by cases hc))
-                  · exact .inl (.convEta (dirD := false) (dirB := false)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := false) (dirT := true) (dirB := false)
                       hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun hc => by cases hc) (fun _ => hB))
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun hc => by cases hc) (fun _ => hB))
+                  · exact .inl (.convEta (dirD := false) (dirT := false) (dirB := true)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := false) (dirT := false) (dirB := false)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun hc => by cases hc) (fun _ => hB))
 
-/-! ### 10. `conv_structure_eta_loop` -/
+/-! ### 10. `conv_structure_fields_loop` -/
 
-theorem conv_structure_eta_loop_step {W : World} {fs : Proof.Core.Functions}
+theorem conv_structure_fields_loop_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
-    ConvStructureEtaLoopSpec W (Proof.Core.conv_structure_eta_loop (Proof.Core.body fs)) := by
-  unfold ConvStructureEtaLoopSpec
+    ConvStructureFieldsLoopSpec W (Proof.Core.conv_structure_fields_loop (Proof.Core.body fs)) := by
+  unfold ConvStructureFieldsLoopSpec
   intro G Δ iter en x induct params start ax yVs yargs o out
     hinv hxR haxB hle hF32 hLen hYArgs hforY hargsB hoA hxUs hyUs h
-  rw [Proof.Core.conv_structure_eta_loop.eq_body] at h
-  core_opaque dsimp only [Proof.Core.conv_structure_eta_loop.body] at h
+  rw [Proof.Core.conv_structure_fields_loop.eq_body] at h
+  core_opaque dsimp only [Proof.Core.conv_structure_fields_loop.body] at h
   obtain ⟨⟨opt, iter1⟩, hnext, h⟩ := bind_eq_ok h
   rcases range_next_usize_be hnext with ⟨rfl, hge⟩ | ⟨rfl, hStartLt, hStart1, hEnd1⟩
   · cases Result.ok_injective h
@@ -1303,7 +1510,7 @@ theorem conv_structure_eta_loop_step {W : World} {fs : Proof.Core.Functions}
           have hyUs2 : ∀ u ∈ yVs, UsableBy o (G2.handles.val u) := fun u hu => by
             obtain ⟨_, hru⟩ := forall₂_mem_reads_be hforY hu
             rw [hp12.ghost.valOrigin hru]; exact hyUs u hu
-          have hrec := ih.conv_structure_eta_loop hp12.inv (hxR.mono hp12.ext)
+          have hrec := ih.conv_structure_fields_loop hp12.inv (hxR.mono hp12.ext)
             (hp12.sameD.symm ▸ haxB) (by rw [hStart1, hEnd1]; omega) (by rw [hEnd1]; exact hF32)
             (by rw [hEnd1]; exact hLen) hYArgs2 hforY2
             (fun a' ha' => hp12.sameD.symm ▸ hargsB a' ha') hoA (hG2x.symm ▸ hxUs) hyUs2 h
@@ -1327,7 +1534,306 @@ theorem conv_structure_eta_loop_step {W : World} {fs : Proof.Core.Functions}
           · obtain ⟨G3, hp3, hfalse⟩ := hrec.2 r' en' it' bk hout
             exact ⟨G3, hp12.trans hp3, hfalse⟩
 
-/-! ### 11. `conv_structure_eta` -/
+/-! ### 11. `conv_structure_fields` -/
+
+theorem conv_structure_fields_step {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs) :
+    ConvStructureFieldsSpec W (Proof.Core.conv_structure_fields (Proof.Core.body fs)) := by
+  unfold ConvStructureFieldsSpec
+  intro G Δ en en' x y induct params fields ax ay o r hinv hxR hyR haxB hayB hoA hxUs hyUs h
+  rw [Proof.Core.conv_structure_fields.eq_body] at h
+  core_opaque dsimp only [Proof.Core.conv_structure_fields.body] at h
+  obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+  simp only [hvw, bind_ok] at h
+  obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+  have hslotY := view_val_slot hvw hv1
+  cases v1 with
+  | Neutral hd sp =>
+    obtain ⟨hY, yargs, rfl⟩ : ∃ hY yargs, ay = .neutral hY yargs := by
+      cases hyR with
+      | neutral _ _ _ => exact ⟨_, _, rfl⟩
+      | lam hsv _ | pi hsv _ | lamType hsv _ _ | sort hsv _ | nat hsv _ | str hsv | unused hsv =>
+        rw [hslotY] at hsv; cases hsv
+    obtain ⟨yVs, hyH, hforY, hyUsE, hyBel⟩ := neu_spine_info_be hinv hslotY hyR
+    obtain ⟨iLen, hiLen, h⟩ := bind_eq_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+    · rename_i hneI
+      have hEqU : i1 = i2 := by
+        by_contra hne
+        exact hneI (bne_iff_ne.mpr hne)
+      have hiLenVal : iLen.val = yVs.length := view_spine_len_spec hvw hyH hiLen
+      have hi1Val : i1.val = iLen.val := by
+        simp only [lift] at hi1; cases Result.ok_injective hi1; exact usize_cast_u32_val_be iLen
+      have hi2Val : i2.val = params.val + fields.val := add_arity_val hi2
+      have hYargsLen : yargs.length = params.val + fields.val := by
+        rw [← hforY.length_eq, ← hiLenVal, ← hi1Val, hEqU, hi2Val]
+      have hF32 : fields.val ≤ 2 ^ 32 := by
+        have hlt32 : iLen.val < 2 ^ 32 := iLen.bv.isLt
+        have hEqV : i1.val = i2.val := congrArg UScalar.val hEqU
+        omega
+      obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+      obtain ⟨spRec, hspIdx, h⟩ := bind_eq_ok h
+      obtain ⟨startU, hstartU, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      have hspGet : en.s.spines.val[sp.val]? = some spRec := by
+        have hi3V : i3.val = sp.val := by
+          simp only [lift] at hi3; cases Result.ok_injective hi3; exact usize_cast_u32_val_be sp
+        rw [← hi3V]; exact vec_index_usize_be hspIdx
+      obtain ⟨hyVsLen, hyArgsGet⟩ := spine_handles_get_be hspGet hyH
+      have hstartVal : startU.val = spRec.start.val := by
+        simp only [lift] at hstartU; cases Result.ok_injective hstartU
+        exact usize_cast_u32_val_be spRec.start
+      have hyUs1 : ∀ u ∈ yVs, UsableBy o (G.handles.val u) := fun u hu => (hyUsE u hu).trans hyUs
+      have hYArgs : ∀ j < fields.val,
+          en.s.spine_args.val[startU.val + params.val + j]? = yVs[params.val + j]? := by
+        intro j hj
+        have hspLen : spRec.len.val = params.val + fields.val := by
+          rw [← hyVsLen, hforY.length_eq, hYargsLen]
+        rw [hstartVal, Nat.add_assoc]
+        exact hyArgsGet (params.val + j) (by omega)
+      have hloop := ih.conv_structure_fields_loop hinv hxR haxB (Nat.zero_le _) hF32 hYargsLen.symm
+        hYArgs hforY (fun a ha => hyBel en.d.val hayB a ha) hoA hxUs hyUs1 hs1
+      cases s1 with
+      | inr p =>
+        rcases p with ⟨r', en'', it, bk⟩
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r' en'' it bk rfl
+        refine ⟨G4, hp4, ?_⟩
+        cases r' with
+        | Err _ => exact hferr _ rfl
+        | Ok b' => intro hb'; exact absurd (hfalse b' rfl) (by rw [hb']; decide)
+      | inl en'' =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        obtain ⟨G4, hp4, hfieldsEv⟩ := hloop.1 en'' rfl
+        exact ⟨G4, hp4, fun _ => ⟨hY, yargs, rfl, hYargsLen, by simpa using hfieldsEv⟩⟩
+  | _ =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+
+private theorem apply_neutral_rigid_inv_be {W : World} {Δ : Ctx} {h : CHead} {args : List CVal}
+    {k : Nat} {D r : CVal} (hd : Derives W Δ (.apply (.neutral h args) (.neutral (.rigid k D) []) r)) :
+    r = .neutral h (args ++ [.neutral (.rigid k D) []]) := by
+  cases hd with
+  | neutralApp _ => rfl
+  | stuckApp hs => exact hs.elim
+
+private theorem Evidence.exists_derives_be {W : World} {T : LocalTable} {origin : LocalOrigin} {f : Form}
+    {Δ : Ctx} (h : Evidence W T origin f) (hΔ : origin.Allows Δ) : ∃ Δ', Derives W Δ' f :=
+  ⟨_, h { Δ with locals := T Δ.context } (fun _ => rfl) (by cases origin <;> exact hΔ)⟩
+
+private theorem usable_join_be {o a b : LocalOrigin} (ha : UsableBy o a) (hb : UsableBy o b) :
+    UsableBy o (a.join b) := fun Δ' hal' =>
+  (LocalOrigin.join_allows_refines (ha Δ' hal') (hb Δ' hal')).1
+
+/-! ### 12. `conv_structure_eta.closure.call_mut_loop`
+
+The loop introduces one fresh variable per remaining binder of the constructor application's type, as
+many as the range `applied..params + fields` counts, bringing the type to a Π each time. A nonrecursive
+structure's constructor type has exactly `params + fields` Π binders up to weak-head normalization,
+ending in the structure type, which is not a Π: stock's `while (is_pi(s_type))` over the constructor
+application's type introduces the same `params + fields - applied` binders. A type that is not a Π
+before the range ends refuses the conversion. -/
+
+theorem conv_structure_eta_loop_step {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs) :
+    ConvStructureEtaLoopSpec W
+      (Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
+        (Proof.Core.body fs)) := by
+  unfold ConvStructureEtaLoopSpec
+  intro G Δ iter en en' saved induct params fields x y t ax vt c cus ys cd o r
+    hinv hxR hyR htR haxB hayB hvtB hcd hkind hnonrec hoA hxUs hyUs htUs h
+  rw [Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.eq_body] at h
+  core_opaque dsimp only
+    [Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.body] at h
+  obtain ⟨⟨opt, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  rcases range_next_usize_be hnext with ⟨rfl, hge⟩ | ⟨rfl, hStartLt, _, _⟩
+  · obtain ⟨G1, hp1, hpost⟩ := ih.conv_structure_fields hinv hxR hyR haxB hayB hoA hxUs hyUs h
+    refine ⟨G1, hp1.withD_self, ?_⟩
+    cases r with
+    | Err _ => exact failure_withD_be en.d hpost
+    | Ok b =>
+      intro hb
+      obtain ⟨hY, yargs, hEq, hLen, hEv⟩ := hpost hb
+      cases hEq
+      exact ⟨fun Δ' hcur hal' => .etaConvUnderDone hcd hkind hnonrec hLen (hEv Δ' hcur hal'),
+        fun _ => ⟨hLen, hEv⟩⟩
+  · obtain ⟨i4, _, h⟩ := bind_eq_ok h
+    obtain ⟨i5, _, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨⟨_, e2f⟩, hfd, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      exact ⟨G, (EnginePost.of_fail_depth_limit hinv hfd).withD_self,
+        FailureIn.of_rd_failure (en := e2f) (u := ()) (u' := ()) rfl rfl
+          (FailureIn.of_plain (fail_depth_limit_plain hfd))⟩
+    · obtain ⟨⟨r1, e1⟩, hwh, h⟩ := bind_eq_ok h
+      obtain ⟨G1, hp1, hwhPost⟩ := ih.whnf hinv htR hvtB (htUs Δ hoA) hwh
+      cases r1 with
+      | Err _ =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨G1, hp1.withD_self, failure_withD_be en.d hwhPost⟩
+      | Ok tP =>
+        obtain ⟨P, hPR, hPSc, hPUs, hPEv⟩ := hwhPost
+        have hPB : P.Below en.d.val := hPSc en.d.val hvtB
+        obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
+        obtain ⟨bPi, hbPi, h⟩ := bind_eq_ok h
+        cases bPi with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          exact ⟨G1, hp1.withD_self, fun hc => by cases hc⟩
+        | true =>
+          simp only [↓reduceIte] at h
+          have hpiP : IsPi P := (view_is_pi_spec hvw hPR hbPi).mp rfl
+          have htUsP : UsableBy o (G1.handles.val tP) := hPUs.trans htUs
+          obtain ⟨⟨r2, e2⟩, hld, h⟩ := bind_eq_ok h
+          obtain ⟨G2, hp2, hldPost⟩ := ih.lam_domain hp1.inv hPR (.inr hpiP)
+            (by rw [hp1.sameD]; exact hPB) (htUsP Δ hoA) hld
+          have hp12 := hp1.trans hp2
+          cases r2 with
+          | Err _ =>
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            exact ⟨G2, hp12.withD_self, failure_withD_be en.d hldPost⟩
+          | Ok dV =>
+            obtain ⟨D, hDR, hDSc, hDUs, hDEv⟩ := hldPost
+            have hDB : D.Below en.d.val := hDSc en.d.val hPB
+            have hDUs' : UsableBy o (G2.handles.val dV) := hDUs.trans htUsP
+            obtain ⟨⟨v1, e3⟩, hfr, h⟩ := bind_eq_ok h
+            obtain ⟨G3, hp3, hv1R, hG3v1⟩ := Inv.of_fresh hp2.inv hDR hfr
+            obtain ⟨i6, hi6, h⟩ := bind_eq_ok h
+            have hp13 := hp12.trans hp3
+            have hi6Val : i6.val = en.d.val + 1 := by
+              have h0 := next_fresh_depth_be hfr hi6 hp3.sameD
+              rw [hp12.sameD] at h0; exact h0
+            have hle : en.d.val ≤ i6.val := by omega
+            have hinv4 : Inv W G3 Δ { e3 with d := i6 } := Inv.withD hp3.inv i6
+            have hv1R4 : ReadsVal (EngineRd { e3 with d := i6 }) v1 (.rigidVar en.d.val D) := by
+              rw [withD_rd]; rw [hp12.sameD] at hv1R; exact hv1R
+            have hrvB : (CVal.rigidVar en.d.val D).Below i6.val :=
+              .neutral (.rigid (by omega) (CVal.Below.mono hle hDB)) (fun _ hm => by cases hm)
+            have hv1Us : UsableBy o (G3.handles.val v1) := by rw [hG3v1]; exact hDUs'
+            have hxR4 : ReadsVal (EngineRd { e3 with d := i6 }) x ax := hxR.mono hp13.ext
+            have hyR4 : ReadsVal (EngineRd { e3 with d := i6 }) y (.neutral (.const c cus .Constructor) ys) :=
+              hyR.mono hp13.ext
+            have hG3x : G3.handles.val x = G.handles.val x := hp13.ghost.valOrigin hxR
+            have hG3y : G3.handles.val y = G.handles.val y := hp13.ghost.valOrigin hyR
+            have hxUs3 : UsableBy o (G3.handles.val x) := by rw [hG3x]; exact hxUs
+            have hyUs3 : UsableBy o (G3.handles.val y) := by rw [hG3y]; exact hyUs
+            obtain ⟨⟨r3, e4⟩, hap1, h⟩ := bind_eq_ok h
+            obtain ⟨G4, hp4, hap1Post⟩ := ih.apply hinv4 hxR4 hv1R4 (CVal.Below.mono hle haxB) hrvB
+              (hxUs3 Δ hoA) (hv1Us Δ hoA) hap1
+            cases r3 with
+            | Err _ =>
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+              exact ⟨G4, hp13.trans_withD hp4, failure_withD_be en.d hap1Post⟩
+            | Ok xV =>
+              obtain ⟨ax', hx'R, hx'Sc, hx'Us, hx'Ev⟩ := hap1Post
+              have hG4y : G4.handles.val y = G3.handles.val y := hp4.ghost.valOrigin hyR4
+              have hG4v1 : G4.handles.val v1 = G3.handles.val v1 := hp4.ghost.valOrigin hv1R4
+              obtain ⟨⟨r4, e5⟩, hap2, h⟩ := bind_eq_ok h
+              obtain ⟨G5, hp5, hap2Post⟩ := ih.apply hp4.inv (hyR4.mono hp4.ext) (hv1R4.mono hp4.ext)
+                (by rw [hp4.sameD]; exact CVal.Below.mono hle hayB) (by rw [hp4.sameD]; exact hrvB)
+                (by rw [hG4y]; exact hyUs3 Δ hoA) (by rw [hG4v1]; exact hv1Us Δ hoA) hap2
+              have hp45 := hp4.trans hp5
+              cases r4 with
+              | Err _ =>
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                exact ⟨G5, hp13.trans_withD hp45, failure_withD_be en.d hap2Post⟩
+              | Ok yV =>
+                obtain ⟨ay', hy'R, hy'Sc, hy'Us, hy'Ev⟩ := hap2Post
+                rw [hG4y, hG4v1] at hy'Us hy'Ev
+                obtain ⟨_, hdY⟩ := Evidence.exists_derives_be hy'Ev (usable_join_be hyUs3 hv1Us Δ hoA)
+                have hay' := apply_neutral_rigid_inv_be hdY
+                subst hay'
+                have hPR5 : ReadsVal (EngineRd e5) tP P :=
+                  ((hPR.mono (hp2.trans hp3).ext).mono hp4.ext).mono hp5.ext
+                have hv1R5 : ReadsVal (EngineRd e5) v1 (.rigidVar en.d.val D) := hv1R4.mono hp45.ext
+                have hG5tP : G5.handles.val tP = G1.handles.val tP :=
+                  ((hp45.ghost.valOrigin (hPR.mono (hp2.trans hp3).ext)).trans
+                    ((hp2.trans hp3).ghost.valOrigin hPR))
+                have hG5v1 : G5.handles.val v1 = G3.handles.val v1 := hp45.ghost.valOrigin hv1R4
+                obtain ⟨⟨r5, e6⟩, hins, h⟩ := bind_eq_ok h
+                obtain ⟨G6, hp6, hinsPost⟩ := ih.instantiate hp5.inv hPR5 hpiP hv1R5
+                  (by rw [hp45.sameD]; exact CVal.Below.mono hle hPB) (by rw [hp45.sameD]; exact hrvB)
+                  (by rw [hG5tP]; exact htUsP Δ hoA) (by rw [hG5v1]; exact hv1Us Δ hoA) hins
+                have hp46 := hp45.trans hp6
+                cases r5 with
+                | Err _ =>
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                  exact ⟨G6, hp13.trans_withD hp46, failure_withD_be en.d hinsPost⟩
+                | Ok tV =>
+                  obtain ⟨vt', ht'R, ht'Sc, ht'Us, ht'Ev⟩ := hinsPost
+                  rw [hG5tP, hG5v1] at ht'Us ht'Ev
+                  have he6d : e6.d.val = i6.val := by rw [hp46.sameD]
+                  have hxV6 : ReadsVal (EngineRd e6) xV ax' := hx'R.mono (hp5.trans hp6).ext
+                  have hyV6 : ReadsVal (EngineRd e6) yV
+                      (.neutral (.const c cus .Constructor) (ys ++ [.rigidVar en.d.val D])) := hy'R.mono hp6.ext
+                  have hG6xV : G6.handles.val xV = G4.handles.val xV := (hp5.trans hp6).ghost.valOrigin hx'R
+                  have hG6yV : G6.handles.val yV = G5.handles.val yV := hp6.ghost.valOrigin hy'R
+                  have hxVUs : UsableBy o (G6.handles.val xV) := by
+                    rw [hG6xV]; exact hx'Us.trans (usable_join_be hxUs3 hv1Us)
+                  have hyVUs : UsableBy o (G6.handles.val yV) := by
+                    rw [hG6yV]; exact hy'Us.trans (usable_join_be hyUs3 hv1Us)
+                  have htVUs : UsableBy o (G6.handles.val tV) := ht'Us.trans (usable_join_be htUsP hv1Us)
+                  obtain ⟨G7, hp7, hrecPost⟩ := ih.conv_structure_eta_loop hp6.inv hxV6 hyV6 ht'R
+                    (by rw [he6d]; exact hx'Sc i6.val ⟨CVal.Below.mono hle haxB, hrvB⟩)
+                    (by rw [he6d]; exact hy'Sc i6.val ⟨CVal.Below.mono hle hayB, hrvB⟩)
+                    (by rw [he6d]; exact ht'Sc i6.val ⟨CVal.Below.mono hle hPB, hrvB⟩)
+                    hcd hkind hnonrec hoA hxVUs hyVUs htVUs h
+                  have hpAll : EnginePost W G Δ en { en' with d := en.d } G7 := by
+                    have h1 := hp13.trans_withD (hp46.trans hp7)
+                    simpa using h1
+                  refine ⟨G7, hpAll, ?_⟩
+                  cases r with
+                  | Err _ => exact failure_withD_be en.d hrecPost
+                  | Ok b =>
+                    intro hb
+                    obtain ⟨hrecEv, _⟩ := hrecPost hb
+                    refine ⟨fun Δ' hcur hal' => ?_, fun hle' => absurd hle' (by omega)⟩
+                    have hL17 : LocalTable.Grows G1.locals G7.locals :=
+                      LocalTable.Grows.trans hp2.ghost.locals (LocalTable.Grows.trans hp3.ghost.locals
+                        (LocalTable.Grows.trans hp4.ghost.locals (LocalTable.Grows.trans hp5.ghost.locals
+                          (LocalTable.Grows.trans hp6.ghost.locals hp7.ghost.locals))))
+                    have hL27 : LocalTable.Grows G2.locals G7.locals :=
+                      LocalTable.Grows.trans hp3.ghost.locals (LocalTable.Grows.trans hp4.ghost.locals
+                        (LocalTable.Grows.trans hp5.ghost.locals (LocalTable.Grows.trans hp6.ghost.locals
+                          hp7.ghost.locals)))
+                    have hL47 : LocalTable.Grows G4.locals G7.locals :=
+                      LocalTable.Grows.trans hp5.ghost.locals (LocalTable.Grows.trans hp6.ghost.locals
+                        hp7.ghost.locals)
+                    have hL57 : LocalTable.Grows G5.locals G7.locals :=
+                      LocalTable.Grows.trans hp6.ghost.locals hp7.ghost.locals
+                    exact .etaConvUnderStep
+                      ((Evidence.mono_locals hL17 hPEv) Δ' hcur (htUs Δ' hal')) hpiP
+                      ((Evidence.mono_locals hL27 hDEv) Δ' hcur (htUsP Δ' hal'))
+                      haxB hayB hvtB hPB hDB
+                      ((Evidence.mono_locals hL47 hx'Ev) Δ' hcur (usable_join_be hxUs3 hv1Us Δ' hal'))
+                      ((Evidence.mono_locals hL57 hy'Ev) Δ' hcur (usable_join_be hyUs3 hv1Us Δ' hal'))
+                      ((Evidence.mono_locals hp7.ghost.locals ht'Ev) Δ' hcur (usable_join_be htUsP hv1Us Δ' hal'))
+                      (hrecEv Δ' hcur hal')
+
+/-! ### 13. `conv_structure_eta.closure.call_mut` -/
+
+theorem conv_structure_eta_closure_step {W : World} {fs : Proof.Core.Functions}
+    (ih : CoreContract W fs) :
+    ConvStructureEtaClosureSpec W
+      (Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
+        (Proof.Core.body fs)) := by
+  unfold ConvStructureEtaClosureSpec
+  intro G Δ x y t applied arity en saved induct params fields ax vt c cus ys cd o r c' bk
+    hinv hxR hyR htR haxB hayB hvtB hcd hkind hnonrec hoA hxUs hyUs htUs h
+  rw [Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.eq_body] at h
+  core_opaque dsimp only
+    [Proof.Core.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.body] at h
+  obtain ⟨⟨r1, e1⟩, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  exact ⟨fun _ => rfl,
+    ih.conv_structure_eta_loop hinv hxR hyR htR haxB hayB hvtB hcd hkind hnonrec hoA hxUs hyUs htUs hloop⟩
+
+/-! ### 14. `conv_structure_eta` -/
 
 private theorem class_eq_opaque_true {b : Bool}
     (h : nbe.Class.Insts.CoreCmpPartialEqClass.eq .Opaque .Opaque = ok b) : b = true := by
@@ -1430,40 +1936,37 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
             cases hk : declVal.kind with
             | Constructor induct params fields =>
               rw [hk] at hcdKind h
+              obtain ⟨arity, harity, h⟩ := bind_eq_ok h
+              obtain ⟨iLen, hiLen, h⟩ := bind_eq_ok h
+              obtain ⟨applied, happlied, h⟩ := bind_eq_ok h
               obtain ⟨bNr, hbNr, h⟩ := bind_eq_ok h
               cases bNr with
               | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                 exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
               | true =>
+                simp only [↓reduceIte] at h
                 have hNonrec : NonrecStructure W induct := hinv.world.nonrecStructure vw induct hvw hbNr
-                obtain ⟨iLen, hiLen, h⟩ := bind_eq_ok h
-                obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
-                obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
                 split at h
                 · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                   exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
-                · rename_i hneI
-                  have hEqU : i1 = i2 := by
-                    by_contra hne
-                    exact hneI (bne_iff_ne.mpr hne)
+                · rename_i hgt
                   obtain ⟨cus, yargs, rfl⟩ : ∃ cus yargs, ay = .neutral (.const c cus .Constructor) yargs := by
                     cases hyR with
                     | neutral hsv hhd _ =>
                       rw [hslotY] at hsv; cases hsv; cases hhd; exact ⟨_, _, rfl⟩
                     | lam hsv _ | pi hsv _ | lamType hsv _ _ | sort hsv _ | nat hsv _ | str hsv | unused hsv =>
                       rw [hslotY] at hsv; cases hsv
-                  obtain ⟨yVs, hyH, hforY, hyUs, hyBel⟩ := neu_spine_info_be hinv hslotY hyR
+                  obtain ⟨yVs, hyH, hforY, _, _⟩ := neu_spine_info_be hinv hslotY hyR
                   have hiLenVal : iLen.val = yVs.length := view_spine_len_spec hvw hyH hiLen
-                  have hi1Val : i1.val = iLen.val := by
-                    simp only [lift] at hi1; cases Result.ok_injective hi1; exact usize_cast_u32_val_be iLen
-                  have hi2Val : i2.val = params.val + fields.val := add_arity_val hi2
-                  have hYargsLen : yargs.length = params.val + fields.val := by
-                    rw [← hforY.length_eq, ← hiLenVal, ← hi1Val, hEqU, hi2Val]
-                  have hF32 : fields.val ≤ 2 ^ 32 := by
-                    have hlt32 : iLen.val < 2 ^ 32 := iLen.bv.isLt
-                    have hEqV : i1.val = i2.val := congrArg UScalar.val hEqU
-                    omega
+                  have happliedVal : applied.val = yargs.length := by
+                    simp only [lift] at happlied; cases Result.ok_injective happlied
+                    rw [usize_cast_u32_val_be iLen, hiLenVal]
+                    exact hforY.length_eq
+                  have harityVal : arity.val = params.val + fields.val := add_arity_val harity
+                  have hleArity : applied.val ≤ arity.val :=
+                    Nat.le_of_not_lt (fun hlt => hgt (by simpa [GT.gt, UScalar.lt_equiv] using hlt))
                   obtain ⟨⟨r1, e1⟩, hvt1, h⟩ := bind_eq_ok h
                   obtain ⟨G1, hp1, hvt1Post⟩ := ih.value_type hinv hxR haxB hxA hvt1
                   cases r1 with
@@ -1505,49 +2008,27 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
                           exact ⟨G3, hp13, fun hc => by cases hc⟩
                         | true =>
                           have htyConv := hctPost rfl
-                          obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
-                          obtain ⟨spRec, hspIdx, h⟩ := bind_eq_ok h
-                          obtain ⟨startU, hstartU, h⟩ := bind_eq_ok h
-                          obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-                          have hspGet3 : e3.s.spines.val[sp.val]? = some spRec := by
-                            have hi3V : i3.val = sp.val := by
-                              simp only [lift] at hi3; cases Result.ok_injective hi3; exact usize_cast_u32_val_be sp
-                            rw [← hi3V]; exact vec_index_usize_be hspIdx
-                          obtain ⟨hyVsLen, hyArgsGet⟩ := spine_handles_get_be hspGet3 (hyH.mono hp13.ext)
-                          have hstartVal : startU.val = spRec.start.val := by
-                            simp only [lift] at hstartU; cases Result.ok_injective hstartU
-                            exact usize_cast_u32_val_be spRec.start
                           let oJoin := (G.handles.val x).join (G.handles.val y)
                           obtain ⟨hoJoinA, huX, huY⟩ := LocalOrigin.join_allows_refines hxA hyA
                           have hG3x : G3.handles.val x = G.handles.val x := hp13.ghost.valOrigin hxR
-                          have hyUs3 : ∀ u ∈ yVs, UsableBy oJoin (G3.handles.val u) := fun u hu => by
-                            obtain ⟨_, hru⟩ := forall₂_mem_reads_be hforY hu
-                            rw [hp13.ghost.valOrigin hru]; exact (hyUs u hu).trans huY
-                          have hYArgs3 : ∀ j < fields.val,
-                              e3.s.spine_args.val[startU.val + params.val + j]? = yVs[params.val + j]? := by
-                            intro j hj
-                            have hspLen : spRec.len.val = params.val + fields.val := by
-                              rw [← hyVsLen, hforY.length_eq, hYargsLen]
-                            rw [hstartVal, Nat.add_assoc]
-                            exact hyArgsGet (params.val + j) (by omega)
-                          have hloop := ih.conv_structure_eta_loop hp13.inv (hxR.mono hp13.ext)
-                            (hp13.sameD.symm ▸ haxB) (Nat.zero_le _) hF32 hYargsLen.symm
-                            hYArgs3 (hforY.imp (fun _ _ hr => hr.mono hp13.ext))
-                            (fun a ha => hp13.sameD.symm ▸ hyBel en.d.val hayB a ha)
-                            hoJoinA (hG3x.symm ▸ huX) hyUs3 hs1
-                          cases s1 with
-                          | inr p =>
-                            rcases p with ⟨r', en'', it, bk⟩
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r' en'' it bk rfl
-                            refine ⟨G4, hp13.trans hp4, ?_⟩
-                            cases r' with
-                            | Err _ => exact hferr _ rfl
-                            | Ok b' => intro hb'; exact absurd (hfalse b' rfl) (by rw [hb']; decide)
-                          | inl en'' =>
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-                            obtain ⟨G4, hp4, hfieldsEv⟩ := hloop.1 en'' rfl
-                            refine ⟨G4, hp13.trans hp4, fun _ Δ' hcur hal' => ?_⟩
+                          have hG3y : G3.handles.val y = G.handles.val y := hp13.ghost.valOrigin hyR
+                          have hG3ty : G3.handles.val tyV = G2.handles.val tyV := hp3.ghost.valOrigin htyR
+                          obtain ⟨⟨res, c2, bk⟩, hcall, h⟩ := bind_eq_ok h
+                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+                          obtain ⟨hbk, G4, hp4, hpost⟩ := ih.conv_structure_eta_c hp13.inv
+                            (hxR.mono hp13.ext) (hyR.mono hp13.ext) (htyR.mono hp3.ext)
+                            (hp13.sameD.symm ▸ haxB) (hp13.sameD.symm ▸ hayB)
+                            (hp13.sameD.symm ▸ htySc en.d.val hayB)
+                            hcdW hcdKind hNonrec hoJoinA (by rw [hG3x]; exact huX) (by rw [hG3y]; exact huY)
+                            (by rw [hG3ty]; exact htyUs.trans huY) hcall
+                          have heq : (bk c2).2.2.2.2.2.1 = c2.2.2.2.2.2.1 := hbk c2
+                          rw [heq]
+                          refine ⟨G4, hp13.trans hp4, ?_⟩
+                          cases res with
+                          | Err _ => exact hpost
+                          | Ok bRes =>
+                            intro hbRes Δ' hcur hal'
+                            obtain ⟨hunderEv, hsatEv⟩ := hpost hbRes
                             have htx' := (Evidence.mono_locals
                               (LocalTable.Grows.trans hp2.ghost.locals (LocalTable.Grows.trans hp3.ghost.locals hp4.ghost.locals)) htxEv)
                               Δ' hcur (huX Δ' hal')
@@ -1557,9 +2038,13 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
                               (LocalOrigin.join_allows_refines
                                 (hG2tx.symm ▸ htxUs Δ' (huX Δ' hal'))
                                 (htyUs Δ' (huY Δ' hal'))).1
-                            have hfields' : Derives W Δ' (.etaConvFields ax induct 0 (yargs.drop params.val)) := by
-                              simpa using hfieldsEv Δ' hcur hal'
-                            exact .inl (convStructureEta_finish hNotTyX hcdW hcdKind hNonrec hYargsLen htx' hty' htyC' hfields')
+                            by_cases hsat : arity.val ≤ applied.val
+                            · obtain ⟨hYargsLen, hfieldsEv⟩ := hsatEv hsat
+                              exact .inl (convStructureEta_finish hNotTyX hcdW hcdKind hNonrec hYargsLen
+                                htx' hty' htyC' (hfieldsEv Δ' hcur hal'))
+                            · have hlt : yargs.length < params.val + fields.val := by omega
+                              exact .inl (convStructureEtaPartial_finish hNotTyX hcdW hcdKind hNonrec hlt
+                                htx' hty' htyC' (hunderEv Δ' hcur hal'))
             | _ =>
               rw [hk] at h
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1581,7 +2066,7 @@ theorem conv_structure_eta_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
 
-/-! ### 12. `conv_unit` -/
+/-! ### 15. `conv_unit` -/
 
 theorem conv_unit_step {W : World} {fs : Proof.Core.Functions}
     (ih : CoreContract W fs) :
@@ -1766,7 +2251,7 @@ theorem conv_unit_step {W : World} {fs : Proof.Core.Functions}
 
 end Layered.Nbe.Physical
 
-/-! ### Pure-member (`MBody`) replay of the 12 binder / eta / unit members -/
+/-! ### Pure-member (`MBody`) replay of the 15 binder / eta / unit members -/
 
 namespace Layered.Nbe.Physical.PureTrial
 
@@ -1775,9 +2260,9 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 149, In i → Core pureSignature (Out i)
+  ∀ i, In i → Core pureSignature (Out i)
 
-private theorem atCursor_of_call_be {cc : Oracle} {j : Fin 149} {x : In j}
+private theorem atCursor_of_call_be {cc : Oracle} {j : _} {x : In j}
     {q rest : Cursor pureSignature} {out : Out j}
     (run : (MBody.call j x).evalWith cc (MBody.call (Out := Out) j x).entry q = ok (out, rest)) :
     atCursor (cc j) q x = ok out :=
@@ -1786,7 +2271,7 @@ private theorem atCursor_of_call_be {cc : Oracle} {j : Fin 149} {x : In j}
 private abbrev BinderTrial := core.result.Result Bool nbe.Fail × nbe.V × nbe.V × nbe.Engine
 
 private noncomputable def compareBinderDomainsBody (en : nbe.Engine) (v v' dx dy : nbe.V) (ne : Bool) :
-    MBody pureSignature (Fin 149) In Out (nbe.Engine ⊕ BinderTrial) :=
+    MBody pureSignature _ In Out (nbe.Engine ⊕ BinderTrial) :=
   if _ : ne = true then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index (en, dx, dy)).bind fun result =>
       MBody.lift (let (r, out) := result
@@ -1800,7 +2285,7 @@ private noncomputable def compareBinderDomainsBody (en : nbe.Engine) (v v' dx dy
 private theorem compareBinderDomains_post {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : Oracle} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {v v' dx dy : nbe.V} {a b : CVal}
     {origin : LocalOrigin} {ne : Bool} {q rest : Cursor pureSignature} {out : nbe.Engine ⊕ BinderTrial}
-    {body : MBody pureSignature (Fin 149) In Out (nbe.Engine ⊕ BinderTrial)}
+    {body : MBody pureSignature _ In Out (nbe.Engine ⊕ BinderTrial)}
     (pre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (convSpec : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y =>
@@ -1874,13 +2359,13 @@ private theorem comparison_false_post {W : World} {G G' : Ghost} {Δ : Ctx} {en 
   exact ⟨G', post, fun h => nomatch h⟩
 
 private noncomputable def comparePiBodiesFallback (en : nbe.Engine) (x y : nbe.V) :
-    MBody pureSignature (Fin 149) In Out BinderTrial :=
+    MBody pureSignature _ In Out BinderTrial :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index (en, x, y)).bind fun p =>
     MBody.lift (let (r, out) := p; Result.ok (r, x, y, out))
 
 private noncomputable def comparePiBodiesBody (en : nbe.Engine) (x y : nbe.V)
-    (recur : MBody pureSignature (Fin 149) In Out BinderTrial) :
-    MBody pureSignature (Fin 149) In Out BinderTrial :=
+    (recur : MBody pureSignature _ In Out BinderTrial) :
+    MBody pureSignature _ In Out BinderTrial :=
   (MBody.lift en.view).bind fun view =>
     (MBody.lift (view.is_pi x)).bind fun left =>
       if _ : left = true then
@@ -1894,7 +2379,7 @@ private noncomputable def comparePiBodiesBody (en : nbe.Engine) (x y : nbe.V)
 private theorem comparePiBodies_postP {W : World} {cl : PureClosures} {own : Option InputId}
     {cc : Oracle} {G : Ghost} {Δ : Ctx} {en outEn : nbe.Engine} {val3 val4 v' v1' : nbe.V}
     {bx by' : CVal} {origin : LocalOrigin} {r : core.result.Result Bool nbe.Fail}
-    {q rest : Cursor pureSignature} {body recur : MBody pureSignature (Fin 149) In Out BinderTrial}
+    {q rest : Cursor pureSignature} {body recur : MBody pureSignature _ In Out BinderTrial}
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
     (legal : AllReplies (LegalReply cl own) q) (inv : Inv W G Δ en)
@@ -1950,10 +2435,10 @@ private theorem comparePiBodies_postP {W : World} {cl : PureClosures} {own : Opt
       intro Δ' hcur hal'
       exact hrecPost rfl Δ' hcur (hRefBody Δ' hal')
 
-private abbrev PiBodyCall := nbe.V → nbe.V → nbe.Engine → MBody pureSignature (Fin 149) In Out BinderTrial
+private abbrev PiBodyCall := nbe.V → nbe.V → nbe.Engine → MBody pureSignature _ In Out BinderTrial
 
 private noncomputable def instantiatePiBodies (en : nbe.Engine) (v v1 fresh : nbe.V) (recur : PiBodyCall) :
-    MBody pureSignature (Fin 149) In Out BinderTrial :=
+    MBody pureSignature _ In Out BinderTrial :=
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index (en, v, fresh)).bind fun first =>
     core.result.Result.casesOn first.1
       (fun left =>
@@ -1967,7 +2452,7 @@ private theorem instantiatePiBodies_postP {W : World} {cl : PureClosures} {own :
     {cc : Oracle} {Δ : Ctx} {G G2 G3 G4 G5 : Ghost}
     {en en' e2 e3 e4 e5Base e6 : nbe.Engine} {ax ay dx dy va : CVal} {v v1 v2 v' v1' : nbe.V}
     {i : U32} {r : core.result.Result Bool nbe.Fail} {qS1 rest : Cursor pureSignature}
-    {body : MBody pureSignature (Fin 149) In Out BinderTrial} {recur : PiBodyCall}
+    {body : MBody pureSignature _ In Out BinderTrial} {recur : PiBodyCall}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
@@ -2316,7 +2801,7 @@ theorem conv_pis_loop_stepP {W : World} {cl : PureClosures} {own : Option InputI
                     exact hdxUs.trans huV
                 obtain ⟨G5, e5Base, va, hp5, he6Eq, hv2R, haxB6, hayB6, hvaB6, hv2Us, hvaCase⟩ := hSetup
                 let recur : PiBodyCall := fun x y e =>
-                  MBody.call (I := Fin 149) (In := In) (Out := Out)
+                  MBody.call (In := In) (Out := Out)
                     Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
                     (x, y, e, i)
                 have recurSpec (q : Cursor pureSignature) (legal : AllReplies (LegalReply cl own) q) : ConvPisLoopSpec W (fun x y en i₀ => atCursor (fun arg =>
@@ -2381,8 +2866,63 @@ theorem conv_pis_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
   rw [heq]
   exact ⟨G', hp', hpost⟩
 
+/-! #### 4. `body_type` -/
+
+private noncomputable abbrev bodyTypeMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.body_type.member
+
+/-- `body_type_step` over the twin's pure member. -/
+theorem body_type_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hInfer : ∀ q, AllReplies (LegalReply cl own) q →
+      InferSpec W (fun en env e c =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.index) q (en, env, e, c))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      BodyTypeSpec W (fun en lam v =>
+        atCursor (fun arg => (bodyTypeMember arg).evalWith cc (bodyTypeMember arg).entry) q (en, lam, v)) := by
+  unfold BodyTypeSpec
+  intro q hleg G Δ en en' lam v d b σ a r hinv hlamR hvR hlamB haB hlamA hvA h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [bodyTypeMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.body_type.member.eq_body] at h
+  dsimp only at h
+  obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+  obtain ⟨v2, hv2, h⟩ := bind_lift_ok h
+  have hslot := view_val_slot hvw hv2
+  cases hlamR with
+  | lam hsv hrep =>
+    rw [hslot] at hsv; cases hsv
+    obtain ⟨henvUs, _, hbodyFree⟩ := hinv.closureOrigin.1 lam d _ b (.inl hslot)
+    obtain ⟨⟨env2, self1⟩, hext, h⟩ := bind_lift_ok h
+    obtain ⟨G1, hp1, hrep2, henv2Us⟩ :=
+      Inv.of_extend hinv hrep hvR (henvUs Δ hlamA) hvA hext
+    have hσB : σ.Below en.d.val := by cases hlamB; assumption
+    have hσPushB : (σ.push a).Below self1.d.val :=
+      hp1.sameD.symm ▸ CEnv.Below.push hσB haB
+    have hG1lam : G1.handles.val lam = G.handles.val lam := hp1.ghost.valOrigin (.lam hslot hrep)
+    have hG1v : G1.handles.val v = G.handles.val v := hp1.ghost.valOrigin hvR
+    have hG1env1 : G1.handles.env _ = G.handles.env _ := hp1.ghost.envOrigin hrep
+    have hEnv2Allow : (G1.handles.env env2).Allows Δ :=
+      henv2Us Δ (LocalOrigin.join_allows_refines (henvUs Δ hlamA) hvA).1
+    obtain ⟨G2, hp2, hinferPost⟩ := hInfer q hleg hp1.inv hrep2 hσPushB hEnv2Allow (atCursor_of (MBody.evalWith_call_ok h))
+    have hp12 := hp1.trans hp2
+    refine ⟨G2, hp12, ?_⟩
+    cases r with
+    | Err _ => receipt
+    | Ok ty =>
+      obtain ⟨τ, hτR, hτSc, hτUs, hτEv⟩ := hinferPost
+      simp only [↓reduceIte] at hτEv
+      have hevRef : (evalOrigin W Δ G1.handles env2 b).Refines ((G.handles.val lam).join (G.handles.val v)) := by
+        rw [← hG1lam, ← hG1v]
+        exact evalOrigin_refines_join_be (hG1lam.symm ▸ hlamA) (hG1v.symm ▸ hvA)
+          (by rw [hG1lam, hG1env1]; exact henvUs)
+          (by rw [hG1lam]; exact hbodyFree)
+          (by rw [hG1env1, hG1v]; exact henv2Us)
+      refine ⟨τ, hτR, fun k ⟨hlamBk, haBk⟩ => ?_, hτUs.trans hevRef, ?_⟩
+      · cases hlamBk with | lam hσBk => exact hτSc k (CEnv.Below.push hσBk haBk)
+      · exact scoped_evidence_mono_be (LocalTable.Grows.refl _) (fun _ _ h => h) hevRef hτEv
+
 private noncomputable def compareLambdaBodiesBody (en : nbe.Engine) (v v1 left right : nbe.V) (i : U32) :
-    MBody pureSignature (Fin 149) In Out BinderTrial :=
+    MBody pureSignature _ In Out BinderTrial :=
   (MBody.lift en.view).bind fun view =>
     (MBody.lift (view.val left)).bind fun x =>
       (MBody.lift en.view).bind fun view =>
@@ -2393,7 +2933,7 @@ private noncomputable def compareLambdaBodiesBody (en : nbe.Engine) (v v1 left r
               | _ => Result.ok false
             | _ => Result.ok false)).bind fun bothLambdas =>
             if _ : bothLambdas = true then
-              MBody.call (I := Fin 149) (In := In) (Out := Out)
+              MBody.call (In := In) (Out := Out)
                 Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index
                 (left, right, en, i)
             else
@@ -2404,7 +2944,7 @@ private theorem compareLambdaBodies_postP {W : World} {cl : PureClosures} {own :
     {cc : Oracle} {Δ : Ctx} {G G2 G3 G4 G5 G6 G7 : Ghost}
     {en en' e2 e3 e4 e5 e6 e7 : nbe.Engine} {depth d1 d2 b1 b2 i : U32} {σ1 σ2 : CEnv}
     {v v1 v2 val3 val4 v' v1' : nbe.V} {dx dy bx by' : CVal} {r : core.result.Result Bool nbe.Fail}
-    {qA2 rest : Cursor pureSignature} {body : MBody pureSignature (Fin 149) In Out BinderTrial}
+    {qA2 rest : Cursor pureSignature} {body : MBody pureSignature _ In Out BinderTrial}
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
@@ -2547,7 +3087,7 @@ private theorem compareLambdaBodies_postP {W : World} {cl : PureClosures} {own :
         happX' happY' hdomC' hbodyC')
 
 private noncomputable def applyLambdaBodies (en : nbe.Engine) (v v1 dx : nbe.V) (i : U32) :
-    MBody pureSignature (Fin 149) In Out BinderTrial :=
+    MBody pureSignature _ In Out BinderTrial :=
   (MBody.lift (en.fresh en.d dx)).bind fun fresh =>
     (MBody.lift (lift (fresh.2.d.wrapping_add 1#u32))).bind fun depth =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index ({ fresh.2 with d := depth }, v, fresh.1)).bind fun first =>
@@ -2563,7 +3103,7 @@ private theorem applyLambdaBodies_postP {W : World} {cl : PureClosures} {own : O
     {cc : Oracle} {Δ : Ctx} {G G2 G3 G4 : Ghost} {en en' e2 e3 e4 : nbe.Engine}
     {d1 d2 b1 b2 i : U32} {σ1 σ2 : CEnv} {v v1 v' v1' val1 : nbe.V} {dx dy : CVal}
     {r : core.result.Result Bool nbe.Fail} {qS rest : Cursor pureSignature}
-    {body : MBody pureSignature (Fin 149) In Out BinderTrial}
+    {body : MBody pureSignature _ In Out BinderTrial}
     (hpre : ∀ i x q w mid, cc i x q = ok (w, mid) → ∃ front, q = front ++ mid)
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
@@ -2866,6 +3406,15 @@ theorem conv_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option Inp
     (hApply : ∀ q, AllReplies (LegalReply cl own) q →
       ApplySpec W (fun en f x =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (en, f, x)))
+    (hBodyType : ∀ q, AllReplies (LegalReply cl own) q →
+      BodyTypeSpec W (fun en lam v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.body_type.index) q (en, lam, v)))
+    (hCheckedType : ∀ q, AllReplies (LegalReply cl own) q →
+      CheckedTypeSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.checked_type.index) q (en, v)))
+    (hConvTypes : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvTypesSpec W (fun en x y =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_types.index) q (en, x, y)))
     (hConv : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y))) :
@@ -2911,31 +3460,114 @@ theorem conv_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option Inp
     | Ok boV =>
       obtain ⟨bo, hboR, hboSc, hboUs, hboEv⟩ := happ2Post
       rw [hG1oth, hG1xv] at hboUs hboEv
-      have hblR2 : ReadsVal (EngineRd e2) blV bl := hblR.mono hp2.ext
-      have hG2bl : G2.handles.val blV = G1.handles.val blV := hp2.ghost.valOrigin hblR
-      have hblUsO : UsableBy o (G2.handles.val blV) := by
-        rw [hG2bl]; intro Δ' hal'
-        exact hblUs Δ' (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
-      have hboUsO : UsableBy o (G2.handles.val boV) := fun Δ' hal' =>
-        hboUs Δ' (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
-      obtain ⟨G3, hp3, hconvPost⟩ := hConv q2 hq2 hp2.inv hblR2 hboR
-        (hp12.sameD.symm ▸ hblSc en.d.val ⟨hlamB, hxvB⟩)
-        (hp12.sameD.symm ▸ hboSc en.d.val ⟨hothB, hxvB⟩)
-        (hblUsO Δ hoA) (hboUsO Δ hoA) (atCursor_of (MBody.evalWith_call_ok h))
-      refine ⟨G3, hp12.trans hp3, ?_⟩
-      cases r with
-      | Err _ => exact hconvPost
-      | Ok bRes =>
-        intro hbRes
-        have hblEv3 : Evidence W G3.locals o (.apply (.lam d σ b) vx bl) := fun Δ' hcur hal' =>
-          (Evidence.mono_locals (LocalTable.Grows.trans hp2.ghost.locals hp3.ghost.locals) hblEv) Δ' hcur
-            (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
-        have hboEv3 : Evidence W G3.locals o (.apply (.neutral ch args) vx bo) := fun Δ' hcur hal' =>
-          (Evidence.mono_locals hp3.ghost.locals hboEv) Δ' hcur
-            (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
-        have hbodyConv3 : ConversionEvidence W G3.locals o bl bo := fun Δ' hcur hal' =>
-          hconvPost hbRes Δ' hcur (LocalOrigin.join_allows_refines (hblUsO Δ' hal') (hboUsO Δ' hal')).1
-        exact ⟨bl, bo, hblEv3, hboEv3, hbodyConv3⟩
+      have hlamR2 : ReadsVal (EngineRd e2) lam (.lam d σ b) := hlamR.mono hp12.ext
+      have hxvR2 : ReadsVal (EngineRd e2) xv vx := hxvR.mono hp12.ext
+      have hG2lam : G2.handles.val lam = G.handles.val lam := hp12.ghost.valOrigin hlamR
+      have hG2xv : G2.handles.val xv = G.handles.val xv := hp12.ghost.valOrigin hxvR
+      obtain ⟨⟨r2, e3⟩, q3, hbt, h⟩ := bind_call_ok h
+      have hq3 : AllReplies (LegalReply cl own) q3 := by
+        obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hbt
+        exact allReplies_suffix (cut ▸ hq2)
+      obtain ⟨G3, hp3, hbtPost⟩ := hBodyType q2 hq2 hp2.inv hlamR2 hxvR2
+        (hp12.sameD.symm ▸ hlamB) (hp12.sameD.symm ▸ hxvB)
+        (hG2lam.symm ▸ hlamUs Δ hoA) (hG2xv.symm ▸ hxvUs Δ hoA) (atCursor_of hbt)
+      have hp13 := hp12.trans hp3
+      cases r2 with
+      | Err eErr =>
+        obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+        exact ⟨G3, hp13, hbtPost⟩
+      | Ok tlV =>
+        obtain ⟨tl, htlR, htlSc, htlUs, htlEv⟩ := hbtPost
+        rw [hG2lam, hG2xv] at htlUs htlEv
+        have hboR3 : ReadsVal (EngineRd e3) boV bo := hboR.mono hp3.ext
+        have hG3bo : G3.handles.val boV = G2.handles.val boV := hp3.ghost.valOrigin hboR
+        have hboUsO : UsableBy o (G3.handles.val boV) := by
+          rw [hG3bo]; intro Δ' hal'
+          exact hboUs Δ' (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
+        obtain ⟨⟨r3, e4⟩, q4, hchk, h⟩ := bind_call_ok h
+        have hq4 : AllReplies (LegalReply cl own) q4 := by
+          obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hchk
+          exact allReplies_suffix (cut ▸ hq3)
+        obtain ⟨G4, hp4, hchkPost⟩ := hCheckedType q3 hq3 hp3.inv hboR3
+          (hp13.sameD.symm ▸ hboSc en.d.val ⟨hothB, hxvB⟩) (hboUsO Δ hoA) (atCursor_of hchk)
+        have hp14 := hp13.trans hp4
+        cases r3 with
+        | Err eErr =>
+          obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+          exact ⟨G4, hp14, hchkPost⟩
+        | Ok tbV =>
+          obtain ⟨tb, htbR, htbSc, htbUs, htbEv⟩ := hchkPost
+          have htlR4 : ReadsVal (EngineRd e4) tlV tl := htlR.mono hp4.ext
+          have hG4tl : G4.handles.val tlV = G3.handles.val tlV := hp4.ghost.valOrigin htlR
+          have htlUsO : UsableBy o (G4.handles.val tlV) := by
+            rw [hG4tl]; intro Δ' hal'
+            exact htlUs Δ' (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
+          have htbUsO : UsableBy o (G4.handles.val tbV) := htbUs.trans hboUsO
+          obtain ⟨⟨r4, e5⟩, q5, hct, h⟩ := bind_call_ok h
+          have hq5 : AllReplies (LegalReply cl own) q5 := by
+            obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hct
+            exact allReplies_suffix (cut ▸ hq4)
+          obtain ⟨G5, hp5, hctPost⟩ := hConvTypes q4 hq4 hp4.inv htlR4 htbR
+            (hp14.sameD.symm ▸ htlSc en.d.val ⟨hlamB, hxvB⟩)
+            (hp14.sameD.symm ▸ htbSc en.d.val (hboSc en.d.val ⟨hothB, hxvB⟩))
+            (htlUsO Δ hoA) (htbUsO Δ hoA) (atCursor_of hct)
+          have hp15 := hp14.trans hp5
+          cases r4 with
+          | Err eErr =>
+            obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+            exact ⟨G5, hp15, hctPost⟩
+          | Ok b4 =>
+            cases b4 with
+            | false =>
+              obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+              exact ⟨G5, hp15, fun hc => by cases hc⟩
+            | true =>
+              have htyConv := hctPost rfl
+              have hp25 := hp2.trans (hp3.trans (hp4.trans hp5))
+              have hp35 := hp3.trans (hp4.trans hp5)
+              have hblR5 : ReadsVal (EngineRd e5) blV bl := hblR.mono hp25.ext
+              have hboR5 : ReadsVal (EngineRd e5) boV bo := hboR.mono hp35.ext
+              have hG5bl : G5.handles.val blV = G1.handles.val blV := hp25.ghost.valOrigin hblR
+              have hG5bo : G5.handles.val boV = G2.handles.val boV := hp35.ghost.valOrigin hboR
+              have hblUsO : UsableBy o (G5.handles.val blV) := by
+                rw [hG5bl]; intro Δ' hal'
+                exact hblUs Δ' (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
+              have hboUsO5 : UsableBy o (G5.handles.val boV) := by
+                rw [hG5bo]; intro Δ' hal'
+                exact hboUs Δ' (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
+              obtain ⟨G6, hp6, hconvPost⟩ := hConv q5 hq5 hp5.inv hblR5 hboR5
+                (hp15.sameD.symm ▸ hblSc en.d.val ⟨hlamB, hxvB⟩)
+                (hp15.sameD.symm ▸ hboSc en.d.val ⟨hothB, hxvB⟩)
+                (hblUsO Δ hoA) (hboUsO5 Δ hoA) (atCursor_of (MBody.evalWith_call_ok h))
+              refine ⟨G6, hp15.trans hp6, ?_⟩
+              cases r with
+              | Err _ => exact hconvPost
+              | Ok bRes =>
+                intro hbRes
+                have hblEv6 : Evidence W G6.locals o (.apply (.lam d σ b) vx bl) := fun Δ' hcur hal' =>
+                  (Evidence.mono_locals (LocalTable.Grows.trans hp25.ghost.locals hp6.ghost.locals) hblEv) Δ' hcur
+                    (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1
+                have hboEv6 : Evidence W G6.locals o (.apply (.neutral ch args) vx bo) := fun Δ' hcur hal' =>
+                  (Evidence.mono_locals (LocalTable.Grows.trans hp35.ghost.locals hp6.ghost.locals) hboEv) Δ' hcur
+                    (LocalOrigin.join_allows_refines (hothUs Δ' hal') (hxvUs Δ' hal')).1
+                have htlEv6 : ScopedEvidence W G6 o Δ.scope (.infer .full (σ.push vx) b tl) :=
+                  scoped_evidence_mono_be
+                    (LocalTable.Grows.trans hp4.ghost.locals (LocalTable.Grows.trans hp5.ghost.locals hp6.ghost.locals))
+                    (fun s info h => hp6.ghost.scopes s info (hp5.ghost.scopes s info (hp4.ghost.scopes s info h)))
+                    (fun Δ' hal' => (LocalOrigin.join_allows_refines (hlamUs Δ' hal') (hxvUs Δ' hal')).1) htlEv
+                have htbEv6 : ScopedEvidence W G6 o Δ.scope (.vtype .full bo tb) :=
+                  scoped_evidence_mono_be (LocalTable.Grows.trans hp5.ghost.locals hp6.ghost.locals)
+                    (fun s info h => hp6.ghost.scopes s info (hp5.ghost.scopes s info h)) hboUsO htbEv
+                have htyConv6 : ConversionEvidence W G6.locals o tl tb := fun Δ' hcur hal' =>
+                  conv_ev_mono_be hp6.ghost.locals htyConv Δ' hcur
+                    (LocalOrigin.join_allows_refines (htlUsO Δ' hal') (htbUsO Δ' hal')).1
+                have hbodyConv6 : ConversionEvidence W G6.locals o bl bo := fun Δ' hcur hal' =>
+                  hconvPost hbRes Δ' hcur (LocalOrigin.join_allows_refines (hblUsO Δ' hal') (hboUsO5 Δ' hal')).1
+                exact ⟨bl, bo, tl, tb, hblEv6, hboEv6, htlEv6, htbEv6, htyConv6, hbodyConv6⟩
 
 /-! #### 9. `conv_eta` -/
 
@@ -3073,7 +3705,7 @@ theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
                 replace h := (evalWith_dite_pos (rfl : true = true)).symm.trans h
                 obtain ⟨G6, e6, xv, d1, r0, e7, _, hp6, hxvR6, hG6xv, hd1Val, hinv6d, hcall, hunderPost⟩ :=
                   under_evalWith_spec (cc := cc)
-                    (call := fun e d xv => MBody.call (I := Fin 149) (In := In) (Out := Out)
+                    (call := fun e d xv => MBody.call (In := In) (Out := Out)
                       Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFail.call_once.index
                       ((lam, other), { e with d := d }, xv))
                     hp5.inv hdlR5 h
@@ -3110,7 +3742,7 @@ theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
                 | Ok bRes =>
                   subst hrEq
                   intro hbRes Δ' hcur hal'
-                  obtain ⟨bl, bo, hblEv, hboEv, hbodyConv⟩ := hcallPost hbRes
+                  obtain ⟨bl, bo, tl, tb, hblEv, hboEv, htlEv, htbEv, htyConv, hbodyConv⟩ := hcallPost hbRes
                   have hG5to7 : LocalTable.Grows G5.locals G7.locals :=
                     LocalTable.Grows.trans hp6.ghost.locals hp7.ghost.locals
                   have hG2to7 : LocalTable.Grows G2.locals G7.locals :=
@@ -3129,29 +3761,62 @@ theorem conv_eta_stepP {W : World} {cl : PureClosures} {own : Option InputId} {c
                       ((hdtUs.trans hPUsOth) Δ' (huOth Δ' hal'))).1
                   have hbl' := hblEv Δ' hcur hal'
                   have hbo' := hboEv Δ' hcur hal'
+                  obtain ⟨info1, hinfo1, hder1⟩ := htlEv
+                  obtain ⟨info2, hinfo2, hder2⟩ := htbEv
+                  have hinfoEq : info1 = info2 := Option.some.inj (hinfo1.symm.trans hinfo2)
+                  subst hinfoEq
+                  have htl' : Derives W (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_)
+                      (.infer .full (σ.push (.rigidVar en.d.val dl)) b tl) :=
+                    hder1 (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_) hcur rfl rfl rfl rfl
+                      (origin_allows_rescope hal')
+                  have htb' : Derives W (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_)
+                      (.vtype .full bo tb) :=
+                    hder2 (Δ'.rescope info1.params Δ.scope info1.unsafe_ info1.partial_) hcur rfl rfl rfl rfl
+                      (origin_allows_rescope hal')
+                  have htyC' := htyConv Δ' hcur hal'
                   have hbodyC' := hbodyConv Δ' hcur hal'
                   have hσB0 : σ.Below en.d.val := by cases hlamB; assumption
-                  rcases hdomC' with hD | hD <;> rcases hbodyC' with hB | hB
-                  · exact .inl (.convEta (dirD := true) (dirB := true)
+                  rcases hdomC' with hD | hD <;> rcases htyC' with hT | hT <;> rcases hbodyC' with hB | hB
+                  · exact .inl (.convEta (dirD := true) (dirT := true) (dirB := true)
                       hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun _ => hB) (fun hc => by cases hc))
-                  · exact .inl (.convEta (dirD := true) (dirB := false)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := true) (dirT := true) (dirB := false)
                       hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun hc => by cases hc) (fun _ => hB))
-                  · exact .inl (.convEta (dirD := false) (dirB := true)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun hc => by cases hc) (fun _ => hB))
+                  · exact .inl (.convEta (dirD := true) (dirT := false) (dirB := true)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := true) (dirT := false) (dirB := false)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun _ => hD) (fun hc => by cases hc)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun hc => by cases hc) (fun _ => hB))
+                  · exact .inl (.convEta (dirD := false) (dirT := true) (dirB := true)
                       hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun _ => hB) (fun hc => by cases hc))
-                  · exact .inl (.convEta (dirD := false) (dirB := false)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := false) (dirT := true) (dirB := false)
                       hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
-                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' (fun hc => by cases hc) (fun _ => hB))
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun _ => hT) (fun hc => by cases hc) (fun hc => by cases hc) (fun _ => hB))
+                  · exact .inl (.convEta (dirD := false) (dirT := false) (dirB := true)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun _ => hB) (fun hc => by cases hc))
+                  · exact .inl (.convEta (dirD := false) (dirT := false) (dirB := false)
+                      hvt' hwh' hIsPiP hdl' hdt' (fun hc => by cases hc) (fun _ => hD)
+                      hσB0 hothB hPB0 hdlB0 hdtB0 hbl' hbo' htl' htb'
+                      (fun hc => by cases hc) (fun _ => hT) (fun hc => by cases hc) (fun _ => hB))
 
-/-! #### 10. `conv_structure_eta_loop` -/
+/-! #### 10. `conv_structure_fields_loop` -/
 
-private noncomputable abbrev convStructureEtaLoopMember :=
-  Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta_loop.member
+private noncomputable abbrev convStructureFieldsLoopMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields_loop.member
 
-/-- `conv_structure_eta_loop_step` over the twin's pure member. -/
-theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+/-- `conv_structure_fields_loop_step` over the twin's pure member. -/
+theorem conv_structure_fields_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
     (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
     (hProject : ∀ q, AllReplies (LegalReply cl own) q →
       ProjectSpec W (fun en v i n =>
@@ -3160,17 +3825,17 @@ theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Opt
       ConvTypesSpec W (fun en x y =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv.index) q (en, x, y)))
     (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      ConvStructureEtaLoopSpec W (fun iter en x ind p s =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta_loop.index) q (iter, en, x, ind, p, s))) :
+      ConvStructureFieldsLoopSpec W (fun iter en x ind p s =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields_loop.index) q (iter, en, x, ind, p, s))) :
     ∀ q, AllReplies (LegalReply cl own) q →
-      ConvStructureEtaLoopSpec W (fun iter en x ind p s =>
-        atCursor (fun arg => (convStructureEtaLoopMember arg).evalWith cc (convStructureEtaLoopMember arg).entry) q (iter, en, x, ind, p, s)) := by
-  unfold ConvStructureEtaLoopSpec
+      ConvStructureFieldsLoopSpec W (fun iter en x ind p s =>
+        atCursor (fun arg => (convStructureFieldsLoopMember arg).evalWith cc (convStructureFieldsLoopMember arg).entry) q (iter, en, x, ind, p, s)) := by
+  unfold ConvStructureFieldsLoopSpec
   intro q hleg G Δ iter en x induct params start ax yVs yargs o out
     hinv hxR haxB hle hF32 hLen hYArgs hforY hargsB hoA hxUs hyUs h0
   obtain ⟨rest, h⟩ := of_atCursor h0
-  dsimp only [convStructureEtaLoopMember] at h
-  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta_loop.member.eq_body] at h
+  dsimp only [convStructureFieldsLoopMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields_loop.member.eq_body] at h
   dsimp only at h
   obtain ⟨⟨opt, iter1⟩, hnext, h⟩ := bind_lift_ok h
   rcases range_next_usize_be hnext with ⟨rfl, hge⟩ | ⟨rfl, hStartLt, hStart1, hEnd1⟩
@@ -3303,7 +3968,357 @@ theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Opt
           · obtain ⟨G3, hp3, hfalse⟩ := hrec.2 r' en' it' bk hout
             exact ⟨G3, hp12.trans hp3, hfalse⟩
 
-/-! #### 11. `conv_structure_eta` -/
+/-! #### 11. `conv_structure_fields` -/
+
+private noncomputable abbrev convStructureFieldsMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields.member
+
+/-- `conv_structure_fields_step` over the twin's pure member. -/
+theorem conv_structure_fields_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureFieldsLoopSpec W (fun iter en x ind p s =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields_loop.index) q (iter, en, x, ind, p, s))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureFieldsSpec W (fun en x y ind p f =>
+        atCursor (fun arg => (convStructureFieldsMember arg).evalWith cc (convStructureFieldsMember arg).entry) q
+          (en, x, y, ind, p, f)) := by
+  unfold ConvStructureFieldsSpec
+  intro q hleg G Δ en en' x y induct params fields ax ay o r hinv hxR hyR haxB hayB hoA hxUs hyUs h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [convStructureFieldsMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields.member.eq_body] at h
+  dsimp only at h
+  obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+  obtain ⟨v1, hv1, h⟩ := bind_lift_ok h
+  have hslotY := view_val_slot hvw hv1
+  cases v1 with
+  | Neutral hd sp =>
+    obtain ⟨hY, yargs, rfl⟩ : ∃ hY yargs, ay = .neutral hY yargs := by
+      cases hyR with
+      | neutral _ _ _ => exact ⟨_, _, rfl⟩
+      | lam hsv _ | pi hsv _ | lamType hsv _ _ | sort hsv _ | nat hsv _ | str hsv | unused hsv =>
+        rw [hslotY] at hsv; cases hsv
+    obtain ⟨yVs, hyH, hforY, hyUsE, hyBel⟩ := neu_spine_info_be hinv hslotY hyR
+    obtain ⟨vw2, hvw2, h⟩ := bind_lift_ok h
+    have hvw2Eq : vw2 = vw := Result.ok_injective (hvw2.symm.trans hvw)
+    subst vw2
+    obtain ⟨iLen, hiLen, h⟩ := bind_lift_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
+    by_cases hneI : (i1 != i2) = true
+    · replace h := (evalWith_dite_pos hneI).symm.trans h
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+    · replace h := (evalWith_dite_neg hneI).symm.trans h
+      have hEqU : i1 = i2 := by
+        by_contra hne
+        exact hneI (bne_iff_ne.mpr hne)
+      have hiLenVal : iLen.val = yVs.length := view_spine_len_spec hvw hyH hiLen
+      have hi1Val : i1.val = iLen.val := by
+        simp only [lift] at hi1; cases Result.ok_injective hi1; exact usize_cast_u32_val_be iLen
+      have hi2Val : i2.val = params.val + fields.val := add_arity_val hi2
+      have hYargsLen : yargs.length = params.val + fields.val := by
+        rw [← hforY.length_eq, ← hiLenVal, ← hi1Val, hEqU, hi2Val]
+      have hF32 : fields.val ≤ 2 ^ 32 := by
+        have hlt32 : iLen.val < 2 ^ 32 := iLen.bv.isLt
+        have hEqV : i1.val = i2.val := congrArg UScalar.val hEqU
+        omega
+      obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
+      obtain ⟨spRec, hspIdx, h⟩ := bind_lift_ok h
+      obtain ⟨startU, hstartU, h⟩ := bind_lift_ok h
+      obtain ⟨s1, _, hs1, h_after_s1⟩ := bind_call_ok h
+      have hspGet : en.s.spines.val[sp.val]? = some spRec := by
+        have hi3V : i3.val = sp.val := by
+          simp only [lift] at hi3; cases Result.ok_injective hi3; exact usize_cast_u32_val_be sp
+        rw [← hi3V]; exact vec_index_usize_be hspIdx
+      obtain ⟨hyVsLen, hyArgsGet⟩ := spine_handles_get_be hspGet hyH
+      have hstartVal : startU.val = spRec.start.val := by
+        simp only [lift] at hstartU; cases Result.ok_injective hstartU
+        exact usize_cast_u32_val_be spRec.start
+      have hyUs1 : ∀ u ∈ yVs, UsableBy o (G.handles.val u) := fun u hu => (hyUsE u hu).trans hyUs
+      have hYArgs : ∀ j < fields.val,
+          en.s.spine_args.val[startU.val + params.val + j]? = yVs[params.val + j]? := by
+        intro j hj
+        have hspLen : spRec.len.val = params.val + fields.val := by
+          rw [← hyVsLen, hforY.length_eq, hYargsLen]
+        rw [hstartVal, Nat.add_assoc]
+        exact hyArgsGet (params.val + j) (by omega)
+      have hloop := hLoop q hleg hinv hxR haxB (Nat.zero_le _) hF32 hYargsLen.symm
+        hYArgs hforY (fun a ha => hyBel en.d.val hayB a ha) hoA hxUs hyUs1 (atCursor_of hs1)
+      cases s1 with
+      | inr p =>
+        rcases p with ⟨r', en'', it, bk⟩
+        obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_s1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+        obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r' en'' it bk rfl
+        refine ⟨G4, hp4, ?_⟩
+        cases r' with
+        | Err _ => exact hferr _ rfl
+        | Ok b' => intro hb'; exact absurd (hfalse b' rfl) (by rw [hb']; decide)
+      | inl en'' =>
+        obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_s1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+        obtain ⟨G4, hp4, hfieldsEv⟩ := hloop.1 en'' rfl
+        exact ⟨G4, hp4, fun _ => ⟨hY, yargs, rfl, hYargsLen, by simpa using hfieldsEv⟩⟩
+  | _ =>
+    obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+    exact ⟨G, EnginePost.refl hinv, fun hc => by cases hc⟩
+
+/-! #### 12. `conv_structure_eta.closure.call_mut_loop` -/
+
+private noncomputable abbrev convStructureEtaLoopMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member
+
+/-- `conv_structure_eta_loop_step` over the twin's pure member. -/
+theorem conv_structure_eta_loop_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hpre : ∀ i x q v mid, cc i x q = ok (v, mid) → ∃ u, q = u ++ mid)
+    (hFields : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureFieldsSpec W (fun en x y ind p f =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_fields.index) q (en, x, y, ind, p, f)))
+    (hWhnf : ∀ q, AllReplies (LegalReply cl own) q →
+      WhnfSpec W (fun en v => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.whnf.index) q (en, v)))
+    (hLamDom : ∀ q, AllReplies (LegalReply cl own) q →
+      LamDomainSpec W (fun en v =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index) q (en, v)))
+    (hApply : ∀ q, AllReplies (LegalReply cl own) q →
+      ApplySpec W (fun en f a => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.apply.index) q (en, f, a)))
+    (hInst : ∀ q, AllReplies (LegalReply cl own) q →
+      InstantiateSpec W (fun en p x =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index) q (en, p, x)))
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureEtaLoopSpec W (fun it en s ind p f x y t =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) q (it, en, s, ind, p, f, x, y, t))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureEtaLoopSpec W (fun it en s ind p f x y t =>
+        atCursor (fun arg => (convStructureEtaLoopMember arg).evalWith cc (convStructureEtaLoopMember arg).entry) q
+          (it, en, s, ind, p, f, x, y, t)) := by
+  unfold ConvStructureEtaLoopSpec
+  intro q hleg G Δ iter en en' saved induct params fields x y t ax vt c cus ys cd o r
+    hinv hxR hyR htR haxB hayB hvtB hcd hkind hnonrec hoA hxUs hyUs htUs h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [convStructureEtaLoopMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.member.eq_body] at h
+  dsimp only at h
+  obtain ⟨⟨opt, iter1⟩, hnext, h⟩ := bind_lift_ok h
+  rcases range_next_usize_be hnext with ⟨rfl, hge⟩ | ⟨rfl, hStartLt, _, _⟩
+  · obtain ⟨G1, hp1, hpost⟩ := hFields q hleg hinv hxR hyR haxB hayB hoA hxUs hyUs (atCursor_of_call_be h)
+    refine ⟨G1, hp1.withD_self, ?_⟩
+    cases r with
+    | Err _ => exact failure_withD_be en.d hpost
+    | Ok b =>
+      intro hb
+      obtain ⟨hY, yargs, hEq, hLen, hEv⟩ := hpost hb
+      cases hEq
+      exact ⟨fun Δ' hcur hal' => .etaConvUnderDone hcd hkind hnonrec hLen (hEv Δ' hcur hal'),
+        fun _ => ⟨hLen, hEv⟩⟩
+  · obtain ⟨i4, _, h⟩ := bind_lift_ok h
+    obtain ⟨i5, _, h⟩ := bind_lift_ok h
+    by_cases hdl : i5 ≥ en.depth_limit
+    · replace h := (evalWith_dite_pos hdl).symm.trans h
+      obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+      obtain ⟨⟨_, e2f⟩, hfd, h'⟩ := bind_eq_ok h'
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+      exact ⟨G, (EnginePost.of_fail_depth_limit hinv hfd).withD_self,
+        FailureIn.of_rd_failure (en := e2f) (u := ()) (u' := ()) rfl rfl
+          (FailureIn.of_plain (fail_depth_limit_plain hfd))⟩
+    · replace h := (evalWith_dite_neg hdl).symm.trans h
+      obtain ⟨⟨r1, e1⟩, q1, hwh, h⟩ := bind_call_ok h
+      have hq1 : AllReplies (LegalReply cl own) q1 := by
+        obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hwh
+        exact allReplies_suffix (cut ▸ hleg)
+      obtain ⟨G1, hp1, hwhPost⟩ := hWhnf q hleg hinv htR hvtB (htUs Δ hoA) (atCursor_of hwh)
+      cases r1 with
+      | Err _ =>
+        obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+        exact ⟨G1, hp1.withD_self, failure_withD_be en.d hwhPost⟩
+      | Ok tP =>
+        obtain ⟨P, hPR, hPSc, hPUs, hPEv⟩ := hwhPost
+        have hPB : P.Below en.d.val := hPSc en.d.val hvtB
+        obtain ⟨vw, hvw, h⟩ := bind_lift_ok h
+        obtain ⟨bPi, hbPi, h⟩ := bind_lift_ok h
+        cases bPi with
+        | false =>
+          replace h := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans h
+          obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+          exact ⟨G1, hp1.withD_self, fun hc => by cases hc⟩
+        | true =>
+          replace h := (evalWith_dite_pos (rfl : true = true)).symm.trans h
+          have hpiP : IsPi P := (view_is_pi_spec hvw hPR hbPi).mp rfl
+          have htUsP : UsableBy o (G1.handles.val tP) := hPUs.trans htUs
+          obtain ⟨⟨r2, e2⟩, q2, hld, h⟩ := bind_call_ok h
+          have hq2 : AllReplies (LegalReply cl own) q2 := by
+            obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hld
+            exact allReplies_suffix (cut ▸ hq1)
+          obtain ⟨G2, hp2, hldPost⟩ := hLamDom q1 hq1 hp1.inv hPR (.inr hpiP)
+            (by rw [hp1.sameD]; exact hPB) (htUsP Δ hoA) (atCursor_of hld)
+          have hp12 := hp1.trans hp2
+          cases r2 with
+          | Err _ =>
+            obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+            exact ⟨G2, hp12.withD_self, failure_withD_be en.d hldPost⟩
+          | Ok dV =>
+            obtain ⟨D, hDR, hDSc, hDUs, hDEv⟩ := hldPost
+            have hDB : D.Below en.d.val := hDSc en.d.val hPB
+            have hDUs' : UsableBy o (G2.handles.val dV) := hDUs.trans htUsP
+            obtain ⟨⟨v1, e3⟩, hfr, h⟩ := bind_lift_ok h
+            obtain ⟨G3, hp3, hv1R, hG3v1⟩ := Inv.of_fresh hp2.inv hDR hfr
+            obtain ⟨i6, hi6, h⟩ := bind_lift_ok h
+            have hp13 := hp12.trans hp3
+            have hi6Val : i6.val = en.d.val + 1 := by
+              have h0 := next_fresh_depth_be hfr hi6 hp3.sameD
+              rw [hp12.sameD] at h0; exact h0
+            have hle : en.d.val ≤ i6.val := by omega
+            have hinv4 : Inv W G3 Δ { e3 with d := i6 } := Inv.withD hp3.inv i6
+            have hv1R4 : ReadsVal (EngineRd { e3 with d := i6 }) v1 (.rigidVar en.d.val D) := by
+              rw [withD_rd]; rw [hp12.sameD] at hv1R; exact hv1R
+            have hrvB : (CVal.rigidVar en.d.val D).Below i6.val :=
+              .neutral (.rigid (by omega) (CVal.Below.mono hle hDB)) (fun _ hm => by cases hm)
+            have hv1Us : UsableBy o (G3.handles.val v1) := by rw [hG3v1]; exact hDUs'
+            have hxR4 : ReadsVal (EngineRd { e3 with d := i6 }) x ax := hxR.mono hp13.ext
+            have hyR4 : ReadsVal (EngineRd { e3 with d := i6 }) y (.neutral (.const c cus .Constructor) ys) :=
+              hyR.mono hp13.ext
+            have hG3x : G3.handles.val x = G.handles.val x := hp13.ghost.valOrigin hxR
+            have hG3y : G3.handles.val y = G.handles.val y := hp13.ghost.valOrigin hyR
+            have hxUs3 : UsableBy o (G3.handles.val x) := by rw [hG3x]; exact hxUs
+            have hyUs3 : UsableBy o (G3.handles.val y) := by rw [hG3y]; exact hyUs
+            obtain ⟨⟨r3, e4⟩, q3, hap1, h⟩ := bind_call_ok h
+            have hq3 : AllReplies (LegalReply cl own) q3 := by
+              obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hap1
+              exact allReplies_suffix (cut ▸ hq2)
+            obtain ⟨G4, hp4, hap1Post⟩ := hApply q2 hq2 hinv4 hxR4 hv1R4 (CVal.Below.mono hle haxB) hrvB
+              (hxUs3 Δ hoA) (hv1Us Δ hoA) (atCursor_of hap1)
+            cases r3 with
+            | Err _ =>
+              obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+              exact ⟨G4, hp13.trans_withD hp4, failure_withD_be en.d hap1Post⟩
+            | Ok xV =>
+              obtain ⟨ax', hx'R, hx'Sc, hx'Us, hx'Ev⟩ := hap1Post
+              have hG4y : G4.handles.val y = G3.handles.val y := hp4.ghost.valOrigin hyR4
+              have hG4v1 : G4.handles.val v1 = G3.handles.val v1 := hp4.ghost.valOrigin hv1R4
+              obtain ⟨⟨r4, e5⟩, q4, hap2, h⟩ := bind_call_ok h
+              have hq4 : AllReplies (LegalReply cl own) q4 := by
+                obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hap2
+                exact allReplies_suffix (cut ▸ hq3)
+              obtain ⟨G5, hp5, hap2Post⟩ := hApply q3 hq3 hp4.inv (hyR4.mono hp4.ext) (hv1R4.mono hp4.ext)
+                (by rw [hp4.sameD]; exact CVal.Below.mono hle hayB) (by rw [hp4.sameD]; exact hrvB)
+                (by rw [hG4y]; exact hyUs3 Δ hoA) (by rw [hG4v1]; exact hv1Us Δ hoA) (atCursor_of hap2)
+              have hp45 := hp4.trans hp5
+              cases r4 with
+              | Err _ =>
+                obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+                exact ⟨G5, hp13.trans_withD hp45, failure_withD_be en.d hap2Post⟩
+              | Ok yV =>
+                obtain ⟨ay', hy'R, hy'Sc, hy'Us, hy'Ev⟩ := hap2Post
+                rw [hG4y, hG4v1] at hy'Us hy'Ev
+                obtain ⟨_, hdY⟩ := Evidence.exists_derives_be hy'Ev (usable_join_be hyUs3 hv1Us Δ hoA)
+                have hay' := apply_neutral_rigid_inv_be hdY
+                subst hay'
+                have hPR5 : ReadsVal (EngineRd e5) tP P :=
+                  ((hPR.mono (hp2.trans hp3).ext).mono hp4.ext).mono hp5.ext
+                have hv1R5 : ReadsVal (EngineRd e5) v1 (.rigidVar en.d.val D) := hv1R4.mono hp45.ext
+                have hG5tP : G5.handles.val tP = G1.handles.val tP :=
+                  ((hp45.ghost.valOrigin (hPR.mono (hp2.trans hp3).ext)).trans
+                    ((hp2.trans hp3).ghost.valOrigin hPR))
+                have hG5v1 : G5.handles.val v1 = G3.handles.val v1 := hp45.ghost.valOrigin hv1R4
+                obtain ⟨⟨r5, e6⟩, q5, hins, h⟩ := bind_call_ok h
+                have hq5 : AllReplies (LegalReply cl own) q5 := by
+                  obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hins
+                  exact allReplies_suffix (cut ▸ hq4)
+                obtain ⟨G6, hp6, hinsPost⟩ := hInst q4 hq4 hp5.inv hPR5 hpiP hv1R5
+                  (by rw [hp45.sameD]; exact CVal.Below.mono hle hPB) (by rw [hp45.sameD]; exact hrvB)
+                  (by rw [hG5tP]; exact htUsP Δ hoA) (by rw [hG5v1]; exact hv1Us Δ hoA) (atCursor_of hins)
+                have hp46 := hp45.trans hp6
+                cases r5 with
+                | Err _ =>
+                  obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+                  exact ⟨G6, hp13.trans_withD hp46, failure_withD_be en.d hinsPost⟩
+                | Ok tV =>
+                  obtain ⟨vt', ht'R, ht'Sc, ht'Us, ht'Ev⟩ := hinsPost
+                  rw [hG5tP, hG5v1] at ht'Us ht'Ev
+                  have he6d : e6.d.val = i6.val := by rw [hp46.sameD]
+                  have hxV6 : ReadsVal (EngineRd e6) xV ax' := hx'R.mono (hp5.trans hp6).ext
+                  have hyV6 : ReadsVal (EngineRd e6) yV
+                      (.neutral (.const c cus .Constructor) (ys ++ [.rigidVar en.d.val D])) := hy'R.mono hp6.ext
+                  have hG6xV : G6.handles.val xV = G4.handles.val xV := (hp5.trans hp6).ghost.valOrigin hx'R
+                  have hG6yV : G6.handles.val yV = G5.handles.val yV := hp6.ghost.valOrigin hy'R
+                  have hxVUs : UsableBy o (G6.handles.val xV) := by
+                    rw [hG6xV]; exact hx'Us.trans (usable_join_be hxUs3 hv1Us)
+                  have hyVUs : UsableBy o (G6.handles.val yV) := by
+                    rw [hG6yV]; exact hy'Us.trans (usable_join_be hyUs3 hv1Us)
+                  have htVUs : UsableBy o (G6.handles.val tV) := ht'Us.trans (usable_join_be htUsP hv1Us)
+                  obtain ⟨G7, hp7, hrecPost⟩ := hLoop q5 hq5 hp6.inv hxV6 hyV6 ht'R
+                    (by rw [he6d]; exact hx'Sc i6.val ⟨CVal.Below.mono hle haxB, hrvB⟩)
+                    (by rw [he6d]; exact hy'Sc i6.val ⟨CVal.Below.mono hle hayB, hrvB⟩)
+                    (by rw [he6d]; exact ht'Sc i6.val ⟨CVal.Below.mono hle hPB, hrvB⟩)
+                    hcd hkind hnonrec hoA hxVUs hyVUs htVUs (atCursor_of_call_be h)
+                  have hpAll : EnginePost W G Δ en { en' with d := en.d } G7 := by
+                    have h1 := hp13.trans_withD (hp46.trans hp7)
+                    simpa using h1
+                  refine ⟨G7, hpAll, ?_⟩
+                  cases r with
+                  | Err _ => exact failure_withD_be en.d hrecPost
+                  | Ok b =>
+                    intro hb
+                    obtain ⟨hrecEv, _⟩ := hrecPost hb
+                    refine ⟨fun Δ' hcur hal' => ?_, fun hle' => absurd hle' (by omega)⟩
+                    have hL17 : LocalTable.Grows G1.locals G7.locals :=
+                      LocalTable.Grows.trans hp2.ghost.locals (LocalTable.Grows.trans hp3.ghost.locals
+                        (LocalTable.Grows.trans hp4.ghost.locals (LocalTable.Grows.trans hp5.ghost.locals
+                          (LocalTable.Grows.trans hp6.ghost.locals hp7.ghost.locals))))
+                    have hL27 : LocalTable.Grows G2.locals G7.locals :=
+                      LocalTable.Grows.trans hp3.ghost.locals (LocalTable.Grows.trans hp4.ghost.locals
+                        (LocalTable.Grows.trans hp5.ghost.locals (LocalTable.Grows.trans hp6.ghost.locals
+                          hp7.ghost.locals)))
+                    have hL47 : LocalTable.Grows G4.locals G7.locals :=
+                      LocalTable.Grows.trans hp5.ghost.locals (LocalTable.Grows.trans hp6.ghost.locals
+                        hp7.ghost.locals)
+                    have hL57 : LocalTable.Grows G5.locals G7.locals :=
+                      LocalTable.Grows.trans hp6.ghost.locals hp7.ghost.locals
+                    exact .etaConvUnderStep
+                      ((Evidence.mono_locals hL17 hPEv) Δ' hcur (htUs Δ' hal')) hpiP
+                      ((Evidence.mono_locals hL27 hDEv) Δ' hcur (htUsP Δ' hal'))
+                      haxB hayB hvtB hPB hDB
+                      ((Evidence.mono_locals hL47 hx'Ev) Δ' hcur (usable_join_be hxUs3 hv1Us Δ' hal'))
+                      ((Evidence.mono_locals hL57 hy'Ev) Δ' hcur (usable_join_be hyUs3 hv1Us Δ' hal'))
+                      ((Evidence.mono_locals hp7.ghost.locals ht'Ev) Δ' hcur (usable_join_be htUsP hv1Us Δ' hal'))
+                      (hrecEv Δ' hcur hal')
+
+/-! #### 13. `conv_structure_eta.closure.call_mut` -/
+
+private noncomputable abbrev convStructureEtaClosureMember :=
+  Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member
+
+/-- `conv_structure_eta_closure_step` over the twin's pure member. -/
+theorem conv_structure_eta_closure_stepP {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
+    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureEtaLoopSpec W (fun it en s ind p f x y t =>
+        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) q (it, en, s, ind, p, f, x, y, t))) :
+    ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureEtaClosureSpec W (fun c arg =>
+        atCursor (fun p => (convStructureEtaClosureMember p).evalWith cc (convStructureEtaClosureMember p).entry) q
+          (c, arg)) := by
+  unfold ConvStructureEtaClosureSpec
+  intro q hleg G Δ x y t applied arity en saved induct params fields ax vt c cus ys cd o r c' bk
+    hinv hxR hyR htR haxB hayB hvtB hcd hkind hnonrec hoA hxUs hyUs htUs h0
+  obtain ⟨rest, h⟩ := of_atCursor h0
+  dsimp only [convStructureEtaClosureMember] at h
+  rw [Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.member.eq_body] at h
+  dsimp only at h
+  obtain ⟨⟨r1, e1⟩, _, hloop, h⟩ := bind_call_ok h
+  obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+  obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+  exact ⟨fun _ => rfl,
+    hLoop q hleg hinv hxR hyR htR haxB hayB hvtB hcd hkind hnonrec hoA hxUs hyUs htUs (atCursor_of hloop)⟩
+
+/-! #### 14. `conv_structure_eta` -/
 
 private noncomputable abbrev convStructureEtaMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.member
@@ -3325,9 +4340,8 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
     (hConvTypes : ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y =>
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_types.index) q (en, x, y)))
-    (hLoop : ∀ q, AllReplies (LegalReply cl own) q →
-      ConvStructureEtaLoopSpec W (fun iter en x ind p s =>
-        atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta_loop.index) q (iter, en, x, ind, p, s))) :
+    (hClosure : ∀ q, AllReplies (LegalReply cl own) q →
+      ConvStructureEtaClosureSpec W (fun c arg => atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) q (c, arg))) :
     ∀ q, AllReplies (LegalReply cl own) q →
       ConvTypesSpec W (fun en x y =>
         atCursor (fun arg => (convStructureEtaMember arg).evalWith cc (convStructureEtaMember arg).entry) q (en, x, y)) := by
@@ -3399,9 +4413,15 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
             cases kind with
             | Constructor induct params fields =>
               rw [hk] at hcdKind
+              obtain ⟨arity, harity, h⟩ := bind_lift_ok h
               obtain ⟨vw2, hvw2, h⟩ := bind_lift_ok h
               have hvw2Eq : vw2 = vw := Result.ok_injective (hvw2.symm.trans hvw)
               subst vw2
+              obtain ⟨iLen, hiLen, h⟩ := bind_lift_ok h
+              obtain ⟨applied, happlied, h⟩ := bind_lift_ok h
+              obtain ⟨vw3, hvw3, h⟩ := bind_lift_ok h
+              have hvw3Eq : vw3 = vw := Result.ok_injective (hvw3.symm.trans hvw)
+              subst vw3
               obtain ⟨bNr, qNr, hbNrB, h⟩ := bind_body_ok h
               have hqNr : AllReplies (LegalReply cl own) qNr := by
                 obtain ⟨u, cut⟩ := body_prefix _ _ hbNrB
@@ -3409,39 +4429,30 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
               have hbNr := hNonrecSrc qD vw induct hinv hvw hqD _ _ hbNrB
               cases bNr with
               | false =>
+                replace h := (evalWith_dite_neg (by decide : ¬ (false = true))).symm.trans h
                 exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1
               | true =>
+                replace h := (evalWith_dite_pos (rfl : true = true)).symm.trans h
                 have hNonrec : NonrecStructure W induct := hinv.world.nonrecStructure vw induct hvw hbNr
-                obtain ⟨vw3, hvw3, h⟩ := bind_lift_ok h
-                have hvw3Eq : vw3 = vw := Result.ok_injective (hvw3.symm.trans hvw)
-                subst vw3
-                obtain ⟨iLen, hiLen, h⟩ := bind_lift_ok h
-                obtain ⟨i1, hi1, h⟩ := bind_lift_ok h
-                obtain ⟨i2, hi2, h⟩ := bind_lift_ok h
-                by_cases hneI : (i1 != i2) = true
-                · replace h := (evalWith_dite_pos hneI).symm.trans h
+                by_cases hgt : applied > arity
+                · replace h := (evalWith_dite_pos hgt).symm.trans h
                   exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1
-                · replace h := (evalWith_dite_neg hneI).symm.trans h
-                  have hEqU : i1 = i2 := by
-                    by_contra hne
-                    exact hneI (bne_iff_ne.mpr hne)
+                · replace h := (evalWith_dite_neg hgt).symm.trans h
                   obtain ⟨cus, yargs, rfl⟩ : ∃ cus yargs, ay = .neutral (.const c cus .Constructor) yargs := by
                     cases hyR with
                     | neutral hsv hhd _ =>
                       rw [hslotY] at hsv; cases hsv; cases hhd; exact ⟨_, _, rfl⟩
                     | lam hsv _ | pi hsv _ | lamType hsv _ _ | sort hsv _ | nat hsv _ | str hsv | unused hsv =>
                       rw [hslotY] at hsv; cases hsv
-                  obtain ⟨yVs, hyH, hforY, hyUs, hyBel⟩ := neu_spine_info_be hinv hslotY hyR
+                  obtain ⟨yVs, hyH, hforY, _, _⟩ := neu_spine_info_be hinv hslotY hyR
                   have hiLenVal : iLen.val = yVs.length := view_spine_len_spec hvw hyH hiLen
-                  have hi1Val : i1.val = iLen.val := by
-                    simp only [lift] at hi1; cases Result.ok_injective hi1; exact usize_cast_u32_val_be iLen
-                  have hi2Val : i2.val = params.val + fields.val := add_arity_val hi2
-                  have hYargsLen : yargs.length = params.val + fields.val := by
-                    rw [← hforY.length_eq, ← hiLenVal, ← hi1Val, hEqU, hi2Val]
-                  have hF32 : fields.val ≤ 2 ^ 32 := by
-                    have hlt32 : iLen.val < 2 ^ 32 := iLen.bv.isLt
-                    have hEqV : i1.val = i2.val := congrArg UScalar.val hEqU
-                    omega
+                  have happliedVal : applied.val = yargs.length := by
+                    simp only [lift] at happlied; cases Result.ok_injective happlied
+                    rw [usize_cast_u32_val_be iLen, hiLenVal]
+                    exact hforY.length_eq
+                  have harityVal : arity.val = params.val + fields.val := add_arity_val harity
+                  have hleArity : applied.val ≤ arity.val :=
+                    Nat.le_of_not_lt (fun hlt => hgt (by simpa [GT.gt, UScalar.lt_equiv] using hlt))
                   obtain ⟨⟨r1, e1⟩, q1, hvt1, h⟩ := bind_call_ok h
                   have hq1 : AllReplies (LegalReply cl own) q1 := by
                     obtain ⟨u, cut⟩ := hpre _ _ _ _ _ hvt1
@@ -3496,51 +4507,28 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
                           exact ⟨G3, hp13, fun hc => by cases hc⟩
                         | true =>
                           have htyConv := hctPost rfl
-                          obtain ⟨i3, hi3, h⟩ := bind_lift_ok h
-                          obtain ⟨spRec, hspIdx, h⟩ := bind_lift_ok h
-                          obtain ⟨startU, hstartU, h⟩ := bind_lift_ok h
-                          obtain ⟨s1, _, hs1, h_after_s1⟩ := bind_call_ok h
-                          have hspGet3 : e3.s.spines.val[sp.val]? = some spRec := by
-                            have hi3V : i3.val = sp.val := by
-                              simp only [lift] at hi3; cases Result.ok_injective hi3; exact usize_cast_u32_val_be sp
-                            rw [← hi3V]; exact vec_index_usize_be hspIdx
-                          obtain ⟨hyVsLen, hyArgsGet⟩ := spine_handles_get_be hspGet3 (hyH.mono hp13.ext)
-                          have hstartVal : startU.val = spRec.start.val := by
-                            simp only [lift] at hstartU; cases Result.ok_injective hstartU
-                            exact usize_cast_u32_val_be spRec.start
                           let oJoin := (G.handles.val x).join (G.handles.val y)
                           obtain ⟨hoJoinA, huX, huY⟩ := LocalOrigin.join_allows_refines hxA hyA
                           have hG3x : G3.handles.val x = G.handles.val x := hp13.ghost.valOrigin hxR
-                          have hyUs3 : ∀ u ∈ yVs, UsableBy oJoin (G3.handles.val u) := fun u hu => by
-                            obtain ⟨_, hru⟩ := forall₂_mem_reads_be hforY hu
-                            rw [hp13.ghost.valOrigin hru]; exact (hyUs u hu).trans huY
-                          have hYArgs3 : ∀ j < fields.val,
-                              e3.s.spine_args.val[startU.val + params.val + j]? = yVs[params.val + j]? := by
-                            intro j hj
-                            have hspLen : spRec.len.val = params.val + fields.val := by
-                              rw [← hyVsLen, hforY.length_eq, hYargsLen]
-                            rw [hstartVal, Nat.add_assoc]
-                            exact hyArgsGet (params.val + j) (by omega)
-                          have hloop := hLoop q3 hq3 hp13.inv (hxR.mono hp13.ext)
-                            (hp13.sameD.symm ▸ haxB) (Nat.zero_le _) hF32 hYargsLen.symm
-                            hYArgs3 (hforY.imp (fun _ _ hr => hr.mono hp13.ext))
-                            (fun a ha => hp13.sameD.symm ▸ hyBel en.d.val hayB a ha)
-                            hoJoinA (hG3x.symm ▸ huX) hyUs3 (atCursor_of hs1)
-                          cases s1 with
-                          | inr p =>
-                            rcases p with ⟨r', en'', it, bk⟩
-                            obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_s1
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                            obtain ⟨G4, hp4, hfalse, hferr⟩ := hloop.2 r' en'' it bk rfl
-                            refine ⟨G4, hp13.trans hp4, ?_⟩
-                            cases r' with
-                            | Err _ => exact hferr _ rfl
-                            | Ok b' => intro hb'; exact absurd (hfalse b' rfl) (by rw [hb']; decide)
-                          | inl en'' =>
-                            obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h_after_s1
-                            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
-                            obtain ⟨G4, hp4, hfieldsEv⟩ := hloop.1 en'' rfl
-                            refine ⟨G4, hp13.trans hp4, fun _ Δ' hcur hal' => ?_⟩
+                          have hG3y : G3.handles.val y = G.handles.val y := hp13.ghost.valOrigin hyR
+                          have hG3ty : G3.handles.val tyV = G2.handles.val tyV := hp3.ghost.valOrigin htyR
+                          obtain ⟨⟨res, c2, bk⟩, _, hcall, h⟩ := bind_call_ok h
+                          obtain ⟨h', _⟩ := MBody.evalWith_lift_ok h
+                          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h')
+                          obtain ⟨hbk, G4, hp4, hpost⟩ := hClosure q3 hq3 hp13.inv
+                            (hxR.mono hp13.ext) (hyR.mono hp13.ext) (htyR.mono hp3.ext)
+                            (hp13.sameD.symm ▸ haxB) (hp13.sameD.symm ▸ hayB)
+                            (hp13.sameD.symm ▸ htySc en.d.val hayB)
+                            hcdW hcdKind hNonrec hoJoinA (by rw [hG3x]; exact huX) (by rw [hG3y]; exact huY)
+                            (by rw [hG3ty]; exact htyUs.trans huY) (atCursor_of hcall)
+                          have heq : (bk c2).2.2.2.2.2.1 = c2.2.2.2.2.2.1 := hbk c2
+                          rw [heq]
+                          refine ⟨G4, hp13.trans hp4, ?_⟩
+                          cases res with
+                          | Err _ => exact hpost
+                          | Ok bRes =>
+                            intro hbRes Δ' hcur hal'
+                            obtain ⟨hunderEv, hsatEv⟩ := hpost hbRes
                             have htx' := (Evidence.mono_locals
                               (LocalTable.Grows.trans hp2.ghost.locals (LocalTable.Grows.trans hp3.ghost.locals hp4.ghost.locals)) htxEv)
                               Δ' hcur (huX Δ' hal')
@@ -3550,9 +4538,13 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
                               (LocalOrigin.join_allows_refines
                                 (hG2tx.symm ▸ htxUs Δ' (huX Δ' hal'))
                                 (htyUs Δ' (huY Δ' hal'))).1
-                            have hfields' : Derives W Δ' (.etaConvFields ax induct 0 (yargs.drop params.val)) := by
-                              simpa using hfieldsEv Δ' hcur hal'
-                            exact .inl (convStructureEta_finish hNotTyX hcdW hcdKind hNonrec hYargsLen htx' hty' htyC' hfields')
+                            by_cases hsat : arity.val ≤ applied.val
+                            · obtain ⟨hYargsLen, hfieldsEv⟩ := hsatEv hsat
+                              exact .inl (convStructureEta_finish hNotTyX hcdW hcdKind hNonrec hYargsLen
+                                htx' hty' htyC' (hfieldsEv Δ' hcur hal'))
+                            · have hlt : yargs.length < params.val + fields.val := by omega
+                              exact .inl (convStructureEtaPartial_finish hNotTyX hcdW hcdKind hNonrec hlt
+                                htx' hty' htyC' (hunderEv Δ' hcur hal'))
             | _ =>
               exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1
       | _ =>
@@ -3569,7 +4561,7 @@ theorem conv_structure_eta_stepP {W : World} {cl : PureClosures} {own : Option I
   | _ =>
     exact comparison_false_post (EnginePost.refl hinv) (MBody.evalWith_lift_ok h).1
 
-/-! #### 12. `conv_unit` -/
+/-! #### 15. `conv_unit` -/
 
 private noncomputable abbrev convUnitMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_unit.member

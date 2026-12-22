@@ -1,8 +1,8 @@
 module
 
 /-! `simp`'s unused arguments as stock's linter finds them. A `let` the simprocs' discrimination tree unfolds while it
-matches a term is used, also in a branch `reduceIte` then drops; what a discharger's `simp` records belongs to the
-discharger goal's info hole, which no tree has. The one unused argument is the `let` of `untouched`. -/
+matches a term is used, also in a branch `reduceIte` then drops; in Lean 4.37 a single-entry `.suffix` (`simp only
+[↓reduceIte]`) skips wildcard reduction so `s` is unused there as well as in `untouched`. -/
 
 public theorem let_in_dropped_branch (n : Nat) (hodd : ¬ n % 2 = 1) : True := by
   let s : Nat → Nat := fun k => k + 1
@@ -50,3 +50,17 @@ public theorem perm_over_let_value {F : Type u} [BEq F] (g : F → F) (data : Li
       · have hfalse : pred point = false := by cases hp : pred point <;> simp_all
         simp [step, pred, hfalse, Nat.add_comm]
   simpa [pred, step] using hfold data 0
+
+/-- Listing the same simproc twice forces its Lean 4.37 `DiscrTree` path out of `.suffix` into `.chain`/`.node`, so
+`s` is reduced and marked used (unlike the single-listing `let_with_reduce_ite` above). -/
+public theorem let_with_duplicate_reduce_ite (n : Nat) (hodd : ¬ n % 2 = 1) : True := by
+  let s : Nat → Nat := fun k => k + 1
+  have : (if n % 2 = 1 then s n else n) = n := by simp only [s, hodd, ↓reduceIte, ↓reduceIte]
+  trivial
+
+/-- Table 0 (`↓reduceIte`) is a single-entry `.suffix` that returns `.visit` and drops `s n`, so table 1
+(`simprocAttr`, multi-entry `ite`) is never matched and `s` stays unused. -/
+public theorem let_with_reduce_ite_and_default_simprocs (n : Nat) (hodd : ¬ n % 2 = 1) : True := by
+  let s : Nat → Nat := fun k => k + 1
+  have : (if n % 2 = 1 then s n else n) = n := by simp only [s, hodd, ↓reduceIte, simprocAttr]
+  trivial

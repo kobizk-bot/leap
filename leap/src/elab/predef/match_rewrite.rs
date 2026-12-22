@@ -4,7 +4,7 @@
 use super::super::Elab;
 use crate::core::Core;
 use crate::expr::{E, Expr};
-use crate::meta::{MKind, R, Transparency};
+use crate::meta::{MKind, R};
 use crate::name::Name;
 
 /// A rewrite of `e`: the new expression and the proof `e = expr`, `None` when nothing changed or the change is
@@ -82,6 +82,8 @@ impl<C: Core> Elab<C> {
         let s = self.m.save();
         match self.rw_matcher_core(thm, &ma, e) {
             Ok(Some(r)) => Ok(r),
+            // `try … catch`: resource limits and interrupts are not caught.
+            Err(ex) if ex.is_runtime() => Err(ex),
             _ => {
                 self.m.restore(s);
                 Ok(Rewrite { expr: e, proof: None })
@@ -121,11 +123,18 @@ impl<C: Core> Elab<C> {
             if self.m.is_assigned(id) {
                 continue;
             }
-            let ht = self.m.instantiate_mvars(self.m.mdecl(id).ty);
+            // `h.getType`: the declared type, its metavariables not instantiated, classifies the hypothesis.
+            let ht = self.m.mdecl(id).ty;
             let ok = if self.is_eqn_thm_hypothesis(ht)? {
-                self.assumption_for(id, ht)?
-            } else if self.match_eq(ht)?.is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
-                self.assumption_for(id, ht)? || self.refl_for(id, ht)?
+                self.assumption_for(id)?
+            } else if {
+                // `hType.isEq`: the application itself, not reduced.
+                let (f, args) = self.m.st_ref().app_args(ht);
+                args.len() == 3 && self.m.st_ref().is_const_of(f, self.m.k().eq)
+            } {
+                self.assumption_for(id)? || self.refl_for(id, ht)?
+            } else if self.m.st_ref().const_name(self.m.st_ref().app_fn(ht)) == Some(heq) {
+                self.assumption_for(id)? || self.refl_for(id, ht)? || self.heq_of_eq_assumption_for(id)?
             } else {
                 true
             };
@@ -165,54 +174,199 @@ impl<C: Core> Elab<C> {
         loop {
             match self.m.st_ref().get(x) {
                 E::Pi(_, _, d, b) => {
-                    let is_eq = self.match_eq(d)?.is_some() || self.m.st_ref().const_name(self.m.st_ref().app_fn(d)) == Some(heq);
+                    // `d.isEq || d.isHEq`: the application itself, not reduced.
+                    let (f, args) = self.m.st_ref().app_args(d);
+                    let is_eq = (args.len() == 3 && self.m.st_ref().is_const_of(f, self.m.k().eq))
+                        || (args.len() == 4 && self.m.st_ref().is_const_of(f, heq));
                     if !(is_eq || self.m.st_ref().has_loose_bvar(b, 0)) {
                         return Ok(false);
                     }
                     x = b;
                 }
-                _ => return Ok(self.m.st_ref().const_name(x) == Some(fls)),
+                // `Expr.isFalse`: the annotations cleaned up.
+                _ => { let x = self.cleanup_annotations(x); return Ok(self.m.st_ref().const_name(x) == Some(fls)) }
             }
         }
     }
 
     /// `MVarId.assumption`: a local of the type assigned to the goal `g`.
-    fn assumption_for(&mut self, g: u32, t: Expr) -> R<bool> {
-        let lctx = self.m.mdecl(g).lctx;
-        for x in self.m.ctx_fvars(lctx).into_iter().rev() {
-            let xt = self.m.fdecl(x).ty;
-            if self.m.is_def_eq(xt, t)? {
-                let xe = self.m.st().fvar(x);
-                self.m.assign(g, xe);
-                return Ok(true);
+    /// `MVarId.assumption`, as `<|>` uses it: whether it closed `g`.
+    fn assumption_for(&mut self, g: u32) -> R<bool> {
+        match self.assumption(g) {
+            Ok(()) => Ok(true),
+            Err(ex) if ex.is_runtime() => Err(ex),
+            Err(_) => Ok(false),
+        }
+    }
+
+    /// `MVarId.refl` for an `Eq` goal (its sides compared directly) and `MVarId.hrefl` (`apply HEq.refl`, leaving no
+    /// goals) for an `HEq` goal.
+    fn refl_for(&mut self, g: u32, t: Expr) -> R<bool> {
+        let (f, args) = self.m.st_ref().app_args(t);
+        if args.len() == 4 && self.m.st_ref().const_name(f) == Some(self.m.n("HEq")) {
+            return Ok(self.try_congr_const(g, "HEq.refl", |goals| goals.is_empty())?.is_some());
+        }
+        // `MVarId.refl`'s `getType'`: the target instantiated.
+        let t = self.m.instantiate_mvars(t);
+        let Some((alpha, a, b)) = self.match_eq(t)? else { return Ok(false) };
+        if !self.m.is_def_eq(a, b)? {
+            return Ok(false);
+        }
+        let u = self.m.get_level(alpha)?;
+        let p = self.mk_const_app("Eq.refl", &[u], &[alpha, a]);
+        self.m.assign(g, p);
+        Ok(true)
+    }
+
+    /// `(← h.heqOfEq).assumption`: `apply heq_of_eq` where it leaves one goal, then `assumption`, undone unless it
+    /// closes the goal.
+    fn heq_of_eq_assumption_for(&mut self, g: u32) -> R<bool> {
+        let saved = self.save_elab();
+        let g2 = self.heq_of_eq(g)?;
+        if self.assumption_for(g2)? {
+            return Ok(true);
+        }
+        self.restore_elab(&saved);
+        Ok(false)
+    }
+
+    /// Lean 4.37 `Eqns.rwMatcherApp?`: tries each alternative's congruence equation in order via `rwMatcher`,
+    /// skipping alternatives whose literal pattern differs from a literal discriminant when no local hypothesis
+    /// can make the context inconsistent. Re-applies `remaining` arguments via `congrFun`.
+    pub(in crate::elab) fn rw_matcher_app(&mut self, e: Expr) -> R<Option<Rewrite>> {
+        let Some(app) = self.match_matcher_app(e, false) else { return Ok(None) };
+        let head = self.m.st().cnst(app.matcher_name, &app.matcher_levels);
+        let mut f = self.m.st().apps(head, &app.params);
+        f = self.m.st().app(f, app.motive);
+        f = self.m.st().apps(f, &app.discrs);
+        f = self.m.st().apps(f, &app.alts);
+        let mut discr_lits = Vec::with_capacity(app.discrs.len());
+        for &d in &app.discrs {
+            discr_lits.push(self.rw_lit_value(d)?);
+        }
+        let alt_lits = if !discr_lits.iter().any(|x| x.is_some()) || self.rw_has_hyp()? {
+            Vec::new()
+        } else {
+            self.rw_get_alt_lits(&app)?
+        };
+        for i in 0..app.alts.len() {
+            if let Some(pat_lits) = alt_lits.get(i)
+                && Self::rw_is_different(&discr_lits, pat_lits)
+            {
+                continue;
+            }
+            let r = self.rw_matcher(i, f)?;
+            if r.expr != f {
+                let expr = self.m.st().apps(r.expr, &app.remaining);
+                let proof = match r.proof {
+                    None => None,
+                    Some(mut p) => {
+                        for &arg in &app.remaining {
+                            p = self.mk_congr_fun(p, arg)?;
+                        }
+                        Some(p)
+                    }
+                };
+                return Ok(Some(Rewrite { expr, proof }));
+            }
+        }
+        Ok(None)
+    }
+
+    fn rw_is_numeral(&self, n: Expr) -> bool {
+        let st = self.m.st_ref();
+        match st.get(n) {
+            E::Nat(_) | E::BigNat(_) => true,
+            _ => {
+                let (f, args) = st.app_args(n);
+                st.is_const_of(f, self.m.k().of_nat)
+                    && args.len() == 3
+                    && st.is_const_of(args[0], self.m.k().nat)
+                    && matches!(st.get(args[1]), E::Nat(_) | E::BigNat(_))
+            }
+        }
+    }
+
+    fn rw_is_lit_candidate(&mut self, e: Expr) -> bool {
+        let (f, args) = self.m.st_ref().app_args(e);
+        let Some(head) = self.m.st_ref().const_name(f) else { return false };
+        let head_name = self.m.st_ref().names.display(head);
+        match (head_name.as_str(), args.as_slice()) {
+            ("OfNat.ofNat", &[ty, _, _]) => {
+                let (tf, targs) = self.m.st_ref().app_args(ty);
+                let Some(tn) = self.m.st_ref().const_name(tf) else { return false };
+                let tn = self.m.st_ref().names.display(tn);
+                match (tn.as_str(), targs.as_slice()) {
+                    ("Nat" | "Int" | "UInt8" | "UInt16" | "UInt32" | "UInt64", &[]) => true,
+                    ("Fin" | "BitVec", &[n]) => self.rw_is_numeral(n),
+                    _ => false,
+                }
+            }
+            ("Neg.neg", &[ty, _, _]) => self.m.st_ref().const_name(ty) == Some(self.m.n("Int")),
+            ("Char.ofNat", &[_]) => true,
+            ("BitVec.ofNat", &[n, _]) => self.rw_is_numeral(n),
+            _ => false,
+        }
+    }
+
+    fn rw_lit_value(&mut self, e: Expr) -> R<Option<Expr>> {
+        if matches!(self.m.st_ref().get(e), E::Str(_)) {
+            return Ok(Some(e));
+        }
+        if !self.rw_is_lit_candidate(e) || !self.is_match_value(e)? {
+            return Ok(None);
+        }
+        Ok((self.norm_lit_value(e)? == e).then_some(e))
+    }
+
+    fn rw_has_hyp(&mut self) -> R<bool> {
+        let xs = self.m.ctx_fvars(self.m.lctx());
+        for &id in xs.iter().rev() {
+            let d = self.m.fdecl(id);
+            if d.is_implementation_detail() {
+                continue;
+            }
+            let ty = d.ty;
+            let sort = self.m.infer(ty)?;
+            let sort = self.m.instantiate_mvars(sort);
+            match self.m.st_ref().get(sort) {
+                E::Sort(u) => {
+                    if !self.m.st_ref().lv.is_never_zero(u) {
+                        return Ok(true);
+                    }
+                }
+                _ => return Ok(true),
             }
         }
         Ok(false)
     }
 
-    /// `MVarId.refl` and `MVarId.hrefl`: the goal `a = b` (`a ≍ b`) closed by reflexivity when its sides are
-    /// definitionally equal.
-    fn refl_for(&mut self, g: u32, t: Expr) -> R<bool> {
-        let (f, args) = self.m.st_ref().app_args(t);
-        let heq = self.m.n("HEq");
-        let (alpha, a, b, is_heq) = match self.m.st_ref().const_name(f) {
-            Some(n) if n == heq && args.len() == 4 => {
-                if !self.m.is_def_eq(args[0], args[2])? {
-                    return Ok(false);
-                }
-                (args[0], args[1], args[3], true)
-            }
-            _ => match self.match_eq(t)? {
-                Some((alpha, a, b)) => (alpha, a, b, false),
-                None => return Ok(false),
-            },
-        };
-        if !self.m.with_transparency(Transparency::Default, |m| m.is_def_eq(a, b))? {
-            return Ok(false);
+    fn rw_get_alt_lits(&mut self, app: &super::matcher_app::MatcherApp) -> R<Vec<Vec<Option<Expr>>>> {
+        let Some(info) = self.m.find(app.matcher_name) else { return Ok(Vec::new()) };
+        let mut ty = info.ty;
+        for _ in 0..(app.params.len() + 1 + app.discrs.len()) {
+            let E::Pi(_, _, _, b) = self.m.st_ref().get(ty) else { return Ok(Vec::new()) };
+            ty = b;
         }
-        let u = self.m.get_level(alpha)?;
-        let p = self.mk_const_app(if is_heq { "HEq.refl" } else { "Eq.refl" }, &[u], &[alpha, a]);
-        self.m.assign(g, p);
-        Ok(true)
+        let mut out = Vec::with_capacity(app.alts.len());
+        for _ in 0..app.alts.len() {
+            let E::Pi(_, _, d, b) = self.m.st_ref().get(ty) else { return Ok(Vec::new()) };
+            let mut body = d;
+            while let E::Pi(_, _, _, inner) = self.m.st_ref().get(body) {
+                body = inner;
+            }
+            let (_, args) = self.m.st_ref().app_args(body);
+            let mut lits = Vec::with_capacity(args.len());
+            for a in args {
+                lits.push(self.rw_lit_value(a)?);
+            }
+            out.push(lits);
+            ty = b;
+        }
+        Ok(out)
+    }
+
+    fn rw_is_different(discr_lits: &[Option<Expr>], pat_lits: &[Option<Expr>]) -> bool {
+        discr_lits.iter().zip(pat_lits).any(|(d, p)| matches!((d, p), (Some(a), Some(b)) if a != b))
     }
 }

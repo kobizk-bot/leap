@@ -328,6 +328,16 @@ fn parser_aliases_registered_by_import_initializers() {
     ]);
 }
 
+/// Imported parser descriptions can reference earlier categories. Parsing uses each
+/// category's full table, including scoped parsers after their namespace opens.
+#[test]
+fn lazy_imported_parsers_resolve_categories_at_declaration_and_use() {
+    check_project(&[
+        ("Aeneas.Command", include_str!("../fixtures/parser_categories_producer.lean")),
+        ("Aeneas", include_str!("../fixtures/parser_categories_importer.lean")),
+    ]);
+}
+
 /// A syntax command applies user attributes before its generated parser attribute registers the new category kind.
 #[test]
 fn syntax_user_attributes_precede_parser_registration() {
@@ -584,7 +594,7 @@ fn build_module_data_is_the_modules_own() {
     assert!(messages.contains("listed: true true"), "{messages}");
 }
 
-/// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
+/// Lean code reads imported constants via `Environment.constants.map₁`: folding over its keys and looking up module indices.
 #[test]
 fn const2modidx_reads_as_a_map() {
     check_project(&[("CompPoly", include_str!("../fixtures/const2modidx_keys.lean"))]);
@@ -2089,6 +2099,13 @@ fn inductive_declaration_terms_are_checked_first() {
     check_project(&[("Aeneas", include_str!("../fixtures/inductive_term_checks.lean"))]);
 }
 
+/// `addDecl` of an inductive declaration refuses loose bound variables in a type or constructor with Lean 4.37's
+/// exception, after the metavariable and free-variable checks of the same term and before any other check.
+#[test]
+fn inductive_declaration_loose_bound_variables_are_checked_first() {
+    check_project(&[("Aeneas", include_str!("../fixtures/inductive_loose_bvar_checks.lean"))]);
+}
+
 /// An asynchronous theorem whose proof never reaches `commitConst` (its type is not a proposition; its proof has
 /// universe parameters its signature lacks; a runtime error) keeps the signature `commitSignature` committed and its
 /// attributes: `#check`, `findConstVal?` and `findTask`'s signature show it, `find?` gives `mkFallbackConstInfo`, and
@@ -2107,6 +2124,20 @@ fn abandoned_async_theorem_keeps_its_signature() {
         let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
         assert_eq!(messages, include_str!("../fixtures/async_theorem_abandoned.messages"), "width {width}: {row}\n{stderr}");
     }
+}
+
+/// Global import callbacks run before scoped entries are decoded against their result. Finalization
+/// affects the global accumulator, and opening a scope adds the already decoded entries.
+/// A hygienic name keeps its summary. An unrelated extension ending in `moduleSummary`
+/// exports its own entries.
+#[test]
+fn scoped_imports_decode_after_globals_before_finalization() {
+    check_project(&[
+        ("Aeneas.Command", include_str!("../fixtures/scoped_import_definitions.lean")),
+        ("Aeneas.Data", include_str!("../fixtures/scoped_import_entries.lean")),
+        ("Aeneas.Tactic", include_str!("../fixtures/scoped_import_more.lean")),
+        ("Aeneas", include_str!("../fixtures/scoped_import_consumer.lean")),
+    ]);
 }
 
 #[test]
@@ -2611,6 +2642,22 @@ fn disk_full_skips_cache_writes_and_stops_on_required_output() {
     run("", 0);
 }
 
+/// The same inference steps after asynchronous declarations must see the
+/// same fractional starting point whether the kernel or info conversion finishes first.
+#[test]
+fn asynchronous_lint_timing_preserves_heartbeat_reads() {
+    let project = fixture(&[("CompPoly", include_str!("../fixtures/lint_heartbeats.lean"))]);
+    let read = |mode: &str| {
+        let out = project.0.join(mode);
+        let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_LINT_MODE", mode.into())]);
+        assert_eq!(statuses(&out, &log), ["CompPoly"]);
+        let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+        assert!(messages.contains("readings #["), "{messages}");
+        messages
+    };
+    assert_eq!(read("sync"), read("defer"));
+}
+
 /// Ordinary linters can have ordered effects without registering as
 /// stateful linters. A command that reads them observes all earlier jobs.
 #[test]
@@ -2662,20 +2709,3 @@ run_cmd do logInfo m!"completed {← observedDecls.get}"
     assert_eq!(run("worker"), expected);
 }
 
-/// The same inference steps after asynchronous declarations must see the
-/// same fractional starting point whether the kernel or info conversion finishes first.
-#[test]
-fn asynchronous_lint_timing_preserves_heartbeat_reads() {
-    let project = fixture(&[("CompPoly", include_str!("../fixtures/lint_heartbeats.lean"))]);
-    let read = |mode: &str| {
-        let out = project.0.join(mode);
-        let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_LINT_MODE", mode.into())]);
-        assert_eq!(statuses(&out, &log), ["CompPoly"]);
-        let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
-        assert!(messages.contains("readings #["), "{messages}");
-        messages
-    };
-    let expected = read("sync");
-    assert_eq!(expected, read("defer"));
-    assert_eq!(expected, read("worker"));
-}

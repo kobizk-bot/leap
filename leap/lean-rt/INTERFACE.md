@@ -1,19 +1,23 @@
 # lean-rt's interface
 
-lean-rt runs Lean 4.35's IR on Lean's runtime object model. The object model and calling conventions below are shared by everything that produces or consumes these objects (the interpreter, the meta layer in `leap/src/elab/lean_meta`, and code compiled from the IR); a change to them is agreed by all of them.
+lean-rt runs Lean's IR on Lean's runtime object model. The object model and calling conventions below are shared by everything that produces or consumes these objects (the interpreter, the meta layer in `leap/src/elab/lean_meta`, and code compiled from the IR); a change to them is agreed by all of them.
 
 ## Values and objects
 
 A value is a pointer-sized word: an object pointer, or a scalar `n` boxed as `2n + 1` (`bx`, `unbx`). Objects follow `lean.h`, so the objects of compacted `.olean` and `.ir` images are used in place:
 
 - Header (8 bytes): `rc: i32`, `cs_sz: u16`, `other: u8`, `tag: u8`. A reference count of 0 marks a persistent object (from an image, or a cached constant), which reference counting never touches.
-- Constructors (tag ≤ 243): the header, the object fields, then the scalar fields (`usize` ones, then the others by decreasing size, as the IR's `sproj`/`sset` offsets say). `cs_sz` is the byte size; the scalar area of a fresh object is zeroed.
+- Constructors (tag ≤ 243): the header, the object fields, then the scalar fields (`usize` ones, then the others by decreasing size, as the IR's `sproj`/`sset` offsets say). The scalar area of a fresh object is zeroed. The size field stores the aligned byte size subject to the cooperative task mark below.
 - Arrays (246): size and capacity words, then the elements from byte 24. Scalar arrays (248, `ByteArray`, `FloatArray`): the same, with the element size in `other`.
 - Strings (249): byte size including the terminator, capacity, length in characters, then the UTF-8 bytes from byte 32.
 - Big numbers (250): those of an image have GMP's layout; those lean-rt allocates are marked by `other = 0xab` and hold a `num_bigint::BigInt`.
 - Closures (245): a function, the arity (`u16` at byte 16) and the number of fixed arguments (`u16` at byte 18), then the fixed arguments from byte 24. The function word is an index into the interpreter's function table (`Rt::fns`), not a code pointer.
-- Thunks (251), tasks (252), references (253) and promises (244): one 24-byte cell with a value word at byte 8 and a second word at byte 16 (a thunk's closure). A task's value is null until it is resolved; the task manager (`src/tasks`) runs a scheduled task on a fiber of its own, starting from the host's state its creator had when it created it (`Host::task_context`). A promise is the task of its `Option` result, `none` until resolved, and the first resolution wins.
+- Thunks (251), tasks (252), references (253) and promises (244): a value word at byte 8 and a second word at byte 16 (a thunk's closure), except for 16-byte C references with only the value word. A task's value is null until it is resolved; the task manager (`src/tasks`) runs a scheduled task on a fiber of its own, starting from the host's state its creator had when it created it (`Host::task_context`). A promise is the task of its `Option` result, `none` until resolved, and the first resolution wins.
 - External objects (254): a kind word at byte 8 and a data word at byte 16, instead of `lean.h`'s class pointer. The host gives each kind its meaning (`Host::ext_tag`, `ext_proj`, `ext_sproj` answer `case`, `proj` and `sproj` on them). The meta layer's kinds: 1 and 2 are the engine's terms and levels (`Expr`, `Level`), whose data indexes the meta layer's cache of the term (store id, constructor, `data`, fields), 10–12 are environment parts only its overrides read, 13 is a parser context's token table, 99 is a handle of a finished declaration; lean-rt's own: 200 is a file handle or child process.
+
+Cells with `other = 0xc7` have a context word at byte 24. For thunks and references its low 63 bits identify the native invocation, with 2⁶³−1 for an escaped cell. For these two kinds the top bit marks sharing by cooperative tasks. A task instead stores its owner shifted left four bits and four flag bits. A promise stores the native context without a sharing mark. Native reference writes compare the full word with the invocation so a marked cell takes the runtime path.
+
+For local constructors, arrays and closures, an odd `cs_sz` marks the children as visited by a cooperative task. Keep every child shared while marked. An in-place edit clears the mark before changing children or shares each new child. On local thunks and references without a context word this bit marks the cell itself as task-shared. Keep it across writes and share the new contents. In both cases the marked size is the aligned byte size minus one modulo 2¹⁶. Read the size by rounding up to even modulo 2¹⁶ and clear the mark before publication to another OS thread. Persistent objects keep their original size encoding.
 
 Reference counting is Lean's: `inc`, `dec` (freeing at 0 and releasing the fields), `is_exclusive` (count 1) for the IR's in-place updates (`reset`/`reuse`), `is_shared` true for persistent objects, `mark_persistent` for values kept for the run.
 

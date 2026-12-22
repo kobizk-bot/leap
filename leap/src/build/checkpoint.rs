@@ -839,7 +839,7 @@ fn install_prefetched_artifact_timed(
     }
     if load_entries && !super::recovery::in_lane() {
         if warmup != RestoreWarmup::None {
-            let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
+            let warmed = cx.e.lean_meta_warm_module_keyed_decodes(module);
             if warmed {
                 cx.e.m.root_kernels.close();
             }
@@ -1090,7 +1090,7 @@ fn finish_elaborator_restore(
         }).collect());
     }
     if warm_zygote {
-        let warmed = cx.e.lean_meta_warm_module_parser_decodes(module, has_parser_entries);
+        let warmed = cx.e.lean_meta_warm_module_keyed_decodes(module);
         if warmed {
             cx.e.m.root_kernels.close();
         }
@@ -2325,7 +2325,7 @@ impl<'a> Zygote<'a> {
         self.cx.ps.compile_modules(&mut src, &self.cx.export);
     }
 
-    /// Pre-warm shared settings, dependency parser decodes, scoped extension prefixes, and instance table
+    /// Pre-warm shared settings, keyed declaration decodes, scoped extension prefixes, and instance table
     /// before forking multiple lanes. Scoped strictly to unpublished modules so cached prefixes pay nothing.
     pub(super) fn warm_for_multi_lane(&mut self, settings: &super::driver::Settings) {
         let unpublished: Vec<u32> = (self.layout.deps..self.layout.names.len())
@@ -2344,12 +2344,12 @@ impl<'a> Zygote<'a> {
             crate::elab::lean_meta::warm_import_settings(&mut self.cx.e, common);
         }
         let mut entered_target = None;
-        for target in crate::elab::lean_meta::parser_decode_cover_targets(&self.cx.e, &unpublished) {
+        for target in crate::elab::lean_meta::shared_image_cover_targets(&self.cx.e, &unpublished) {
             if entered_target != Some(target) {
                 let mod_name = self.cx.e.m.modules.as_ref().expect("the build's modules").name(target);
                 super::driver::enter_module_name(self.cx, mod_name);
                 entered_target = Some(target);
-                self.cx.e.lean_meta_warm_image_parser_decodes();
+                self.cx.e.lean_meta_warm_image_keyed_decodes();
                 self.cx.e.lean_meta_warm_source_map_base();
             }
         }
@@ -2358,7 +2358,7 @@ impl<'a> Zygote<'a> {
                 let mod_name = self.cx.e.m.modules.as_ref().expect("the build's modules").name(target);
                 super::driver::enter_module_name(self.cx, mod_name);
                 entered_target = Some(target);
-                self.cx.e.lean_meta_warm_image_parser_decodes();
+                self.cx.e.lean_meta_warm_image_keyed_decodes();
                 self.cx.e.lean_meta_warm_source_map_base();
             }
             self.cx.e.lean_meta_warm_scoped_prefix(ext_name, layer);

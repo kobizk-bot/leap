@@ -431,14 +431,14 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
     intro _ hX; exact .convNatPred (by wm hX h1) (by wm hX h2) (fun hd => ih1 hd hX) (fun hd => ih2 hd hX)
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro _ hX; exact .convProof (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (ih3 hX) (fun hd => ih4 hd hX) (fun hd => ih5 hd hX)
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     intro _ hX; exact .convEta (ih1 hX) (ih2 hX) (by wm hX h3) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX)
-      (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (ih7 hX) (ih8 hX)
-      (fun hd => ih9 hd hX) (fun hd => ih10 hd hX)
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+      (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (ih7 hX) (ih8 hX) (ih9 hX) (ih10 hX)
+      (fun hd => ih11 hd hX) (fun hd => ih12 hd hX) (fun hd => ih13 hd hX) (fun hd => ih14 hd hX)
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     intro _ hX; exact .convEtaR (ih1 hX) (ih2 hX) (by wm hX h3) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX)
-      (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (ih7 hX) (ih8 hX)
-      (fun hd => ih9 hd hX) (fun hd => ih10 hd hX)
+      (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (ih7 hX) (ih8 hX) (ih9 hX) (ih10 hX)
+      (fun hd => ih11 hd hX) (fun hd => ih12 hd hX) (fun hd => ih13 hd hX) (fun hd => ih14 hd hX)
   | convNatL h1 _ ih => intro _ hX; exact .convNatL (by wm hX h1) (ih hX)
   | convNatR h1 _ ih => intro _ hX; exact .convNatR (by wm hX h1) (ih hX)
   | convStrL _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStrL (ih1 hX) (ih2 hX) (ih3 hX)
@@ -452,6 +452,12 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | etaConvFieldsNil => intro _ hX; exact .etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
     intro _ hX; exact .etaConvFieldsCons (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX) (ih4 hX)
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .etaConvPartial (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (ih5 hX)
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro _ hX; exact .etaConvUnderStep (ih1 hX) (by wm hX h2) (ih2 hX) (by wm hX h4) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8) (ih3 hX) (ih4 hX) (ih5 hX) (ih6 hX)
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    intro _ hX; exact .etaConvUnderDone (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (ih1 hX)
   | spinesNil => intro _ hX; exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 => intro _ hX; exact .spinesApp (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
   | spinesProof _ h2 _ ih1 ih2 => intro _ hX; exact .spinesProof (ih1 hX) (by wm hX h2) (ih2 hX)
