@@ -1999,7 +1999,7 @@ pub struct Meta {
     pub visible_constants: Option<crate::modules::ModuleSet>,
     /// The constant index right after the current module's imports (`enter_module`): its revision and length; before
     /// a module, every constant is an import.
-    import_revision: Option<(usize, usize)>,
+    pub(crate) import_revision: Option<(usize, usize)>,
     /// The modules the current module's environment has, all when none (`Modules::loaded`).
     pub loaded: Option<crate::modules::ModuleSet>,
     /// Effective `import all` modules, in environment order, excluding the current module.

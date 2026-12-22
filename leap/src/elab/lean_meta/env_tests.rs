@@ -1108,3 +1108,52 @@ fn scoped_evaluation_checks_imported_callees_in_a_lane() {
         });
     }).unwrap().join().unwrap();
 }
+
+#[test]
+#[ignore = "requires LEAP_LEAN_PATH with the matching LeapMeta image"]
+fn sync_command_roots_and_resolve_preserve_heartbeats_with_prior_workspace_modules() {
+    std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+        type Native = crate::meta::Meta;
+        super::super::set_imports(&["Lean".into()]);
+        let mut layer = super::super::Meta::<Native>::load().expect("meta image");
+        let mut meta = Native::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let mod_a = meta.n("ModA");
+        let mod_b = meta.n("ModB");
+        let c_a = meta.n("ModA.prior");
+        let c_b = meta.n("ModB.local");
+        let prop = meta.st.prop();
+        let mk_const = |name| Const { name, lparams: vec![], ty: prop, kind: crate::env::Kind::Axiom, unsafe_: false };
+        let mut modules = crate::modules::Modules::empty();
+        let a_id = modules.add_module(mod_a, &[], false);
+        modules.add_module(mod_b, &[(a_id, true, false, false)], false);
+        meta.modules = Some(modules);
+        meta.enter_module(mod_a);
+        meta.add_const(mk_const(c_a), Exported::AsIs);
+        meta.enter_module(mod_b);
+        let mut elab = Elab::new(meta);
+        elab.module = mod_b;
+        layer.rt.with_test_elab(&mut elab, |rt| {
+            let env = environment(rt, mod_b).unwrap();
+            let gen0 = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().unwrap().to_machine::<usize>().unwrap();
+            assert_eq!(gen0, 0, "prior workspace module constants must not bump constGen");
+            let synced = sync_command_roots(rt, mod_b, env.clone());
+            assert!(synced.ref_handle().same(env.ref_handle()), "sync_command_roots must not allocate at local_len == 0");
+
+            let ln_a = super::super::syntax::lean_name_owned(&mut rt.host, c_a);
+            assert_eq!(native_const_added_gen(rt, env.ref_handle(), ln_a.borrow().erase()).unwrap(), 0);
+
+            rt.elab().m.add_const(mk_const(c_b), Exported::AsIs);
+            let synced1 = sync_command_roots(rt, mod_b, env.clone());
+            let gen1 = synced1.ref_handle().field(12).downcast::<lean_rt::view::Nat>().unwrap().to_machine::<usize>().unwrap();
+            assert_eq!(gen1, 1);
+            let ln_b = super::super::syntax::lean_name_owned(&mut rt.host, c_b);
+            assert_eq!(native_const_added_gen(rt, synced1.ref_handle(), ln_b.borrow().erase()).unwrap(), 1);
+
+            // `Host::resolve` on an uncached module must not leave `exts.envs` populated from `import_work`.
+            rt.host.exts.envs.remove(&mod_b.0);
+            let missing = rt.fun_id_of(Obj::<lean::Name>::of_str("NoSuchDeclForResolveTest").borrow());
+            let _ = <H<Native> as lean_rt::interp::Host>::resolve(rt, missing).unwrap();
+            assert!(!rt.host.exts.envs.contains_key(&mod_b.0));
+        });
+    }).unwrap().join().unwrap();
+}

@@ -1598,4 +1598,34 @@ mod tests {
         let conflict = meta.import_conflict().expect("lossless adopter vs independent lossless module must conflict");
         assert!(conflict.contains("import C failed, environment already contains 'U' from AdopterHave"), "{conflict}");
     }
+
+    #[test]
+    fn module_base_len_and_local_const_len_ignore_earlier_workspace_modules() {
+        use crate::core::Core;
+        let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let mod_a = meta.n("ModA");
+        let mod_b = meta.n("ModB");
+        let c_a = meta.n("ModA.a");
+        let c_b = meta.n("ModB.b");
+        let prop = meta.st.prop();
+        let mk_const = |name| Const {
+            name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false,
+        };
+        let mut modules = Modules::empty();
+        let a_id = modules.add_module(mod_a, &[], false);
+        modules.add_module(mod_b, &[(a_id, true, false, false)], false);
+        meta.modules = Some(modules);
+
+        meta.enter_module(mod_a);
+        assert_eq!(meta.local_const_len(), 0);
+        meta.add_const(mk_const(c_a), Exported::AsIs);
+        assert_eq!(meta.local_const_len(), 1);
+
+        // Entering `ModB` after `ModA` added constants into the shared `Env`: `ModB` starts with 0 local constants.
+        meta.enter_module(mod_b);
+        assert_eq!(meta.module_base_len(), meta.env.len());
+        assert_eq!(meta.local_const_len(), 0);
+        meta.add_const(mk_const(c_b), Exported::AsIs);
+        assert_eq!(meta.local_const_len(), 1);
+    }
 }

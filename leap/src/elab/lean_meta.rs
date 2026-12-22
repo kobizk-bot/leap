@@ -754,17 +754,25 @@ impl<C: Core> Host for MetaHost<C> {
     /// module's.
     fn resolve(rt: &mut Rt<Self>, f: u32) -> lean_rt::interp::R<bool> {
         let work = |rt: &mut Rt<Self>| -> lean_rt::interp::R<bool> {
+            let mut uncached_module = None;
             let env = match rt.host.eval_envs.last() {
                 Some(env) => env.clone(),
                 // No module is being elaborated (the runtime's initializers).
                 None if !rt.host.has_elab() => return Ok(false),
                 None => {
                     let module = rt.elab().module;
+                    if !rt.host.exts.envs.contains_key(&module.0) {
+                        uncached_module = Some(module.0);
+                    }
                     env::environment(rt, module)?
                 }
             };
             let n = rt.fns[f as usize].name().to_owned();
-            let d = rt.call_values(rt.host.fns.find_ir_decl, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(n.erase())])?;
+            let d = rt.call_values(rt.host.fns.find_ir_decl, vec![lean_rt::typed::Value::Obj(env.into_obj()), lean_rt::typed::Value::Obj(n.erase())]);
+            if let Some(m) = uncached_module {
+                rt.host.exts.envs.remove(&m);
+            }
+            let d = d?;
             // Code a finished build module compiled may be absent from the calling environment's declarations: a closure
             // an earlier module's initializers registered in the build's process, which its later modules call.
             let found = !d.borrow().is_scalar();

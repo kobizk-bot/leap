@@ -1928,14 +1928,11 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
 
 /// Reconstruct both the command's realization map and `constGen` for native declarations.
 fn sync_command_roots<C: Core>(rt: &mut Rt<H<C>>, module: Name, env: State) -> State {
-    if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 {
+    if !rt.host.has_elab() || env.ref_handle().num_objs() != 13 || rt.elab().module != module {
         return env;
     }
-    let env = if rt.elab().module == module {
-        realize::with_declarations(&rt.host.exts.realizations, env)
-    } else { env };
-    let e = rt.elab().m.env();
-    let local_len = e.len().saturating_sub(e.imported_len());
+    let env = realize::with_declarations(&rt.host.exts.realizations, env);
+    let local_len = rt.elab().m.local_const_len();
     let cur = env.ref_handle().field(12).downcast::<lean_rt::view::Nat>().ok()
         .and_then(|n| n.to_machine::<usize>()).unwrap_or(0);
     if local_len <= cur {
@@ -14504,9 +14501,9 @@ fn native_const_added_gen<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, name: Ref<'_
         if hidden(rt, checked, n) {
             return Ok(0);
         }
-        let e = rt.elab().m.env();
-        let imported = e.imported_len();
-        Ok(e.index_of(n).filter(|&i| i >= imported).map_or(0, |i| i - imported + 1))
+        let m = &rt.elab().m;
+        let base = m.module_base_len();
+        Ok(m.env().index_of(n).filter(|&i| i >= base && m.module_of(n).is_none()).map_or(0, |i| i - base + 1))
     })
 }
 

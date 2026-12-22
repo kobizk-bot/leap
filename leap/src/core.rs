@@ -81,6 +81,10 @@ pub trait Core: 'static {
     fn st(&mut self) -> &mut Store;
     fn st_ref(&self) -> &Store;
     fn env(&self) -> &Env;
+    /// Constant count right after entering the current module (all imported modules, snapshot and build).
+    fn module_base_len(&self) -> usize;
+    /// Constants added on the current module/realization branch since [`Self::module_base_len`].
+    fn local_const_len(&self) -> usize;
     fn info(&self) -> &Info;
     fn info_mut(&mut self) -> &mut Info;
     fn k(&self) -> &Known;
@@ -925,6 +929,12 @@ impl Core for Meta {
     fn env(&self) -> &Env {
         &self.env
     }
+    fn module_base_len(&self) -> usize {
+        self.import_revision.map_or(self.env.imported_len(), |(_, n)| n)
+    }
+    fn local_const_len(&self) -> usize {
+        self.env.len().min(self.environment_limit).saturating_sub(self.module_base_len())
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -1175,8 +1185,8 @@ impl Core for Meta {
             self.kernel_pending.retain(|&x| x != n);
             self.env.forget(n);
             // Its earlier installations, which branches Lean code went back from had, leave with it.
-            let imported = self.env.imported_len();
-            self.env.unlist(n, |i| i < imported);
+            let base = self.module_base_len();
+            self.env.unlist(n, |i| i < base);
         }
         retracted.retain(|installation| !names.contains(&installation.name));
         // The caches keyed by the names or by terms naming them answer for the constants that left.
