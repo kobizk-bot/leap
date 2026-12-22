@@ -2,8 +2,8 @@
 # bench/ci/baseline.sh choose SET | take ID TAG: the published baseline of the CI's projects (release/README.md's binary
 # cache: the nightly build of main's dependency modules of CompPoly, CompStark and Aeneas's Lean backend), which the
 # core-tests job's project guards build over in place of the shared data's dependency sets when it fits the merge.
-#   choose SET   whether it fits the merge whose artifact toolchain set is SET: main.json's producer and the latest
-#                release (release/tags.txt's last line), whose binary takes the baseline, both have SET's Lean core and
+#   choose SET   whether it fits the merge whose artifact toolchain set is SET: main.json's producer and the newest
+#                release of its Lean version (release/tags.txt), whose binary takes the baseline, both have SET's Lean core and
 #                artifact format. Prints "ID TAG", the producer's ID and the release, or nothing when none fits (no
 #                producer published for SET's Lean version and format, or another core). Fails, saying why, when it
 #                cannot tell: a request that fails or times out, or metadata it cannot read.
@@ -28,9 +28,12 @@ fetch() {
 case $1 in
   choose)
     set=$2
-    read -r tag lean < <(tail -1 release/tags.txt)
-    # A merge of another Lean version than the latest release's (next's, before its series ships) takes none.
-    [ "$(sed -n 's/.*:v//p' leap/lean-meta/lean-toolchain)" = "$lean" ] || exit 0
+    # The newest release of the merge's own Lean version (tags.txt is in version order). A version without a release
+    # (next's, before its series ships) takes none.
+    lean=$(sed -n 's/.*:v//p' leap/lean-meta/lean-toolchain) && [ -n "$lean" ] && [ -s release/tags.txt ] ||
+      { echo "baseline.sh: no Lean version in leap/lean-meta/lean-toolchain, or no release/tags.txt" >&2; exit 1; }
+    tag=$(awk -v l="$lean" '$2 == l {t = $1} END {print t}' release/tags.txt)
+    [ -n "$tag" ] || exit 0
     format=$(cat "$set/format" 2> /dev/null) && [[ $format =~ ^[0-9a-f]{64}$ ]] && [ -s "$set/modules.txt" ] ||
       { echo "baseline.sh: $set has no artifact format (64 hex digits) or no modules" >&2; exit 1; }
     core=$(grep -v '^LeapMeta' "$set/modules.txt" | sha256sum | cut -c1-64)
