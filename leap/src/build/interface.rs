@@ -554,6 +554,39 @@ const STREAM_KV: u8 = 0x06;
 const STREAM_EXPR: u8 = 0x07;
 const STREAM_CONST: u8 = 0x08;
 
+struct BufHasher {
+    h: blake3::Hasher,
+    buf: Vec<u8>,
+}
+
+impl BufHasher {
+    fn new(h: blake3::Hasher) -> Self {
+        Self { h, buf: Vec::with_capacity(16384) }
+    }
+
+    #[inline(always)]
+    fn update(&mut self, data: &[u8]) {
+        if self.buf.len() + data.len() > 8192 {
+            if !self.buf.is_empty() {
+                self.h.update(&self.buf);
+                self.buf.clear();
+            }
+            if data.len() >= 4096 {
+                self.h.update(data);
+                return;
+            }
+        }
+        self.buf.extend_from_slice(data);
+    }
+
+    fn finalize(mut self) -> Hash {
+        if !self.buf.is_empty() {
+            self.h.update(&self.buf);
+        }
+        *self.h.finalize().as_bytes()
+    }
+}
+
 impl<'a> ConstHasher<'a> {
     fn new(st: &'a Store, const_hint: usize) -> Self {
         let mut name_id = FxHashMap::with_capacity_and_hasher(const_hint.saturating_mul(4).max(32), Default::default());
@@ -591,7 +624,7 @@ impl<'a> ConstHasher<'a> {
         }
     }
 
-    fn name_id(&mut self, h: &mut blake3::Hasher, n: Name) -> u32 {
+    fn name_id(&mut self, h: &mut BufHasher, n: Name) -> u32 {
         if let Some(&id) = self.name_id.get(&n) {
             return id;
         }
@@ -608,18 +641,24 @@ impl<'a> ConstHasher<'a> {
             let id = self.next_name;
             self.next_name += 1;
             self.name_id.insert(c, id);
-            h.update(&[STREAM_NAME]);
-            h.update(&pre_id.to_le_bytes());
             match self.st.names.part(c) {
                 Part::Str(s) => {
                     let bytes = self.st.names.sym_str(s).as_bytes();
-                    h.update(&[1]);
-                    h.update(&(bytes.len() as u64).to_le_bytes());
+                    let mut hdr = [0u8; 14];
+                    hdr[0] = STREAM_NAME;
+                    hdr[1..5].copy_from_slice(&pre_id.to_le_bytes());
+                    hdr[5] = 1;
+                    hdr[6..14].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+                    h.update(&hdr);
                     h.update(bytes);
                 }
                 Part::Num(k) => {
-                    h.update(&[2]);
-                    h.update(&k.to_le_bytes());
+                    let mut hdr = [0u8; 14];
+                    hdr[0] = STREAM_NAME;
+                    hdr[1..5].copy_from_slice(&pre_id.to_le_bytes());
+                    hdr[5] = 2;
+                    hdr[6..14].copy_from_slice(&k.to_le_bytes());
+                    h.update(&hdr);
                 }
             }
             pre_id = id;
@@ -627,7 +666,7 @@ impl<'a> ConstHasher<'a> {
         pre_id
     }
 
-    fn binder_id(&mut self, h: &mut blake3::Hasher, n: Name) -> (u8, u32) {
+    fn binder_id(&mut self, h: &mut BufHasher, n: Name) -> (u8, u32) {
         if self.st.names.has_macro_scopes(n) {
             (1, self.name_id(h, self.st.names.erase_macro_scopes(n)))
         } else {
@@ -635,7 +674,7 @@ impl<'a> ConstHasher<'a> {
         }
     }
 
-    fn level_id(&mut self, h: &mut blake3::Hasher, l: Level) -> u32 {
+    fn level_id(&mut self, h: &mut BufHasher, l: Level) -> u32 {
         if let Some(&id) = self.level_id.get(&l) {
             return id;
         }
@@ -716,7 +755,7 @@ impl<'a> ConstHasher<'a> {
         self.level_id[&l]
     }
 
-    fn levels_id(&mut self, h: &mut blake3::Hasher, us: Levels) -> u32 {
+    fn levels_id(&mut self, h: &mut BufHasher, us: Levels) -> u32 {
         if let Some(&id) = self.levels_id.get(&us) {
             return id;
         }
@@ -746,7 +785,7 @@ impl<'a> ConstHasher<'a> {
         id
     }
 
-    fn str_id(&mut self, h: &mut blake3::Hasher, idx: u32) -> u32 {
+    fn str_id(&mut self, h: &mut BufHasher, idx: u32) -> u32 {
         if let Some(&id) = self.str_id.get(&idx) {
             return id;
         }
@@ -766,7 +805,7 @@ impl<'a> ConstHasher<'a> {
         id
     }
 
-    fn bignat_id(&mut self, h: &mut blake3::Hasher, idx: u32) -> u32 {
+    fn bignat_id(&mut self, h: &mut BufHasher, idx: u32) -> u32 {
         if let Some(&id) = self.bignat_id.get(&idx) {
             return id;
         }
@@ -787,7 +826,7 @@ impl<'a> ConstHasher<'a> {
         id
     }
 
-    fn kv_id(&mut self, h: &mut blake3::Hasher, kv: KV) -> u32 {
+    fn kv_id(&mut self, h: &mut BufHasher, kv: KV) -> u32 {
         if let Some(&id) = self.kv_id.get(&kv) {
             return id;
         }
@@ -848,188 +887,255 @@ impl<'a> ConstHasher<'a> {
         id
     }
 
-    fn expr_id(&mut self, h: &mut blake3::Hasher, e: Expr) -> u32 {
+    fn expr_id(&mut self, h: &mut BufHasher, e: Expr) -> u32 {
         if let Some(&id) = self.expr_id.get(&e) {
             return id;
         }
         self.expr_stack.clear();
         self.expr_stack.push((e, false));
         while let Some((x, ready)) = self.expr_stack.pop() {
-            if self.expr_id.contains_key(&x) {
+            if !ready && self.expr_id.contains_key(&x) {
                 continue;
             }
             let node = self.st.ex.get(x);
-            if !ready {
+            let key = if !ready {
                 match node {
-                    E::App(f, a) => {
-                        self.expr_stack.push((x, true));
-                        self.expr_stack.push((a, false));
-                        self.expr_stack.push((f, false));
-                        continue;
+                    E::BVar(i) => CanonExpr::BVar(i),
+                    E::Sort(l) => CanonExpr::Sort(self.level_id(h, l)),
+                    E::Const(n, us) => {
+                        let nid = self.name_id(h, n);
+                        let lid = self.levels_id(h, us);
+                        CanonExpr::Const(nid, lid)
                     }
-                    E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => {
-                        self.expr_stack.push((x, true));
-                        self.expr_stack.push((b, false));
-                        self.expr_stack.push((t, false));
-                        continue;
+                    E::App(f, a) => match (self.expr_id.get(&f).copied(), self.expr_id.get(&a).copied()) {
+                        (Some(fid), Some(aid)) => CanonExpr::App(fid, aid),
+                        (fid, aid) => {
+                            self.expr_stack.push((x, true));
+                            if aid.is_none() {
+                                self.expr_stack.push((a, false));
+                            }
+                            if fid.is_none() {
+                                self.expr_stack.push((f, false));
+                            }
+                            continue;
+                        }
+                    },
+                    E::Lam(n, bi, t, b) => match (self.expr_id.get(&t).copied(), self.expr_id.get(&b).copied()) {
+                        (Some(tid), Some(bid)) => {
+                            let (hyg, nid) = self.binder_id(h, n);
+                            CanonExpr::Lam(hyg, bi.code(), nid, tid, bid)
+                        }
+                        (tid, bid) => {
+                            self.expr_stack.push((x, true));
+                            if bid.is_none() {
+                                self.expr_stack.push((b, false));
+                            }
+                            if tid.is_none() {
+                                self.expr_stack.push((t, false));
+                            }
+                            continue;
+                        }
+                    },
+                    E::Pi(n, bi, t, b) => match (self.expr_id.get(&t).copied(), self.expr_id.get(&b).copied()) {
+                        (Some(tid), Some(bid)) => {
+                            let (hyg, nid) = self.binder_id(h, n);
+                            CanonExpr::Pi(hyg, bi.code(), nid, tid, bid)
+                        }
+                        (tid, bid) => {
+                            self.expr_stack.push((x, true));
+                            if bid.is_none() {
+                                self.expr_stack.push((b, false));
+                            }
+                            if tid.is_none() {
+                                self.expr_stack.push((t, false));
+                            }
+                            continue;
+                        }
+                    },
+                    E::Let(n, t, v, b, nd) => {
+                        match (self.expr_id.get(&t).copied(), self.expr_id.get(&v).copied(), self.expr_id.get(&b).copied()) {
+                            (Some(tid), Some(vid), Some(bid)) => {
+                                let (hyg, nid) = self.binder_id(h, n);
+                                CanonExpr::Let(hyg, u8::from(nd), nid, tid, vid, bid)
+                            }
+                            (tid, vid, bid) => {
+                                self.expr_stack.push((x, true));
+                                if bid.is_none() {
+                                    self.expr_stack.push((b, false));
+                                }
+                                if vid.is_none() {
+                                    self.expr_stack.push((v, false));
+                                }
+                                if tid.is_none() {
+                                    self.expr_stack.push((t, false));
+                                }
+                                continue;
+                            }
+                        }
                     }
-                    E::Let(_, t, v, b, _) => {
-                        self.expr_stack.push((x, true));
-                        self.expr_stack.push((b, false));
-                        self.expr_stack.push((v, false));
-                        self.expr_stack.push((t, false));
-                        continue;
+                    E::Nat(k) => CanonExpr::Nat(k),
+                    E::BigNat(i) => CanonExpr::BigNat(self.bignat_id(h, i)),
+                    E::Str(i) => CanonExpr::Str(self.str_id(h, i)),
+                    E::Proj(s, idx, y) => {
+                        if let Some(&yid) = self.expr_id.get(&y) {
+                            let sid = self.name_id(h, s);
+                            match idx {
+                                ProjIndex::Small(i) => CanonExpr::ProjSmall(sid, i, yid),
+                                ProjIndex::Big(i) => CanonExpr::ProjBig(sid, self.bignat_id(h, i), yid),
+                            }
+                        } else {
+                            self.expr_stack.push((x, true));
+                            self.expr_stack.push((y, false));
+                            continue;
+                        }
                     }
-                    E::Proj(_, _, y) | E::MData(_, y) => {
-                        self.expr_stack.push((x, true));
-                        self.expr_stack.push((y, false));
-                        continue;
+                    E::MData(kv, y) => {
+                        if let Some(&yid) = self.expr_id.get(&y) {
+                            let kvid = self.kv_id(h, kv);
+                            CanonExpr::MData(kvid, yid)
+                        } else {
+                            self.expr_stack.push((x, true));
+                            self.expr_stack.push((y, false));
+                            continue;
+                        }
                     }
-                    _ => {}
+                    E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
                 }
-            }
-            let key = match node {
-                E::BVar(i) => CanonExpr::BVar(i),
-                E::Sort(l) => CanonExpr::Sort(self.level_id(h, l)),
-                E::Const(n, us) => {
-                    let nid = self.name_id(h, n);
-                    let lid = self.levels_id(h, us);
-                    CanonExpr::Const(nid, lid)
-                }
-                E::App(f, a) => CanonExpr::App(self.expr_id[&f], self.expr_id[&a]),
-                E::Lam(n, bi, t, b) => {
-                    let (hyg, nid) = self.binder_id(h, n);
-                    CanonExpr::Lam(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
-                }
-                E::Pi(n, bi, t, b) => {
-                    let (hyg, nid) = self.binder_id(h, n);
-                    CanonExpr::Pi(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
-                }
-                E::Let(n, t, v, b, nd) => {
-                    let (hyg, nid) = self.binder_id(h, n);
-                    CanonExpr::Let(hyg, u8::from(nd), nid, self.expr_id[&t], self.expr_id[&v], self.expr_id[&b])
-                }
-                E::Nat(k) => CanonExpr::Nat(k),
-                E::BigNat(i) => CanonExpr::BigNat(self.bignat_id(h, i)),
-                E::Str(i) => CanonExpr::Str(self.str_id(h, i)),
-                E::Proj(s, idx, y) => {
-                    let sid = self.name_id(h, s);
-                    let yid = self.expr_id[&y];
-                    match idx {
-                        ProjIndex::Small(i) => CanonExpr::ProjSmall(sid, i, yid),
-                        ProjIndex::Big(i) => CanonExpr::ProjBig(sid, self.bignat_id(h, i), yid),
-                    }
-                }
-                E::MData(kv, y) => {
-                    let kvid = self.kv_id(h, kv);
-                    CanonExpr::MData(kvid, self.expr_id[&y])
-                }
-                E::FVar(_) | E::MVar(_) => panic!("a module's output mentions a free variable or a metavariable"),
-            };
-            let id = if let Some(&existing) = self.canon_expr.get(&key) {
-                existing
             } else {
-                let id = self.next_expr;
-                self.next_expr += 1;
-                self.canon_expr.insert(key, id);
-                let mut buf = [0u8; 20];
-                buf[0] = STREAM_EXPR;
-                let len = match key {
-                    CanonExpr::BVar(i) => {
-                        buf[1] = 0;
-                        buf[2..6].copy_from_slice(&i.to_le_bytes());
-                        6
+                match node {
+                    E::App(f, a) => CanonExpr::App(self.expr_id[&f], self.expr_id[&a]),
+                    E::Lam(n, bi, t, b) => {
+                        let (hyg, nid) = self.binder_id(h, n);
+                        CanonExpr::Lam(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
                     }
-                    CanonExpr::Sort(l) => {
-                        buf[1] = 1;
-                        buf[2..6].copy_from_slice(&l.to_le_bytes());
-                        6
+                    E::Pi(n, bi, t, b) => {
+                        let (hyg, nid) = self.binder_id(h, n);
+                        CanonExpr::Pi(hyg, bi.code(), nid, self.expr_id[&t], self.expr_id[&b])
                     }
-                    CanonExpr::Const(n, ls) => {
-                        buf[1] = 2;
-                        buf[2..6].copy_from_slice(&n.to_le_bytes());
-                        buf[6..10].copy_from_slice(&ls.to_le_bytes());
-                        10
+                    E::Let(n, t, v, b, nd) => {
+                        let (hyg, nid) = self.binder_id(h, n);
+                        CanonExpr::Let(hyg, u8::from(nd), nid, self.expr_id[&t], self.expr_id[&v], self.expr_id[&b])
                     }
-                    CanonExpr::App(f, a) => {
-                        buf[1] = 3;
-                        buf[2..6].copy_from_slice(&f.to_le_bytes());
-                        buf[6..10].copy_from_slice(&a.to_le_bytes());
-                        10
+                    E::Proj(s, idx, y) => {
+                        let sid = self.name_id(h, s);
+                        let yid = self.expr_id[&y];
+                        match idx {
+                            ProjIndex::Small(i) => CanonExpr::ProjSmall(sid, i, yid),
+                            ProjIndex::Big(i) => CanonExpr::ProjBig(sid, self.bignat_id(h, i), yid),
+                        }
                     }
-                    CanonExpr::Lam(hyg, bi, n, t, b) => {
-                        buf[1] = 4;
-                        buf[2] = hyg;
-                        buf[3] = bi;
-                        buf[4..8].copy_from_slice(&n.to_le_bytes());
-                        buf[8..12].copy_from_slice(&t.to_le_bytes());
-                        buf[12..16].copy_from_slice(&b.to_le_bytes());
-                        16
+                    E::MData(kv, y) => {
+                        let kvid = self.kv_id(h, kv);
+                        CanonExpr::MData(kvid, self.expr_id[&y])
                     }
-                    CanonExpr::Pi(hyg, bi, n, t, b) => {
-                        buf[1] = 5;
-                        buf[2] = hyg;
-                        buf[3] = bi;
-                        buf[4..8].copy_from_slice(&n.to_le_bytes());
-                        buf[8..12].copy_from_slice(&t.to_le_bytes());
-                        buf[12..16].copy_from_slice(&b.to_le_bytes());
-                        16
-                    }
-                    CanonExpr::Let(hyg, nd, n, t, v, b) => {
-                        buf[1] = 6;
-                        buf[2] = hyg;
-                        buf[3] = nd;
-                        buf[4..8].copy_from_slice(&n.to_le_bytes());
-                        buf[8..12].copy_from_slice(&t.to_le_bytes());
-                        buf[12..16].copy_from_slice(&v.to_le_bytes());
-                        buf[16..20].copy_from_slice(&b.to_le_bytes());
-                        20
-                    }
-                    CanonExpr::Nat(k) => {
-                        buf[1] = 7;
-                        buf[2..10].copy_from_slice(&k.to_le_bytes());
-                        10
-                    }
-                    CanonExpr::BigNat(bi) => {
-                        buf[1] = 8;
-                        buf[2..6].copy_from_slice(&bi.to_le_bytes());
-                        6
-                    }
-                    CanonExpr::Str(si) => {
-                        buf[1] = 9;
-                        buf[2..6].copy_from_slice(&si.to_le_bytes());
-                        6
-                    }
-                    CanonExpr::ProjSmall(s, idx, y) => {
-                        buf[1] = 10;
-                        buf[2..6].copy_from_slice(&s.to_le_bytes());
-                        buf[6..10].copy_from_slice(&idx.to_le_bytes());
-                        buf[10..14].copy_from_slice(&y.to_le_bytes());
-                        14
-                    }
-                    CanonExpr::ProjBig(s, bi, y) => {
-                        buf[1] = 11;
-                        buf[2..6].copy_from_slice(&s.to_le_bytes());
-                        buf[6..10].copy_from_slice(&bi.to_le_bytes());
-                        buf[10..14].copy_from_slice(&y.to_le_bytes());
-                        14
-                    }
-                    CanonExpr::MData(kv, y) => {
-                        buf[1] = 12;
-                        buf[2..6].copy_from_slice(&kv.to_le_bytes());
-                        buf[6..10].copy_from_slice(&y.to_le_bytes());
-                        10
-                    }
-                };
-                h.update(&buf[..len]);
-                id
+                    _ => unreachable!("only compound nodes push ready frames"),
+                }
+            };
+            let id = match self.canon_expr.entry(key) {
+                std::collections::hash_map::Entry::Occupied(ent) => *ent.get(),
+                std::collections::hash_map::Entry::Vacant(ent) => {
+                    let id = self.next_expr;
+                    self.next_expr += 1;
+                    ent.insert(id);
+                    let mut buf = [0u8; 20];
+                    buf[0] = STREAM_EXPR;
+                    let len = match key {
+                        CanonExpr::BVar(i) => {
+                            buf[1] = 0;
+                            buf[2..6].copy_from_slice(&i.to_le_bytes());
+                            6
+                        }
+                        CanonExpr::Sort(l) => {
+                            buf[1] = 1;
+                            buf[2..6].copy_from_slice(&l.to_le_bytes());
+                            6
+                        }
+                        CanonExpr::Const(n, ls) => {
+                            buf[1] = 2;
+                            buf[2..6].copy_from_slice(&n.to_le_bytes());
+                            buf[6..10].copy_from_slice(&ls.to_le_bytes());
+                            10
+                        }
+                        CanonExpr::App(f, a) => {
+                            buf[1] = 3;
+                            buf[2..6].copy_from_slice(&f.to_le_bytes());
+                            buf[6..10].copy_from_slice(&a.to_le_bytes());
+                            10
+                        }
+                        CanonExpr::Lam(hyg, bi, n, t, b) => {
+                            buf[1] = 4;
+                            buf[2] = hyg;
+                            buf[3] = bi;
+                            buf[4..8].copy_from_slice(&n.to_le_bytes());
+                            buf[8..12].copy_from_slice(&t.to_le_bytes());
+                            buf[12..16].copy_from_slice(&b.to_le_bytes());
+                            16
+                        }
+                        CanonExpr::Pi(hyg, bi, n, t, b) => {
+                            buf[1] = 5;
+                            buf[2] = hyg;
+                            buf[3] = bi;
+                            buf[4..8].copy_from_slice(&n.to_le_bytes());
+                            buf[8..12].copy_from_slice(&t.to_le_bytes());
+                            buf[12..16].copy_from_slice(&b.to_le_bytes());
+                            16
+                        }
+                        CanonExpr::Let(hyg, nd, n, t, v, b) => {
+                            buf[1] = 6;
+                            buf[2] = hyg;
+                            buf[3] = nd;
+                            buf[4..8].copy_from_slice(&n.to_le_bytes());
+                            buf[8..12].copy_from_slice(&t.to_le_bytes());
+                            buf[12..16].copy_from_slice(&v.to_le_bytes());
+                            buf[16..20].copy_from_slice(&b.to_le_bytes());
+                            20
+                        }
+                        CanonExpr::Nat(k) => {
+                            buf[1] = 7;
+                            buf[2..10].copy_from_slice(&k.to_le_bytes());
+                            10
+                        }
+                        CanonExpr::BigNat(bi) => {
+                            buf[1] = 8;
+                            buf[2..6].copy_from_slice(&bi.to_le_bytes());
+                            6
+                        }
+                        CanonExpr::Str(si) => {
+                            buf[1] = 9;
+                            buf[2..6].copy_from_slice(&si.to_le_bytes());
+                            6
+                        }
+                        CanonExpr::ProjSmall(s, idx, y) => {
+                            buf[1] = 10;
+                            buf[2..6].copy_from_slice(&s.to_le_bytes());
+                            buf[6..10].copy_from_slice(&idx.to_le_bytes());
+                            buf[10..14].copy_from_slice(&y.to_le_bytes());
+                            14
+                        }
+                        CanonExpr::ProjBig(s, bi, y) => {
+                            buf[1] = 11;
+                            buf[2..6].copy_from_slice(&s.to_le_bytes());
+                            buf[6..10].copy_from_slice(&bi.to_le_bytes());
+                            buf[10..14].copy_from_slice(&y.to_le_bytes());
+                            14
+                        }
+                        CanonExpr::MData(kv, y) => {
+                            buf[1] = 12;
+                            buf[2..6].copy_from_slice(&kv.to_le_bytes());
+                            buf[6..10].copy_from_slice(&y.to_le_bytes());
+                            10
+                        }
+                    };
+                    h.update(&buf[..len]);
+                    id
+                }
             };
             self.expr_id.insert(x, id);
         }
         self.expr_id[&e]
     }
 
-    fn hash_name_slice(&mut self, h: &mut blake3::Hasher, ns: &[Name]) {
+    fn hash_name_slice(&mut self, h: &mut BufHasher, ns: &[Name]) {
         let mut ids: SmallVec<[u32; 8]> = SmallVec::with_capacity(ns.len());
         for &n in ns {
             ids.push(self.name_id(h, n));
@@ -1041,7 +1147,7 @@ impl<'a> ConstHasher<'a> {
         }
     }
 
-    fn hash_block(&mut self, h: &mut blake3::Hasher, b: &Block) {
+    fn hash_block(&mut self, h: &mut BufHasher, b: &Block) {
         match b {
             Block::Alone => { h.update(&[0]); }
             Block::Mutual(all) => {
@@ -1051,7 +1157,7 @@ impl<'a> ConstHasher<'a> {
         }
     }
 
-    fn hash_fixed_params(h: &mut blake3::Hasher, perms: &[Vec<Option<u32>>], rev_deps: &[Vec<Vec<u32>>]) {
+    fn hash_fixed_params(h: &mut BufHasher, perms: &[Vec<Option<u32>>], rev_deps: &[Vec<Vec<u32>>]) {
         h.update(&(perms.len() as u64).to_le_bytes());
         for perm in perms {
             h.update(&(perm.len() as u64).to_le_bytes());
@@ -1074,7 +1180,7 @@ impl<'a> ConstHasher<'a> {
     fn hash_consts(&mut self, env: &Env, consts: &[(&Const, bool)], as_is: &FxHashSet<Name>) -> Hash {
         static H_PUBLIC_CONSTS: std::sync::LazyLock<blake3::Hasher> =
             std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap interface public consts v2"));
-        let mut h = H_PUBLIC_CONSTS.clone();
+        let mut h = BufHasher::new(H_PUBLIC_CONSTS.clone());
         h.update(&(consts.len() as u64).to_le_bytes());
         for &(c, as_axiom) in consts {
             let nid = self.name_id(&mut h, c.name);
@@ -1191,7 +1297,7 @@ impl<'a> ConstHasher<'a> {
                 }
             }
         }
-        *h.finalize().as_bytes()
+        h.finalize()
     }
 }
 
@@ -1260,6 +1366,7 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
     let mut reducibility: Vec<&Record> = Vec::new();
     let mut maps: [Vec<Vec<u8>>; MAP_BUCKETS] = std::array::from_fn(|_| Vec::new());
     let mut sets: [Vec<Vec<u8>>; SET_BUCKETS] = std::array::from_fn(|_| Vec::new());
+    let mut single_enc = crate::record_bin::SingleEncoder::new(names);
 
     for r in records {
         if record_is_private_only(names, r, exported_names) {
@@ -1268,8 +1375,8 @@ fn hash_public_records(names: &Names, records: &[Record], exported_names: &FxHas
         match classify_record(r) {
             RecordBucketKind::Ordered(i) => ordered[i].push(r),
             RecordBucketKind::Reducibility => reducibility.push(r),
-            RecordBucketKind::UnorderedMap(i) => maps[i].push(crate::record_bin::encode(names, std::slice::from_ref(r))),
-            RecordBucketKind::UnorderedSet(i) => sets[i].push(crate::record_bin::encode(names, std::slice::from_ref(r))),
+            RecordBucketKind::UnorderedMap(i) => maps[i].push(single_enc.encode_one(r)),
+            RecordBucketKind::UnorderedSet(i) => sets[i].push(single_enc.encode_one(r)),
         }
     }
 
@@ -1479,7 +1586,7 @@ pub(crate) fn compute_self_digests_with_hashes(input: &DigestInputs<'_>) -> (Sel
         meta_h.update(&[0]);
     }
     let meta_hash = *meta_h.finalize().as_bytes();
-    let kernel_pub_hash = compute_kernel_pub_hash(input, &mut hasher, &pub_hash, &exported_names);
+    let kernel_pub_hash = compute_kernel_pub_hash(input, &mut hasher, &pub_hash, &exported_names, &as_is_names);
 
     (SelfDigests { pub_hash, meta_hash, all_hash, kernel_pub_hash }, hashes)
 }
@@ -1517,6 +1624,266 @@ fn collect_expr_consts(st: &Store, root: Expr, out: &mut FxHashSet<Name>, seen: 
     }
 }
 
+fn is_external_axiom(st: &Store, env: &Env, n: Name) -> bool {
+    env.get(st, n).is_some_and(|ec| matches!(ec.kind, crate::env::Kind::Axiom))
+        || (st.names.prefix(n).is_anon() && st.names.last_str(n) == Some("sorryAx"))
+}
+
+struct FastAxiomCollector<'a> {
+    st: &'a Store,
+    env: &'a Env,
+    local_by_name: &'a FxHashMap<Name, &'a Const>,
+    axiom_json: Vec<String>,
+    name_mask: FxHashMap<Name, u64>,
+    in_progress: FxHashSet<Name>,
+    expr_mask: FxHashMap<Expr, u64>,
+}
+
+impl<'a> FastAxiomCollector<'a> {
+    fn alloc_axiom_bit(&mut self, n: Name) -> Option<u64> {
+        let bit = self.axiom_json.len();
+        if bit >= 64 {
+            return None;
+        }
+        self.axiom_json.push(crate::record::name_json(&self.st.names, n).to_string());
+        let mask = 1u64 << bit;
+        self.name_mask.insert(n, mask);
+        Some(mask)
+    }
+
+    fn resolve_name(&mut self, n: Name, depth: usize) -> Option<u64> {
+        if let Some(&m) = self.name_mask.get(&n) {
+            return Some(m);
+        }
+        if let Some(&lc) = self.local_by_name.get(&n) {
+            if matches!(lc.kind, crate::env::Kind::Axiom) {
+                return self.alloc_axiom_bit(n);
+            }
+            if depth >= 256 || !self.in_progress.insert(n) {
+                return None;
+            }
+            let mut m = self.eval_expr(lc.ty, depth + 1)?;
+            if let Some(val) = self.env.value(self.st, lc) {
+                m |= self.eval_expr(val, depth + 1)?;
+            }
+            self.in_progress.remove(&n);
+            self.name_mask.insert(n, m);
+            Some(m)
+        } else if is_external_axiom(self.st, self.env, n) {
+            self.alloc_axiom_bit(n)
+        } else {
+            self.name_mask.insert(n, 0);
+            Some(0)
+        }
+    }
+
+    #[inline]
+    fn try_immediate(&mut self, e: Expr, depth: usize) -> Option<Option<u64>> {
+        match self.st.get(e) {
+            E::BVar(_) | E::FVar(_) | E::MVar(_) | E::Sort(_) | E::Nat(_) | E::BigNat(_) | E::Str(_) => {
+                Some(Some(0))
+            }
+            E::Const(n, _) => Some(Some(self.resolve_name(n, depth)?)),
+            _ => Some(self.expr_mask.get(&e).copied()),
+        }
+    }
+
+    fn eval_expr(&mut self, root: Expr, depth: usize) -> Option<u64> {
+        if let Some(m) = self.try_immediate(root, depth)? {
+            return Some(m);
+        }
+        let mut stack: Vec<(Expr, bool)> = Vec::with_capacity(64);
+        stack.push((root, false));
+        while let Some((e, ready)) = stack.pop() {
+            if !ready {
+                if self.expr_mask.contains_key(&e) {
+                    continue;
+                }
+                match self.st.get(e) {
+                    E::App(f, a) | E::Lam(_, _, f, a) | E::Pi(_, _, f, a) => {
+                        let fm = self.try_immediate(f, depth)?;
+                        let am = self.try_immediate(a, depth)?;
+                        if let (Some(fm), Some(am)) = (fm, am) {
+                            self.expr_mask.insert(e, fm | am);
+                        } else {
+                            stack.push((e, true));
+                            if am.is_none() {
+                                stack.push((a, false));
+                            }
+                            if fm.is_none() {
+                                stack.push((f, false));
+                            }
+                        }
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        let tm = self.try_immediate(t, depth)?;
+                        let vm = self.try_immediate(v, depth)?;
+                        let bm = self.try_immediate(b, depth)?;
+                        if let (Some(tm), Some(vm), Some(bm)) = (tm, vm, bm) {
+                            self.expr_mask.insert(e, tm | vm | bm);
+                        } else {
+                            stack.push((e, true));
+                            if bm.is_none() {
+                                stack.push((b, false));
+                            }
+                            if vm.is_none() {
+                                stack.push((v, false));
+                            }
+                            if tm.is_none() {
+                                stack.push((t, false));
+                            }
+                        }
+                    }
+                    E::Proj(s, _, y) => {
+                        let sm = self.resolve_name(s, depth)?;
+                        if let Some(ym) = self.try_immediate(y, depth)? {
+                            self.expr_mask.insert(e, sm | ym);
+                        } else {
+                            stack.push((e, true));
+                            stack.push((y, false));
+                        }
+                    }
+                    E::MData(_, y) => {
+                        if let Some(ym) = self.try_immediate(y, depth)? {
+                            self.expr_mask.insert(e, ym);
+                        } else {
+                            stack.push((e, true));
+                            stack.push((y, false));
+                        }
+                    }
+                    _ => unreachable!("try_immediate handles all leaf and Const nodes"),
+                }
+            } else {
+                let m = match self.st.get(e) {
+                    E::App(f, a) | E::Lam(_, _, f, a) | E::Pi(_, _, f, a) => {
+                        let fm = self.try_immediate(f, depth)?.expect("child resolved before parent");
+                        let am = self.try_immediate(a, depth)?.expect("child resolved before parent");
+                        fm | am
+                    }
+                    E::Let(_, t, v, b, _) => {
+                        let tm = self.try_immediate(t, depth)?.expect("child resolved before parent");
+                        let vm = self.try_immediate(v, depth)?.expect("child resolved before parent");
+                        let bm = self.try_immediate(b, depth)?.expect("child resolved before parent");
+                        tm | vm | bm
+                    }
+                    E::Proj(s, _, y) => {
+                        let sm = self.resolve_name(s, depth)?;
+                        let ym = self.try_immediate(y, depth)?.expect("child resolved before parent");
+                        sm | ym
+                    }
+                    E::MData(_, y) => self.try_immediate(y, depth)?.expect("child resolved before parent"),
+                    _ => unreachable!("only compound nodes push ready frames"),
+                };
+                self.expr_mask.insert(e, m);
+            }
+        }
+        Some(self.expr_mask[&root])
+    }
+}
+
+fn collect_thm_axioms_fast(
+    st: &Store,
+    env: &Env,
+    consts: &[&Const],
+    local_by_name: &FxHashMap<Name, &Const>,
+    kernel_needed: &FxHashSet<Name>,
+) -> Option<Vec<(String, Vec<String>)>> {
+    let mut col = FastAxiomCollector {
+        st,
+        env,
+        local_by_name,
+        axiom_json: Vec::new(),
+        name_mask: FxHashMap::with_capacity_and_hasher(consts.len().saturating_mul(4).max(32), Default::default()),
+        in_progress: FxHashSet::default(),
+        expr_mask: FxHashMap::with_capacity_and_hasher(consts.len().saturating_mul(16).max(64), Default::default()),
+    };
+    let mut thm_axioms: Vec<(String, Vec<String>)> = Vec::new();
+    for &c in consts {
+        if !kernel_needed.contains(&c.name) || !matches!(c.kind, crate::env::Kind::Thm { .. }) {
+            continue;
+        }
+        let mut bits = col.resolve_name(c.name, 0)?;
+        let mut sorted: Vec<String> = Vec::with_capacity(bits.count_ones() as usize);
+        while bits != 0 {
+            let idx = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            sorted.push(col.axiom_json[idx].clone());
+        }
+        sorted.sort();
+        thm_axioms.push((crate::record::name_json(&st.names, c.name).to_string(), sorted));
+    }
+    Some(thm_axioms)
+}
+
+fn collect_thm_axioms_slow(
+    st: &Store,
+    env: &Env,
+    consts: &[&Const],
+    local_by_name: &FxHashMap<Name, &Const>,
+    kernel_needed: &FxHashSet<Name>,
+) -> Vec<(String, Vec<String>)> {
+    let mut local_direct: FxHashMap<Name, (Vec<Name>, Vec<Name>)> = FxHashMap::default();
+    let mut ext_is_axiom: FxHashMap<Name, bool> = FxHashMap::default();
+    let mut axiom_json_cache: FxHashMap<Name, String> = FxHashMap::default();
+    let mut thm_axioms: Vec<(String, Vec<String>)> = Vec::new();
+    let mut seen = VisitedExprs::default();
+    let mut refs = FxHashSet::default();
+    for &c in consts {
+        if !kernel_needed.contains(&c.name) || !matches!(c.kind, crate::env::Kind::Thm { .. }) {
+            continue;
+        }
+        let mut seen_local: FxHashSet<Name> = FxHashSet::default();
+        let mut work = vec![c.name];
+        let mut found: FxHashSet<Name> = FxHashSet::default();
+        while let Some(cur) = work.pop() {
+            if !seen_local.insert(cur) {
+                continue;
+            }
+            if let Some(&lc) = local_by_name.get(&cur) {
+                if matches!(lc.kind, crate::env::Kind::Axiom) {
+                    found.insert(cur);
+                    continue;
+                }
+                let (local_deps, ext_axioms) = local_direct.entry(cur).or_insert_with(|| {
+                    seen.clear();
+                    refs.clear();
+                    collect_expr_consts(st, lc.ty, &mut refs, &mut seen);
+                    if let Some(val) = env.value(st, lc) {
+                        collect_expr_consts(st, val, &mut refs, &mut seen);
+                    }
+                    let mut ldeps = Vec::new();
+                    let mut eax = Vec::new();
+                    for dep in refs.drain() {
+                        if local_by_name.contains_key(&dep) {
+                            ldeps.push(dep);
+                        } else if *ext_is_axiom
+                            .entry(dep)
+                            .or_insert_with(|| is_external_axiom(st, env, dep))
+                        {
+                            eax.push(dep);
+                        }
+                    }
+                    (ldeps, eax)
+                });
+                found.extend(ext_axioms.iter().copied());
+                work.extend(local_deps.iter().copied());
+            }
+        }
+        let mut sorted: Vec<String> = found
+            .into_iter()
+            .map(|n| {
+                axiom_json_cache
+                    .entry(n)
+                    .or_insert_with(|| crate::record::name_json(&st.names, n).to_string())
+                    .clone()
+            })
+            .collect();
+        sorted.sort();
+        thm_axioms.push((crate::record::name_json(&st.names, c.name).to_string(), sorted));
+    }
+    thm_axioms
+}
+
 /// Compute `kernel_pub_hash`: commits to `pub_hash`, every non-theorem constant transitively reachable from any
 /// exported declaration (preserving full bodies of non-exposed `public def`s and any private helpers they call), and
 /// every reachable theorem's signature plus direct/local-transitive axiom/sorry footprint (while ignoring unreferenced
@@ -1526,6 +1893,7 @@ fn compute_kernel_pub_hash(
     hasher: &mut ConstHasher<'_>,
     pub_hash: &Hash,
     exported_names: &FxHashSet<Name>,
+    as_is_names: &FxHashSet<Name>,
 ) -> Hash {
     use crate::env::Kind;
     let local_by_name: FxHashMap<Name, &Const> = input.consts.iter().map(|&c| (c.name, c)).collect();
@@ -1578,83 +1946,23 @@ fn compute_kernel_pub_hash(
     drop(seen);
 
     // 2. For every reachable theorem, collect its transitive axiom/sorry footprint (across local constants and direct
-    //    references to axioms in `input.env`). Pre-scan each local constant's direct local deps and external axioms
-    //    at most once, and memoize external `is_axiom` checks and axiom JSON strings across the whole module.
-    let mut local_direct: FxHashMap<Name, (Vec<Name>, Vec<Name>)> = FxHashMap::default();
-    let mut ext_is_axiom: FxHashMap<Name, bool> = FxHashMap::default();
-    let mut axiom_json_cache: FxHashMap<Name, String> = FxHashMap::default();
-    let mut axiom_memo: FxHashMap<Name, Vec<Name>> = FxHashMap::default();
-    let mut thm_axioms: Vec<(String, Vec<String>)> = Vec::new();
-    let mut seen_exprs = VisitedExprs::default();
+    //    references to axioms in `input.env`). The fast path memoizes a `u64` axiom bitmask per compound `Expr` and
+    //    per `Name` across the entire module so every shared proof subterm is walked at most once; if a module has
+    //    cyclic local constants, deep local chains, or more than 64 distinct axioms, fall back to the general walk.
+    let mut thm_axioms = collect_thm_axioms_fast(input.st, input.env, input.consts, &local_by_name, &kernel_needed)
+        .unwrap_or_else(|| collect_thm_axioms_slow(input.st, input.env, input.consts, &local_by_name, &kernel_needed));
 
-    for &c in input.consts {
-        if !kernel_needed.contains(&c.name) || !matches!(c.kind, Kind::Thm { .. }) {
-            continue;
-        }
-        let mut seen_local: FxHashSet<Name> = FxHashSet::default();
-        let mut work = vec![c.name];
-        let mut found: FxHashSet<Name> = FxHashSet::default();
-        while let Some(cur) = work.pop() {
-            if !seen_local.insert(cur) {
-                continue;
-            }
-            if let Some(cached) = axiom_memo.get(&cur) {
-                found.extend(cached.iter().copied());
-                continue;
-            }
-            if let Some(&lc) = local_by_name.get(&cur) {
-                if matches!(lc.kind, Kind::Axiom) {
-                    found.insert(cur);
-                    continue;
-                }
-                let (local_deps, ext_axioms) = local_direct.entry(cur).or_insert_with(|| {
-                    seen_exprs.clear();
-                    refs.clear();
-                    collect_expr_consts(input.st, lc.ty, &mut refs, &mut seen_exprs);
-                    if let Some(val) = input.env.value(input.st, lc) {
-                        collect_expr_consts(input.st, val, &mut refs, &mut seen_exprs);
-                    }
-                    let mut ldeps = Vec::new();
-                    let mut eax = Vec::new();
-                    for dep in refs.drain() {
-                        if local_by_name.contains_key(&dep) {
-                            ldeps.push(dep);
-                        } else {
-                            let is_ax = *ext_is_axiom.entry(dep).or_insert_with(|| {
-                                input.env.get(input.st, dep).is_some_and(|ec| matches!(ec.kind, Kind::Axiom))
-                                    || (input.st.names.prefix(dep).is_anon()
-                                        && input.st.names.last_str(dep) == Some("sorryAx"))
-                            });
-                            if is_ax {
-                                eax.push(dep);
-                            }
-                        }
-                    }
-                    (ldeps, eax)
-                });
-                found.extend(ext_axioms.iter().copied());
-                work.extend(local_deps.iter().copied());
-            }
-        }
-        let found_names: Vec<Name> = found.into_iter().collect();
-        let mut sorted: Vec<String> = found_names
-            .iter()
-            .map(|&n| {
-                axiom_json_cache
-                    .entry(n)
-                    .or_insert_with(|| crate::record::name_json(&input.st.names, n).to_string())
-                    .clone()
-            })
-            .collect();
-        sorted.sort();
-        axiom_memo.insert(c.name, found_names);
-        thm_axioms.push((crate::record::name_json(&input.st.names, c.name).to_string(), sorted));
-    }
-
-    // 3. Hash reachable constants structurally (erasing theorem proofs only) with `pub_hash` + theorem axiom sets.
-    let mut kernel_consts: Vec<(&Const, bool)> = Vec::with_capacity(kernel_needed.len());
+    // 3. Hash only the reachable constants not already identically committed in `pub_hash` (private helpers and
+    //    non-exposed public non-theorem definitions whose full bodies were erased to axioms in `pub_hash`), together
+    //    with `pub_hash` and the reachable theorem axiom footprints.
+    let mut kernel_consts: Vec<(&Const, bool)> = Vec::new();
     for &c in input.consts {
         if !kernel_needed.contains(&c.name) {
+            continue;
+        }
+        if as_is_names.contains(&c.name)
+            || (exported_names.contains(&c.name) && matches!(c.kind, Kind::Thm { .. }))
+        {
             continue;
         }
         kernel_consts.push((c, matches!(c.kind, Kind::Thm { .. })));
@@ -2152,5 +2460,133 @@ mod tests {
         assert_eq!(dep_set_digests_with_cache(&set, false), third);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn thm_axioms_fast_matches_fallback_with_shared_subexprs_and_cycles() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ext_ax = st.names.of("propext");
+        let ext_def = st.names.of("Eq.refl");
+        let sorry_ax = st.names.of("sorryAx");
+        let loc_ax = st.names.of("M.locAx");
+        let loc_ax_unused = st.names.of("M.unusedAx");
+        let helper_def = st.names.of("M.helper");
+        let thm1_name = st.names.of("M.t1");
+        let thm2_name = st.names.of("M.t2");
+        let thm3_name = st.names.of("M.t3");
+
+        let mut env = Env::default();
+        env.add(Const { name: ext_ax, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false });
+        env.add(Const {
+            name: ext_def,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Def { value: prop, hints: Hints::Opaque, all: Block::Alone, partial: false },
+            unsafe_: false,
+        });
+
+        let e_ext_ax = st.cnst(ext_ax, &[]);
+        let e_ext_def = st.cnst(ext_def, &[]);
+        let e_sorry = st.cnst(sorry_ax, &[]);
+        let e_loc_ax = st.cnst(loc_ax, &[]);
+        let e_loc_ax_unused = st.cnst(loc_ax_unused, &[]);
+        let e_helper = st.cnst(helper_def, &[]);
+        let e_thm1 = st.cnst(thm1_name, &[]);
+
+        // Shared subexpression reused across multiple theorems.
+        let shared = st.app(e_ext_def, e_ext_ax);
+        let shared_proj = st.proj(loc_ax, ProjIndex::Small(0), shared);
+
+        // Local axiom whose type mentions `loc_ax_unused`: the reference walk does not traverse axiom types.
+        let c_loc_ax = Const {
+            name: loc_ax,
+            lparams: vec![],
+            ty: e_loc_ax_unused,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+        let c_loc_ax_unused = Const {
+            name: loc_ax_unused,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Axiom,
+            unsafe_: false,
+        };
+        let c_helper = Const {
+            name: helper_def,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Def { value: st.app(shared, e_sorry), hints: Hints::Opaque, all: Block::Alone, partial: false },
+            unsafe_: false,
+        };
+        let c_t1 = Const {
+            name: thm1_name,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Thm { value: LazyExpr::Ready(shared_proj), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_t2 = Const {
+            name: thm2_name,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Thm { value: LazyExpr::Ready(st.app(e_thm1, e_helper)), all: Block::Alone },
+            unsafe_: false,
+        };
+        let c_t3 = Const {
+            name: thm3_name,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Thm { value: LazyExpr::Ready(st.app(e_ext_def, e_loc_ax)), all: Block::Alone },
+            unsafe_: false,
+        };
+
+        let consts = [&c_loc_ax, &c_loc_ax_unused, &c_helper, &c_t1, &c_t2, &c_t3];
+        let local_by_name: FxHashMap<Name, &Const> = consts.iter().map(|&c| (c.name, c)).collect();
+        let needed: FxHashSet<Name> = [thm1_name, thm2_name, thm3_name].into_iter().collect();
+
+        let fast = collect_thm_axioms_fast(&st, &env, &consts, &local_by_name, &needed)
+            .expect("acyclic module uses fast path");
+        let slow = collect_thm_axioms_slow(&st, &env, &consts, &local_by_name, &needed);
+        assert_eq!(fast, slow);
+        // `M.locAx` must not pull in `M.unusedAx` from its type.
+        assert_eq!(fast[0].1, vec!["\"M.locAx\"", "\"propext\""]);
+        assert_eq!(fast[1].1, vec!["\"M.locAx\"", "\"propext\"", "\"sorryAx\""]);
+        assert_eq!(fast[2].1, vec!["\"M.locAx\""]);
+
+        // Cyclic local definitions must bail out of the fast path and match the slow fallback cleanly.
+        let cyc_a = st.names.of("M.cycA");
+        let cyc_b = st.names.of("M.cycB");
+        let cyc_thm = st.names.of("M.cycThm");
+        let e_cyc_a = st.cnst(cyc_a, &[]);
+        let e_cyc_b = st.cnst(cyc_b, &[]);
+        let c_cyc_a = Const {
+            name: cyc_a,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Def { value: st.app(e_cyc_b, e_ext_ax), hints: Hints::Opaque, all: Block::Alone, partial: true },
+            unsafe_: true,
+        };
+        let c_cyc_b = Const {
+            name: cyc_b,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Def { value: st.app(e_cyc_a, e_sorry), hints: Hints::Opaque, all: Block::Alone, partial: true },
+            unsafe_: true,
+        };
+        let c_cyc_thm = Const {
+            name: cyc_thm,
+            lparams: vec![],
+            ty: prop,
+            kind: Kind::Thm { value: LazyExpr::Ready(e_cyc_a), all: Block::Alone },
+            unsafe_: false,
+        };
+        let cyc_consts = [&c_cyc_a, &c_cyc_b, &c_cyc_thm];
+        let cyc_local: FxHashMap<Name, &Const> = cyc_consts.iter().map(|&c| (c.name, c)).collect();
+        let cyc_needed: FxHashSet<Name> = [cyc_thm].into_iter().collect();
+        assert!(collect_thm_axioms_fast(&st, &env, &cyc_consts, &cyc_local, &cyc_needed).is_none());
+        let cyc_slow = collect_thm_axioms_slow(&st, &env, &cyc_consts, &cyc_local, &cyc_needed);
+        assert_eq!(cyc_slow[0].1, vec!["\"propext\"", "\"sorryAx\""]);
     }
 }

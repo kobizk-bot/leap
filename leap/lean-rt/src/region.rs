@@ -1651,10 +1651,27 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
     static H_EXPORTED: std::sync::LazyLock<blake3::Hasher> =
         std::sync::LazyLock::new(|| blake3::Hasher::new_derive_key("leap exported entries v2"));
     let mut h = H_EXPORTED.clone();
-    h.update(&(pairs.len() as u64).to_le_bytes());
+    let mut hbuf: Vec<u8> = Vec::with_capacity(16384);
+    #[inline(always)]
+    fn push_bytes(h: &mut blake3::Hasher, buf: &mut Vec<u8>, data: &[u8]) {
+        if buf.len() + data.len() > 8192 {
+            if !buf.is_empty() {
+                h.update(buf);
+                buf.clear();
+            }
+            if data.len() >= 4096 {
+                h.update(data);
+                return;
+            }
+        }
+        buf.extend_from_slice(data);
+    }
 
-    let mut visited: rustc_hash::FxHashMap<usize, u32> =
-        rustc_hash::FxHashMap::with_capacity_and_hasher((bytes.len() / 64).max(64), Default::default());
+    push_bytes(&mut h, &mut hbuf, &(pairs.len() as u64).to_le_bytes());
+
+    // Direct 8-byte-aligned offset table (`0` = unvisited, `id + 1` = assigned canonical ID); zero-initialized
+    // pages avoid hash-table probes and untouched pages stay unmapped.
+    let mut visited: Vec<u32> = vec![0u32; (bytes.len() >> 3) + 1];
     let mut next_id: u32 = 0;
     let mut stack: Vec<u64> = Vec::with_capacity(256);
 
@@ -1662,8 +1679,10 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
         stack.push(pair_word);
         while let Some(w) = stack.pop() {
             if w & 1 == 1 {
-                h.update(&[0]);
-                h.update(&w.to_le_bytes());
+                let mut tmp = [0u8; 9];
+                tmp[0] = 0;
+                tmp[1..9].copy_from_slice(&w.to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &tmp);
                 continue;
             }
             let off = resolve_off(w)?;
@@ -1677,21 +1696,28 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
                     .and_then(|p| p.checked_add(nlimbs.checked_mul(8)?))
                     .ok_or_else(|| fail("mpz overflow"))?;
                 let payload = bytes.get(off + 24..end).ok_or_else(|| fail("truncated mpz limbs"))?;
-                h.update(&[2, MPZ]);
-                h.update(&signed.to_le_bytes());
-                h.update(payload);
+                let mut hdr = [0u8; 6];
+                hdr[0] = 2;
+                hdr[1] = MPZ;
+                hdr[2..6].copy_from_slice(&signed.to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &hdr);
+                push_bytes(&mut h, &mut hbuf, payload);
                 continue;
             }
-            if let Some(&id) = visited.get(&off) {
-                h.update(&[1]);
-                h.update(&id.to_le_bytes());
+            let slot = &mut visited[off >> 3];
+            let prev = *slot;
+            if prev != 0 {
+                let mut tmp = [0u8; 5];
+                tmp[0] = 1;
+                tmp[1..5].copy_from_slice(&(prev - 1).to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &tmp);
                 continue;
             }
-            visited.insert(off, next_id);
+            let id = next_id;
             next_id = next_id.wrapping_add(1);
+            *slot = id.wrapping_add(1);
 
             let other = bytes[off + 6];
-            h.update(&[2, tag]);
             if tag <= MAX_CTOR_TAG {
                 let cs_sz = read_u16(off + 4)? as usize;
                 let n_fields = other as usize;
@@ -1704,9 +1730,15 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
                 let scalars = bytes
                     .get(off + scalar_start..scalar_end)
                     .ok_or_else(|| fail("truncated ctor scalars"))?;
-                h.update(&[other]);
-                h.update(&(scalar_len as u32).to_le_bytes());
-                h.update(scalars);
+                let mut hdr = [0u8; 7];
+                hdr[0] = 2;
+                hdr[1] = tag;
+                hdr[2] = other;
+                hdr[3..7].copy_from_slice(&(scalar_len as u32).to_le_bytes());
+                push_bytes(&mut h, &mut hbuf, &hdr);
+                if !scalars.is_empty() {
+                    push_bytes(&mut h, &mut hbuf, scalars);
+                }
                 for i in (0..n_fields).rev() {
                     stack.push(read_u64(off + 8 + 8 * i)?);
                 }
@@ -1714,7 +1746,11 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
                 match tag {
                     ARRAY => {
                         let len = read_u64(off + 8)? as usize;
-                        h.update(&(len as u64).to_le_bytes());
+                        let mut hdr = [0u8; 10];
+                        hdr[0] = 2;
+                        hdr[1] = ARRAY;
+                        hdr[2..10].copy_from_slice(&(len as u64).to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
                         let data_end = off
                             .checked_add(24)
                             .and_then(|p| p.checked_add(len.checked_mul(8)?))
@@ -1731,18 +1767,27 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
                         let nbytes = len.checked_mul(other as usize).ok_or_else(|| fail("scalar array overflow"))?;
                         let end = off.checked_add(24).and_then(|p| p.checked_add(nbytes)).ok_or_else(|| fail("scalar array end overflow"))?;
                         let payload = bytes.get(off + 24..end).ok_or_else(|| fail("truncated scalar array"))?;
-                        h.update(&[other]);
-                        h.update(&(len as u64).to_le_bytes());
-                        h.update(payload);
+                        let mut hdr = [0u8; 11];
+                        hdr[0] = 2;
+                        hdr[1] = SCALAR_ARRAY;
+                        hdr[2] = other;
+                        hdr[3..11].copy_from_slice(&(len as u64).to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
+                        push_bytes(&mut h, &mut hbuf, payload);
                     }
                     STRING => {
                         let len = read_u64(off + 8)? as usize;
                         let end = off.checked_add(32).and_then(|p| p.checked_add(len)).ok_or_else(|| fail("string overflow"))?;
                         let payload = bytes.get(off + 32..end).ok_or_else(|| fail("truncated string"))?;
-                        h.update(&(len as u64).to_le_bytes());
-                        h.update(payload);
+                        let mut hdr = [0u8; 10];
+                        hdr[0] = 2;
+                        hdr[1] = STRING;
+                        hdr[2..10].copy_from_slice(&(len as u64).to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
+                        push_bytes(&mut h, &mut hbuf, payload);
                     }
                     THUNK | TASK | REF => {
+                        push_bytes(&mut h, &mut hbuf, &[2, tag]);
                         stack.push(read_u64(off + 8)?);
                     }
                     CLOSURE => {
@@ -1755,7 +1800,11 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
                         if data_end > bytes.len() {
                             return Err(fail("truncated closure args"));
                         }
-                        h.update(&arity_fixed.to_le_bytes());
+                        let mut hdr = [0u8; 10];
+                        hdr[0] = 2;
+                        hdr[1] = CLOSURE;
+                        hdr[2..10].copy_from_slice(&arity_fixed.to_le_bytes());
+                        push_bytes(&mut h, &mut hbuf, &hdr);
                         for i in (0..fixed).rev() {
                             stack.push(read_u64(off + 24 + 8 * i)?);
                         }
@@ -1767,6 +1816,9 @@ pub fn hash_exported_entries(bytes: &[u8], skip_ext: &str) -> Result<Option<[u8;
         }
     }
 
+    if !hbuf.is_empty() {
+        h.update(&hbuf);
+    }
     Ok(Some(*h.finalize().as_bytes()))
 }
 
