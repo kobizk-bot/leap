@@ -25,7 +25,7 @@ impl<C: Core> Meta<C> {
     fn no_fallback(&mut self, decl: Name) -> R<bool> {
         let rt = &mut self.rt;
         let module = rt.elab().module;
-        let env = env::environment(rt, module).map_err(|Trap(t)| Ex::error(t))?;
+        let env = env::active_environment(rt, module).map_err(|Trap(t)| Ex::error(t))?;
         let attr = lean_rt::calls::no_fallback_attr(rt).map_err(|Trap(t)| Ex::error(t))?;
         let decl = syntax::lean_name_owned(&mut rt.host, decl);
         lean_rt::calls::has_tag(rt, attr.borrow(), env.into_obj(), decl).map_err(|Trap(t)| Ex::error(t))

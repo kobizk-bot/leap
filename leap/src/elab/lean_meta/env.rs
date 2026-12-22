@@ -1997,6 +1997,15 @@ pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<S
     Ok(State::from(frozen))
 }
 
+/// The environment currently in force: the calling Lean `Core.State`'s environment when native code was entered
+/// from Lean (`core_state` set), else the module's environment.
+pub(super) fn active_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    if let Some(csref) = rt.host.core_state() {
+        return Ok(csref.borrow().with_value(rt, |st| State::of(st.env())));
+    }
+    environment(rt, module)
+}
+
 /// The environment of module `module`, retained independently of the current epoch's lookup cache.
 pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     lean_rt::obj::mark_impure();

@@ -681,7 +681,12 @@ lean_rt::prim! {
             Err(err) => return boundary::abort(rt, old, err),
         };
         let mut fresh = 0;
-        let computed = to_lcnf_type_full(&mut rt.elab().m, e, is_module, &mut fresh);
+        let computed = match super::overlay::with_defeq_core(rt, core_st, |rt| {
+            Ok(to_lcnf_type_full(&mut rt.elab().m, e, is_module, &mut fresh))
+        }) {
+            Ok(computed) => computed,
+            Err(err) => return boundary::abort(rt, old, err),
+        };
         if let Some(res) = computed {
             rt.elab().m.draw_lean_fresh(fresh);
             boundary::leave(rt, old, &[res])?;
