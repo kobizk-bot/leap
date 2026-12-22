@@ -13,7 +13,8 @@ builds already (the runner's part).
 unit is one measured build of UNIT by ARM, `stock` or a leap checkout, prepared, into OUT/records.json: of a verification
 project's own modules over its built dependencies (validate-part.sh's files-P for leap, stock-wall.py's build of the
 same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); of all of
-Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency); or
+Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency),
+the latter then again after a small edit of the project's own module, the middle of three such builds (edit); or
 of a fresh project over each tool's published Mathlib cache, its download included (new-project), where ARM is an
 extracted leap release (memory-milestone/run.sh's shapes root, user and cached). Leap picks its own lanes. Each record
 says whether the build is a measurement (ok, or why not), with its window (bench/window.py: raw wall seconds,
@@ -148,8 +149,15 @@ def mathlib(arm, name, out):
         why = f'the build exited {x["exit"]}'
     elif x['cacheDownloads'] and name != 'new-project':
         why = f'the build took {x["cacheDownloads"]} things from the leap cache: not cold'
-    return [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
-             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
+    records = [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
+                'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
+    if MATHLIB[name] == 'user':
+        # The builds again after a small edit: the middle one by wall time.
+        edits = sorted(x['edits'], key=lambda w: w['wallSeconds'])
+        why = why or (None if len(edits) == 3 else f'{len(edits)} of 3 rebuilds')
+        records.append({'cache': 'edit', 'ok': why is None, 'why': why, 'window': edits[1] if why is None else None,
+                        'wallSeconds': [w['wallSeconds'] for w in edits], 'lanes': x['effectiveLanes'], 'startupList': None})
+    return records
 
 
 def unit(out, arm, name):

@@ -68,14 +68,26 @@ sys.exit({exit})
             self.assertTrue(records and not any(r['ok'] for r in records), name)
             self.assertIn('exited 2', records[0]['why'])
 
+    def mathlib(self, name, shape, **result):
+        """unit()'s records of Mathlib's unit NAME, whose run.sh, given SHAPE for a timed build, leaves RESULT."""
+        result = {'exit': 0, 'cacheDownloads': 0, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
+                  'peakCgroup': 1, 'downloadSeconds': None, 'edits': [], **result}
+        return self.unit('leap', name, 'bench/memory-milestone/run.sh',
+                         f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")[0]
+
     def test_a_mathlib_build_from_source_that_took_from_the_cache_is_no_measurement(self):
+        edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
         for name, shape, downloads, ok in (('mathlib-dependency', 'user', 0, True), ('mathlib-dependency', 'user', 7, False),
                                            ('mathlib-workspace', 'root', 0, True), ('new-project', 'cached', 7, True)):
-            result = {'exit': 0, 'cacheDownloads': downloads, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
-                      'peakCgroup': 1, 'downloadSeconds': None}
-            records, _ = self.unit('leap', name, 'bench/memory-milestone/run.sh',
-                                   f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
-            self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])
+            records = self.mathlib(name, shape, cacheDownloads=downloads, edits=edits if shape == 'user' else [])
+            self.assertEqual([(r['cache'], r['ok']) for r in records], [(c, ok) for c in (('cold', 'edit') if shape == 'user' else ('cold',))])
+
+    def test_the_rebuild_after_an_edit_is_the_middle_of_three(self):
+        edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
+        _, edit = self.mathlib('mathlib-dependency', 'user', edits=edits)
+        self.assertEqual((edit['window']['wallSeconds'], edit['wallSeconds']), (4.0, [3.0, 4.0, 9.0]))
+        _, edit = self.mathlib('mathlib-dependency', 'user', edits=edits[:2])
+        self.assertEqual((edit['ok'], edit['why']), (False, '2 of 3 rebuilds'))
 
     def test_a_project_s_sources_are_its_files_but_no_build(self):
         with tempfile.TemporaryDirectory() as tmp:

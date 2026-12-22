@@ -7,9 +7,11 @@
 # fresh project whose one module imports Mathlib (`lake new NAME math`, Mathlib required at the pin, its manifest as
 # `lake update` writes it); shape slice builds as user does the closure of a few Mathlib modules instead (below); shape cached is user with each tool's own published cache, from an empty home: `lake exe cache get` then `lake build` against `leap cache get` then `leap build`, by the extracted release this is run in (its archives are a published release's, over the network). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
 # the process tree's total Pss (bench/memory-census/peak.py) and the wall time. With BENCH_TIMED=1, for a build whose time is what counts, Pss is not sampled: walking every
-# mapped page of the tree twice a second takes about 2% of a build's CPU time, on its cores. OUT/result.json: side, revision (leap's)
+# mapped page of the tree twice a second takes about 2% of a build's CPU time, on its cores; and after the build of
+# shape user (or slice) comes the wait after a small edit: a short theorem in the project's one module is replaced, three times, and the same
+# command builds the project again, as a user's does (stock's without `--old`), from the page cache as it is. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
-# peakCgroupMapped, peakPss (bytes; null with BENCH_TIMED), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
+# peakCgroupMapped, peakPss (bytes; null with BENCH_TIMED), edits (the rebuilds' windows, with BENCH_TIMED), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
 # workingset_refault_file, pages: load from outside the build shows there), and its speed: calibrationSeconds (a fixed
 # single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
 # other guests during the build).
@@ -162,11 +164,13 @@ case $side-$shape in
       ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= TMPDIR="$work/tmp"
       PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "$work/bin/leap" build --no-cache)
     [ -z "$lanes" ] || build+=(-j "$lanes")
+    rebuild=("${build[@]}")
     ;;
   stock-*)
     revision=$(cat "$project/lean-toolchain")
     build=(env -u LEAN_PATH LEAN_NUM_THREADS="$width" LAKE_ARTIFACT_CACHE=false LAKE_RESTORE_ARTIFACTS=false LAKE_NO_CACHE=true
       PATH="$HOME/.elan/bin:/usr/local/bin:/usr/bin:/bin" "$HOME/.elan/bin/lake" --old --no-cache build)
+    rebuild=("${build[@]:0:${#build[@]}-3}" --no-cache build)
     ;;
   *) echo "run.sh leap|stock root|user|slice|cached OUT" >&2; exit 2 ;;
 esac
@@ -210,6 +214,16 @@ startup_list=$(python3 -B "$here/bench/startup-lists.py" use "$work/lists-before
 counters > "$work/after"
 steal > "$work/steal-after"
 calibrated="$calibrated $(calibrate)"
+if [ -n "$timed" ] && [ "$status" = 0 ]; then case $shape in user|slice)
+  cp "$project/U/Basic.lean" "$work/Basic.lean"
+  for i in 1 2 3; do
+    printf '\ntheorem edit%s (a b : ℕ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2 := by ring\n\n#print axioms edit%s\n' "$i" "$i" |
+      cat "$work/Basic.lean" - > "$project/U/Basic.lean"
+    (cd "$project" && python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/edit-$i.json" taskset -c "$cpus" "${rebuild[@]}") > "$out/edit-$i.out" 2>&1 || status=$?
+    # The theorem's own message: this very edit was built.
+    grep -q "'edit$i' " "$out/edit-$i.out" || { echo "run.sh: the rebuild after edit $i does not show it ($out/edit-$i.out)" >&2; [ "$status" != 0 ] || status=1; }
+  done
+esac; fi
 # Leap's lanes: the most lane directories (lanes/N) any of its builds (the dependencies', the project's) made.
 effective_lanes=$width
 if [ "$side" = leap ]; then
@@ -239,6 +253,7 @@ marks = [float(x) for x in Path(phases).read_text().split()] if shape == 'cached
         'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')]),
         'kernel': os.uname().release,
     },
+    'edits': [json.loads(p.read_text()) for p in sorted(out.glob('edit-*.json'))],
     'reclaimPages': {k: b[k] - a[k] for k in a},
     'calibrationSeconds': [float(c) for c in calibrated.split()],
     'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
