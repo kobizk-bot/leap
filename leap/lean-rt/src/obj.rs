@@ -2901,7 +2901,6 @@ impl SpanLookup<'_> {
 
     #[cold]
     fn lookup_miss(&mut self, addr: usize) -> bool {
-        let epoch = IMMUTABLE_EPOCH.load(Ordering::Acquire);
         let hit = IMMUTABLE_SPAN_CACHE.with(|cache| {
             if cache.epoch.get() == self.epoch {
                 for slot in &cache.entries {
@@ -2916,7 +2915,7 @@ impl SpanLookup<'_> {
                     }
                 }
             } else {
-                cache.epoch.set(epoch);
+                cache.epoch.set(self.epoch);
                 cache.next.set(0);
                 cache.last_mut.set((0, 0));
                 cache.last_imm.set((0, 0));

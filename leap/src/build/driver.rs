@@ -4190,14 +4190,13 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                     && !crate::tactic_dump::enabled()
                     && !e.has_pending_lean_tasks()
                     && e.m.kernel.is_some();
-                let can_defer = scheduled.is_some() || async_lint && !profiling
-                    && (pending_reader
-                        || !e.m.kernel_pending.is_empty()
+                let can_defer = async_lint && !profiling
+                    && (pending_reader || !e.m.kernel_pending.is_empty()
                         || e.m.kernel.as_ref().is_some_and(|kernel| kernel.has_pending_batch() || kernel.has_parked()));
                 stages.elaborated(i0, meta0, workers0);
                 let mut input = crate::elab::lean_meta::LintInput::Recorded(&top_ref);
                 if async_lint {
-                    if can_defer && scheduled.is_none() && !pipeline.proofs.pending.is_empty() { flush_pending_lint!(); }
+                    if scheduled.is_none() && !pipeline.proofs.pending.is_empty() { flush_pending_lint!(); }
                     // Let the kernel work during info conversion. When it wins the race,
                     // consume the prepared trees directly without freezing a command.
                     if scheduled.is_none() && let Err(reason) = submit_declarations(&mut e.m, &cx.unloaded, stages) {
@@ -4222,7 +4221,6 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                         }
                         let kernel = e.m.kernel.as_mut().expect("deferring checks to a kernel");
                         let ready = match lint_mode.as_deref() {
-                            _ if !can_defer => Ok(true),
                             _ if scheduled.is_some() => Ok(false),
                             _ if !can_defer => Ok(true),
                             Ok("defer") => Ok(false),

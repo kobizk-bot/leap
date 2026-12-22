@@ -983,7 +983,6 @@ thread_local! {
     /// When `IMPORTS` was expanded to canonical external-layer roots, the target's actual direct dependency roots
     /// and reachable module closure so startup can fall back on cross-module collisions and mask out-of-scope images.
     static DIRECT_IMPORTS: std::cell::RefCell<Option<(Vec<String>, rustc_hash::FxHashSet<String>)>> = const { std::cell::RefCell::new(None) };
-    /// Snapshot directory where `FastParserDecoder` caches dependency-set `FirstTokens` metadata (`parser-ft-*.bin`).
     /// The modules whose import closure's images run their initializers when a file build's runtime starts, with the
     /// meta layer's own (`LeapMeta`'s import closure): stock `lean`'s ([`STOCK_STARTUP_ROOTS`]), with `LeapServer` in
     /// the language server, or a running program's static imports. The other images' regular initializers wait for an
