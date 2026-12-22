@@ -461,7 +461,7 @@ pub(in crate::elab::lean_meta) fn tag<C: Core>(rt: &mut Rt<H<C>>, o: Ref<'_>) ->
 
 /// Field `i` of the `DiscrTree.Trie` lazy subtree `o` stands for, borrowed from it.
 pub(in crate::elab::lean_meta) fn field<'a, C: Core>(rt: &mut Rt<H<C>>, o: Ref<'a>, i: usize) -> R<Ref<'a>> {
-    fn field_of<'a, T>(built: Ref<'a, DiscrTrie<T>>, i: usize) -> R<Ref<'a>> {
+    fn field_of<'a, T: lean_rt::obj::Erasable>(built: Ref<'a, DiscrTrie<T>>, i: usize) -> R<Ref<'a>> {
         match (built.try_concrete().expect("a forced trie node"), i) {
             (lean_rt::containers::ConcreteDiscrTrie::Chain { key, .. }, 0) => Ok(key.erase()),
             (lean_rt::containers::ConcreteDiscrTrie::Chain { child, .. }, 1) => Ok(child.erase()),
