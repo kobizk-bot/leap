@@ -12,6 +12,11 @@ def unit(name, instructions, after=(), resource=None, stage='elaborate', module=
 
 
 class SpanTest(unittest.TestCase):
+    def test_overflow_just_below_a_half_period_in_shared_work(self):
+        for stage in ['startup', 'restore']:
+            t = trace([unit('shared', (1 << 47) - 100, stage=stage)])
+            self.assertIsNone(span(t))
+
     def test_chain_is_its_total(self):
         t = trace([unit('A/elaborate', 5), unit('B/elaborate', 7, ['A/elaborate']), unit('C/elaborate', 1, ['B/elaborate'])])
         self.assertEqual(span(t), 13)

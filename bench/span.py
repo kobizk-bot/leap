@@ -48,6 +48,7 @@ class Unit:
 class Trace:
     units: dict
     per_module: int
+    counters_sound: bool
 
 
 def INSTRUCTIONS(r):
@@ -96,7 +97,9 @@ def trace(records, weigh=INSTRUCTIONS):
         for a in u.after:
             assert a in units, f'{u.name} is after unknown unit {a}'
             units[a].successors.append(u.name)
-    return Trace(units, per_module)
+    # Check every record, including startup costs folded into the per-module charge.
+    sound = all(r.get('countersSound', True) and 0 <= r['instructions'] < 1 << 46 for r in records)
+    return Trace(units, per_module, sound)
 
 
 def stock_trace(baseline, export, weigh=INSTRUCTIONS):
@@ -136,6 +139,8 @@ def setup(t, u):
 
 def span(t, cores=CORES):
     """The makespan of T's list schedule on CORES cores."""
+    if not t.counters_sound:
+        return None
     ranks(t)
     waiting = {name: len(u.after) for name, u in t.units.items()}
     ready = [(-u.rank, name) for name, u in t.units.items() if not u.after]
@@ -188,6 +193,10 @@ def summary(t, cores=CORES):
 
 if __name__ == '__main__':
     for path in sys.argv[1:]:
-        s, total, critical = summary(read(path))
+        t = read(path)
+        if not t.counters_sound:
+            print(f'{path}: unsound instruction counters')
+            continue
+        s, total, critical = summary(t)
         print(f'{path}: {CORES}-core span {s / 1e9:,.1f} G (total {total / 1e9:,.1f} G, critical path '
               f'{critical / 1e9:,.1f} G, parallelism {total / s:.2f})')
