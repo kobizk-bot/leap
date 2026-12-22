@@ -2572,9 +2572,9 @@ mod tests {
         let slow = collect_thm_axioms_slow(&st, &env, &consts, &local_by_name, &needed);
         assert_eq!(fast, slow);
         // `M.locAx` must not pull in `M.unusedAx` from its type.
-        assert_eq!(fast[0].1, vec!["\"M.locAx\"", "\"propext\""]);
-        assert_eq!(fast[1].1, vec!["\"M.locAx\"", "\"propext\"", "\"sorryAx\""]);
-        assert_eq!(fast[2].1, vec!["\"M.locAx\""]);
+        assert_eq!(fast[0].1, vec!["[\"M\",\"locAx\"]", "[\"propext\"]"]);
+        assert_eq!(fast[1].1, vec!["[\"M\",\"locAx\"]", "[\"propext\"]", "[\"sorryAx\"]"]);
+        assert_eq!(fast[2].1, vec!["[\"M\",\"locAx\"]"]);
 
         // Cyclic local definitions must bail out of the fast path and match the slow fallback cleanly.
         let cyc_a = st.names.of("M.cycA");
@@ -2608,6 +2608,6 @@ mod tests {
         let cyc_needed: FxHashSet<Name> = [cyc_thm].into_iter().collect();
         assert!(collect_thm_axioms_fast(&st, &env, &cyc_consts, &cyc_local, &cyc_needed).is_none());
         let cyc_slow = collect_thm_axioms_slow(&st, &env, &cyc_consts, &cyc_local, &cyc_needed);
-        assert_eq!(cyc_slow[0].1, vec!["\"propext\"", "\"sorryAx\""]);
+        assert_eq!(cyc_slow[0].1, vec!["[\"propext\"]", "[\"sorryAx\"]"]);
     }
 }
