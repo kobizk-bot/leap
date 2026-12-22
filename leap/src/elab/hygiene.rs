@@ -162,6 +162,14 @@ pub fn names_hash(names: &Names, ns: &[Name]) -> u64 {
 }
 
 impl<C: Core> Elab<C> {
+    /// Run a realization with its own quotation context and frontend macro scope.
+    pub(super) fn in_realization_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.command_scope, FRONTEND_SCOPE);
+        let result = with_realization_scope(|| f(self));
+        self.command_scope = outer;
+        result
+    }
+
     /// A speculative command restores its quotation context and fresh scope supply with its state.
     pub(super) fn without_modifying_quot<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let saved = QUOT.with(|q| q.borrow().clone());

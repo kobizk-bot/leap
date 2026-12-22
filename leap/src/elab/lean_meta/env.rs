@@ -14222,17 +14222,19 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, call: RealizeConst<'_>, realiz
         cold.into_obj()
     });
     let realize_ctx = realize_ctx.into_obj();
-    let args = [meta_ctx.erase(), call.meta_state.to_owned().erase(), realize_ctx.erase(), core_state.to_owned().erase(), Obj::scalar(0)];
+    let args = [meta_ctx.erase(), call.meta_state.to_owned().erase(), realize_ctx.clone().erase(), core_state.to_owned().erase(), Obj::scalar(0)];
     let start = rt.elab().realization_start();
     let layer = super::layers::enter(rt);
     let start_env_len = rt.elab().m.env().len();
     rt.elab().realizing.push(for_const);
     rt.elab().realizing_env_len.push(start_env_len);
+    let outer_scope = std::mem::replace(&mut rt.elab().command_scope, hygiene::FRONTEND_SCOPE);
     let r: R<Obj> = hygiene::with_realization_scope(|| rt.apply_obj(realize, args));
+    rt.elab().command_scope = outer_scope;
     rt.elab().realizing_env_len.pop();
     rt.elab().realizing.pop();
     let mut snapshot = None;
-    let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), call.core_context.to_owned(), Erased);
+    let ended = lean_rt::calls::end_realization_state(rt, outer.clone(), core_state.get_owned(), realize_ctx, Erased);
     let r = (|| {
         match ended {
             Ok(s) => {

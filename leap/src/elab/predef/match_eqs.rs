@@ -214,7 +214,7 @@ impl<C: Core> Elab<C> {
                 let hb = self.m.enter_realization_heartbeats();
                 let eta = self.m.enter_eta_struct(false);
                 let r = self.as_realization_of(m, |me| {
-                    crate::elab::hygiene::with_realization_scope(|| me.match_eqns_existing(m, base, splitter))
+                    me.in_realization_scope(|me| me.match_eqns_existing(m, base, splitter))
                 });
                 self.m.exit_eta_struct(eta);
                 self.m.leave_realization_heartbeats(hb);

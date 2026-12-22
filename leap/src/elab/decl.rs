@@ -618,7 +618,7 @@ impl<C: Core> Elab<C> {
         self.m.set_transparency(crate::meta::Transparency::Default);
         let hb = self.m.enter_realization_heartbeats();
         let mut r = self.as_realization_of(owner, |me| me.in_task_log(|me| {
-            super::hygiene::with_realization_scope(|| me.with_fresh_aux_name_base(base, realize))
+            me.in_realization_scope(|me| me.with_fresh_aux_name_base(base, realize))
         }));
         self.m.leave_realization_heartbeats(hb);
         self.m.set_transparency(saved_transparency);
