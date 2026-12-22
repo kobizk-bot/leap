@@ -1263,3 +1263,127 @@ fn dep_memo_small_workspace_uses_json_without_bin_when_unverified() {
     assert!(out2.contains("Dependencies cached (1 module)."), "expected cached dependency set via JSON:\n{out2}");
     assert!(!app_dir.join(".lake/leap/dependency-set.bin").exists(), "warm small workspace must stay JSON-only");
 }
+
+/// A constant's message (`dbg_trace`, `panic!`) is part of each module that computes it, also through another constant,
+/// and also once a lane learned that other constant after its own module had the first one's value.
+#[test]
+fn messages_of_constants_reach_every_module_of_a_lanes_build() {
+    use std::fs;
+    let fixture = Project::temporary("constant-messages");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = concat!(env!("LEAN_TOOLCHAIN"), "\n");
+    let (dep_dir, app_dir) = (root.join("dep"), root.join("app"));
+    fs::create_dir_all(&dep_dir).unwrap();
+    fs::create_dir_all(app_dir.join("App")).unwrap();
+    for dir in [&dep_dir, &app_dir] { fs::write(dir.join("lean-toolchain"), toolchain).unwrap(); }
+    fs::write(dep_dir.join("lakefile.toml"), "name = \"dep\"\ndefaultTargets = [\"Dep\"]\n[[lean_lib]]\nname = \"Dep\"\n").unwrap();
+    fs::write(app_dir.join("lakefile.toml"), "name = \"app\"\ndefaultTargets = [\"App\"]\n[[require]]\nname = \"dep\"\npath = \"../dep\"\n[[lean_lib]]\nname = \"App\"\n").unwrap();
+    fs::write(dep_dir.join("Dep.lean"), "\
+def tracedInner : Nat := dbg_trace \"computing inner\"; 5
+def tracedOuter : Nat := tracedInner + 10
+def panicInner : Nat := panic! \"inner panicked\"
+def panicOuter : Nat := panicInner + 10
+").unwrap();
+    // `First` has the inner constants' values when it computes the outer ones. The last modules start after the lanes
+    // that built the ones before them ended.
+    let uses = "#eval tracedOuter\n#eval panicOuter\n";
+    let modules = [
+        ("First", format!("import Dep\n#eval tracedInner\n#eval panicInner\n{uses}")),
+        ("UseA", format!("import App.First\n{uses}")),
+        ("UseB", format!("import App.First\n{uses}")),
+        ("LateA", format!("import App.UseA\nimport App.UseB\n{uses}")),
+        ("LateB", format!("import App.UseA\nimport App.UseB\n{uses}")),
+    ];
+    fs::write(app_dir.join("App.lean"), "import App.LateA\nimport App.LateB\n").unwrap();
+    // The first build makes the dependency set; the second one's zygote has the constants' code from it.
+    for build in ["-- first\n", "-- second\n"] {
+        for (name, text) in &modules { fs::write(app_dir.join(format!("App/{name}.lean")), format!("{text}{build}")).unwrap(); }
+        let mut command = Command::new(&leap);
+        command
+            .env("HOME", &leap_home)
+            .env("XDG_CACHE_HOME", leap_home.join(".cache"))
+            .env("ELAN_HOME", &elan)
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LAKE_NO_CACHE", "1")
+            .env("LEAP_BUILD_LANES", "2")
+            .env_remove("LEAN_PATH")
+            .env_remove("LEAP_LEAN_PATH")
+            .current_dir(&app_dir)
+            .args(["build"]);
+        let out = run_fixture_command(&mut command);
+        let text = format!("{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success(), "leap build failed\n{text}");
+        for (name, _) in &modules {
+            for message in ["computing inner", "inner panicked"] {
+                assert!(text.lines().any(|l| l.contains(&format!("App/{name}.lean:")) && l.contains(message)),
+                    "{name} lost {message:?} in the build after {build:?}:\n{text}");
+            }
+        }
+    }
+}
+
+/// A folder of leap's own cache that cannot be written ends a build with one error that names it and says what to do,
+/// not with a crash.
+#[test]
+fn an_unwritable_cache_folder_is_a_plain_error() {
+    use std::{fs, os::unix::fs::{PermissionsExt, symlink}};
+    let fixture = Project::temporary("cache-folder");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let cache = leap_home.join(".cache/leap");
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("lean-toolchain"), concat!(env!("LEAN_TOOLCHAIN"), "\n")).unwrap();
+    fs::write(app.join("lakefile.toml"), "name = \"app\"\ndefaultTargets = [\"App\"]\n[[lean_lib]]\nname = \"App\"\n").unwrap();
+    fs::write(app.join("App.lean"), "def one := 1\n").unwrap();
+    let run = |program: &std::path::Path, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.env("HOME", &leap_home).env("ELAN_HOME", &elan).env("LEAP_TOOLCHAIN", toolchain_set())
+            .env("LEAP_BUILD_CACHE", run_cache()).env("LAKE_NO_CACHE", "1").env_remove("XDG_CACHE_HOME")
+            .env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH").current_dir(&app).args(args);
+        let out = run_fixture_command(&mut command);
+        (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let refused = |(code, text): (Option<i32>, String), folder: &std::path::Path| {
+        assert!(code.is_some_and(|c| c != 0 && c < 128), "exit {code:?}\n{text}");
+        assert!(!text.contains("panicked"), "{text}");
+        assert_eq!(text.matches("cannot use leap's folder").count(), 1, "{text}");
+        assert!(text.contains(&format!("Make {} a folder your user can read and write, or remove it", folder.display())), "{text}");
+    };
+
+    let startup = cache.join("startup");
+    fs::create_dir(&startup).unwrap();
+    // One that cannot be written, and one that cannot be listed.
+    for mode in [0o500, 0o300] {
+        fs::set_permissions(&startup, fs::Permissions::from_mode(mode)).unwrap();
+        refused(run(&leap, &["build"]), &startup);
+    }
+    fs::set_permissions(&startup, fs::Permissions::from_mode(0o700)).unwrap();
+    // The last build made its own folder in there: one that cannot be opened, and one that cannot be filled.
+    let keys: Vec<_> = fs::read_dir(&startup).unwrap().map(|e| e.unwrap().path()).collect();
+    let [key] = &keys[..] else { panic!("one build's startup folder: {keys:?}") };
+    for mode in [0o000, 0o500] {
+        fs::set_permissions(key, fs::Permissions::from_mode(mode)).unwrap();
+        refused(run(&leap, &["build"]), key);
+    }
+    fs::set_permissions(key, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let native = cache.join("native");
+    fs::remove_file(&native).unwrap();
+    symlink(root.join("missing"), &native).unwrap();
+    let native_env = || run(std::path::Path::new(env!("CARGO_BIN_EXE_leap-elab")), &["native-env", "--cache"]);
+    refused(native_env(), &native);
+    // The folders the compiler writes in, below a cache that is otherwise fine.
+    fs::remove_file(&native).unwrap();
+    for (folder, broken) in [("objects", true), ("work", false)] {
+        let dir = native.join(folder);
+        fs::create_dir_all(&native).unwrap();
+        if broken { symlink(root.join("missing"), &dir).unwrap(); } else {
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        refused(native_env(), &dir);
+        if broken { fs::remove_file(&dir).unwrap(); }
+    }
+}

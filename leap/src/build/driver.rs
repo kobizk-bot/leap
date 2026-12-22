@@ -538,6 +538,7 @@ fn build_with(
     let mut preselected_ws_fallback_dep: Option<super::checkpoint::WsFallbackDep> = None;
     let mut deferred_dep_replay: Option<DeferredDepKernelReplay> = None;
     let mut early_kernel_hashes: Option<Vec<(u32, crate::artifact::Hash)>> = None;
+    let mut projected_replay = Vec::new();
     let mut early_sources = crate::kernel::worker::KernelSources::default();
     let mut pending_live_ws_placed: Option<Vec<crate::kernel::worker::SectionAt>> = None;
     if is_ws_set
@@ -569,11 +570,12 @@ fn build_with(
         && kernel_worker.is_ok();
     if early_live_ws {
         if set.layers.is_some()
-            && let Some((dep_img, sections, slots)) = packed_kernel_image_plan(&set, &layout, cache_source, true)
+            && let Some(plan) = packed_kernel_image_plan(&set, &layout, cache_source, true)
         {
-            bootstrap_lease_early = Some(dep_img);
-            early_kernel_hashes = Some(sections);
-            early_sources.image_slots = Some(slots);
+            bootstrap_lease_early = Some(plan.image);
+            early_kernel_hashes = Some(plan.sections);
+            early_sources.image_slots = Some(plan.slots);
+            projected_replay = plan.replay;
         } else {
             let placed = place_kernel_sections(&set);
             if let Some(dep_img) = try_cached_ws_bootstrap(&set, &placed, cache_source) {
@@ -1017,6 +1019,7 @@ fn build_with(
             }
         } else if cx.e.m.kernel.is_some() {
             install_dependencies(&mut cx, bootstrap_lease.as_ref().expect("the dependencies' kernel image"));
+            replay_projected_modules(&mut cx, projected_replay);
         }
         if let Some(kernel) = &mut cx.e.m.kernel {
             // The kernel knows the build's own modules by their index here, which their sections name.
@@ -1047,6 +1050,7 @@ fn build_with(
     let lane_out;
     let mut learned_prefix = None;
     let mut in_process_single = false;
+    let mut single_failed = false;
     let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
@@ -1624,6 +1628,7 @@ fn build_with(
             }
         };
         held.present[k] = matches!(s, Status::Built { .. });
+        if in_process_single { single_failed = !held.present[k]; }
         // A build with no stock reference stands nothing in: a module that failed is discarded, and its importers are
         // blocked.
         if cx.reference.is_none() && matches!(s, Status::Failed { .. }) {
@@ -1821,9 +1826,11 @@ fn build_with(
     if let Some(restage) = deferred_ws_restage.take() {
         restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
     }
-    let unsettled_dep_write = deferred_dep_write
-        .take()
-        .and_then(|dep_write| dep_write.finish_bounded(&mut cx.e.m.kernel));
+    let unsettled_dep_write = if single_failed {
+        deferred_dep_write.take()
+    } else {
+        deferred_dep_write.take().and_then(|write| write.finish_bounded(&mut cx.e.m.kernel, top_out))
+    };
     if recovery::in_lane() {
         // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
         std::mem::forget(cx);
@@ -2740,6 +2747,27 @@ fn find_base_kernel_image(
             }
         }
     }
+    // The bootstrap writer can extend only a compact prefix with unchanged slots. The live
+    // projection path also handles workspace captures with gaps or a different module order.
+    if source.file_name() == Some(std::ffi::OsStr::new("ws-snapshots"))
+        && let Some(base) = set.layers.map(|l| l.base).filter(|&n| n < total)
+        && best.as_ref().is_none_or(|(_, secs, _)| secs.len() < total - 1)
+    {
+        let dep_sections: Vec<_> = placed[..base].iter().enumerate().map(|(k, at)| (k as u32, at.hash)).collect();
+        let base_artifacts = super::deps::DependencySet::key_of(set.modules[..base].iter().map(|m| &m.hash));
+        let wanted = set.modules[base..].iter().map(|m| (m.header.module.as_str(), Some(m.hash))).collect();
+        let min_matches = best.as_ref().map_or(0, |(_, secs, _)| secs.len().saturating_sub(base)) + 1;
+        if let Some(pre) = super::checkpoint::find_ws_kernel(source, &dep_sections, &base_artifacts, &wanted, min_matches)
+            && pre.sections.len() < total
+            && matches_kernel_prefix(&pre.sections, placed, pre.sections.len())
+            && pre.manifest.modules.iter().all(|entry| {
+                let m = &set.modules[entry.index as usize];
+                m.header.module == entry.name && m.hash == entry.artifact
+            })
+        {
+            consider(&mut best, pre.dir.join("kernel.image"), pre.sections, Some(pre.lease_file));
+        }
+    }
     best
 }
 
@@ -2825,7 +2853,47 @@ fn expected_ws_dep_kernel_sections(
     Some(merge_base_dep_order(&placed, base.as_ref().map(|(_, secs, _)| secs.as_slice())))
 }
 
-/// Project a cached superset kernel image (`ws-kernels/` for a workspace-prefix set, or `snapshots/*-image-<version>`
+struct PackedKernelPlan {
+    image: DependencyImage,
+    sections: Vec<(u32, crate::artifact::Hash)>,
+    slots: (Vec<u32>, u32),
+    replay: Vec<(usize, crate::kernel::worker::SectionAt)>,
+}
+
+/// A workspace capture omits leaves. Give missing modules fresh slots after the entire image,
+/// including unselected modules and gaps, in the dependency set's topological order.
+fn project_kernel_slots<'a>(
+    base: usize,
+    mut end: u32,
+    entries: &[super::checkpoint::WsKernelManifestEntry],
+    wanted: impl Iterator<Item = (&'a str, crate::artifact::Hash, crate::artifact::Hash)>,
+) -> Option<(Vec<u32>, u32, Vec<usize>)> {
+    let by_name: FxHashMap<_, _> = entries.iter().map(|m| (m.name.as_str(), m)).collect();
+    if by_name.len() != entries.len() { return None; }
+    let mut slots: Vec<u32> = (0..base as u32).collect();
+    let mut missing = Vec::new();
+    for (name, artifact, hash) in wanted {
+        if let Some(image) = by_name.get(name) {
+            if image.artifact != artifact || image.kernel_hash != hash { return None; }
+            slots.push(image.index);
+        } else {
+            missing.push(slots.len());
+            slots.push(end);
+            end = end.checked_add(1)?;
+        }
+    }
+    Some((slots, end, missing))
+}
+
+/// A projected module's direct imports must already be in the image. Only the replayed
+/// modules (sorted by dependency index) may depend on other replayed modules.
+fn projection_is_closed(imports: &[Vec<(usize, &'static str)>], base: usize, missing: &[usize]) -> bool {
+    (base..imports.len()).all(|k| {
+        missing.binary_search(&k).is_ok() || imports[k].iter().all(|(j, _)| missing.binary_search(j).is_err())
+    })
+}
+
+/// Project a cached kernel image (`ws-kernels/` for a workspace-prefix set, or `snapshots/*-image-<version>`
 /// for a dependency set such as a project importing a subset of Mathlib) onto `set`'s compact elaborator layout,
 /// translating module indices only at kernel entry via `sources.image_slots`.
 fn packed_kernel_image_plan(
@@ -2833,7 +2901,7 @@ fn packed_kernel_image_plan(
     layout: &Layout,
     cache_source: &Path,
     is_ws_set: bool,
-) -> Option<(DependencyImage, Vec<(u32, crate::artifact::Hash)>, (Vec<u32>, u32))> {
+) -> Option<PackedKernelPlan> {
     let layers = set.layers?;
     let base = if is_ws_set { layers.base } else { layers.toolchain };
     let suffix = set.modules.get(base..)?;
@@ -2847,7 +2915,8 @@ fn packed_kernel_image_plan(
         .chain(layout.names[set.modules.len()..].iter().map(|name| (name.as_str(), None))).collect();
     let (touch_root, pre) = if is_ws_set {
         let source = crate::elab::lean_meta::cache_dir();
-        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, suffix.len())?;
+        let min_matches = super::checkpoint::workspace_projection_min_matches(suffix.len());
+        let pre = super::checkpoint::find_ws_kernel(&source, &sections[..base], &base_artifacts, &wanted, min_matches)?;
         (super::cache::ws_kernel_root(&source), pre)
     } else {
         // The sets whose derived files a get took, in this run's cache and the home cache it reads.
@@ -2861,26 +2930,37 @@ fn packed_kernel_image_plan(
         let pre = super::checkpoint::find_dep_kernel(cache_source, &sections[..base], &base_artifacts, &wanted, suffix.len(), &downloaded)?;
         (super::cache::cache_root(cache_source), pre)
     };
-    let by_name: FxHashMap<_, _> = pre.manifest.modules.iter().map(|m| (m.name.as_str(), m)).collect();
-    let mut slots: Vec<u32> = (0..base as u32).collect();
-    for (m, &(_, hash)) in suffix.iter().zip(&sections[base..]) {
-        let image = by_name.get(m.header.module.as_str())?;
-        if image.artifact != m.hash || image.kernel_hash != hash { return None; }
-        slots.push(image.index);
+    let (slots, end, missing) = project_kernel_slots(
+        base, next_image_slot(&pre.sections), &pre.manifest.modules,
+        suffix.iter().zip(&sections[base..]).map(|(m, &(_, hash))| (m.header.module.as_str(), m.hash, hash)),
+    )?;
+    if !missing.is_empty() {
+        // Prefer an exact snapshot. An installed module cannot import one absent from its image.
+        if !is_ws_set || try_read_dep_kernel_sections(&set.key(), set.modules.len(), cache_source).is_some() {
+            return None;
+        }
+        if !projection_is_closed(&layout.imports[..set.modules.len()], base, &missing) {
+            return None;
+        }
     }
+    let replay = missing.into_iter().map(|k| {
+        let m = &set.modules[k];
+        let (offset, len, hash) = m.directory.place(crate::artifact::Section::Kernel).ok()?;
+        Some((k, crate::kernel::worker::SectionAt { path: m.path.clone(), offset: offset as u64, len: len as u64, hash }))
+    }).collect::<Option<Vec<_>>>()?;
     if std::env::var_os("LEAP_LOG_STARTUP").is_some() {
         eprintln!(
-            "  kernel.image: projected {}/{} modules from {}",
-            suffix.len(),
+            "  kernel.image: projected {}/{} modules from {}, replaying {}",
+            suffix.len() - replay.len(),
             pre.manifest.modules.len(),
             pre.cache_key,
+            replay.len(),
         );
     }
     super::cache::touch_lease(&touch_root, &pre.cache_key);
     let lease = super::cache::Lease::reader(pre.dir, pre.lease_file);
-    let end = next_image_slot(&pre.sections);
     let image = DependencyImage { lease, sections: pre.sections };
-    Some((image, sections, (slots, end)))
+    Some(PackedKernelPlan { image, sections, slots: (slots, end), replay })
 }
 
 fn next_image_slot(sections: &[(u32, crate::artifact::Hash)]) -> u32 {
@@ -2895,10 +2975,32 @@ fn packed_kernel_image(
     sources: &mut crate::kernel::worker::KernelSources,
     artifacts: &mut super::artifacts::Artifacts,
 ) -> Option<KernelImagePrep> {
-    let (image, sections, slots) = packed_kernel_image_plan(set, layout, cache_source, is_ws_set)?;
-    for (k, hash) in sections { artifacts.set_kernel(k as usize, hash); }
-    sources.image_slots = Some(slots);
-    Some(KernelImagePrep::Projected(image))
+    let plan = packed_kernel_image_plan(set, layout, cache_source, is_ws_set)?;
+    if !plan.replay.is_empty() { return None; }
+    for (k, hash) in plan.sections { artifacts.set_kernel(k as usize, hash); }
+    sources.image_slots = Some(plan.slots);
+    Some(KernelImagePrep::Projected(plan.image))
+}
+
+/// Keep the recovery log in elaborator indices. Only registration and kernel requests use image slots.
+fn replay_projected_modules(cx: &mut Cx, replay: Vec<(usize, crate::kernel::worker::SectionAt)>) {
+    if replay.is_empty() { return; }
+    let meta = &mut cx.e.m;
+    let sources = &mut meta.root_kernels.sources;
+    let modules = meta.modules.as_ref().expect("the build's modules");
+    let kernel = meta.kernel.as_mut().expect("the build's kernel");
+    for (k, at) in replay {
+        let mut native = cx.artifacts.native(k, modules);
+        let mapped = sources.image_module(native.clone());
+        let registration = (mapped.index, mapped.name.clone());
+        kernel.register_modules(std::slice::from_ref(&registration)).expect("register a workspace dependency");
+        kernel.import_cached_section(mapped, at.clone())
+            .unwrap_or_else(|e| panic!("replaying workspace dependency {}: {e}", native.name));
+        sources.registered.push(registration);
+        meta.kernel_replayed.push((native.index, at.clone(), true));
+        native.partial_axioms.clear();
+        sources.imported.push((native, at, true));
+    }
 }
 
 fn place_kernel_sections(set: &super::deps::DependencySet) -> Vec<crate::kernel::worker::SectionAt> {
@@ -2954,11 +3056,8 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
-/// Maximum time a build waits at exit for an in-flight background workspace-prefix kernel image
-/// write to finish and publish before abandoning it. Long enough for a Mathlib-scale (~650 MiB)
-/// image write to complete on the first leaf edit so later edits map it directly, while keeping
-/// exit bounded on slow disks.
-const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// Allow for in-memory encoding and the final sync of a multi-gigabyte file between visible writes.
+const DEP_WRITE_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl DetachedDepKernelWrite {
     fn is_done_with_alive(&self, alive: bool) -> bool {
@@ -2971,27 +3070,51 @@ impl DetachedDepKernelWrite {
         self.is_done_with_alive(alive)
     }
 
-    fn wait_bounded_with(
+    fn wait_while_growing(
         &self,
-        grace: std::time::Duration,
         mut is_done: impl FnMut(&Self) -> bool,
+        mut poll: impl FnMut() -> std::time::Duration,
     ) -> bool {
-        let deadline = std::time::Instant::now() + grace;
-        while !is_done(self) {
-            if std::time::Instant::now() >= deadline {
-                return false;
+        // snapshot::write_bootstrap streams into <destination>.<worker pid>.tmp before renaming.
+        let mut tmp = self.image.as_os_str().to_owned();
+        tmp.push(format!(".{}.tmp", self.worker_pid));
+        let mut bytes = 0;
+        let mut last_growth = std::time::Duration::ZERO;
+        loop {
+            output::check();
+            if output::skip_cache_writes() { return false; }
+            if is_done(self) { return true; }
+            let elapsed = poll();
+            if let Ok(meta) = std::fs::metadata(&tmp) && meta.len() > bytes {
+                bytes = meta.len();
+                last_growth = elapsed;
+            } else if elapsed.saturating_sub(last_growth) >= DEP_WRITE_IDLE_LIMIT {
+                // A rename between the completion check and stat also removes the temporary file.
+                return is_done(self);
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        true
     }
 
-    /// Wait briefly for an in-flight background workspace-prefix kernel image write to complete and publish
-    /// it if ready. Returns `Some(self)` without publishing if the write is still running after
-    /// [`DETACHED_DEP_WRITE_EXIT_GRACE`], so the caller shuts down the kernel worker before dropping the
-    /// staging directory rather than blocking build exit for tens of seconds on an optional cache write.
-    pub(super) fn finish_bounded(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> Option<Self> {
-        if !self.wait_bounded_with(DETACHED_DEP_WRITE_EXIT_GRACE, |w| w.is_done(kernel)) {
+    /// Keep a stalled write's staging directory alive until the caller stops its kernel worker.
+    pub(super) fn finish_bounded(
+        self,
+        kernel: &mut Option<crate::kernel::worker::BuildKernel>,
+        out: &Path,
+    ) -> Option<Self> {
+        let start = std::time::Instant::now();
+        let mut notified = false;
+        let ready = self.wait_while_growing(|w| w.is_done(kernel), || {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let elapsed = start.elapsed();
+            if !notified && elapsed >= std::time::Duration::from_millis(250) {
+                notified = true;
+                if let Ok(mut f) = std::fs::File::options().create(true).append(true).open(out.join("progress.jsonl")) {
+                    let _ = std::io::Write::write_all(&mut f, b"{\"phase\":\"save-ws-kernel\"}\n");
+                }
+            }
+            elapsed
+        });
+        if !ready {
             return Some(self);
         }
         self.finish(kernel);
@@ -7320,6 +7443,32 @@ mod tests {
     }
 
     #[test]
+    fn ws_kernel_projection_rejects_an_installed_importer_of_a_missing_module() {
+        let imports = vec![vec![], vec![(0, "")], vec![(1, "p")], vec![(2, "")], vec![(0, "")]];
+        assert!(!super::projection_is_closed(&imports, 1, &[1, 3]));
+        assert!(!super::projection_is_closed(&imports, 1, &[2]));
+        assert!(super::projection_is_closed(&imports, 1, &[2, 3]));
+        assert!(super::projection_is_closed(&imports, 1, &[3, 4]));
+    }
+
+    #[test]
+    fn ws_kernel_projection_replays_only_missing_modules_after_sparse_slots() {
+        use crate::build::checkpoint::WsKernelManifestEntry;
+        let entries = [
+            WsKernelManifestEntry { index: 2, name: "B".into(), artifact: [2; 32], kernel_hash: [12; 32] },
+            WsKernelManifestEntry { index: 4, name: "A".into(), artifact: [1; 32], kernel_hash: [11; 32] },
+            WsKernelManifestEntry { index: 7, name: "Extra".into(), artifact: [3; 32], kernel_hash: [13; 32] },
+        ];
+        let wanted = [("A", [1; 32], [11; 32]), ("Leaf", [4; 32], [14; 32]),
+                      ("B", [2; 32], [12; 32]), ("Root", [5; 32], [15; 32])];
+        let plan = super::project_kernel_slots(2, 8, &entries, wanted.into_iter()).unwrap();
+        assert_eq!(plan, (vec![0, 1, 4, 8, 2, 9], 10, vec![3, 5]));
+        for bad in [("A", [9; 32], [11; 32]), ("B", [2; 32], [0; 32])] {
+            assert!(super::project_kernel_slots(2, 8, &entries, [bad].into_iter()).is_none());
+        }
+    }
+
+    #[test]
     fn next_image_slot_handles_sparse_indices() {
         let h = [0u8; 32];
         assert_eq!(super::next_image_slot(&[]), 0);
@@ -7433,7 +7582,7 @@ mod tests {
     }
 
     #[test]
-    fn detached_dep_write_bounds_exit_wait_on_delayed_write_and_cleans_staging_on_drop() {
+    fn detached_dep_write_waits_for_growth_and_cleans_staging_on_drop() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -7463,15 +7612,33 @@ mod tests {
             manifest_meta: None,
         };
 
-        // While the image file has not yet appeared and the worker is still alive, wait_bounded_with
-        // returns false once the grace period elapses without publishing anything.
-        let t0 = std::time::Instant::now();
-        let ready = write.wait_bounded_with(
-            std::time::Duration::from_millis(30),
-            |w| w.is_done_with_alive(true),
-        );
-        assert!(!ready, "delayed write must time out when grace expires");
-        assert!(t0.elapsed() < std::time::Duration::from_secs(1), "exit wait must be bounded");
+        let tmp = staging_dir.join(format!("kernel.image.{}.tmp", std::process::id()));
+        // Slow encoding, several idle limits of streaming, then a long sync before rename.
+        let mut seconds = 0;
+        assert!(write.wait_while_growing(|w| w.is_done_with_alive(true), || {
+            seconds += 5;
+            if seconds == 100 {
+                std::fs::rename(&tmp, &write.image).unwrap();
+            } else if (20..=80).contains(&seconds) {
+                std::fs::write(&tmp, vec![0; seconds as usize]).unwrap();
+            }
+            std::time::Duration::from_secs(seconds)
+        }));
+        assert_eq!(seconds, 100);
+        std::fs::remove_file(&write.image).unwrap();
+
+        // A live but stalled writer cannot hold up exit. Rewriting the same length is not growth.
+        seconds = 0;
+        assert!(!write.wait_while_growing(|w| w.is_done_with_alive(true), || {
+            seconds += 1;
+            assert!(seconds <= 31);
+            std::fs::write(&tmp, b"x").unwrap();
+            std::time::Duration::from_secs(seconds)
+        }));
+        assert_eq!(seconds, 31);
+        assert!(write.wait_while_growing(|w| w.is_done_with_alive(false), || unreachable!()));
+        std::fs::write(write.image.with_extension("err"), b"write failed").unwrap();
+        assert!(write.wait_while_growing(|w| w.is_done_with_alive(true), || unreachable!()));
         assert!(staging_dir.exists(), "staging dir stays alive until caller shuts down kernel worker");
         assert!(!cache_root.join(&key).exists(), "delayed write must not publish partial snapshot");
         assert!(!cache_root.join(format!("{key}.tmp")).exists(), "delayed write must not leave temp snapshot");

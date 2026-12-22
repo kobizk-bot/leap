@@ -693,7 +693,7 @@ mod tests {
         let base_addr = map.as_ptr() as usize;
         let mut parts = std::array::from_fn(|i| {
             let begin = base_addr + i * PART_SIZE;
-            Region { base: begin, begin, root: std::ptr::null_mut(), size: PART_SIZE, fingerprint: [0; 32] }
+            Region { base: begin, begin, root: std::ptr::null_mut(), size: PART_SIZE, map_begin: begin, map_len: PART_SIZE, fingerprint: [0; 32] }
         });
         parts[0].base = 0;
         let target = parts[0].begin.to_ne_bytes();
@@ -709,7 +709,7 @@ mod tests {
 
     #[test]
     fn index_relocates_arrays_from_earlier_parts_and_rejects_changed_inputs() {
-        let region = |begin| Region { base: 0, begin, size: 256, root: std::ptr::null_mut(), fingerprint: [0; 32] };
+        let region = |begin| Region { base: 0, begin, size: 256, map_begin: begin, map_len: 256, root: std::ptr::null_mut(), fingerprint: [0; 32] };
         let old = [region(4096), region(8192), region(12288)];
         let new = [region(16384), region(20480), region(24576)];
         let cold_old = [region(32768), region(36864), region(40960)];

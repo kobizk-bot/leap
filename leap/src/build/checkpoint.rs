@@ -1956,13 +1956,11 @@ impl<'a> Zygote<'a> {
         self.pending_dep_write.take()
     }
 
-    /// Wait briefly for and publish any still-pending background dependency kernel image write at successful
-    /// shutdown. Returns `Some(write)` if the write did not finish within the exit grace window so the caller
-    /// shuts down the kernel worker before dropping the staging directory.
+    /// Publish at successful shutdown, retaining a stalled write until after worker shutdown.
     pub(super) fn finish_pending_dep_write(&mut self) -> Option<super::driver::DetachedDepKernelWrite> {
         self.pending_dep_write
             .take()
-            .and_then(|dep_write| dep_write.finish_bounded(&mut self.cx.e.m.kernel))
+            .and_then(|dep_write| dep_write.finish_bounded(&mut self.cx.e.m.kernel, &self.cx.out))
     }
 
     /// Transfer any on-demand fallback dependency image lease out of `Zygote` so the caller keeps it alive
@@ -6803,6 +6801,12 @@ fn build_dep_kernel_manifest_with(
         .then_some(manifest)
 }
 
+/// A short tail is cheaper to replay than to capture. Require a whole image for small
+/// closures and at least one capture's worth of hits when projecting a larger one.
+pub(super) fn workspace_projection_min_matches(count: usize) -> usize {
+    count.saturating_sub(MIN_WS_KERNEL_IMAGE_MODULES - 1).max(MIN_WS_KERNEL_IMAGE_MODULES).min(count)
+}
+
 /// A cached workspace kernel image over the base whose kernel sections are `dep_sections` and whose artifacts' identity is
 /// `base_artifacts` ([`super::deps::DependencySet::key_of`]), covering the selected modules `selected_by_name`.
 pub(super) fn find_ws_kernel(
@@ -7982,7 +7986,10 @@ mod tests {
         assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared).is_some());
         wanted.insert("AnotherImport", Some(make_hash(0xaa)));
         assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared + 1).is_none());
-        assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared).is_some());
+        let needed = workspace_projection_min_matches(n_shared + 1);
+        assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, needed).is_some());
+        assert_eq!(workspace_projection_min_matches(8), 8);
+        assert!(workspace_projection_min_matches(2 * n_shared) > n_shared);
         wanted.insert("Extra0", None);
         assert!(find_ws_kernel(&export_src, &dep_sections, &base_artifacts, &wanted, n_shared).is_none());
 

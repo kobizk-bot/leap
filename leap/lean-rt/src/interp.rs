@@ -1767,7 +1767,7 @@ pub struct Rt<H: Host> {
     /// The current fiber is constructing the lazy part of an import.
     pub(crate) import_thunks: bool,
     /// The live stack at a trap's origin, retained while calls unwind.
-    trapped_frames: Vec<u32>,
+    pub(crate) trapped_frames: Vec<u32>,
     /// The number of `[init]` initializers running (`IO.initializing`).
     pub initializing: u32,
     /// The declarations with initializers (`IO Unit` ones and those giving a declaration's value), in the order stock
@@ -1799,6 +1799,10 @@ pub struct Rt<H: Host> {
     changed_cells: FxHashMap<usize, Obj>,
     /// What this forked process learns for its parent ([`crate::learned`]).
     pub(crate) learning: Option<Box<crate::learned::Learning>>,
+    /// The constants forked processes learned as computed without an effect, which [`Rt::absorb`] may compute.
+    pub(crate) pure_constants: rustc_hash::FxHashSet<u32>,
+    /// Whether [`Rt::absorb`] computes a constant now: one outside [`Self::pure_constants`] is not computed on the way.
+    pub(crate) absorbing: bool,
     /// The key of the function directory the imports were numbered by, when they come from or go to the directory
     /// cache: runs under the same key number every imported function alike.
     pub(crate) directory_key: Option<blake3::Hash>,
@@ -1866,7 +1870,7 @@ pub(crate) fn observe_str_capi(addr: usize) {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), import_thunks: false, trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), shared_init_roots: FxHashMap::default(), changed_cells: FxHashMap::default(), learning: None, directory_key: None, slots_cache: Default::default(), file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new(), shared_refs: None }
+        Rt { linked: Default::default(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), calls: Vec::new(), imported_names: Default::default(), by_name: Default::default(), inherited_by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), export_symbols: std::sync::Arc::new(FxHashMap::default()), inits: FxHashMap::default(), ir_dup_collisions: Vec::new(), extern_links: Vec::new(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Entries::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), primitive_builtins: Default::default(), frames: Vec::new(), import_thunks: false, trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), initialized_startup: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, fallback_native: FxHashMap::default(), prepared: None, taken: Default::default(), shared_init_roots: FxHashMap::default(), changed_cells: FxHashMap::default(), learning: None, pure_constants: Default::default(), absorbing: false, directory_key: None, slots_cache: Default::default(), file_name_ptr: 0, file_name_observed: false, ref_undo_active: false, ref_undo_local_context: None, ref_undo: None, ref_undo_stack: Vec::new(), shared_refs: None }
     }
 
     /// Configure where resolved native call-slot sidecars are read from and persisted.
@@ -3962,6 +3966,9 @@ impl<H: Host> Rt<H> {
             }
             _ => {}
         }
+        if self.absorbing && !self.pure_constants.contains(&f) {
+            return trap(format!("no process computed '{}' without an effect", self.fns[f as usize].name().to_string()));
+        }
         // Stock computes a module's constants when it initializes the module, at import: the computation is the
         // import's, and no command counts it, whichever first needs the constant in this process (ideas/heartbeats.md,
         // rules 5 and 6).
@@ -5242,6 +5249,55 @@ mod tests {
         let mut expected = [(f_bytes, true), (g_bytes, false), (h_bytes, false), (imported, true)];
         expected.sort();
         assert_eq!(saved, expected);
+    }
+
+    #[test]
+    fn a_learned_constant_waits_for_one_no_process_learned() {
+        use crate::views::{IrArg, IrDecl, IrDeclInfo, IrExpr, IrFnBody, IrParam, IrType, Name};
+        fn message(rt: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { crate::prims::io::eprintln(rt, "message").map(|()| bx(0) as u64) }
+        fn fail(_: &mut Rt<TestHost>, _: &[u64]) -> R<u64> { trap("another failure") }
+        let mut rt = Rt::new(TestHost);
+        let id = Obj::<crate::view::Nat>::small;
+        // `name := callee`, or `()` without one.
+        let constant = |rt: &mut Rt<TestHost>, name, callee: Option<&str>| {
+            let body = match callee {
+                None => Obj::<IrFnBody>::ret(Obj::<IrArg>::erased()),
+                Some(g) => Obj::<IrFnBody>::vdecl(id(0), Obj::<IrType>::object(),
+                    Obj::<IrExpr>::fap(Obj::<Name>::of_str(g), Obj::array_of(std::iter::empty())),
+                    Obj::<IrFnBody>::ret(Obj::<IrArg>::var(id(0)))),
+            };
+            let info = Obj::<IrDeclInfo>::new(Obj::none(), id(0), id(1));
+            let params = Obj::array_of(std::iter::empty::<Obj<IrParam>>());
+            rt.add_ir_decl(Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), params, Obj::<IrType>::object(), body, info).borrow());
+            rt.find_str(name).unwrap()
+        };
+        let learned = |name| (crate::native::encode_name(Obj::<Name>::of_str(name).borrow()), 0, true);
+        let inner = constant(&mut rt, "inner", None);
+        let outer = constant(&mut rt, "outer", Some("inner"));
+        rt.absorb(&[learned("outer")]);
+        assert!(!rt.has_value(inner) && !rt.has_value(outer), "no process learned `inner`");
+        // The refusal leaves nothing for the next trap to report.
+        assert!(rt.trapped_frames.is_empty());
+        let failing = ir(&mut rt, "failing", 1, vec![], vec![]);
+        rt.fns[failing as usize].kind = Kind::prim(fail, Own::Borrow);
+        rt.fns[failing as usize].host = true;
+        assert_eq!(rt.call(failing, &[bx(0) as u64]).unwrap_err().0, "another failure");
+        assert_eq!(rt.trap_frames(), "failing");
+        // The process that needs `outer` computes it, and a report in either order gives both.
+        assert!(rt.constant(outer).is_ok() && rt.has_value(inner));
+        let first = constant(&mut rt, "first", None);
+        let second = constant(&mut rt, "second", Some("first"));
+        rt.absorb(&[learned("second"), learned("first")]);
+        assert!(rt.has_value(first) && rt.has_value(second));
+        // One learned wrongly prints nothing here.
+        let printing = constant(&mut rt, "printing", Some("message"));
+        let print = rt.fun_id_of(Obj::<Name>::of_str("message").borrow());
+        rt.fns[print as usize].kind = Kind::prim(message, Own::Decl);
+        rt.fns[print as usize].host = true;
+        rt.absorb(&[learned("printing"), learned("message")]);
+        assert!(!rt.has_value(printing) && rt.fns[printing as usize].const_failed);
+        rt.absorbing = true;
+        assert_eq!(rt.call(print, &[]).unwrap_err().0, "a constant computed ahead uses a standard stream");
     }
 
     #[test]

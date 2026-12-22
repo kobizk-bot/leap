@@ -26,6 +26,10 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
     hex(&h.finalize().as_bytes()[..16])
 }
 
+/// The folders below the native cache `dir` that a compilation writes in: the object files' and the compiler's work
+/// files'. They exist before one starts.
+pub fn folders(dir: &Path) -> [PathBuf; 2] { [dir.join("objects"), dir.join("work")] }
+
 /// Compile the IR of the modules of `images` to the library `lib`, each function marking that it ran with `profile`
 /// (`Rt::native_ran`), the modules' calls of one another's
 /// functions direct (`emit::exported`). Each module's object file is kept in `dir/objects` by the hash of this compiler
@@ -33,10 +37,7 @@ pub fn toolchain_key<S: AsRef<str>>(binary: &[u8], modules: impl IntoIterator<It
 /// compiled. `image_hash` names each module's image (its name and file) as the runtime loading the library does.
 pub fn build_env(images: &Images, image_hash: &dyn Fn(&str, &Path) -> Result<[u8; 32], String>, profile: bool, indirect: rustc_hash::FxHashSet<String>,
                  dir: &Path, lib: &Path) -> Result<(), String> {
-    let objects_dir = dir.join("objects");
-    let work = dir.join("work");
-    std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let [objects_dir, work] = folders(dir);
     let id = compiler_id();
     let bin = tools();
     let modules: Vec<(String, Ref<'_, lean_rt::views::Name>, std::path::PathBuf, (usize, usize), Vec<Ref<'_, IrDecl>>)> = images.modules().iter().enumerate().filter_map(|(i, m)| {
@@ -160,10 +161,7 @@ pub fn build_exports(code: &ExportCode, dir: &Path, lib: &Path) -> Result<(), St
 /// compiled unless kept. Uses direct `llc -O1` (`LLC_FAST`) rather than `opt -O3` + `llc -O3` so build-time native
 /// compilation avoids `alwaysinline` CFG expansion while preserving register allocation and `tailcc` tail calls.
 fn object(bin: &Path, ll: &str, key: &str, dir: &Path) -> Result<PathBuf, String> {
-    let objects_dir = dir.join("objects");
-    let work = dir.join("work");
-    std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
+    let [objects_dir, work] = folders(dir);
     let obj = objects_dir.join(format!("{key}.o"));
     if !used(&obj) {
         let file = work.join(format!("{key}-{}.ll", std::process::id()));
@@ -246,12 +244,27 @@ pub fn compiler_id() -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
+#[cfg(target_arch = "x86_64")]
 const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
+#[cfg(target_arch = "x86_64")]
 const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "x86_64")]
 const LLC_FAST: &[&str] = &["-O1", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "x86_64")]
 const LLC_INDEX: &[&str] = &["-O0", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
-
+#[cfg(target_arch = "x86_64")]
 const RUSTLIB_BIN: &str = "lib/rustlib/x86_64-unknown-linux-gnu/bin";
+
+#[cfg(target_arch = "aarch64")]
+const OPT: &[&str] = &["-O3", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic"];
+#[cfg(target_arch = "aarch64")]
+const LLC: &[&str] = &["-O3", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "aarch64")]
+const LLC_FAST: &[&str] = &["-O1", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "aarch64")]
+const LLC_INDEX: &[&str] = &["-O0", "-mtriple=aarch64-unknown-linux-gnu", "-mcpu=generic", "-relocation-model=pic", "-filetype=obj"];
+#[cfg(target_arch = "aarch64")]
+const RUSTLIB_BIN: &str = "lib/rustlib/aarch64-unknown-linux-gnu/bin";
 
 fn has_llvm_tools(dir: &Path) -> bool {
     dir.join("opt").is_file() && dir.join("llc").is_file() && dir.join("rust-lld").is_file()
@@ -268,7 +281,7 @@ fn resolve_tools(exe: Option<&Path>, build_tools: &Path) -> PathBuf {
 }
 
 /// Where the toolchain's LLVM tools are, found once per process.
-/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/lib/rustlib/x86_64-unknown-linux-gnu/bin`
+/// A packaged release bundles `opt`, `llc` and `rust-lld` under `<release>/sysroot/` [`RUSTLIB_BIN`]
 /// beside `bin/leap-elab`; development builds use the sysroot of the `rustc` that compiled the binary,
 /// independent of `cwd`, `PATH`, `HOME`, or `rustup` state.
 pub fn tools() -> PathBuf {
@@ -496,6 +509,7 @@ mod tests {
         let decl_pre = mk_decl_str_lit("ModPre.val", "precompiled-lazy");
         let pre_code = module_code(Obj::<Name>::of_str("ModPre").borrow(), &[decl_pre.borrow()], Default::default());
         let pre_lib = dir.join("test_pre.so");
+        for folder in folders(&dir.join("pre_work")) { std::fs::create_dir_all(folder).unwrap(); }
         build_module(&pre_code, &dir.join("pre_work"), &pre_lib).unwrap();
         let pre_relocs = Command::new("readelf").args(["-r", "-W"]).arg(&pre_lib).output().expect("readelf");
         assert!(String::from_utf8_lossy(&pre_relocs.stdout).contains("no relocations"));
@@ -1528,6 +1542,7 @@ mod tests {
         let mod_name = Obj::<Name>::of_str("ModFastPrecompile");
         let code = module_code(mod_name.borrow(), &[decl.borrow()], Default::default());
         let lib = dir.join("mod.so");
+        for folder in folders(&dir) { std::fs::create_dir_all(folder).unwrap(); }
         build_module(&code, &dir, &lib).unwrap();
 
         let exp_name = Obj::<Name>::of_str("T.countdown");
@@ -1548,6 +1563,83 @@ mod tests {
         let out = rt.call_values(f, vec![lean_rt::typed::Value::Obj(Obj::<Nat>::of_u64(250_000).erase())]).unwrap();
         assert_eq!(out.borrow().downcast::<Nat>().unwrap().small(), Some(0));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Calls whose arguments do not all fit in registers, in tail position and with values live across them, of
+    /// functions of 5 to 13 parameters: on AArch64 these are the calls the emitter pads and shims
+    /// (`emit::tail_shimmed`), the module's stubs' own (two words more) among them.
+    #[test]
+    fn calls_with_stack_arguments_keep_every_argument_and_live_value() {
+        use lean_rt::views::IrCtorInfo;
+
+        let nat = |n: usize| Obj::<Nat>::small(n);
+        let args = |xs: &[usize]| -> Obj<Array<IrArg>> {
+            Obj::array(xs.iter().map(|&x| Obj::<IrArg>::var(nat(x)).erase())).downcast().unwrap()
+        };
+        let call = |f: &str, xs: &[usize]| Obj::<IrExpr>::fap(Obj::<Name>::of_str(f), args(xs));
+        let tuple = |xs: &[usize]| {
+            Obj::<IrExpr>::ctor_(Obj::<IrCtorInfo>::new(Obj::<Name>::of_str("T.mk"), nat(0), nat(xs.len()), nat(0), nat(0)), args(xs))
+        };
+        // The function `name` of `params` borrowed parameters, which binds `lets` to the variables after them and
+        // returns the last.
+        let decl = |name: &str, params: usize, lets: Vec<Obj<IrExpr>>| {
+            let last = params + lets.len() - 1;
+            let ret = Obj::<IrFnBody>::ret(Obj::<IrArg>::var(nat(last)));
+            let body = lets.into_iter().enumerate().rev().fold(ret, |b, (i, e)| Obj::<IrFnBody>::vdecl(nat(params + i), Obj::<IrType>::object(), e, b));
+            let ps: Obj<Array<IrParam>> = Obj::array((0..params).map(|i| Obj::<IrParam>::new(nat(i), true, Obj::<IrType>::object()).erase())).downcast().unwrap();
+            let none: Obj<Opt<Name>> = Obj::scalar(0).downcast().unwrap();
+            Obj::<IrDecl>::fdecl(Obj::<Name>::of_str(name), ps, Obj::<IrType>::object(), body, Obj::<IrDeclInfo>::new(none, nat(0), nat(1)))
+        };
+        let widths = 5..=13usize;
+        let mut decls = Vec::new();
+        for n in widths.clone() {
+            let (wide, wrap) = (format!("T.wide{n}"), format!("T.wrap{n}"));
+            let mixed: Vec<usize> = (0..n).map(|i| [0, 1, 2][i % 3]).collect();
+            let swapped: Vec<usize> = (0..n).map(|i| [1, 0][i % 2]).collect();
+            decls.push(decl(&wide, n, vec![tuple(&(0..n).collect::<Vec<_>>())]));
+            // Small enough to be inlined into `T.user`, where its tail call is no longer one.
+            decls.push(decl(&wrap, 2, vec![Obj::<IrExpr>::lit(Obj::<IrLitVal>::num_(nat(7))), call(&wide, &mixed)]));
+            decls.push(decl(&format!("T.user{n}"), 2, vec![call(&wrap, &[0, 1]), call(&wrap, &[1, 0]), call(&wide, &swapped), tuple(&[2, 3, 4, 0, 1])]));
+        }
+        let refs: Vec<_> = decls.iter().map(|d| d.borrow()).collect();
+        let through_stubs: rustc_hash::FxHashSet<String> = widths.clone().flat_map(|n| [format!("T.wide{n}"), format!("T.wrap{n}")]).collect();
+        let dir = std::env::temp_dir().join(format!("leap-native-stack-arguments-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (k, (indirect, optimized)) in [(Default::default(), true), (through_stubs.clone(), true), (Default::default(), false), (through_stubs, false)].into_iter().enumerate() {
+            let code = module_code(Obj::<Name>::of_str("ModWide").borrow(), &refs, indirect);
+            let work = dir.join(k.to_string());
+            std::fs::create_dir_all(work.join("work")).unwrap();
+            let lib = work.join("mod.so");
+            if optimized {
+                let (ll, obj) = (work.join("mod.ll"), work.join("mod.o"));
+                std::fs::write(&ll, &code.ll).unwrap();
+                compile(&tools(), &ll, &obj, false).unwrap();
+                link(&tools(), &work.join("work"), std::slice::from_ref(&code.symbol), &code.prims, &[obj], &lib, false).unwrap();
+            } else {
+                build_module(&code, &work, &lib).unwrap();
+            }
+            let mut rt = Rt::new(TestHost);
+            for d in &refs { rt.add_ir_decl(*d); }
+            rt.finish_imports();
+            let loaded = rt.load_native(&lib, &mut |n| (lean_rt::name::to_string(n) == "ModWide").then_some(ModuleSource::Declarations)).unwrap();
+            assert_eq!(loaded.functions, decls.len());
+            for n in widths.clone() {
+                let f = rt.fun_id_of(Obj::<Name>::of_str(&format!("T.user{n}")).borrow());
+                // Twice: a slot's first call goes through its stub.
+                for _ in 0..2 {
+                    let (x, y) = (1001usize, 2002usize);
+                    let out = rt.call_values(f, vec![lean_rt::typed::Value::Obj(Obj::scalar(x)), lean_rt::typed::Value::Obj(Obj::scalar(y))]).unwrap();
+                    let fields = |o: Ref<'_>| (0..o.num_objs()).map(|i| o.field(i).unbox()).collect::<Vec<_>>();
+                    let out = out.borrow();
+                    let mixed = |x, y| (0..n).map(|i| [x, y, 7][i % 3]).collect::<Vec<_>>();
+                    assert_eq!(fields(out.field(0)), mixed(x, y), "variant {k}, {n} arguments");
+                    assert_eq!(fields(out.field(1)), mixed(y, x), "variant {k}, {n} arguments");
+                    assert_eq!(fields(out.field(2)), (0..n).map(|i| [y, x][i % 2]).collect::<Vec<_>>(), "variant {k}, {n} arguments");
+                    assert_eq!((out.field(3).unbox(), out.field(4).unbox()), (x, y), "variant {k}, {n} arguments");
+                }
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
