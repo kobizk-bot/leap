@@ -2276,7 +2276,8 @@ mod tests {
         use crate::core::Core;
         use crate::modules::Modules;
         let mut meta = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
-        let mod_a = meta.n("ModA");
+        let mod_a1 = meta.n("ModA1");
+        let mod_a2 = meta.n("ModA2");
         let mod_b = meta.n("ModB");
         let shared = meta.n("Shared.c");
         let prop = meta.st.prop();
@@ -2284,24 +2285,31 @@ mod tests {
             name, lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false,
         };
         let mut modules = Modules::empty();
-        let _a_id = modules.add_module(mod_a, &[], false);
+        modules.add_module(mod_a1, &[], false);
+        modules.add_module(mod_a2, &[], false);
         modules.add_module(mod_b, &[], false);
         meta.modules = Some(modules);
 
-        // `ModA` installs `Shared.c` at index `idx_a` (below `ModB`'s `module_base_len`).
-        meta.enter_module(mod_a);
+        // Two earlier workspace modules install `Shared.c` below `ModB`'s `module_base_len`.
+        meta.enter_module(mod_a1);
         meta.add_const(mk_const(shared), Exported::AsIs);
-        let idx_a = meta.env.index_of(shared).expect("ModA installation");
+        let idx_a1 = meta.env.index_of(shared).expect("ModA1 installation");
 
-        // `ModB` (independent of `ModA`) installs its own `Shared.c`, then forgets it (e.g. `withoutModifyingEnv`).
+        meta.enter_module(mod_a2);
+        meta.add_const(mk_const(shared), Exported::AsIs);
+        let idx_a2 = meta.env.index_of(shared).expect("ModA2 installation");
+
+        // `ModB` installs its own `Shared.c`, then forgets it (e.g. `withoutModifyingEnv`).
         meta.enter_module(mod_b);
         meta.add_const(mk_const(shared), Exported::AsIs);
         let idx_b = meta.env.index_of(shared).expect("ModB installation");
-        assert_ne!(idx_a, idx_b);
+        assert_eq!(meta.env.copies(shared), Some([idx_a1 as u32, idx_a2 as u32, idx_b as u32].as_slice()));
 
         meta.forget_consts(&[shared]).expect("forget ModB constant");
-        let listed: Vec<usize> = meta.env.installations(shared).collect();
-        assert!(listed.contains(&idx_a), "earlier workspace module installation must remain listed: {listed:?}");
-        assert!(!listed.contains(&idx_b), "forgotten current-module installation must be unlisted: {listed:?}");
+        assert_eq!(
+            meta.env.copies(shared),
+            Some([idx_a1 as u32, idx_a2 as u32].as_slice()),
+            "earlier workspace module installations must remain listed after forgetting ModB's copy"
+        );
     }
 }
