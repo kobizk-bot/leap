@@ -154,18 +154,29 @@ impl<C: Core> Elab<C> {
         // binder names (a measurement on stand-ins).
         if self.m.branch_hides(name) || self.m.loaded_copy(name).is_none() {
             self.install_const(c, exported)?;
-        } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
-            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
+            let added = self.realized_installation(name);
+            self.effects.consts.push(added);
+        } else {
+            let added = self.adopt_realized_const(&c, exported)?;
+            self.effects.consts.push(added);
         }
-        let added = {
-            let mut added = self.m.env_get(name).cloned().expect("a realized constant");
-            if let Some(exact_ty) = self.m.current_adopted_exact_ty(name) {
-                added.ty = exact_ty;
-            }
-            added
-        };
-        self.effects.consts.push(added);
         Ok(())
+    }
+
+    /// The installation of a realization equal to `c`, which the module holds in the form `exported` from now on.
+    pub(super) fn adopt_realized_const(&mut self, c: &Const, exported: Exported) -> R<Const> {
+        if !self.m.adopt_const(c, exported) && !self.m.adopt_stand_in_realization(c, exported) {
+            return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(c.name)));
+        }
+        Ok(self.realized_installation(c.name))
+    }
+
+    fn realized_installation(&self, name: Name) -> Const {
+        let mut added = self.m.env_get(name).cloned().expect("a realized constant");
+        if let Some(exact_ty) = self.m.current_adopted_exact_ty(name) {
+            added.ty = exact_ty;
+        }
+        added
     }
 
     /// Hand this command's proof realizations to its linters. Later commands start with their own empty set.

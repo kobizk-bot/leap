@@ -1374,3 +1374,26 @@ theorem factZero : fact 0 = 1 := rfl
     let names = ir_names(&project, "Aeneas");
     assert!(!names.iter().any(|n| n.ends_with(".splitter")), "{names:?}");
 }
+
+/// Two proofs realize a theorem whose name is not reserved. It stays on their branches, so the extensions keyed by the
+/// module's declarations export no entry of it, for the proof that made it or for the one that found it.
+#[test]
+fn proofs_sharing_a_branch_realization_export_no_entries() {
+    let project = check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/branch_realization_entries_a.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/branch_realization_entries_b.lean")),
+        ("CompPoly", include_str!("../fixtures/branch_realization_entries_root.lean")),
+    ]);
+    let expected = "constant true, congruence entries 0, induction entries 0";
+    for width in ["0", "1", "2"] {
+        let out = project.0.join(width);
+        let log = run_build(&project, &out, "CompPoly", &[("LEAP_TEST_PROOF_WORKERS", width.into())]);
+        assert_eq!(log.contains("proof reader: completed=2 resumed=0 "), width != "0", "{log}");
+        let messages = std::fs::read_to_string(out.join("CompPoly.messages")).unwrap();
+        assert!(messages.contains(expected), "{width}: {messages}");
+        let records = std::fs::read_to_string(out.join("CompPoly.Data.Bytes.Bias.jsonl")).unwrap();
+        let entries: Vec<_> = records.lines()
+            .filter(|line| (line.contains("congrKinds") || line.contains("funIndInfo")) && line.contains(r#"["base","entry"]"#)).collect();
+        assert!(entries.is_empty(), "{width}: {entries:?}");
+    }
+}

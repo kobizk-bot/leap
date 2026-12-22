@@ -4436,7 +4436,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     entries.extend(uses.into_iter().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta }));
     let entries = module_records(e, entries, &own);
     if let Some(kernel) = &mut e.m.kernel {
+        let i0 = crate::instr::count_with_workers();
         kernel.keep_module(&e.m.env, &own);
+        stages.check += delta(crate::instr::count_with_workers(), i0);
     }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {

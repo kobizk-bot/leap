@@ -262,11 +262,8 @@ impl Realized {
                 if held && let Some(previous) = e.command.held_realizations.get(&c.name)
                     && previous.consts.iter().any(|d| d.name == c.name)
                 {
-                    if !e.m.adopt_const(&c, export) {
-                        return Err(format!("conflicting held proof realization {}", e.m.st.names.display(c.name)));
-                    }
                     replayed.push(c.name);
-                    made.push(c);
+                    made.push(e.adopt_realized_const(&c, export).map_err(|ex| e.failure_text(ex))?);
                     continue;
                 }
                 if held || e.m.sees_name_in_view(c.name) {
@@ -590,6 +587,7 @@ impl Effects {
         if let Some(lint) = &mut lint { lint.command.proof_branches.insert(name, branch); }
         for raw in &self.declarations.records {
             let record = Record::from_value(&mut e.m.st.names, raw)?;
+            let exports = e.command.exports_declaration_entry(&record);
             // A declaration registration travels with its installation.
             // Replaying it for a second proof duplicates the extension
             // entry, even if the native lookup happens to be a map.
@@ -598,7 +596,7 @@ impl Effects {
                 // A later command can already have installed the native
                 // entry. The first request in source order still owns the
                 // position of the exported map or tag registration.
-                if record.declaration_key().is_some() || matches!(record, Record::Reducibility { scope: None, .. }) {
+                if exports && (record.declaration_key().is_some() || matches!(record, Record::Reducibility { scope: None, .. })) {
                     records.push(record);
                 }
                 continue;
@@ -613,7 +611,7 @@ impl Effects {
             } else {
                 e.m.add_entry(&record);
             }
-            if e.command.exports_declaration_entry(&record) { records.push(record); }
+            if exports { records.push(record); }
         }
         self.compilation.finish(e, lint, &terms, &constants)?;
         // The header and its attributes were indexed by the owner at
