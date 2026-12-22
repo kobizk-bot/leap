@@ -1511,6 +1511,13 @@ struct WsKernelCapture {
 }
 
 impl WsKernelCapture {
+    /// A cold workspace capture covers the imported modules, leaving only the last
+    /// leaves to build. Keep compacting while a substantial batch could still use it.
+    fn near_final_capture(&self, remaining: usize) -> bool {
+        !self.started && !self.cached_prefix_only && self.target_indices.len() >= 256
+            && remaining < MIN_WS_KERNEL_IMAGE_MODULES
+    }
+
     fn new(
         cache_source: std::path::PathBuf,
         target_indices: Vec<usize>,
@@ -4229,6 +4236,13 @@ impl<'a> Zygote<'a> {
         if self.has_reachable_ws_preinstalled() { return; }
         if self.ws_kernel_capture.as_ref().is_some_and(|c| !c.started && c.defer_non_targets) { return; }
         if self.defer_workspace_kernel() && self.all_deps_published() { return; }
+        // A temporary image this close to final capture is unlikely to serve a lane.
+        // Leave the worker's replayed delta in place for the reusable image instead.
+        if !self.exact_all && self.ws_kernel_capture.as_ref().is_some_and(|c| c.near_final_capture(remaining))
+            && std::env::var_os("LEAP_KERNEL_RESTAGE_BYTES").is_none()
+        {
+            return;
+        }
         let Some(threshold) = restage_threshold(remaining) else { return };
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
         if kernel.has_retired_alive() { return; }
@@ -8694,6 +8708,21 @@ mod stand_in_validation_tests {
         assert!(cap.as_ref().is_some_and(|c| !c.started && !c.defer_non_targets));
         // Once the dep write finishes, workspace capture is no longer deferred.
         assert!(!defer_ws_capture_for_pending_dep_write(false, &mut cap));
+    }
+
+    #[test]
+    fn ws_capture_reserves_the_last_restage_only_for_a_large_cold_prefix() {
+        let mut cap = WsKernelCapture::new(PathBuf::new(), (0..256).collect(), Vec::new(), false, false);
+        assert!(cap.near_final_capture(11));
+        assert!(!cap.near_final_capture(MIN_WS_KERNEL_IMAGE_MODULES));
+        cap.cached_prefix_only = true;
+        assert!(!cap.near_final_capture(11));
+        cap.cached_prefix_only = false;
+        cap.started = true;
+        assert!(!cap.near_final_capture(11));
+        cap.started = false;
+        cap.target_indices.pop();
+        assert!(!cap.near_final_capture(11));
     }
 
     #[test]
