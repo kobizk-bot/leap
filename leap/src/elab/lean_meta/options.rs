@@ -55,6 +55,27 @@ pub(super) fn smart_unfolding_cached<C: Core>(_rt: &mut Rt<MetaHost<C>>, core: R
     (core.option_flags() & OPT_FLAG_SMART_UNFOLDING) != 0
 }
 
+/// The effective value of `tactic.fun_induction.unfolding` (default `true`), respecting both
+/// source/project options and enclosing Lean `set_option ... in` scopes (`INHERITED`).
+pub(in crate::elab) fn fun_induction_unfolding<C: Core>(elab: &Elab<C>) -> bool {
+    thread_local! {
+        static KEY: Obj<lean::Name> = {
+            let t = Obj::<lean::Name>::of_str("tactic");
+            let f = Obj::<lean::Name>::str(t, Obj::string_of("fun_induction"));
+            Obj::<lean::Name>::str(f, Obj::string_of("unfolding"))
+        };
+    }
+    if let Some((opts, from, _)) = inherited() {
+        if let Some((_, v)) = elab.command.scope.options.source().get(from..)
+            .and_then(|tail| tail.iter().rev().find(|(k, _)| k == "tactic.fun_induction.unfolding"))
+        {
+            return v != "false";
+        }
+        return KEY.with(|key| bool_in(opts.borrow(), key.borrow(), true));
+    }
+    elab.scope_option("tactic.fun_induction.unfolding").as_deref() != Some("false")
+}
+
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
 #[derive(Clone)]
 pub(in crate::elab) struct SavedOptions(Option<(Obj<lean::Options>, usize, u64)>);

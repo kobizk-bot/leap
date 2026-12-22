@@ -351,7 +351,7 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_case {
             return stx.arg(1).args().iter().filter(|a| a.atom_val().is_none()).count() == 1;
         }
-        [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases, kk.tactic_with_annotate_state].contains(&k)
+        [kk.null, kk.tactic_seq, kk.tactic_seq1, kk.tactic_seq_bracketed, kk.tactic_paren, kk.tactic_cdot, kk.tactic_focus, kk.tactic_next, kk.tactic_classical, kk.tactic_induction, kk.tactic_cases, kk.tactic_fun_induction, kk.tactic_fun_cases, kk.tactic_with_annotate_state].contains(&k)
     }
 
     /// Lean's `withTacticInfoContext`: its `getUnsolvedGoals` drops the solved goals from the list before the tactic
@@ -820,6 +820,12 @@ impl<C: Core> Elab<C> {
         }
         if k == kk.tactic_cases {
             return self.tac_cases(stx, goals);
+        }
+        if k == kk.tactic_fun_induction {
+            return self.tac_fun_induction(stx, goals);
+        }
+        if k == kk.tactic_fun_cases {
+            return self.tac_fun_cases(stx, goals);
         }
         if k == kk.tactic_subst {
             for h in stx.arg(1).args() {

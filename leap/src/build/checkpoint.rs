@@ -808,10 +808,13 @@ fn install_prefetched_artifact_timed(
     meta.kernel_pending.clear();
     let t2 = crate::instr::count_with_workers();
     cx.e.restore_recursion(&output.recursion);
-    let meta = &mut cx.e.m;
-    crate::record_bin::decode_each(meta, |m| &mut m.st.names, &records, |m, record| {
-        m.install_entry(&record);
+    crate::record_bin::decode_each(&mut cx.e, |e| &mut e.m.st.names, &records, |e, record| {
+        if let crate::record::Record::FunIndInfo { name, fun_name, ref level_mask, ref params } = record {
+            e.record_fun_ind_info(name, fun_name, level_mask.clone(), params);
+        }
+        e.m.install_entry(&record);
     }).expect("checkpoint records");
+    let meta = &mut cx.e.m;
     crate::elab::lean_meta::drop_records(module);
     meta.entries_changed();
     let entries: Vec<_> = output.parser.as_array().expect("parser entries").iter()
@@ -1064,10 +1067,13 @@ fn finish_elaborator_restore(
     let t1 = crate::instr::count_with_workers();
     meta.kernel_pending.clear();
     cx.e.restore_recursion(&output.recursion);
-    let meta = &mut cx.e.m;
-    crate::record_bin::decode_each(meta, |m| &mut m.st.names, &records, |m, record| {
-        m.install_entry(&record);
+    crate::record_bin::decode_each(&mut cx.e, |e| &mut e.m.st.names, &records, |e, record| {
+        if let crate::record::Record::FunIndInfo { name, fun_name, ref level_mask, ref params } = record {
+            e.record_fun_ind_info(name, fun_name, level_mask.clone(), params);
+        }
+        e.m.install_entry(&record);
     }).expect("checkpoint records");
+    let meta = &mut cx.e.m;
     crate::elab::lean_meta::drop_records(module);
     meta.entries_changed();
     let entries: Vec<_> = output.parser.as_array().expect("parser entries").iter()

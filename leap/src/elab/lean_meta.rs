@@ -61,7 +61,7 @@ mod registry;
 pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
 pub(super) use messages::{InfoReport, LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
-mod options;
+pub(in crate::elab) mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
 pub use options::ScopeOptions;
@@ -5252,10 +5252,10 @@ pub struct ExportedRegions {
     pub ir_exts: Vec<String>,
     /// Names of `Lean.IR.declMapExt` declarations exported in `ir`.
     pub ir_decls: Vec<String>,
-    /// Canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of `entries`.
-    pub exported_entries_hash: [u8; 32],
-    /// Canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of `cold_entries`.
-    pub exported_cold_entries_hash: [u8; 32],
+    /// Canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of `entries` (computed only for `module` files).
+    pub exported_entries_hash: Option<[u8; 32]>,
+    /// Canonical BLAKE3 hash of the exported (`.olean`, level 0) slice of `cold_entries` (computed only for `module` files).
+    pub exported_cold_entries_hash: Option<[u8; 32]>,
 }
 
 /// Stock `.olean` emits this extension in exported entries while Leap resolves `Lean.getOriginalConstKind?` natively
@@ -5263,51 +5263,15 @@ pub struct ExportedRegions {
 /// `pub_hash` by [`crate::build::interface::compute_self_digests`].
 const PRIVATE_CONST_KINDS_EXT: &str = "_private.Lean.OriginalConstKind.0.Lean.privateConstKindsExt";
 
-fn exported_part_hash<C: Core>(rt: &mut Rt<MetaHost<C>>, tag: &str, root: Option<Ref<'_>>) -> Result<[u8; 32], String> {
-    let Some(root) = root else {
+fn exported_part_hash(compacted: Option<&lean_rt::region::Compacted>) -> Result<[u8; 32], String> {
+    let Some(compacted) = compacted else {
         return Ok(crate::build::interface::empty_exported_entries_hash());
     };
-    let exported = root.field(0);
-    let n = exported.array_size();
-    if n == 0 {
-        return Ok(crate::build::interface::empty_exported_entries_hash());
+    match lean_rt::region::hash_exported_entries(&compacted.bytes, PRIVATE_CONST_KINDS_EXT) {
+        Ok(Some(h)) => Ok(h),
+        Ok(None) => Ok(crate::build::interface::empty_exported_entries_hash()),
+        Err(e) => Err(format!("meta layer: hashing exported entries: {e}")),
     }
-    let ext_name = |pair: Ref<'_>| lean_rt::name::to_string(pair.field(0).downcast().expect("extension name"));
-    let mut needs_canonicalize = false;
-    let mut prev: Option<String> = None;
-    for k in 0..n {
-        let pair = exported.array_get(k);
-        let name = ext_name(pair);
-        if name == PRIVATE_CONST_KINDS_EXT || pair.field(1).array_size() == 0 {
-            needs_canonicalize = true;
-            break;
-        }
-        if prev.as_ref().is_some_and(|p| *p > name) {
-            needs_canonicalize = true;
-            break;
-        }
-        prev = Some(name);
-    }
-    if !needs_canonicalize {
-        let compacted = compact_entries(rt, tag, exported)?;
-        return Ok(*blake3::hash(&compacted.bytes).as_bytes());
-    }
-    let mut pairs: Vec<(String, Obj)> = Vec::with_capacity(n);
-    for k in 0..n {
-        let pair = exported.array_get(k);
-        let name = ext_name(pair);
-        if name == PRIVATE_CONST_KINDS_EXT || pair.field(1).array_size() == 0 {
-            continue;
-        }
-        pairs.push((name, pair.to_owned()));
-    }
-    if pairs.is_empty() {
-        return Ok(crate::build::interface::empty_exported_entries_hash());
-    }
-    pairs.sort_by(|a, b| a.0.cmp(&b.0));
-    let filtered = Obj::array(pairs.into_iter().map(|(_, p)| p));
-    let compacted = compact_entries(rt, tag, filtered.borrow())?;
-    Ok(*blake3::hash(&compacted.bytes).as_bytes())
 }
 
 fn ir_summary(ir_root: Ref<'_>) -> (Vec<String>, Vec<String>) {
@@ -5445,17 +5409,20 @@ pub(crate) fn export_module_entries<C: Core>(e: &mut Elab<C>, consts: &[crate::n
     let cold_root = cold_raw.map(env::State::adopt);
     let ir_root = env::State::adopt(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
-    let exported_entries_hash = exported_part_hash(rt, &format!("{module}#exported"), Some(entries_root.ref_handle()))?;
-    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{module}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
     let entries = compact_entries(rt, &module, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.ref_handle())?;
+    let (exported_entries_hash, exported_cold_entries_hash) = if is_module {
+        (Some(exported_part_hash(Some(&entries))?), Some(exported_part_hash(cold_entries.as_ref())?))
+    } else {
+        (None, None)
+    };
     Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }))
 }
 
 /// What stock's build of `module` exports to the persistent extensions without records (`env::stand_in_export`),
 /// as the regions of a stand-in's artifact.
-pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result<Option<ExportedRegions>, String> {
+pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, is_module: bool) -> Result<Option<ExportedRegions>, String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(None); };
     assert!(file_build(), "module entries outside a file build");
     let rt = &mut meta.rt;
@@ -5464,11 +5431,14 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     let cold_root = cold_raw.map(env::State::adopt);
     let ir_root = env::State::adopt(ir_raw);
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
-    let exported_entries_hash = exported_part_hash(rt, &format!("{module}#exported"), Some(entries_root.ref_handle()))?;
-    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{module}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
     let entries = compact_entries(rt, module, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{module}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{module}#ir"), ir_root.ref_handle())?;
+    let (exported_entries_hash, exported_cold_entries_hash) = if is_module {
+        (Some(exported_part_hash(Some(&entries))?), Some(exported_part_hash(cold_entries.as_ref())?))
+    } else {
+        (None, None)
+    };
     Ok(Some(ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }))
 }
 
@@ -5584,11 +5554,15 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     // Their entries are the images' objects, persistent: only the arrays made here go.
     let (entries_root, cold_root, ir_root) = (env::State::adopt(entries_root), cold_root.map(env::State::adopt), env::State::adopt(ir_root));
     let (ir_exts, ir_decls) = ir_summary(ir_root.ref_handle());
-    let exported_entries_hash = exported_part_hash(rt, &format!("{name}#exported"), Some(entries_root.ref_handle()))?;
-    let exported_cold_entries_hash = exported_part_hash(rt, &format!("{name}#cold-exported"), cold_root.as_ref().map(|r| r.ref_handle()))?;
+    let is_module = stock.visibility.get("module").and_then(|v| v.as_bool()).unwrap_or(false);
     let entries = compact_entries(rt, name, entries_root.ref_handle())?;
     let cold_entries = cold_root.as_ref().map(|r| compact_entries(rt, &format!("{name}#cold"), r.ref_handle())).transpose()?;
     let ir = compact_entries(rt, &format!("{name}#ir"), ir_root.ref_handle())?;
+    let (exported_entries_hash, exported_cold_entries_hash) = if is_module {
+        (Some(exported_part_hash(Some(&entries))?), Some(exported_part_hash(cold_entries.as_ref())?))
+    } else {
+        (None, None)
+    };
     Ok((stock, ExportedRegions { entries, cold_entries, cold_entries_exts, ir, ir_exts, ir_decls, exported_entries_hash, exported_cold_entries_hash }, StockImages { olean, parts: n, ir_view }, consumed))
 }
 
@@ -8631,6 +8605,9 @@ impl<C: Core> Elab<C> {
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
             self.command.mod_uses.record((module, exported, meta), self.async_proof);
+        }
+        if let crate::record::Record::FunIndInfo { name, fun_name, ref level_mask, ref params } = r {
+            self.record_fun_ind_info(name, fun_name, level_mask.clone(), params);
         }
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.
