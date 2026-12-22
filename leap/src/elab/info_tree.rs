@@ -59,6 +59,8 @@ pub enum Info {
     FieldRedecl { stx: Syntax },
     /// `FVarAliasInfo`: free variable `id` stands for `base`.
     FVarAlias { user_name: Name, id: u32, base: u32 },
+    /// `Term.DeclValueInfo` belongs to the header, outside the body task's hole.
+    DeclValue { stx: Syntax, decl_name: Name, header_ref: Syntax, is_proof: bool },
     /// `Term.BodyInfo` (a `CustomInfo`): a definition's body, `None` when it failed to elaborate.
     Body { stx: Syntax, value: Option<Expr> },
     /// `Term.AsyncBodyInfo`: the information recorded by a theorem's proof task.

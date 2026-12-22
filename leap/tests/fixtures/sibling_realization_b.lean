@@ -1,6 +1,6 @@
 module
 
-public import CompPoly.Fields.Goldilocks.Fast
+public import CompPoly.Fields.BLS12_377
 
 public section
 

@@ -35,7 +35,7 @@ impl<C: Core> Elab<C> {
         self.command.scope.sync(&mut self.m);
         let lctx = self.m.lctx();
         let before = self.aux_decls.len();
-        let attrs = self.elab_attr_instances(mods.arg(1).arg(0).arg(1).args())?;
+        let attrs = self.elab_decl_attrs(&mods.arg(1).arg(0))?;
         // A public axiom's type is a signature: elaborated in the public scope, as stock's `withExporting`.
         let r = self.with_public_def_view(|me| me.axiom_type(&d.arg(2), short, &user_univs, &attrs));
         self.m.set_lctx(lctx);
@@ -96,10 +96,9 @@ impl<C: Core> Elab<C> {
             me.synthesize(Postpone::No)?;
             Ok((xs, ty))
         })))?;
-        let mut ty = ty;
-        let xs = self.add_auto_bound(autos, xs, std::slice::from_mut(&mut ty))?;
         let ty = self.m.instantiate_mvars(ty);
-        let ty = self.m.mk_forall(&xs, ty)?;
+        let bound = self.collect_auto_bound(autos, xs)?;
+        let ty = self.mk_forall_bound(&bound, ty, false)?;
         let var_ids: Vec<u32> = var_fvars.iter().map(|&x| self.m.fvar_id(x)).collect();
         let ty = self.m.mk_binding(false, &var_ids, ty, true)?;
         let ty = self.level_mvar_to_param(ty, false);
@@ -114,7 +113,8 @@ impl<C: Core> Elab<C> {
     /// An `example`: elaborated as the definition `_example` Lean's `mkDefViewOfExample` makes of it, and nothing
     /// it adds kept (Lean elaborates it without modifying the environment) (hook in `file_declaration`).
     pub(super) fn file_example(&mut self, c: &Syntax) -> R<()> {
-        let c = self.example_as_def(c);
+        let source = c;
+        let c = self.example_as_def(source);
         // `expandDeclId`'s `mkDeclName`: private in a module file unless `public` (`applyVisibility`).
         let name = self.file_decl_name_ex(&c, true)?;
         // `runTermElabM` elaborates the section variables before `elabMutualDef`'s `withoutModifyingEnv`, under
@@ -146,8 +146,8 @@ impl<C: Core> Elab<C> {
         self.with_example_env(|me| {
             me.set_exporting(public);
             let vars = me.command.scope.vars.clone();
-            let r = me.elab_declaration(&c, &vars);
-            me.file_single_declaration_add(&c, name, true, r)
+            let r = me.elab_declaration(&c, source, &vars);
+            me.file_single_declaration_add(&c, name, source, r)
                 .map(|()| me.log_goals_accomplished_fork(std::slice::from_ref(&c), &[name], &[true]))
         })
     }
@@ -158,7 +158,9 @@ impl<C: Core> Elab<C> {
         let d = c.arg(1);
         let (null, decl_id, def) = (self.k.null, self.m.n("Lean.Parser.Command.declId"), self.k.definition);
         let mut ident = Syntax::ident(self.m.n("_example"));
-        ident.1 = d.arg(0).1;
+        if let crate::syntax::Info::Synth { pos, end, .. } = d.arg(0).synth_info() {
+            ident.1 = crate::syntax::Info::Synth { pos, end, canonical: true };
+        }
         let id = Syntax::node(decl_id, vec![ident, Syntax::node(null, Vec::new())]);
         let mut keyword = Syntax::atom("def");
         keyword.1 = d.arg(0).1;
@@ -178,13 +180,18 @@ impl<C: Core> Elab<C> {
         self.with_discarded_environment(|me| {
             me.with_core_messages(|me| {
                 me.in_example = true;
+                let errors_before = me.messages.own_errors();
+                let had_error_before = me.has_errors()?;
                 let r = f(me).and_then(|()| me.after_compilation());
-                // Check an elaborated example before discarding its environment. An example with its
-                // own elaboration errors already has its diagnostic (and avoids surfacing unrelated
-                // kernel refusals on error-recovered bodies, e.g. indexed projections in `invalidProjection`).
+                // Check an elaborated example before discarding its environment, matching Lean's `elabMutualDef` +
+                // `addDecl` (which still runs kernel checking unless `debug.skipKernelTC` is set, even when earlier
+                // elaboration errors such as `unsolved goals` were logged; synthetic-sorry follow-up errors are
+                // suppressed by `Lean.logAt`).
                 let check = me.scope_option("debug.skipKernelTC").as_deref() != Some("true");
-                if check && (r.is_ok() || r.as_ref().is_err_and(|e| e.is_abort())) && !me.has_errors()? {
-                    me.report_command_kernel_refusals(0)?;
+                if check && (r.is_ok() || r.as_ref().is_err_and(|e| e.is_abort())) {
+                    let prior_example_error =
+                        me.messages.own_errors() > errors_before || (!had_error_before && me.has_errors()?);
+                    me.report_command_kernel_refusals_with_prior(0, prior_example_error)?;
                 }
                 r
             })
@@ -201,6 +208,7 @@ impl<C: Core> Elab<C> {
         let file_namespaces = self.command.file_namespaces.clone();
         let effects = std::mem::take(&mut self.effects);
         let realized = self.command.async_realized.clone();
+        let mod_uses = self.command.mod_uses.clone();
         let branch_realized = self.branch_realized.clone();
         let simp_const_thms = self.simp_const_thms.clone();
         let rec_eqn_infos = self.command.definitions.rec_eqn_infos.clone();
@@ -248,6 +256,7 @@ impl<C: Core> Elab<C> {
         self.command.file_namespaces = file_namespaces;
         self.effects = effects;
         self.command.async_realized = realized;
+        self.command.mod_uses = mod_uses;
         self.branch_realized = branch_realized;
         self.simp_const_thms = simp_const_thms;
         self.command.definitions.rec_eqn_infos = rec_eqn_infos;

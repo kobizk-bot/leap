@@ -121,8 +121,17 @@ impl<H: Host> Descr<'_, H> {
                 let (a, b, p) = (self.mk().str(&atom), self.mk().str(&ascii), self.mk().bool(preserve));
                 Ok((self.mk().app("Lean.ParserDescr.unicodeSymbol", &[a, b, p]), 1))
             }
-            _ => match self.h.expand_macro(stx) {
-                Some(new) => self.process(&new?, ctx),
+            _ => match self.h.expand_macro_reporting_deprecated(stx) {
+                Some(new) => {
+                    let new = new?;
+                    let lhs_prec = self.lhs_prec;
+                    let (r, lhs_prec) = self.h.with_macro_stack_entry(stx, &new, |h| {
+                        let mut d = Descr { h, lhs_prec };
+                        Ok((d.process(&new, ctx)?, d.lhs_prec))
+                    })?;
+                    self.lhs_prec = lhs_prec;
+                    Ok(r)
+                }
                 None => Err(format!("unexpected syntax kind of category `syntax`: {kind}").into()),
             },
         }
@@ -249,7 +258,7 @@ impl<H: Host> Descr<'_, H> {
             Stx::Ident(_, _, _, pre) => pre,
             _ => Vec::new(),
         };
-        match self.resolve(idn, id, &pre)? {
+        match self.resolve(&arg(stx, 0), idn, id, &pre)? {
             Res::Descr(c) => {
                 self.ensure_no_prec(stx)?;
                 Ok((self.h.st().cnst(c, &[]), 1))
@@ -281,8 +290,9 @@ impl<H: Host> Descr<'_, H> {
     /// Lean's `resolveParserNameCore` with `elabParserName`'s errors: the first of the quotation's preresolved
     /// declarations (`pre`) that is a parser, else a category, else the parser declarations the name resolves to in the
     /// scope, else an alias.
-    /// `elabParserName?`: the resolution, the category or parser it names recorded as a dependency.
-    fn resolve(&mut self, id: Name, erased: Name, pre: &[crate::syntax::Pre]) -> R<Res> {
+    /// `elabParserName?`: the resolution, the category or parser it names recorded as a dependency, a deprecated
+    /// parser reported at the identifier `id_stx`.
+    fn resolve(&mut self, id_stx: &Stx, id: Name, erased: Name, pre: &[crate::syntax::Pre]) -> R<Res> {
         let r = self.resolve_core(id, erased, pre)?;
         match r {
             Res::Category => {
@@ -291,7 +301,10 @@ impl<H: Host> Descr<'_, H> {
                     self.h.record_extra_mod_use_from_decl(decl, true)?;
                 }
             }
-            Res::Parser(c) | Res::Descr(c) => self.h.record_extra_mod_use_from_decl(c, true)?,
+            Res::Parser(c) | Res::Descr(c) => {
+                self.h.record_extra_mod_use_from_decl(c, true)?;
+                self.h.check_deprecated_const(id_stx, c)?;
+            }
             Res::Alias => {}
         }
         Ok(r)
@@ -372,7 +385,7 @@ pub fn parser_resolution<H: Host>(h: &mut H, id: &Stx) -> R<Resolution> {
     let Stx::Ident(_, _, idn, pre) = id else { return Err("unsupported syntax".into()) };
     let erased = h.st_ref().names.erase_macro_scopes(*idn);
     let mut d = Descr { h, lhs_prec: None };
-    Ok(match d.resolve(*idn, erased, pre)? {
+    Ok(match d.resolve(id, *idn, erased, pre)? {
         Res::Category => Resolution::Category(erased),
         Res::Parser(c) | Res::Descr(c) => Resolution::Parser(c),
         Res::Alias => Resolution::Alias(d.h.alias(erased).and_then(|a| a.kind)),

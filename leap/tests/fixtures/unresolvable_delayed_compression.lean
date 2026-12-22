@@ -8,12 +8,11 @@ open Lean Meta
 -- a pass-2 resolvable inner delayed assignment (`?d2 [y] := ?p2`, `?p2 := y`),
 -- and an unassigned metavariable `?u`. Pass-2 outer-mode normalization must
 -- apply both pass-1 and pass-2 before writing `?p`'s assignment back to the
--- `MetavarContext` (`Prop (Prop ?u)`), both on the active context (`instantiateMVars`)
--- and on a saved context (`instantiateMVarsCore`).
+-- `MetavarContext` (`Prop (Prop ?u)`), on both the synced and disjoint-context paths.
 run_meta do
   let prop := mkSort 0
   let type0 := mkSort 1
-  let checkPath (savedPath : Bool) (label : String) : MetaM Unit := do
+  let checkPath (disjoint : Bool) (label : String) : MetaM Unit := do
     let saved ← getMCtx
     let fx ← mkFreshFVarId
     let fy ← mkFreshFVarId
@@ -25,7 +24,7 @@ run_meta do
       let p2 ← mkFreshExprMVar type0
       let q ← mkFreshExprMVar type0
       let u ← mkFreshExprMVar type0
-      if savedPath then
+      if disjoint then
         for _ in [:70] do
           let _ ← mkFreshExprMVar type0
       q.mvarId!.assign prop
@@ -35,7 +34,9 @@ run_meta do
       assignDelayedMVar d1.mvarId! #[mkFVar fx] p.mvarId!
       return (d1, p, u, ← getMCtx)
     let mctxOut ←
-      if savedPath then
+      if disjoint then
+        -- Switch the active `MetavarContext` back to `saved` and declare >64 fresh mvars
+        -- so `pCtx` is disjoint from the active top version and takes the unsynced path.
         setMCtx saved
         withLCtx' lctx do
           for _ in [:70] do
@@ -53,5 +54,5 @@ run_meta do
       throwError "{label}: expected {expected}, got {actual}"
     logInfo m!"{label}: ok"
     setMCtx saved
-  checkPath false "active"
-  checkPath true "saved"
+  checkPath false "synced"
+  checkPath true "unsynced"

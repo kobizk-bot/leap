@@ -182,7 +182,6 @@ impl<C: Core> Elab<C> {
         }
         let expand: fn(&mut Self, &Syntax, u64) -> Syntax = match kind.as_str() {
             "term[_]" => Self::list_literal_macro,
-            "term%[_|_]" => Self::list_tail_macro,
             "termIfThenElse" => Self::if_then_else_macro,
             "termDepIfThenElse" => Self::dep_if_then_else_macro,
             "term__[_]" => Self::get_elem_macro,
@@ -559,56 +558,17 @@ impl<C: Core> Elab<C> {
     }
 
     /// `[ elems,* ]`: `List.cons e₁ (… (List.cons eₙ List.nil))` below 64 elements and separators, else
-    /// `%[ elems,* | List.nil ]`.
+    /// `%[ elems,* ]` (`listTreeLit`, `Init/Data/List/Notation.lean:45-62`).
     fn list_literal_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
         let elems_and_seps: Vec<Syntax> = stx.arg(1).args().to_vec();
-        let nil = self.core_macro_global(sc, "List.nil");
         if elems_and_seps.len() < 64 {
-            let mut result = nil;
+            let mut result = self.core_macro_global(sc, "List.nil");
             for e in elems_and_seps.iter().rev().filter(|a| a.atom_val() != Some(",")) {
                 let cons = self.core_macro_global(sc, "List.cons");
                 result = self.core_macro_app(cons, vec![e.clone(), result]);
             }
             return result;
         }
-        let kind = self.m.st().names.of("term%[_|_]");
-        Syntax::node(kind, vec![Syntax::atom("%["), stx.arg(1), Syntax::atom("|"), nil, Syntax::atom("]")])
-    }
-
-    /// `%[ xs,* | k ]`: `List.cons` folded over `xs` below 8 elements, else `let y := %[ ys | k ]; %[ zs | y ]` for
-    /// the halves `zs ++ ys`.
-    fn list_tail_macro(&mut self, stx: &Syntax, sc: u64) -> Syntax {
-        let xs: Vec<Syntax> = stx.arg(1).args().iter().filter(|a| a.atom_val() != Some(",")).cloned().collect();
-        let k = stx.arg(3);
-        if xs.len() < 8 {
-            let mut result = k;
-            for x in xs.into_iter().rev() {
-                let cons = self.core_macro_global(sc, "List.cons");
-                result = self.core_macro_app(cons, vec![x, result]);
-            }
-            return result;
-        }
-        let m = xs.len() / 2;
-        let sep = |me: &Self, v: &[Syntax]| {
-            let mut out = Vec::new();
-            for (i, e) in v.iter().enumerate() {
-                if i > 0 {
-                    out.push(Syntax::atom(","));
-                }
-                out.push(e.clone());
-            }
-            Syntax::node(me.k.null, out)
-        };
-        let kind = stx.kind();
-        let y = {
-            let n: Name = self.m.st().names.of("y");
-            Syntax::ident(self.add_scope(n, sc))
-        };
-        let inner = Syntax::node(kind, vec![Syntax::atom("%["), sep(self, &xs[m..]), Syntax::atom("|"), k, Syntax::atom("]")]);
-        let outer = Syntax::node(kind, vec![Syntax::atom("%["), sep(self, &xs[..m]), Syntax::atom("|"), y.clone(), Syntax::atom("]")]);
-        self.stx(
-            r#"(Lean.Parser.Term.let "let" (Lean.Parser.Term.letConfig (null)) (Lean.Parser.Term.letDecl (Lean.Parser.Term.letIdDecl (Lean.Parser.Term.letId $y) (null) (null) ":=" $v)) ";" $b)"#,
-            &[("y", super::stx_tmpl::Bind::One(y)), ("v", super::stx_tmpl::Bind::One(inner)), ("b", super::stx_tmpl::Bind::One(outer))],
-        )
+        Syntax::node(self.k.list_tree_lit, vec![Syntax::atom("%["), stx.arg(1), Syntax::atom("]")])
     }
 }

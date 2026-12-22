@@ -260,11 +260,11 @@ fn offset_pattern_parts<'a, C: Core>(rt: &mut Rt<H<C>>, p: Ref<'a, lean::Expr>) 
     Ok(Some((a1.arg(rt)?, k.val())))
 }
 
-/// `Grind.Context.ematchDiag`: 10 object fields followed by 4 Bool scalar fields (`cheapCases`, `reportMVarIssue`,
-/// `debug`, `ematchDiag`). Falls back to `true` if layout ever differs.
+/// `Grind.Context.ematchDiag`: 12 object fields followed by 5 Bool scalar fields (`anchors`, `cheapCases`,
+/// `reportMVarIssue`, `debug`, `ematchDiag`). Falls back to `true` if layout ever differs.
 #[inline(always)]
 fn ematch_diag_enabled(grind_ctx: Ref<'_>) -> bool {
-    grind_ctx.num_objs() != 10 || grind_ctx.scalar_field::<u8>(10, 3) != 0
+    grind_ctx.num_objs() != 12 || grind_ctx.scalar_field::<u8>(12, 4) != 0
 }
 
 fn after_source<C: Core>(
@@ -301,7 +301,7 @@ fn after_source<C: Core>(
                 Ok(MatchOut::Ok(Some(constraint_in_place(c, None, p, None, e))))
             }
             AppPattern::Gen => {
-                let generated = calls::is_gen_pattern(rt, p.to_owned())?;
+                let generated = calls::is_gen_pattern(rt, p)?;
                 if let Some(pair) = generated.borrow().get() {
                     let (info, inner_p) = (pair.fst(), pair.snd());
                     match inner_p.view(rt)? {

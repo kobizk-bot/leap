@@ -80,7 +80,7 @@ impl LcnfTypeNames {
         let lc_any = st.names.of("lcAny");
         let lc_void = st.names.of("lcVoid");
         let subtype = st.names.of("Subtype");
-        let void_nonempty = st.names.of("Void.nonemptyType");
+        let void_nonempty = st.names.of("ST.Internal.Void.nonemptyType");
         let erased_expr = st.cnst(lc_erased, &[]);
         let any_expr = st.cnst(lc_any, &[]);
         let void_expr = st.cnst(lc_void, &[]);

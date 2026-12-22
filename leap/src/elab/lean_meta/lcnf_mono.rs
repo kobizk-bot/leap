@@ -1464,6 +1464,14 @@ impl<'e> ToMonoCtx<'e> {
                                     false,
                                 )
                             }
+                            b"USize" => {
+                                return self.cases_single_alt_let(
+                                    rt,
+                                    cases,
+                                    mk_name_2("USize", "toBitVec"),
+                                    false,
+                                )
+                            }
                             b"Array" => {
                                 return self.cases_single_alt_let(
                                     rt,

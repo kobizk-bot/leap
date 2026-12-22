@@ -6283,7 +6283,7 @@ open Leap.Host Leap.Host.Occurrence Leap.Host.PureRun Leap.Statement Leap.EndSta
 private abbrev In := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.In
 private abbrev Out := Leap.Host.Twin.Body.Kernel.nbe.reduction.Engine.scoped_whnf.Out
 private noncomputable abbrev Oracle :=
-  ∀ i : Fin 149, In i → Core pureSignature (Out i)
+  ∀ i, In i → Core pureSignature (Out i)
 
 /-! #### 1. `check_argument` -/
 
@@ -6868,7 +6868,7 @@ private noncomputable abbrev inferCompoundLoop1Member :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound_loop1.member
 
 private noncomputable def singlePiRun (self2 : nbe.Engine) (pe_env env1 : nbe.EnvId) (a b : U32) :
-    MBody pureSignature (Fin 149) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.lift self2.view).bind fun v =>
   (MBody.ofBody (Twin.Body.Kernel.nbe.View.impl.packed v b)).bind fun bp =>
   (MBody.lift bp.meta).bind fun pm =>
@@ -7064,7 +7064,7 @@ private theorem singlePiBodyP {W : World} {cl : PureClosures} {own : Option Inpu
       · exact .inr h
 
 private noncomputable def piCheckRun (self1 : nbe.Engine) (pi : nbe.Pi) (env1 : nbe.EnvId)
-    (e a : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature (Fin 149) In Out
+    (e a : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature _ In Out
       ((nbe.Engine × U32) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : check1 = true then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.pi_domain.index (self1, pi)).bind fun p =>
@@ -7149,7 +7149,7 @@ private theorem singlePiCheckP {W : World} {cl : PureClosures} {own : Option Inp
           ⟨D, ta, Evidence.mono_locals hp3.ghost.locals hevDom, htaEv, hconvEv⟩⟩⟩
 
 private noncomputable def valueCheckRun (self1 : nbe.Engine) (p1 : nbe.V) (env1 : nbe.EnvId)
-    (e a : U32) (t : nbe.Ty) (rem : Usize) (check1 : Bool) : MBody pureSignature (Fin 149) In Out
+    (e a : U32) (t : nbe.Ty) (rem : Usize) (check1 : Bool) : MBody pureSignature _ In Out
       ((nbe.Engine × Usize × nbe.V × U32) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : check1 = true then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index (self1, p1)).bind fun p =>
@@ -7237,7 +7237,7 @@ private theorem valueCheckP {W : World} {cl : PureClosures} {own : Option InputI
             htaEv, hconvEv⟩⟩⟩
 
 private noncomputable def valueArgRun (self2 : nbe.Engine) (env1 : nbe.EnvId) (a : U32) (bu : Bool) :
-    MBody pureSignature (Fin 149) In Out
+    MBody pureSignature _ In Out
       ((nbe.Engine × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : bu = true then MBody.lift (ok (.inl (self2, nbe.UNUSED)))
   else (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (self2, env1, a)).bind fun z =>
@@ -7307,10 +7307,10 @@ private abbrev ValueTail := (core.result.Result nbe.V nbe.Fail × nbe.Engine) �
   (nbe.Engine × nbe.Ty × Usize)
 
 private noncomputable def valueTailRun (self2 : nbe.Engine) (env1 : nbe.EnvId) (a : U32)
-    (p1 : nbe.V) (rem : Usize) : MBody pureSignature (Fin 149) In Out ValueTail :=
+    (p1 : nbe.V) (rem : Usize) : MBody pureSignature _ In Out ValueTail :=
   (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.binds_unused self2 p1)).bind fun z =>
   (valueArgRun z.2 env1 a z.1).bind fun s7 =>
-  (Sum.casesOn (motive := fun _ => MBody pureSignature (Fin 149) In Out ValueTail) s7
+  (Sum.casesOn (motive := fun _ => MBody pureSignature _ In Out ValueTail) s7
     (fun pair =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.instantiate.index (pair.1, p1, pair.2)).bind fun r =>
         MBody.lift (let (v, self) := r
@@ -7412,10 +7412,10 @@ private theorem valueTailP {W : World} {cl : PureClosures} {own : Option InputId
     evidence_mono_origin hjoinRef hevInst⟩
 
 private noncomputable def singletonRun (self1 : nbe.Engine) (pi : nbe.Pi) (env1 pe_env : nbe.EnvId)
-    (e a b : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature (Fin 149) In Out
+    (e a b : U32) (t : nbe.Ty) (check1 : Bool) : MBody pureSignature _ In Out
       ((nbe.Engine × nbe.Ty × Usize) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   (piCheckRun self1 pi env1 e a t check1).bind fun s5 =>
-    (Sum.casesOn (motive := fun _ => MBody pureSignature (Fin 149) In Out
+    (Sum.casesOn (motive := fun _ => MBody pureSignature _ In Out
         (core.result.Result nbe.V nbe.Fail × nbe.Engine)) s5
       (fun p => singlePiRun p.1 pe_env env1 p.2 b)
       (fun p => MBody.lift (ok p))).bind fun z =>
@@ -7865,7 +7865,7 @@ private noncomputable abbrev inferCompoundMember :=
   Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.member
 
 private noncomputable def spineConversion (r2 : core.result.Result nbe.V nbe.Fail)
-    (en3 : nbe.Engine) (domV : nbe.V) : MBody pureSignature (Fin 149) In Out
+    (en3 : nbe.Engine) (domV : nbe.V) : MBody pureSignature _ In Out
       (nbe.Engine × core.result.Result Bool nbe.Fail) :=
   core.result.Result.casesOn r2
     (fun v => (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.conv_types.index (en3, domV, v)).bind fun a =>
@@ -8002,7 +8002,7 @@ variable {W : World} {cl : PureClosures} {own : Option InputId} {cc : Oracle}
         atCursor (cc Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.index) q (c, p)))
 
 private noncomputable def openLamRun (self7 : nbe.Engine) (env1 : nbe.EnvId) (a b : U32) :
-    MBody pureSignature (Fin 149) In Out AppOutcome :=
+    MBody pureSignature _ In Out AppOutcome :=
   (MBody.lift self7.view).bind fun v =>
   (MBody.ofBody (Twin.Body.Kernel.nbe.View.mask v b)).bind fun bits =>
   (MBody.lift (lift (bits &&& 1#u64))).bind fun i =>
@@ -8172,7 +8172,7 @@ private theorem openLamP
             .domLamType htaD (fun h => (nomatch h)) (fun _ => hcF) hAE hinst
 
 private noncomputable def lamArgRun (self4 : nbe.Engine) (env1 : nbe.EnvId) (a e b : U32)
-    (val1 val2 : nbe.V) : MBody pureSignature (Fin 149) In Out AppOutcome :=
+    (val1 val2 : nbe.V) : MBody pureSignature _ In Out AppOutcome :=
   (MBody.lift self4.view).bind fun vw =>
   (MBody.ofBody (Twin.Body.Kernel.nbe.View.is_eager_argument vw a)).bind fun be =>
   (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.index
@@ -8362,7 +8362,7 @@ private theorem lamArgP
 
 private noncomputable def appFinishRun (en : nbe.Engine) (check1 : Bool) (env1 : nbe.EnvId) (e : U32)
     (p : scope_backend.PackedNode) (args : Slice U32) (s : AppOutcome) :
-    MBody pureSignature (Fin 149) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   Sum.casesOn s
     (fun v =>
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.infer.index (v.1, check1, v.2.2.2.2.1, v.2.1)).bind fun a =>
@@ -8580,7 +8580,7 @@ private theorem compound_appP_branch
                   obtain ⟨⟨r4, self4⟩, qUnd, hund, hs⟩ := MBody.evalWith_bind_ok hs
                   obtain ⟨Gu1, enu1, x, d1, ru0, enu2, midu, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
                     under_evalWith_spec (cc := cc)
-                      (call := fun e' d' xv => MBody.call (I := Fin 149) (In := In) (Out := Out)
+                      (call := fun e' d' xv => MBody.call (In := In) (Out := Out)
                         Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
                         ((env1, hp.b), ({ e' with d := d' }, xv)))
                       hp3.inv hDR hund
@@ -8761,7 +8761,7 @@ private theorem compound_lamP_branch
           ⟨D, hDR, by rw [hp12.sameD]; exact hscD en.d.val hσBel, huDO Δ hoA⟩
         obtain ⟨Gu1, enu1, x, d1, ru0, enu2, midu, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
           under_evalWith_spec (cc := cc)
-            (call := fun e' d' xv => MBody.call (I := Fin 149) (In := In) (Out := Out)
+            (call := fun e' d' xv => MBody.call (In := In) (Out := Out)
               Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFail.call_once.index
               ((env1, body), ({ e' with d := d' }, xv)))
             hp2.inv hDR hund
@@ -8919,7 +8919,7 @@ private theorem compound_piP_branch
           ⟨D, hDR, by rw [hp13.sameD]; exact hscD en.d.val hσBel, huDO Δ hoA⟩
         obtain ⟨Gu1, enu1, x, d1, ru0, enu2, midu, hpu1, hxR, hGx, hd1Val, hinvu1, hcallu, hcloseu⟩ :=
           under_evalWith_spec (cc := cc)
-            (call := fun e' d' xv => MBody.call (I := Fin 149) (In := In) (Out := Out)
+            (call := fun e' d' xv => MBody.call (In := In) (Out := Out)
               Leap.Host.Twin.Body.Kernel.nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Fail.call_once.index
               ((env1, check1, body), ({ e' with d := d' }, xv)))
             hp3.inv hDR hund
@@ -9979,7 +9979,7 @@ private theorem infer_sortP_branch
            fun hns => by rw [hps]; exact hSrcU l (hsrc2 hns)⟩)⟩
 
 private noncomputable def checkConstantRun (self1 : nbe.Engine) (n1 : U32) (levels : nbe.List)
-    (check1 : Bool) : MBody pureSignature (Fin 149) In Out
+    (check1 : Bool) : MBody pureSignature _ In Out
       (nbe.Engine ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : check1 = true then
     (MBody.ofBody (Twin.Body.Kernel.nbe.Engine.check_constant self1 n1 levels)).bind fun a =>
@@ -10441,7 +10441,7 @@ private theorem infer_strP_branch
 
 private noncomputable def inferLocalRun (self1 : nbe.Engine) (env1 : nbe.EnvId)
     (e : U32) (p : scope_backend.PackedNode) (b check1 : Bool) (i : U16) :
-    MBody pureSignature (Fin 149) In Out ((nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+    MBody pureSignature _ In Out ((nbe.Engine × Bool) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : (!b) = true then MBody.lift (ok (.inl (self1, decide (i = 0#u16))))
   else if _ : check1 = true then
     if _ : i = 0#u16 then
@@ -10621,7 +10621,7 @@ private theorem inferLocalCacheP
 
 private noncomputable def guardedKeyRun (self2 : nbe.Engine) (check1 : Bool)
     (keyEnv : nbe.EnvId) (e : U32) (p : scope_backend.PackedNode) :
-    MBody pureSignature (Fin 149) In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
+    MBody pureSignature _ In Out (core.result.Result nbe.V nbe.Fail × nbe.Engine) :=
   (MBody.lift (lift (self2.depth.wrapping_add 1#u32))).bind fun depth =>
     if _ : depth > self2.depth_limit then
       MBody.lift do
@@ -10933,7 +10933,7 @@ private abbrev PushedArg := (nbe.Engine × nbe.EnvId × Array nbe.V 16#usize × 
 
 private noncomputable def pushArgRun (en2 : nbe.Engine) (penv2 env1 : nbe.EnvId)
     (pushed : Array nbe.V 16#usize) (n2 : Usize) (a b1 : U32) (sb : U16) (loop : FlushLoop) :
-    MBody pureSignature (Fin 149) In Out PushedArg :=
+    MBody pureSignature _ In Out PushedArg :=
   if _ : sb = 0#u16 then
     MBody.lift do
       let v ← en2.view
@@ -11098,7 +11098,7 @@ private theorem pushArgRun_spec {W : World} {cl : PureClosures} {own : Option In
       hrep3, hvals, hu3, hus, hbel, (by rw [heq]; exact fun _ _ h => h), kind_mono_sp hp4.ghost.locals havKind⟩⟩
 
 private noncomputable def termDomainPRun (en : nbe.Engine) (pe_env1 : nbe.EnvId) (pushed : Aeneas.Std.Array nbe.V 16#usize) (n : Usize) (d1 : U32) :
-    MBody pureSignature (Fin 149) In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+    MBody pureSignature _ In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : n = 0#usize then
     (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.eval.index (en, pe_env1, d1)).bind fun a =>
       MBody.lift
@@ -11503,7 +11503,7 @@ private noncomputable abbrev inferCompoundLoop1Loop2Member :=
 
 -- Spine-walk loop 2 with 3 embedded pure callees and member calls.
 private noncomputable def closureDomainPRun (en : nbe.Engine) (pi_env : nbe.EnvId) (pushed : Aeneas.Std.Array nbe.V 16#usize) (n : Usize) (cur_pi_expr : Option U32) (p1 : nbe.V) (dom : U32) :
-    MBody pureSignature (Fin 149) In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
+    MBody pureSignature _ In Out ((nbe.Engine × nbe.EnvId × Usize × nbe.V) ⊕ (core.result.Result nbe.V nbe.Fail × nbe.Engine)) :=
   if _ : n = 0#usize then
     if _ : core.option.Option.is_none cur_pi_expr = true then
       (MBody.call Leap.Host.Twin.Body.Kernel.nbe.Engine.lam_domain.index (en, p1)).bind fun a =>

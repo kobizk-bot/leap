@@ -112,6 +112,14 @@ impl Meta {
         })));
     }
 
+    pub(crate) fn compute_overlay_hints_sig(overlay: Option<&Overlay>) -> u64 {
+        let Some(o) = overlay else { return 0; };
+        use std::hash::{Hash, Hasher};
+        let mut h = rustc_hash::FxHasher::default();
+        (&o.view.entries, &o.view.active).hash(&mut h);
+        h.finish().max(1)
+    }
+
     pub(crate) fn restore_hint_overlay(&mut self, overlay: Option<Arc<Overlay>>) {
         let same = match (&self.hint_overlay, &overlay) {
             (None, None) => true,
@@ -120,12 +128,13 @@ impl Meta {
         };
         if !same {
             self.hint_overlay = overlay;
+            self.overlay_hints_sig = Self::compute_overlay_hints_sig(self.hint_overlay.as_deref());
             self.environment_generation += 1;
-            self.unification_hints_changed();
+            self.unification_hints_overlay_changed();
         }
     }
 
-    pub(crate) fn unification_hints_changed(&mut self) {
+    fn unification_hints_overlay_changed(&mut self) {
         self.view_epoch += 1;
         self.caches.whnf.clear();
         self.caches.matcher.clear();
@@ -135,8 +144,12 @@ impl Meta {
         self.whnf_memo.clear();
         self.config_stash = [const { None }; 8];
         self.dq.transient.clear();
-        self.xcache.clear_answers();
         self.synth.clear_answers();
+    }
+
+    pub(crate) fn unification_hints_changed(&mut self) {
+        self.unification_hints_overlay_changed();
+        self.xcache.drop_consulted_hints();
     }
 
     pub(super) fn try_unification_hints(&mut self, t: Expr, s: Expr) -> R<bool> {

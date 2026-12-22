@@ -130,6 +130,7 @@ def retagForm (S_new : Std.U32 → Bool) : Form → Form
   | .teleArg T j k => .teleArg (retagVal S_new T) j k
   | .etaConv x y => .etaConv (retagVal S_new x) (retagVal S_new y)
   | .etaConvFields x ind f args => .etaConvFields (retagVal S_new x) ind f (retagSpine S_new args)
+  | .etaConvUnder x y t => .etaConvUnder (retagVal S_new x) (retagVal S_new y) (retagVal S_new t)
   | .dom v D => .dom (retagVal S_new v) (retagVal S_new D)
   | .constType n us T => .constType n us (retagVal S_new T)
   | .headTy g h τ => .headTy g (retagHead S_new h) (retagVal S_new τ)
@@ -1167,18 +1168,20 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     exact .convProof (fun h => h1 ((isTypeOrLit_retag_iff S_new _).mp h))
       (fun h => h2 ((isTypeOrLit_retag_iff S_new _).mp h)) ih1 ih2 ih3 ih4 ih5
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     exact .convEta ih1 ih2 ((isPi_retag_iff S_new _).mpr h3) ih3 ih4 ih5 ih6
       (retagEnv_below S_new _ _ h8) (retagVal_below S_new _ _ h9) (retagVal_below S_new _ _ h10)
       (retagVal_below S_new _ _ h11) (retagVal_below S_new _ _ h12)
-      ih7 ih8 ih9 ih10
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _
-      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
+      ih7 ih8 (by dsimp only [RekindMotive, retagForm] at ih9; rw [retagEnv_push] at ih9; exact ih9)
+      ih10 ih11 ih12 ih13 ih14
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _
+      ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
     exact .convEtaR ih1 ih2 ((isPi_retag_iff S_new _).mpr h3) ih3 ih4 ih5 ih6
       (retagEnv_below S_new _ _ h8) (retagVal_below S_new _ _ h9) (retagVal_below S_new _ _ h10)
       (retagVal_below S_new _ _ h11) (retagVal_below S_new _ _ h12)
-      ih7 ih8 ih9 ih10
+      ih7 ih8 (by dsimp only [RekindMotive, retagForm] at ih9; rw [retagEnv_push] at ih9; exact ih9)
+      ih10 ih11 ih12 ih13 ih14
   | convNatL h1 _ ih => exact .convNatL (hS1.natCtor_retag h1) ih
   | convNatR h1 _ ih => exact .convNatR (hS1.natCtor_retag h1) ih
   | convStrL _ _ _ ih1 ih2 ih3 => exact .convStrL ih1 ih2 ih3
@@ -1208,6 +1211,26 @@ theorem derives_rekind_stage1 {W : World} {S_new : Std.U32 → Bool}
       ih1 ih2 ih3 ih4 (by simpa [RekindMotive, retagForm, retagSpine_drop] using ih5)
   | etaConvFieldsNil => exact .etaConvFieldsNil
   | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 => exact .etaConvFieldsCons ih1 ih2 ih3 ih4
+  | etaConvPartial h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    have hfc := hS1.not_new_of_nonInd h2 (by intro _ _ _ _ _ _ _ _ _ h'; rw [h3] at h'; cases h')
+    have hfi := hS1.noCtorParent _ _ _ _ _ h2 h3
+    exact .etaConvPartial (fun h => h1 ((isTypeV_retag_iff S_new _).mp h))
+      (by rw [rekindWorld_decl_false hfc]; exact h2) h3
+      (by obtain ⟨d, p, cts, rfl_, ns, al, rs, ix, hd, hk, hlen⟩ := h4
+          exact ⟨d, p, cts, rfl_, ns, al, rs, ix, by rw [rekindWorld_decl_false hfi]; exact hd, hk, hlen⟩)
+      (by simpa using h5)
+      ih1 ih2 ih3 ih4 ih5
+  | etaConvUnderStep _ h2 _ h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    exact .etaConvUnderStep ih1 ((isPi_retag_iff S_new _).mpr h2) ih2
+      (retagVal_below S_new _ _ h4) (retagVal_below S_new _ _ h5) (retagVal_below S_new _ _ h6)
+      (retagVal_below S_new _ _ h7) (retagVal_below S_new _ _ h8) ih3 ih4 ih5 ih6
+  | etaConvUnderDone h1 h2 h3 h4 _ ih1 =>
+    have hfc := hS1.not_new_of_nonInd h1 (by intro _ _ _ _ _ _ _ _ _ h'; rw [h2] at h'; cases h')
+    have hfi := hS1.noCtorParent _ _ _ _ _ h1 h2
+    exact .etaConvUnderDone (by rw [rekindWorld_decl_false hfc]; exact h1) h2
+      (by obtain ⟨d, p, cts, rfl_, ns, al, rs, ix, hd, hk, hlen⟩ := h3
+          exact ⟨d, p, cts, rfl_, ns, al, rs, ix, by rw [rekindWorld_decl_false hfi]; exact hd, hk, hlen⟩)
+      (by simpa using h4) (by simpa [RekindMotive, retagForm, retagSpine_drop] using ih1)
   | spinesNil => exact .spinesNil
   | spinesApp _ _ _ ih1 ih2 ih3 =>
     dsimp only [RekindMotive, retagForm]

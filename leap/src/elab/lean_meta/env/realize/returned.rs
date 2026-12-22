@@ -186,7 +186,7 @@ impl Returned {
                             let value = (!value.borrow().is_scalar()).then_some(value);
                             extra.insert(n.0, Rc::new(ExtraConst(value, rt.host.exts.retired_objects.clone())));
                         }
-                        constants_object_with_extra(&rt.host.exts, c.epoch_scope, &c.bindings, Some(extra))
+                        constants_object_with_extra(&rt.host.exts, c.epoch_scope, &c.bindings, c.imported.clone(), Some(extra))
                     };
                     let extensions = extensions.as_ref().map(|(keys, marks)| {
                         let states = keys.iter().copied().zip(children.map(State::from)).collect();

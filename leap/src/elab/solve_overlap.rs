@@ -87,6 +87,9 @@ impl<C: Core> Elab<C> {
             if self.m.is_def_eq(lhs, rhs)? {
                 continue;
             }
+            if self.close_if_distinct_float_lits(g, x, lhs, rhs)? {
+                return Ok(InjectionAny::Solved);
+            }
             let (l, r) = (self.m.whnf(lhs)?, self.m.whnf(rhs)?);
             let raw_nat = |e: E| matches!(e, E::Nat(_) | E::BigNat(_));
             if raw_nat(self.m.st_ref().get(l)) && raw_nat(self.m.st_ref().get(r)) {

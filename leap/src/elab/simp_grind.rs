@@ -254,7 +254,7 @@ impl<C: Core> Elab<C> {
         self.m.st().app(not_c, p)
     }
 
-    fn mk_and_expr(&mut self, a: Expr, b: Expr) -> Expr {
+    fn mk_grind_and_expr(&mut self, a: Expr, b: Expr) -> Expr {
         let and_n = self.m.k().and;
         let and_c = self.m.st().cnst(and_n, &[]);
         self.m.st().apps(and_c, &[a, b])
@@ -397,7 +397,7 @@ impl<C: Core> Elab<C> {
                 let (q, r) = (pargs[0], pargs[1]);
                 let nq = self.mk_not_expr(q);
                 let nr = self.mk_not_expr(r);
-                let expr = self.mk_and_expr(nq, nr);
+                let expr = self.mk_grind_and_expr(nq, nr);
                 let proof = self.mk_const_app("Lean.Grind.not_or", &[], &[q, r]);
                 return Ok(Step::Visit(SRes::new(expr, Some(proof))));
             }
@@ -474,7 +474,7 @@ impl<C: Core> Elab<C> {
         if let E::Pi(n, bi, alpha, b) = self.m.st_ref().get(p) {
             if self.m.st_ref().ex.closed(b) && self.m.is_prop(alpha)? {
                 let nb = self.mk_not_expr(b);
-                let expr = self.mk_and_expr(alpha, nb);
+                let expr = self.mk_grind_and_expr(alpha, nb);
                 let proof = self.mk_const_app("Lean.Grind.not_implies", &[], &[alpha, b]);
                 return Ok(Step::Visit(SRes::new(expr, Some(proof))));
             }
@@ -833,13 +833,13 @@ impl<C: Core> Elab<C> {
                 let Some(h) = h_opt else {
                     return Ok(Some((lhs, rhs, Some(h_and), true)));
                 };
-                let and_ab = self.mk_and_expr(a, b);
+                let and_ab = self.mk_grind_and_expr(a, b);
                 let lam_rest = self.m.mk_lambda(&[x], rest_x)?;
                 let lam_and = self.m.mk_lambda(&[x], and_ab)?;
                 let lam_h = self.m.mk_lambda(&[x], h)?;
                 let h_congr = self.mk_const_app("forall_congr", &[u], &[p, lam_rest, lam_and, lam_h]);
                 let mid = self.m.mk_forall(&[x], and_ab)?;
-                let rhs_and = self.mk_and_expr(lhs, rhs);
+                let rhs_and = self.mk_grind_and_expr(lhs, rhs);
                 let prop = self.m.st().prop();
                 let one = self.m.st().lv.one();
                 let h_trans = self.mk_const_app("Eq.trans", &[one], &[prop, t, mid, rhs_and, h_congr, h_and]);
@@ -859,10 +859,10 @@ impl<C: Core> Elab<C> {
             let Some(h) = h_opt else {
                 return Ok(Some((lhs, rhs, Some(h_and), dep)));
             };
-            let and_ab = self.mk_and_expr(a, b);
+            let and_ab = self.mk_grind_and_expr(a, b);
             let h_congr = self.mk_const_app("implies_congr_right", &[u, LevelStore::ZERO], &[p, rest, and_ab, h]);
             let mid = self.m.st().pi(n, bi, p, and_ab);
-            let rhs_and = self.mk_and_expr(lhs, rhs);
+            let rhs_and = self.mk_grind_and_expr(lhs, rhs);
             let prop = self.m.st().prop();
             let one = self.m.st().lv.one();
             let h_trans = self.mk_const_app("Eq.trans", &[one], &[prop, t, mid, rhs_and, h_congr, h_and]);
@@ -987,7 +987,7 @@ impl<C: Core> Elab<C> {
             }
         }
         if let Some((lhs, rhs, h)) = self.forall_imp_and(e)? {
-            let expr = self.mk_and_expr(lhs, rhs);
+            let expr = self.mk_grind_and_expr(lhs, rhs);
             return Ok(Step::Visit(SRes::new(expr, Some(h))));
         }
         Ok(Step::Continue(None))
@@ -1032,7 +1032,7 @@ impl<C: Core> Elab<C> {
                 if self.m.st_ref().ex.closed(p_raw) {
                     let p = self.m.st().lam(x, BI::Default, alpha, q_raw);
                     let ex_p = self.m.st().apps(ex, &[alpha, p]);
-                    let expr = self.mk_and_expr(p_raw, ex_p);
+                    let expr = self.mk_grind_and_expr(p_raw, ex_p);
                     let us = self.const_levels_vec(ex);
                     let proof = self.mk_const_app("Lean.Grind.exists_and_left", &us, &[alpha, p, p_raw]);
                     return Ok(Step::Visit(SRes::new(expr, Some(proof))));
@@ -1040,7 +1040,7 @@ impl<C: Core> Elab<C> {
                 if self.m.st_ref().ex.closed(q_raw) {
                     let p = self.m.st().lam(x, BI::Default, alpha, p_raw);
                     let ex_p = self.m.st().apps(ex, &[alpha, p]);
-                    let expr = self.mk_and_expr(ex_p, q_raw);
+                    let expr = self.mk_grind_and_expr(ex_p, q_raw);
                     let us = self.const_levels_vec(ex);
                     let proof = self.mk_const_app("Lean.Grind.exists_and_right", &us, &[alpha, p, q_raw]);
                     return Ok(Step::Visit(SRes::new(expr, Some(proof))));
@@ -1049,7 +1049,7 @@ impl<C: Core> Elab<C> {
         }
         if self.m.st_ref().ex.closed(b) {
             if self.m.is_prop(alpha)? {
-                let expr = self.mk_and_expr(alpha, b);
+                let expr = self.mk_grind_and_expr(alpha, b);
                 let proof = self.mk_const_app("Lean.Grind.exists_prop", &[], &[alpha, b]);
                 return Ok(Step::Visit(SRes::new(expr, Some(proof))));
             }
@@ -1295,7 +1295,7 @@ mod tests {
         }
 
         // `¬ (p ∧ q)` -> `¬ p ∨ ¬ q`
-        let p_and_q = el.mk_and_expr(p, q);
+        let p_and_q = el.mk_grind_and_expr(p, q);
         let not_and = el.mk_not_expr(p_and_q);
         let expected_or = {
             let np = el.mk_not_expr(p);
@@ -1410,7 +1410,7 @@ mod tests {
         // `∃ _ : p, q` -> `p ∧ q`
         let lam_q = el.m.st().lam(Name::ANON, BI::Default, p, q);
         let ex_pq = el.mk_const_app("Exists", &[LevelStore::ZERO], &[p, lam_q]);
-        let p_and_q = el.mk_and_expr(p, q);
+        let p_and_q = el.mk_grind_and_expr(p, q);
         match el.grind_simp_exists(ex_pq).unwrap() {
             Step::Visit(r) => assert_eq!(r.expr, p_and_q),
             _ => panic!("expected Visit(p ∧ q) for ∃ _ : p, q"),

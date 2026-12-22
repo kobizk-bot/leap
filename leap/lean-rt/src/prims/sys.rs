@@ -35,20 +35,20 @@ pub fn pure_thunk(value: Obj) -> Obj {
 
 /// Consume a value for storage in a cell that can outlive this native invocation.
 pub(crate) fn stored<H: Host>(rt: &mut Rt<H>, target: Ref<'_>, value: Obj) -> R<Obj> {
-    if target.object_kind() == ObjKind::Task { return retain_stored(rt, value, bx(0) as usize); }
+    if target.object_kind() == ObjKind::Task { return retain_stored(rt, target.addr(), value, bx(0) as usize); }
     // A cell reachable from a cached global constant outlives every native invocation.
     if !target.is_persistent() && target.cell_context() == *H::cell_context(rt) { return Ok(value); }
     let previous = target.cell_value_addr();
     // An emptied cell (`ST.Ref.take`) replaces what was taken from it.
     let previous = if previous == 0 { rt.taken.remove(&target.addr()).unwrap_or(bx(0) as usize) } else { previous };
-    let result = retain_stored(rt, value, previous);
+    let result = retain_stored(rt, target.addr(), value, previous);
     target.set_cell_context(ESCAPED_CONTEXT);
     result
 }
 
 /// Convert an owned value for storage outside its current native context.
-fn retain_stored<H: Host>(rt: &mut Rt<H>, value: Obj, previous: usize) -> R<Obj> {
-    H::retain_cell_value(rt, value.borrow(), previous)
+fn retain_stored<H: Host>(rt: &mut Rt<H>, target: usize, value: Obj, previous: usize) -> R<Obj> {
+    H::retain_cell_value(rt, target, value.borrow(), previous)
 }
 
 // `ST.Ref`: `(σ α : erased) (r : @& Ref) ... (world)`.
@@ -60,7 +60,10 @@ crate::prim! {
     }
 }
 crate::prim! {
-    pub(crate) fn ref_get(_rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+    pub(crate) fn ref_get(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
+        if r.is_persistent() || r.is_shared_cell() {
+            mark_impure();
+        }
         Ok(r.read_ref_cell(false))
     }
 }
@@ -74,10 +77,11 @@ crate::prim! {
 /// Store an owned value with the same escaped-cell handling as `ST.Prim.Ref.put`.
 pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()> {
     rt.check_shared_ref_write(reference)?;
+    mark_impure();
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = rt.taken.remove(&reference.addr()).unwrap_or(bx(0) as usize);
-        let value = retain_stored(rt, value, previous)?;
+        let value = retain_stored(rt, reference.addr(), value, previous)?;
         reference.put_shared_ref(value);
         return Ok(());
     }
@@ -88,10 +92,11 @@ pub fn ref_set<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<()>
 /// Replace a cell's value, transferring its previous reference to the caller.
 pub fn swap_ref<H: Host>(rt: &mut Rt<H>, reference: Ref<'_>, value: Obj) -> R<Obj> {
     rt.check_shared_ref_write(reference)?;
+    mark_impure();
     rt.note_ref_before_write(reference);
     if reference.is_shared_cell() {
         let previous = reference.read_ref_cell(false);
-        let value = retain_stored(rt, value, previous.borrow().addr())?;
+        let value = retain_stored(rt, reference.addr(), value, previous.borrow().addr())?;
         return Ok(reference.swap_shared_ref(value));
     }
     let value = stored(rt, reference, value)?;
@@ -106,6 +111,7 @@ crate::prim! {
 crate::prim! {
     pub(crate) fn ref_take(rt, _s: Erased, _t: Erased, r: Ref, _w: Erased) -> Obj {
         rt.check_shared_ref_write(r)?;
+        mark_impure();
         rt.note_ref_before_write(r);
         let value = r.read_ref_cell(true);
         // A converted cell's next write replaces what this takes (`Ref.modify` takes, then puts).
@@ -124,7 +130,8 @@ crate::prim! {
 // Thunks: the value, or null while the closure (taking `Unit`) has not run.
 crate::prim! {
     pub(crate) fn thunk_mk(rt, _t: Erased, f: Obj) -> Obj {
-        Ok(Obj::new_thunk_in(f, *H::cell_context(rt)))
+        let context = *H::cell_context(rt);
+        Ok(if rt.import_thunks { Obj::new_imported_thunk(f, context) } else { Obj::new_thunk_in(f, context) })
     }
 }
 crate::prim! {
@@ -134,8 +141,10 @@ crate::prim! {
 }
 pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
     mark_impure();
-    if t.is_shared_cell() { return force_shared_thunk(rt, t); }
     if let Some(v) = t.thunk_value_owned() { return Ok(v); }
+    if t.is_shared_cell() || t.is_task_shared_cell() || t.is_imported_thunk() {
+        return force_shared_thunk(rt, t);
+    }
     let f = t.thunk_take_local_closure();
     let v = rt.apply_obj::<Obj>(f, [Obj::scalar(0)])?;
     let v = stored(rt, t, v)?;
@@ -146,24 +155,40 @@ pub fn thunk_force<H: Host>(rt: &mut Rt<H>, t: Ref<'_>) -> R<Obj> {
 fn force_shared_thunk<H: Host>(rt: &mut Rt<H>, thunk: Ref<'_>) -> R<Obj> {
     loop {
         if let Some(v) = thunk.thunk_value_owned() { return Ok(v); }
-        let local = rt.reader_forces_locally(thunk)?;
-        let Some(function) = thunk.thunk_take_shared_closure() else {
-            std::thread::yield_now();
-            continue;
+        let shared = thunk.is_shared_cell();
+        let local = shared && rt.reader_forces_locally(thunk)?;
+        let function = if shared {
+            let Some(f) = thunk.thunk_take_shared_closure() else {
+                std::thread::yield_now();
+                continue;
+            };
+            if local {
+                // Release the slot before calling Lean. A nested force or
+                // reference operation must never wait for this evaluation.
+                thunk.thunk_restore_closure(f.clone());
+                let apply = |rt: &mut Rt<H>| rt.apply_obj::<Obj>(f, [Obj::scalar(0)]);
+                return if thunk.is_imported_thunk() { rt.with_imported_thunks(apply) } else { apply(rt) };
+            }
+            f
+        } else {
+            thunk.thunk_take_local_closure()
         };
-        if local {
-            // Release the slot before calling Lean. A nested force or
-            // reference operation must never wait for this evaluation.
-            thunk.thunk_restore_shared_closure(function.clone());
-            return rt.apply_obj::<Obj>(function, [Obj::scalar(0)]);
-        }
-        // The application consumes its reference to the closure. Keep one to restore on a runtime trap.
-        let result = rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)])
-            .and_then(|value| retain_stored(rt, value, bx(0) as usize));
+        // A shared thunk can be forced by any reader (Lean's lean_thunk_get_core).
+        // Keep the closure for a retry if the application traps.
+        let result = rt.initialize_shared(|rt| {
+            let apply = |rt: &mut Rt<H>| rt.apply_obj::<Obj>(function.clone(), [Obj::scalar(0)]);
+            let value = if thunk.is_imported_thunk() { rt.with_imported_thunks(apply) } else { apply(rt) }?;
+            if shared { retain_stored(rt, thunk.addr(), value, bx(0) as usize) } else { stored(rt, thunk, value) }
+        });
+        let now_shared = thunk.is_shared_cell();
         match result {
-            Ok(value) => return Ok(thunk.thunk_publish_shared_value(value)),
+            Ok(value) => return Ok(if now_shared {
+                thunk.thunk_publish_shared_value(value)
+            } else {
+                thunk.thunk_set_local_value(value)
+            }),
             Err(error) => {
-                thunk.thunk_restore_shared_closure(function);
+                thunk.thunk_restore_closure(function);
                 return Err(error);
             }
         }
@@ -394,9 +419,9 @@ crate::prim! {
     }
 }
 crate::prim! {
-    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is an object with a single reference.
+    /// `isExclusiveUnsafe (a : @& α)`: whether `a` is a scalar or an object with a single reference (Lean 4.37 `lean.h`).
     pub(crate) fn is_exclusive_obj(rt, _t: Erased, a: Ref) -> bool {
-        Ok(!a.is_scalar() && !a.is_shared())
+        Ok(a.is_scalar() || !a.is_shared())
     }
 }
 crate::prim! {
@@ -408,8 +433,9 @@ crate::prim! {
 
 // `Runtime`: marks that tell Lean's runtime how a value is shared; one thread runs here.
 crate::prim! {
-    /// `Runtime.markMultiThreaded (a)`: `a`.
+    /// `Runtime.markMultiThreaded (a)`: share the value as for a scheduled task.
     pub(crate) fn mark_multi_threaded(rt, _t: Erased, a: Obj, _w: Erased) -> Obj {
+        a.borrow().mark_task_shared();
         Ok(a)
     }
 }
@@ -542,15 +568,19 @@ crate::prim! {
     /// `Lean.Compiler.FFI.getBuiltinLinkerFlags (linkStatic)`.
     pub(crate) fn linker_flags(rt, link_static: u8) -> Obj {
         Ok(Obj::string(if link_static != 0 {
-            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+            "  -Wl,--start-group -lleancpp -lLean -Wl,--end-group -lStd -Wl,--start-group -lInit -lleanrt -Wl,--end-group -lcadical -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -lLake -lLeanExport -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
         } else {
-            "  -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
+            "  -lcadical -Wl,-Bstatic -lc++ -lc++abi -Wl,-Bdynamic -Wl,--as-needed -lLake_shared -Wl,--no-as-needed -Wl,-Bsymbolic -Wl,--as-needed -lgmp -luv -lssl -lcrypto -lpthread -ldl -lrt -Wl,--no-as-needed -Wl,--gc-sections -lm -ldl -pthread"
         }))
     }
 }
 konst!(
-    /// `Lean.openSSLVersionFn`: OpenSSL 3.6.0's `OPENSSL_VERSION_NUMBER`.
-    openssl_version, 0x3060_0000
+    /// `Lean.openSSLVersionFn`: OpenSSL 4.1.0's `OPENSSL_VERSION_NUMBER`.
+    openssl_version, 0x4010_0000
+);
+konst!(
+    /// `Lean.openSSLLinkedVersionFn`: OpenSSL 4.1.0's `OpenSSL_version_num()`.
+    openssl_linked_version, 0x4010_0000
 );
 
 // `Lean.Dynlib`: shared libraries, loaded with `RTLD_GLOBAL` as stock loads them.

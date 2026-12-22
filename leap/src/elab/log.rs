@@ -408,6 +408,7 @@ impl<C: Core> Elab<C> {
             },
             Caught::Postpone => "internal exception: postpone".into(),
             Caught::Stuck => "internal exception: isDefEqStuck".into(),
+            Caught::StringLitToCtor => "internal exception: stringLitToCtor".into(),
             c @ (Caught::Internal(_) | Caught::UnsupportedSyntax) => return Err(c.raise()),
             Caught::AutoBound(_) => "internal exception: autoBoundImplicit".into(),
         };
@@ -421,6 +422,7 @@ impl<C: Core> Elab<C> {
             Caught::Error(s) => self.error_text(&s).to_owned(),
             Caught::Postpone => "postponed".to_string(),
             Caught::Stuck => "stuck".to_string(),
+            Caught::StringLitToCtor => "stringLitToCtor".to_string(),
             Caught::Internal(ex) => ex.name,
             Caught::UnsupportedSyntax => "unsupported syntax".to_string(),
             Caught::AutoBound(n) => format!("Unknown identifier `{}`", self.m.st().names.display(n)),
@@ -535,12 +537,16 @@ impl<C: Core> Elab<C> {
         refusals: Vec<crate::kernel::worker::Refusal>,
         consts: &mut Vec<crate::env::Const>,
     ) -> Vec<Rc<Message>> {
+        let refusals = self.filter_realized_kernel_refusals(refusals);
         let mut out = Vec::new();
         for r in refusals {
             let name = r.name(self.m.st());
             let suppressed = self.command.suppressed_decls.contains(&name);
             if suppressed {
-                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                    let group = self.realized_kernel_groups[gid].consts.clone();
+                    self.omit_realized_kernel_group(&group, consts);
+                } else if let Some(i) = consts.iter().position(|c| c.name == name) {
                     self.refusal_fallback(&r, name, consts, i);
                 }
                 continue;
@@ -558,6 +564,11 @@ impl<C: Core> Elab<C> {
             out.extend(produced);
             if !has_error {
                 out.push(Rc::new(self.plain_error_message(&reference, format!("(kernel) {}", r.message))));
+            }
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                let group = self.realized_kernel_groups[gid].consts.clone();
+                self.omit_realized_kernel_group(&group, consts);
+                continue;
             }
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
@@ -627,7 +638,10 @@ impl<C: Core> Elab<C> {
     ) {
         for r in refusals {
             let name = r.name(self.m.st());
-            if let Some(i) = consts.iter().position(|c| c.name == name) {
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                let group = self.realized_kernel_groups[gid].consts.clone();
+                self.omit_realized_kernel_group(&group, consts);
+            } else if let Some(i) = consts.iter().position(|c| c.name == name) {
                 self.refusal_fallback(r, name, consts, i);
             }
         }
@@ -641,9 +655,18 @@ impl<C: Core> Elab<C> {
         &mut self,
         refusals: &[crate::kernel::worker::Refusal],
     ) -> R<()> {
+        self.log_kernel_refusals_in_command_with_prior(refusals, false)
+    }
+
+    fn log_kernel_refusals_in_command_with_prior(
+        &mut self,
+        refusals: &[crate::kernel::worker::Refusal],
+        prior_example_error: bool,
+    ) -> R<()> {
         for r in refusals {
             let name = r.name(self.m.st());
             let before_errors = self.messages.own_errors();
+            let had_own_error = before_errors > 0 || (self.in_example && prior_example_error);
             if !self.command.suppressed_decls.contains(&name) {
                 let reference = self.command.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
                 match &r.report {
@@ -655,7 +678,7 @@ impl<C: Core> Elab<C> {
                     None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into())?,
                 }
             }
-            if self.messages.own_errors() == before_errors {
+            if self.messages.own_errors() == before_errors && !(self.in_example && had_own_error) {
                 let reason = format!("{}: (kernel) {}", self.m.st_ref().names.display(name), r.message);
                 self.messages.push_suppressed_kernel_refusal(reason);
             }
@@ -712,7 +735,30 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
+    /// Filter kernel refusals through Lean 4.37's first-refusal-per-realization rule:
+    /// each rejected outermost `realizeConst` group records `checked = Some(false)` and keeps only
+    /// the first refusal (`reported = true`), dropping subsequent refusals from the same group.
+    pub(crate) fn filter_realized_kernel_refusals(
+        &mut self,
+        refusals: Vec<crate::kernel::worker::Refusal>,
+    ) -> Vec<crate::kernel::worker::Refusal> {
+        let mut active = Vec::with_capacity(refusals.len());
+        for r in refusals {
+            let name = r.name(self.m.st());
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                self.realized_kernel_groups[gid].checked = Some(false);
+                if self.realized_kernel_groups[gid].reported {
+                    continue;
+                }
+                self.realized_kernel_groups[gid].reported = true;
+            }
+            active.push(r);
+        }
+        active
+    }
+
     pub(crate) fn report_kernel_refusals(&mut self, refusals: Vec<crate::kernel::worker::Refusal>, consts: &mut Vec<crate::env::Const>) -> R<Vec<String>> {
+        let refusals = self.filter_realized_kernel_refusals(refusals);
         let mut messages = Vec::with_capacity(refusals.len());
         for r in refusals {
             let name = r.name(self.m.st());
@@ -724,7 +770,10 @@ impl<C: Core> Elab<C> {
             let suppressed = self.command.suppressed_decls.contains(&name);
             if suppressed {
                 // Lean's kernel error went to a log that discards it; the declaration still falls back.
-                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                    let group = self.realized_kernel_groups[gid].consts.clone();
+                    self.omit_realized_kernel_group(&group, consts);
+                } else if let Some(i) = consts.iter().position(|c| c.name == name) {
                     self.refusal_fallback(&r, name, consts, i);
                 }
                 continue;
@@ -739,6 +788,11 @@ impl<C: Core> Elab<C> {
             let kernel_messages = std::mem::replace(&mut self.messages, outer);
             logged?;
             self.module_messages.insert_at_kernel_mark(Self::module_lines(&kernel_messages));
+            if let Some(&gid) = self.realized_kernel_group_of.get(&name) {
+                let group = self.realized_kernel_groups[gid].consts.clone();
+                self.omit_realized_kernel_group(&group, consts);
+                continue;
+            }
             let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
             self.refusal_fallback(&r, name, consts, i);
         }
@@ -750,27 +804,41 @@ impl<C: Core> Elab<C> {
     /// checking task, whose kernel error is the command's message. Each is logged at its declaration (not after a
     /// parse error, whose log discards it) and replaced in the command's constants as at the module's kernel mark.
     pub(crate) fn report_command_kernel_refusals(&mut self, from: usize) -> R<()> {
+        self.report_command_kernel_refusals_with_prior(from, false)
+    }
+
+    /// Like [`Self::report_command_kernel_refusals`], carrying whether an enclosing `example` already logged an
+    /// elaboration error before an isolated `Elab.async` task log reset `own_errors()` to 0.
+    pub(crate) fn report_command_kernel_refusals_with_prior(&mut self, from: usize, prior_example_error: bool) -> R<()> {
         let names: Vec<crate::name::Name> = self.effects.consts.get(from..).unwrap_or_default().iter().map(|c| c.name).collect();
         if names.is_empty() {
             return Ok(());
         }
         let refusals = self.checked_prefix()?.kernel_refusals_of(&names)?;
-        self.report_command_kernel_refusals_inner(refusals)
+        self.report_command_kernel_refusal_list(refusals, prior_example_error)
     }
 
-    fn report_command_kernel_refusals_inner(&mut self, refusals: Vec<crate::kernel::worker::Refusal>) -> R<()> {
+    fn report_command_kernel_refusal_list(
+        &mut self,
+        refusals: Vec<crate::kernel::worker::Refusal>,
+        prior_example_error: bool,
+    ) -> R<()> {
         if refusals.is_empty() {
             return Ok(());
         }
+        let active = self.filter_realized_kernel_refusals(refusals);
+        if active.is_empty() {
+            return Ok(());
+        }
         let mut consts = std::mem::take(&mut self.effects.consts);
-        self.apply_refusal_fallbacks(&refusals, &mut consts);
+        self.apply_refusal_fallbacks(&active, &mut consts);
         self.effects.consts = consts;
-        if self.meta_loaded() {
-            return self.prepare_async_linter_tasks(refusals);
+        if self.meta_loaded() && !(self.in_example && prior_example_error) {
+            return self.prepare_async_linter_tasks(active);
         }
         let mut sync_refusals: Vec<(usize, u64, crate::kernel::worker::Refusal)> = Vec::new();
         let mut async_refusals: Vec<crate::kernel::worker::Refusal> = Vec::new();
-        for r in refusals {
+        for r in active {
             let name = r.name(self.m.st());
             if !self.declared_async(name) {
                 let (msg_pos, seq) = self.declared_sync_pos(name);
@@ -781,12 +849,31 @@ impl<C: Core> Elab<C> {
         }
         if !sync_refusals.is_empty() {
             sync_refusals.sort_by_key(|&(pos, seq, _)| (pos, seq));
-            self.log_sync_kernel_refusals_at_positions(&sync_refusals)?;
+            if prior_example_error {
+                for (_, _, r) in &sync_refusals {
+                    self.log_kernel_refusals_in_command_with_prior(std::slice::from_ref(r), true)?;
+                }
+            } else {
+                self.log_sync_kernel_refusals_at_positions(&sync_refusals)?;
+            }
         }
         if !async_refusals.is_empty() {
-            self.in_task_log(|me| me.log_kernel_refusals_in_command(&async_refusals))?;
+            self.in_task_log(|me| me.log_kernel_refusals_in_command_with_prior(&async_refusals, prior_example_error))?;
         }
         Ok(())
+    }
+
+    /// Omit every constant of a kernel-rejected outermost `realizeConst` group from the kernel environment
+    /// and module constants list (matching Lean 4.37's `Environment.realizeConst`, which leaves `env.checked`
+    /// at the pre-realization kernel environment without adding axioms).
+    fn omit_realized_kernel_group(&mut self, group: &[crate::name::Name], consts: &mut Vec<crate::env::Const>) {
+        let _ = self.m.retract_declarations(group);
+        for &c in group {
+            if self.m.env_get(c).is_some() {
+                self.m.kernel_omit(c);
+            }
+        }
+        consts.retain(|c| !group.contains(&c.name));
     }
 
     /// The refused declaration `consts[i]` replaced as the kernel's refusal `r` says (`addAsAxiom`, `sorry`, dropped).
@@ -1117,11 +1204,120 @@ mod tests {
             report: Some(report),
             fallback: Fallback::AtType,
         }];
-        el.report_command_kernel_refusals_inner(refusals).unwrap();
+        el.report_command_kernel_refusal_list(refusals, false).unwrap();
         assert_eq!(el.messages.own_errors(), 1, "forwarded command refusal must log an error in its own log");
         let logged: Vec<_> = el.messages.iter().collect();
         assert_eq!(logged[0].text(), "(kernel) type mismatch");
         assert!(matches!(el.effects.consts[0].kind, crate::env::Kind::Axiom));
+    }
+
+    #[test]
+    fn report_command_kernel_refusals_respects_prior_example_error_in_isolated_task_log() {
+        use crate::kernel::worker::{Fallback, Refusal, wire_name};
+        use crate::syntax::{Info, Node};
+        let mut el = elab();
+        let prop = el.m.st.prop();
+        let at = Syntax::with_info(Node::Atom("example".into()), Info::Synth { pos: 2, end: 9, canonical: true });
+        let n = el.m.st.names.of("_example");
+        el.in_example = true;
+        el.command.decl_refs.insert(n, at);
+        el.effects.consts.push(crate::env::Const { name: n, lparams: Vec::new(), ty: prop, kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone }, unsafe_: false });
+        // Simulate an isolated async task log (`own_errors() == 0`) where `log_at` suppressed the refusal.
+        el.suppress_elab_errors = true;
+        let wire = wire_name(&el.m.st.names, n);
+        let mk_refusal = || Refusal {
+            name: wire.clone(),
+            message: "type mismatch".into(),
+            report: None,
+            fallback: Fallback::AtType,
+        };
+        el.report_command_kernel_refusal_list(vec![mk_refusal()], true).unwrap();
+        assert_eq!(el.messages.own_errors(), 0);
+        assert!(el.messages.suppressed_kernel_refusals.is_empty(), "prior example error must not push suppressed refusal");
+
+        // Without a prior example error, a suppressed refusal must still be recorded.
+        el.report_command_kernel_refusal_list(vec![mk_refusal()], false).unwrap();
+        assert_eq!(el.messages.suppressed_kernel_refusals.len(), 1);
+    }
+
+    #[test]
+    fn realized_kernel_group_refusals_report_once_and_omit_whole_group_under_both_async_modes() {
+        use crate::kernel::worker::{Fallback, Refusal, wire_name};
+        use crate::syntax::{Info, Node};
+        for elab_async in [false, true] {
+            let mut el = elab();
+            el.m.opts.elab_async = elab_async;
+            let prop = el.m.st.prop();
+            let at = Syntax::with_info(Node::Atom("realized".into()), Info::Synth { pos: 2, end: 10, canonical: true });
+            let bad1 = el.m.st.names.of("Realized.bad1");
+            let bad2 = el.m.st.names.of("Realized.bad2");
+            let good = el.m.st.names.of("Realized.good");
+            let keep = el.m.st.names.of("Realized.unrelated");
+            for n in [bad1, bad2, good, keep] {
+                el.command.decl_refs.insert(n, at.clone());
+                assert_eq!(el.declared_async(n), elab_async);
+            }
+            let mk_const = |name| crate::env::Const {
+                name,
+                lparams: Vec::new(),
+                ty: prop,
+                kind: crate::env::Kind::Thm { value: prop.into(), all: crate::env::Block::Alone },
+                unsafe_: false,
+            };
+            el.effects.consts = vec![mk_const(bad1), mk_const(bad2), mk_const(good), mk_const(keep)];
+            let mut module_consts = vec![mk_const(bad1), mk_const(bad2), mk_const(good), mk_const(keep)];
+            let gid = el.realized_kernel_groups.len();
+            el.realized_kernel_groups.push(crate::elab::RealizedKernelGroup {
+                consts: vec![bad1, bad2, good],
+                checked: None,
+                reported: false,
+            });
+            for n in [bad1, bad2, good] {
+                el.realized_kernel_group_of.insert(n, gid);
+            }
+            let raw = vec![
+                Refusal {
+                    name: wire_name(&el.m.st.names, bad1),
+                    message: "first bad realized decl".into(),
+                    report: None,
+                    fallback: Fallback::AtType,
+                },
+                Refusal {
+                    name: wire_name(&el.m.st.names, bad2),
+                    message: "second bad realized decl".into(),
+                    report: None,
+                    fallback: Fallback::AtType,
+                },
+            ];
+            let filtered = el.filter_realized_kernel_refusals(raw);
+            assert_eq!(filtered.len(), 1, "only first refusal in group survives (async={elab_async})");
+            assert_eq!(el.realized_kernel_groups[gid].checked, Some(false));
+            assert!(el.realized_kernel_groups[gid].reported);
+
+            // Apply fallbacks to both command and module constant lists, matching sync & deferred lint drains.
+            let mut cmd_consts = std::mem::take(&mut el.effects.consts);
+            el.apply_refusal_fallbacks(&filtered, &mut cmd_consts);
+            el.apply_refusal_fallbacks(&filtered, &mut module_consts);
+            el.effects.consts = cmd_consts;
+            assert_eq!(el.effects.consts.iter().map(|c| c.name).collect::<Vec<_>>(), vec![keep]);
+            assert_eq!(module_consts.iter().map(|c| c.name).collect::<Vec<_>>(), vec![keep]);
+
+            // Log filtered refusals (as sync/deferred lint paths do): must log exactly 1 error.
+            el.log_kernel_refusals_in_command(&filtered).unwrap();
+            assert_eq!(el.messages.own_errors(), 1, "exactly one error logged (async={elab_async})");
+            let logged: Vec<_> = el.messages.iter().collect();
+            assert_eq!(logged.len(), 1);
+            assert_eq!(logged[0].text(), "(kernel) first bad realized decl");
+
+            // A subsequent drain for the same realization group must suppress any follow-up refusal.
+            let later = el.filter_realized_kernel_refusals(vec![Refusal {
+                name: wire_name(&el.m.st.names, bad2),
+                message: "late refusal in same group".into(),
+                report: None,
+                fallback: Fallback::AtType,
+            }]);
+            assert!(later.is_empty(), "already-reported group must drop later refusals (async={elab_async})");
+        }
     }
 
 }

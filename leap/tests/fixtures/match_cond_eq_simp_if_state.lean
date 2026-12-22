@@ -13,7 +13,7 @@ public section
 
 def depFn (n : Nat) (h : n = n) : Nat :=
   let _ := h
-  0
+  n
 
 def matchEq (n : Nat) (h : n = n) : (k : Nat) → (s : String) → depFn n h = k → Nat
   | 100, _, _ => 1

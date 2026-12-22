@@ -52,11 +52,11 @@ impl CompilerMemo {
     }
 }
 
-pub(super) type SimpEnvCacheKey = (Name, usize, usize, usize, usize, bool, bool);
-pub(super) type SimpDeclCacheKey = (SimpEnvCacheKey, u8, u64);
-
 /// Imported compiler entry arrays (`baseExt`, `monoExt`, `impureSigExt`, `specExtension`, `declMapExt`)
 /// are sorted by `Name.quickLt`, so lookups binary-search them in place without faulting untouched pages.
+/// Imported entry arrays are immutable. Retaining them also makes their addresses stable cache keys.
+pub(super) type SimpEnvCacheKey = (Name, usize, usize, usize, usize, bool, bool);
+pub(super) type SimpDeclCacheKey = (SimpEnvCacheKey, u8, u64);
 #[derive(Default)]
 pub(super) struct Entries {
     mod_key: Option<Name>,
@@ -1140,6 +1140,28 @@ mod tests {
     use lean_rt::typed::Value;
 
     #[test]
+    fn compiler_memo_shares_equal_names_and_checks_hash_collisions() {
+        let name = || lean_rt::name::mk_str(Obj::<lean::Name>::anonymous_impl(), "decl");
+        let (a, b) = (name(), name());
+        assert!(!a.borrow().same(b.borrow()));
+        let collision = Obj::<lean::Name>::str_impl(a.borrow().hash(), Obj::<lean::Name>::anonymous_impl(),
+            Obj::<lean_rt::view::Str>::string_of("other"));
+        let (a, b, collision) = (a.borrow().erase(), b.borrow().erase(), collision.borrow().erase());
+        let mut memo = CompilerMemo::default();
+        let entry = State::from(some_obj(a.to_owned()));
+        memo.insert(a, 2, Some(entry.clone()));
+        assert!(memo.get(b, 2).flatten() == Some(&entry));
+        assert!(memo.get(b, 3).is_none());
+        assert_eq!(CompilerMemo::slot(a, 2), CompilerMemo::slot(collision, 2));
+        assert!(memo.get(collision, 2).is_none());
+        memo.insert(collision, 2, None);
+        assert!(matches!(memo.get(collision, 2), Some(None)));
+        assert!(memo.get(a, 2).is_none());
+        memo.clear();
+        assert!(memo.get(collision, 2).is_none());
+    }
+
+    #[test]
     fn find_sorted_matches_name_quick_cmp_for_sig_and_decl_entries() {
         let mk_name = |parts: &[&str]| -> Obj {
             let mut n = Obj::<lean::Name>::anonymous_impl();
@@ -1185,28 +1207,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn compiler_memo_shares_equal_names_and_checks_hash_collisions() {
-        let name = || lean_rt::name::mk_str(Obj::<lean::Name>::anonymous_impl(), "decl");
-        let (a, b) = (name(), name());
-        assert!(!a.borrow().same(b.borrow()));
-        let collision = Obj::<lean::Name>::str_impl(a.borrow().hash(), Obj::<lean::Name>::anonymous_impl(),
-            Obj::<lean_rt::view::Str>::string_of("other"));
-        let (a, b, collision) = (a.borrow().erase(), b.borrow().erase(), collision.borrow().erase());
-        let mut memo = CompilerMemo::default();
-        let entry = State::from(some_obj(a.to_owned()));
-        memo.insert(a, 2, Some(entry.clone()));
-        assert!(memo.get(b, 2).flatten() == Some(&entry));
-        assert!(memo.get(b, 3).is_none());
-        assert_eq!(CompilerMemo::slot(a, 2), CompilerMemo::slot(collision, 2));
-        assert!(memo.get(collision, 2).is_none());
-        memo.insert(collision, 2, None);
-        assert!(matches!(memo.get(collision, 2), Some(None)));
-        assert!(memo.get(a, 2).is_none());
-        memo.clear();
-        assert!(memo.get(collision, 2).is_none());
     }
 
     #[test]

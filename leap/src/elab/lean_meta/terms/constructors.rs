@@ -1,9 +1,18 @@
 //! Lean's binding constructors, including their computed `Expr.data` fields.
 #![forbid(unsafe_code)]
 use super::*;
-use lean_rt::name::mix_hash;
+use lean_rt::name::{mix_hash, mix_hash32};
 use lean_rt::view::Str;
 use lean_rt::views::NameView;
+
+/// `lean_nat_hash` over a `BigUint` magnitude: folds little-endian 64-bit limbs with `mix_hash`.
+pub(crate) fn bignat_hash(n: &num_bigint::BigUint) -> u64 {
+    let mut h = 0u64;
+    for (i, w) in n.iter_u64_digits().enumerate() {
+        h = if i == 0 { w } else { mix_hash(h, w) };
+    }
+    h
+}
 
 /// `Level.data` of a level: `zero`'s constant, a handle's or Lean's object's computed field.
 pub(in super::super) fn level_bits<C: Core>(rt: &mut Rt<H<C>>, u: Ref<lean::Level>) -> R<u64> {
@@ -47,25 +56,25 @@ pub(crate) fn app_data<C: Core>(rt: &mut Rt<H<C>>, f: E, a: E) -> R<u64> {
     Ok(lean_rt::prog::expr_app_data(expr_data(rt, f)?, expr_data(rt, a)?))
 }
 
-/// `Expr.data` of a binder over `ty` and `body` (`lam`, `forallE`), or of a `letE` with `value`.
-pub(crate) fn binding_data<C: Core>(rt: &mut Rt<H<C>>, ty: E, value: Option<E>, body: E) -> R<u64> {
+/// `Expr.data` of a binder over `ty` and `body` (`lam` seed 29, `forallE` seed 31), or of a `letE` with `value`
+/// (`nondep` seed 41, dep seed 37).
+pub(crate) fn binding_data<C: Core>(rt: &mut Rt<H<C>>, seed: u32, ty: E, value: Option<E>, body: E) -> R<u64> {
     let ty = expr_data(rt, ty)?;
     let body = expr_data(rt, body)?;
     let mut depth = ((ty >> 32) & 255).max((body >> 32) & 255);
     let mut range = (ty >> 44).max((body >> 44).saturating_sub(1));
     let mut flags = ty | body;
-    let mut hash = body as u32 as u64;
+    let mut hash = mix_hash32(seed, ty as u32);
     if let Some(value) = value {
         let value = expr_data(rt, value)?;
         depth = depth.max((value >> 32) & 255);
         range = range.max(value >> 44);
         flags |= value;
-        hash = mix_hash(value as u32 as u64, hash);
+        hash = mix_hash32(hash, value as u32);
     }
+    hash = mix_hash32(hash, body as u32);
     depth += 1;
-    // The hash uses the depth before `mkData` clamps its stored approximation to 255.
-    hash = mix_hash(depth, mix_hash(ty as u32 as u64, hash));
-    Ok((hash as u32 as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44))
+    Ok((hash as u64) | (depth.min(255) << 32) | (flags & (15 << 40)) | (range << 44))
 }
 
 /// `Expr.sort u`.
@@ -92,12 +101,12 @@ pub(in super::super) fn mk_app<C: Core>(rt: &mut Rt<H<C>>, f: Obj<lean::Expr>, a
 }
 /// `Expr.lam` (`kind` [`LAM`]) or `Expr.forallE` of binder name `n`, type `ty`, body `body` and info `bi`.
 pub(in super::super) fn mk_binding<C: Core>(rt: &mut Rt<H<C>>, kind: usize, n: Obj<lean::Name>, ty: Obj<lean::Expr>, body: Obj<lean::Expr>, bi: u8) -> R<Obj<lean::Expr>> {
-    let data = binding_data(rt, ty.borrow(), None, body.borrow())?;
+    let data = binding_data(rt, if kind == LAM { 29 } else { 31 }, ty.borrow(), None, body.borrow())?;
     Ok(if kind == LAM { Obj::<lean::Expr>::lam_impl(data, n, ty, body, bi) } else { Obj::<lean::Expr>::forall_e_impl(data, n, ty, body, bi) })
 }
 /// `Expr.letE n ty value body nondep`.
 pub(in super::super) fn mk_let<C: Core>(rt: &mut Rt<H<C>>, n: Obj<lean::Name>, ty: Obj<lean::Expr>, value: Obj<lean::Expr>, body: Obj<lean::Expr>, nondep: bool) -> R<Obj<lean::Expr>> {
-    let data = binding_data(rt, ty.borrow(), Some(value.borrow()), body.borrow())?;
+    let data = binding_data(rt, if nondep { 41 } else { 37 }, ty.borrow(), Some(value.borrow()), body.borrow())?;
     Ok(Obj::<lean::Expr>::let_e_impl(data, n, ty, value, body, nondep))
 }
 

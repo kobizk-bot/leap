@@ -164,6 +164,7 @@ impl UnfoldReducible<'_> {
             self.cctx.ref_().to_owned(),
             self.cctx.option_flags(),
             self.cctx.suppress_elab_errors(),
+            self.cctx.check_deprecated(),
             self.cctx.is_recording_deps(),
         )
     }
@@ -450,7 +451,7 @@ lean_rt::prim! {
         if d == usize::MAX / 2 || (max != 0 && d == max) { return rt.fallback_fn(args) }
         let (pre, post, f1, f2, f3, e, cache, mctx, ms, cctx, cs, w) = args;
         // The context one level deeper.
-        let next = Obj::<lean::CoreContext>::new(cctx.to_cold().to_owned(), Obj::small(d + 1), cctx.ref_().to_owned(), cctx.option_flags(), cctx.suppress_elab_errors(), cctx.is_recording_deps());
+        let next = Obj::<lean::CoreContext>::new(cctx.to_cold().to_owned(), Obj::small(d + 1), cctx.ref_().to_owned(), cctx.option_flags(), cctx.suppress_elab_errors(), cctx.check_deprecated(), cctx.is_recording_deps());
         let v = &fns(rt).transform_visit;
         let (component, body, save) = (v.component, v.body, v.save);
         let component = rt.call_fn(component, ())?;

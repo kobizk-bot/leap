@@ -3,7 +3,7 @@ import Layered.Nbe.Physical.Contracts
 import LeapRefinement.Host.PureRun
 import LeapRefinement.Host.Twin.Bodies.L015_0
 
-/-! The evaluator group's knot on the twin: each of the 149 members' contract is its `Proof.Core` field's spec read
+/-! The evaluator group's knot on the twin: each of the members' contract is its `Proof.Core` field's spec read
 pointwise (one input, one returning value), and `Body.mutual_spec` gives every member's run its contract from the
 members' step obligations. -/
 
@@ -313,9 +313,21 @@ def Post.Engine_checked_head_type (W : World) (x : In Engine.checked_head_type.i
 def Post.Engine_conv_structure_eta (W : World) (x : In Engine.conv_structure_eta.index) (w : Out Engine.conv_structure_eta.index) : Prop :=
   ConvTypesSpec W (fun a1 a2 a3 => point x w (show In Engine.conv_structure_eta.index from (a1, a2, a3)))
 
-/-- `conv_structure_eta_loop` satisfies `ConvStructureEtaLoopSpec` at one call. -/
-def Post.Engine_conv_structure_eta_loop (W : World) (x : In Engine.conv_structure_eta_loop.index) (w : Out Engine.conv_structure_eta_loop.index) : Prop :=
-  ConvStructureEtaLoopSpec W (fun a1 a2 a3 a4 a5 a6 => point x w (show In Engine.conv_structure_eta_loop.index from (a1, a2, a3, a4, a5, a6)))
+/-- `conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop` satisfies `ConvStructureEtaLoopSpec` at one call. -/
+def Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop (W : World) (x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) (w : Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) : Prop :=
+  ConvStructureEtaLoopSpec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => point x w (show In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9)))
+
+/-- `conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut` satisfies `ConvStructureEtaClosureSpec` at one call. -/
+def Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut (W : World) (x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) (w : Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index) : Prop :=
+  ConvStructureEtaClosureSpec W (fun a1 a2 => point x w (show In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index from (a1, a2)))
+
+/-- `conv_structure_fields_loop` satisfies `ConvStructureFieldsLoopSpec` at one call. -/
+def Post.Engine_conv_structure_fields_loop (W : World) (x : In Engine.conv_structure_fields_loop.index) (w : Out Engine.conv_structure_fields_loop.index) : Prop :=
+  ConvStructureFieldsLoopSpec W (fun a1 a2 a3 a4 a5 a6 => point x w (show In Engine.conv_structure_fields_loop.index from (a1, a2, a3, a4, a5, a6)))
+
+/-- `conv_structure_fields` satisfies `ConvStructureFieldsSpec` at one call. -/
+def Post.Engine_conv_structure_fields (W : World) (x : In Engine.conv_structure_fields.index) (w : Out Engine.conv_structure_fields.index) : Prop :=
+  ConvStructureFieldsSpec W (fun a1 a2 a3 a4 a5 a6 => point x w (show In Engine.conv_structure_fields.index from (a1, a2, a3, a4, a5, a6)))
 
 /-- `conv_lambdas` satisfies `ConvLambdasSpec` at one call. -/
 def Post.Engine_conv_lambdas (W : World) (x : In Engine.conv_lambdas.index) (w : Out Engine.conv_lambdas.index) : Prop :=
@@ -328,6 +340,10 @@ def Post.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFa
 /-- `conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop` satisfies `ConvLambdasLoopSpec` at one call. -/
 def Post.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop (W : World) (x : In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) (w : Out Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index) : Prop :=
   ConvLambdasLoopSpec W (fun a1 a2 a3 a4 => point x w (show In Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index from (a1, a2, a3, a4)))
+
+/-- `body_type` satisfies `BodyTypeSpec` at one call. -/
+def Post.Engine_body_type (W : World) (x : In Engine.body_type.index) (w : Out Engine.body_type.index) : Prop :=
+  BodyTypeSpec W (fun a1 a2 a3 => point x w (show In Engine.body_type.index from (a1, a2, a3)))
 
 /-- `string_constructor` satisfies `StringCtorSpec` at one call. -/
 def Post.Engine_string_constructor (W : World) (x : In Engine.string_constructor.index) (w : Out Engine.string_constructor.index) : Prop :=
@@ -664,7 +680,7 @@ elab "knot_dispatch " family:ident args:ident* : tactic => withMainContext do
   closeMainGoal `knot_dispatch proof
 
 /-- Each member's contract read at one call. -/
-def memberPost (W : World) : (i : Fin 149) → In i → Out i → Prop := by
+def memberPost (W : World) : (i : _) → In i → Out i → Prop := by
   knot_dispatch Post W
 
 theorem post_of.reduction_Engine_scoped_whnf {W : World} {F : In reduction.Engine.scoped_whnf.index → Core pureSignature (Out reduction.Engine.scoped_whnf.index)}
@@ -2254,10 +2270,10 @@ theorem of_post.Engine_conv_structure_eta {W : World} {F : In Engine.conv_struct
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
-theorem post_of.Engine_conv_structure_eta_loop {W : World} {F : In Engine.conv_structure_eta_loop.index → Core pureSignature (Out Engine.conv_structure_eta_loop.index)}
-    {q mid : Cursor pureSignature} {x : In Engine.conv_structure_eta_loop.index} {w : Out Engine.conv_structure_eta_loop.index}
-    (hS : ConvStructureEtaLoopSpec W (fun a1 a2 a3 a4 a5 a6 => atCursor F q (show In Engine.conv_structure_eta_loop.index from (a1, a2, a3, a4, a5, a6)))) (hF : F x q = ok (w, mid)) : Post.Engine_conv_structure_eta_loop W x w := by
-  unfold Post.Engine_conv_structure_eta_loop ConvStructureEtaLoopSpec at *
+theorem post_of.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop {W : World} {F : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index → Core pureSignature (Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index} {w : Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index}
+    (hS : ConvStructureEtaLoopSpec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => atCursor F q (show In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9)))) (hF : F x q = ok (w, mid)) : Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop W x w := by
+  unfold Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop ConvStructureEtaLoopSpec at *
   intros
   rename_i hp
   obtain ⟨hx, hw⟩ := point_ok hp
@@ -2265,15 +2281,84 @@ theorem post_of.Engine_conv_structure_eta_loop {W : World} {F : In Engine.conv_s
   apply hS <;> (try exact atCursor_of hF)
   all_goals assumption
 
-theorem of_post.Engine_conv_structure_eta_loop {W : World} {F : In Engine.conv_structure_eta_loop.index → Core pureSignature (Out Engine.conv_structure_eta_loop.index)}
+theorem of_post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop {W : World} {F : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index → Core pureSignature (Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index)}
     {q : Cursor pureSignature}
-    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.conv_structure_eta_loop.index x w) : ConvStructureEtaLoopSpec W (fun a1 a2 a3 a4 a5 a6 => atCursor F q (show In Engine.conv_structure_eta_loop.index from (a1, a2, a3, a4, a5, a6))) := by
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index x w) : ConvStructureEtaLoopSpec W (fun a1 a2 a3 a4 a5 a6 a7 a8 a9 => atCursor F q (show In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop.index from (a1, a2, a3, a4, a5, a6, a7, a8, a9))) := by
   unfold ConvStructureEtaLoopSpec
   intros
   rename_i hfn
   obtain ⟨mid, hF⟩ := of_atCursor hfn
-  have hP : Post.Engine_conv_structure_eta_loop W _ _ := h _ _ _ hF
-  unfold Post.Engine_conv_structure_eta_loop ConvStructureEtaLoopSpec at hP
+  have hP : Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop W _ _ := h _ _ _ hF
+  unfold Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop ConvStructureEtaLoopSpec at hP
+  apply hP <;> (try exact point_self _ _)
+  all_goals assumption
+
+theorem post_of.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut {W : World} {F : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index → Core pureSignature (Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index} {w : Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index}
+    (hS : ConvStructureEtaClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index from (a1, a2)))) (hF : F x q = ok (w, mid)) : Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut W x w := by
+  unfold Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut ConvStructureEtaClosureSpec at *
+  intros
+  rename_i hp
+  obtain ⟨hx, hw⟩ := point_ok hp
+  subst hx; subst hw
+  apply hS <;> (try exact atCursor_of hF)
+  all_goals assumption
+
+theorem of_post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut {W : World} {F : In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index → Core pureSignature (Out Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index)}
+    {q : Cursor pureSignature}
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index x w) : ConvStructureEtaClosureSpec W (fun a1 a2 => atCursor F q (show In Engine.conv_structure_eta.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut.index from (a1, a2))) := by
+  unfold ConvStructureEtaClosureSpec
+  intros
+  rename_i hfn
+  obtain ⟨mid, hF⟩ := of_atCursor hfn
+  have hP : Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut W _ _ := h _ _ _ hF
+  unfold Post.Engine_conv_structure_eta_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut ConvStructureEtaClosureSpec at hP
+  apply hP <;> (try exact point_self _ _)
+  all_goals assumption
+
+theorem post_of.Engine_conv_structure_fields_loop {W : World} {F : In Engine.conv_structure_fields_loop.index → Core pureSignature (Out Engine.conv_structure_fields_loop.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.conv_structure_fields_loop.index} {w : Out Engine.conv_structure_fields_loop.index}
+    (hS : ConvStructureFieldsLoopSpec W (fun a1 a2 a3 a4 a5 a6 => atCursor F q (show In Engine.conv_structure_fields_loop.index from (a1, a2, a3, a4, a5, a6)))) (hF : F x q = ok (w, mid)) : Post.Engine_conv_structure_fields_loop W x w := by
+  unfold Post.Engine_conv_structure_fields_loop ConvStructureFieldsLoopSpec at *
+  intros
+  rename_i hp
+  obtain ⟨hx, hw⟩ := point_ok hp
+  subst hx; subst hw
+  apply hS <;> (try exact atCursor_of hF)
+  all_goals assumption
+
+theorem of_post.Engine_conv_structure_fields_loop {W : World} {F : In Engine.conv_structure_fields_loop.index → Core pureSignature (Out Engine.conv_structure_fields_loop.index)}
+    {q : Cursor pureSignature}
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.conv_structure_fields_loop.index x w) : ConvStructureFieldsLoopSpec W (fun a1 a2 a3 a4 a5 a6 => atCursor F q (show In Engine.conv_structure_fields_loop.index from (a1, a2, a3, a4, a5, a6))) := by
+  unfold ConvStructureFieldsLoopSpec
+  intros
+  rename_i hfn
+  obtain ⟨mid, hF⟩ := of_atCursor hfn
+  have hP : Post.Engine_conv_structure_fields_loop W _ _ := h _ _ _ hF
+  unfold Post.Engine_conv_structure_fields_loop ConvStructureFieldsLoopSpec at hP
+  apply hP <;> (try exact point_self _ _)
+  all_goals assumption
+
+theorem post_of.Engine_conv_structure_fields {W : World} {F : In Engine.conv_structure_fields.index → Core pureSignature (Out Engine.conv_structure_fields.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.conv_structure_fields.index} {w : Out Engine.conv_structure_fields.index}
+    (hS : ConvStructureFieldsSpec W (fun a1 a2 a3 a4 a5 a6 => atCursor F q (show In Engine.conv_structure_fields.index from (a1, a2, a3, a4, a5, a6)))) (hF : F x q = ok (w, mid)) : Post.Engine_conv_structure_fields W x w := by
+  unfold Post.Engine_conv_structure_fields ConvStructureFieldsSpec at *
+  intros
+  rename_i hp
+  obtain ⟨hx, hw⟩ := point_ok hp
+  subst hx; subst hw
+  apply hS <;> (try exact atCursor_of hF)
+  all_goals assumption
+
+theorem of_post.Engine_conv_structure_fields {W : World} {F : In Engine.conv_structure_fields.index → Core pureSignature (Out Engine.conv_structure_fields.index)}
+    {q : Cursor pureSignature}
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.conv_structure_fields.index x w) : ConvStructureFieldsSpec W (fun a1 a2 a3 a4 a5 a6 => atCursor F q (show In Engine.conv_structure_fields.index from (a1, a2, a3, a4, a5, a6))) := by
+  unfold ConvStructureFieldsSpec
+  intros
+  rename_i hfn
+  obtain ⟨mid, hF⟩ := of_atCursor hfn
+  have hP : Post.Engine_conv_structure_fields W _ _ := h _ _ _ hF
+  unfold Post.Engine_conv_structure_fields ConvStructureFieldsSpec at hP
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
@@ -2343,6 +2428,29 @@ theorem of_post.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResul
   obtain ⟨mid, hF⟩ := of_atCursor hfn
   have hP : Post.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop W _ _ := h _ _ _ hF
   unfold Post.Engine_conv_lambdas_closure_Insts_CoreOpsFunctionFnMutTupleResultBoolFail_call_mut_loop ConvLambdasLoopSpec at hP
+  apply hP <;> (try exact point_self _ _)
+  all_goals assumption
+
+theorem post_of.Engine_body_type {W : World} {F : In Engine.body_type.index → Core pureSignature (Out Engine.body_type.index)}
+    {q mid : Cursor pureSignature} {x : In Engine.body_type.index} {w : Out Engine.body_type.index}
+    (hS : BodyTypeSpec W (fun a1 a2 a3 => atCursor F q (show In Engine.body_type.index from (a1, a2, a3)))) (hF : F x q = ok (w, mid)) : Post.Engine_body_type W x w := by
+  unfold Post.Engine_body_type BodyTypeSpec at *
+  intros
+  rename_i hp
+  obtain ⟨hx, hw⟩ := point_ok hp
+  subst hx; subst hw
+  apply hS <;> (try exact atCursor_of hF)
+  all_goals assumption
+
+theorem of_post.Engine_body_type {W : World} {F : In Engine.body_type.index → Core pureSignature (Out Engine.body_type.index)}
+    {q : Cursor pureSignature}
+    (h : ∀ x w mid, F x q = ok (w, mid) → memberPost W Engine.body_type.index x w) : BodyTypeSpec W (fun a1 a2 a3 => atCursor F q (show In Engine.body_type.index from (a1, a2, a3))) := by
+  unfold BodyTypeSpec
+  intros
+  rename_i hfn
+  obtain ⟨mid, hF⟩ := of_atCursor hfn
+  have hP : Post.Engine_body_type W _ _ := h _ _ _ hF
+  unfold Post.Engine_body_type BodyTypeSpec at hP
   apply hP <;> (try exact point_self _ _)
   all_goals assumption
 
@@ -4089,7 +4197,7 @@ theorem of_post.Engine_constructor_of_family_loop {W : World} {F : In Engine.con
 /-- A member's run specification: it consumes a prefix, and on a legal cursor its value satisfies the member's
 contract. -/
 def memberSpec (W : World) (c : PureClosures)
-    (o : Option InputId) (i : Fin 149) (x : In i) (q : Cursor pureSignature) (w : Out i)
+    (o : Option InputId) (i : _) (x : In i) (q : Cursor pureSignature) (w : Out i)
     (mid : Cursor pureSignature) : Prop :=
   (∃ u, q = u ++ mid) ∧ (AllReplies (LegalReply c o) q → memberPost W i x w)
 
@@ -4097,7 +4205,7 @@ def memberSpec (W : World) (c : PureClosures)
 theorem evaluator_knot {W : World} {c : PureClosures}
     {o : Option InputId}
     (hstep : ∀ i x, MBodySpec (memberSpec W c o) (memberSpec W c o i x) (members i x))
-    (i : Fin 149) (x : In i) :
+    (i : _) (x : In i) :
     CoreSpec (memberSpec W c o i x) ((Body.mutual members i x).eval (Body.mutual members i x).entry) :=
   Body.mutual_spec members hstep i x
 
