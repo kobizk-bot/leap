@@ -61,9 +61,15 @@ fn format_digest() -> blake3::Hash {
 pub const FORMAT_DIGEST: &str = "0d2181ae5165dcb095bda3843d3ac12f7ebe5c2b749d2e6596deca1bc2c5d142";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
-/// digest.
+/// digest, on x86-64; on another architecture that digest with the architecture's name, so that no artifact, set or
+/// server directory (`build::dependency_cache`) of one architecture is another's, whatever they hold.
 pub fn toolchain() -> Hash {
-    *format_digest().as_bytes()
+    let digest = format_digest();
+    if cfg!(target_arch = "x86_64") { return *digest.as_bytes(); }
+    let mut h = blake3::Hasher::new_derive_key("leap artifact format of an architecture");
+    h.update(digest.as_bytes());
+    h.update(std::env::consts::ARCH.as_bytes());
+    *h.finalize().as_bytes()
 }
 
 #[test]
@@ -555,10 +561,10 @@ pub fn map_immutable(file: &std::fs::File) -> io::Result<memmap2::Mmap> {
     leap_sys::mmap::map_immutable(file)
 }
 
-/// Map a byte range of an immutable file read-only, page-aligning the mapping offset and returning `(mmap, prefix)`
+/// Map a byte range of an immutable file read-only from the host page it starts in, returning `(mmap, prefix)`
 /// where `&mmap[prefix..prefix + len]` is the requested slice.
 pub fn map_immutable_range(file: &std::fs::File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
-    leap_sys::mmap::map_immutable_range(file, offset, len, PAGE)
+    leap_sys::mmap::map_immutable_range(file, offset, len)
 }
 
 /// An artifact's mapping reads only the pages its readers touch: a build maps a dependency's artifact to read a few of

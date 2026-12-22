@@ -151,24 +151,6 @@ fn identity(meta: &std::fs::Metadata) -> [u64; 3] {
     [meta.len(), meta.dev(), meta.ino()]
 }
 
-/// The OS page size from `/proc/self/auxv` (`AT_PAGESZ`), defaulting to 4096.
-fn page_size() -> u64 {
-    const AT_PAGESZ: usize = 6;
-    let Ok(auxv) = std::fs::read("/proc/self/auxv") else { return 4096 };
-    let w = size_of::<usize>();
-    for pair in auxv.chunks_exact(2 * w) {
-        let key = usize::from_ne_bytes(pair[..w].try_into().unwrap());
-        let val = usize::from_ne_bytes(pair[w..].try_into().unwrap());
-        if key == AT_PAGESZ && val >= 4096 && val.is_power_of_two() {
-            return val as u64;
-        }
-        if key == 0 {
-            break;
-        }
-    }
-    4096
-}
-
 /// Hasher seeded with this executable as it is on disk and `LEAP_TOOLCHAIN`.
 fn exe_toolchain_hasher() -> blake3::Hasher {
     let mut h = blake3::Hasher::new();
@@ -747,7 +729,7 @@ pub(crate) fn snapshot_before_release() {
     SNAPSHOTS.with(|cell| {
         let mut slot = cell.borrow_mut();
         let Some(by_path) = slot.as_mut() else { return };
-        present_mappings(std::process::id(), page_size(), by_path);
+        present_mappings(std::process::id(), leap_sys::mmap::page_size() as u64, by_path);
     });
 }
 
@@ -760,7 +742,7 @@ pub(super) fn record(inputs: &super::Inputs, started: &mut Started) {
     if matches!(started.kind, StartedKind::Bundled | StartedKind::Learned) {
         return;
     }
-    let page = page_size();
+    let page = leap_sys::mmap::page_size() as u64;
     let mut pids = Vec::new();
     tree(std::process::id(), &mut pids);
     let mut by_path = pre.unwrap_or_default();
@@ -981,7 +963,7 @@ mod tests {
     #[test]
     fn pagemap_records_only_faulted_pages_even_when_file_is_warm_in_page_cache() {
         let dir = scratch("pagemap");
-        let page = page_size() as usize;
+        let page = leap_sys::mmap::page_size();
         let path = dir.join("warm.bin");
         let bytes = vec![42u8; page * 32];
         std::fs::write(&path, &bytes).unwrap();
@@ -1049,7 +1031,7 @@ mod tests {
     #[test]
     fn snapshot_before_release_preserves_unmapped_ranges_and_pieces_coalesce_small_gaps() {
         let dir = scratch("snap-coalesce");
-        let page = page_size() as usize;
+        let page = leap_sys::mmap::page_size();
         let path = dir.join("snap.bin");
         let bytes = vec![11u8; page * 40];
         std::fs::write(&path, &bytes).unwrap();

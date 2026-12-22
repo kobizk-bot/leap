@@ -200,6 +200,8 @@ impl Images {
             begin: 0,
             root: std::ptr::null_mut(),
             size: 0,
+            map_begin: 0,
+            map_len: 0,
             fingerprint: fp,
         };
         let specs: Vec<_> = specs.iter().map(|&(name, ir_fp, olean2_fp)| (name, dummy(ir_fp), olean2_fp)).collect();
@@ -213,6 +215,8 @@ impl Images {
             begin: 0,
             root: std::ptr::null_mut(),
             size: 0,
+            map_begin: 0,
+            map_len: 0,
             fingerprint: fp,
         };
         let modules = specs
