@@ -78,6 +78,10 @@ impl<C: Core> Elab<C> {
     /// Lean 4.36 `realizeValue declName key (realizeEqnTypes key)`: computes equation statements in an isolated
     /// non-exporting environment under `c`'s equation options and discards environment mutations (e.g. `congr_simp`).
     fn realize_eqn_types(&mut self, c: Name) -> R<Vec<Expr>> {
+        self.in_realization_scope(|me| me.realize_eqn_types_core(c))
+    }
+
+    fn realize_eqn_types_core(&mut self, c: Name) -> R<Vec<Expr>> {
         let saved_branch = std::mem::take(&mut self.branch_realized);
         let (types, _) = self.with_fresh_aux_name_base(Name::ANON, |me| {
             me.without_modifying_env(|me| me.with_equation_options(c, |me| {
@@ -142,9 +146,9 @@ impl<C: Core> Elab<C> {
         let start = self.realization_start();
         let info_enabled = std::mem::replace(&mut self.info.enabled, false);
         let hb = self.m.enter_realization_heartbeats();
-        let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
+        let r = self.in_realization_scope(|me| me.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
-        }));
+        })));
         self.m.leave_realization_heartbeats(hb);
         self.info.enabled = info_enabled;
         let r = r?;
@@ -741,7 +745,7 @@ impl<C: Core> Elab<C> {
             let start = self.realizes(eq1).then(|| self.realization_start());
             self.check_realization_owner(c, None)?;
             let saved_branch = std::mem::take(&mut self.branch_realized);
-            let mut r = self.with_equation_options(c, |me| me.simple_equation(c, eq1));
+            let mut r = self.in_realization_scope(|me| me.with_equation_options(c, |me| me.simple_equation(c, eq1)));
             if r.is_ok() && let Some(s) = &start
                 && let Err(x) = self.commit_realization_aux(s)
             {
@@ -764,7 +768,7 @@ impl<C: Core> Elab<C> {
             let start = self.realizes(n).then(|| self.realization_start());
             let exporting = self.realization_exporting(c, n);
             let saved_branch = std::mem::take(&mut self.branch_realized);
-            let mut r = self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
+            let mut r = self.in_realization_scope(|me| me.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
                 let (value, direct_rfl) = me.eqn_realization_value(|me| {
                     me.with_aux_name_base(n, |me| {
                         me.in_equation_view(c, |me| {
@@ -778,7 +782,7 @@ impl<C: Core> Elab<C> {
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
                 let validated_rfl = direct_rfl && (exporting || me.m.st_ref().names.is_private(n));
                 me.publish_equation_ext(c, n, lparams.clone(), ty, value, validated_rfl)
-            })));
+            }))));
             if r.is_ok() && let Some(s) = &start
                 && let Err(x) = self.commit_realization_aux(s)
             {
