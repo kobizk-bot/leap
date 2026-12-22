@@ -2655,7 +2655,9 @@ fn asynchronous_lint_timing_preserves_heartbeat_reads() {
         assert!(messages.contains("readings #["), "{messages}");
         messages
     };
-    assert_eq!(read("sync"), read("defer"));
+    let expected = read("sync");
+    assert_eq!(expected, read("defer"));
+    assert_eq!(expected, read("worker"));
 }
 
 /// Ordinary linters can have ordered effects without registering as

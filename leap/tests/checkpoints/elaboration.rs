@@ -1087,6 +1087,7 @@ public meta def pubParser : Lean.ParserDescr :=
 run_cmd Lean.Elab.Command.liftCoreM <| do
   let st := Lean.Parser.parserExtension.getState (← Lean.getEnv)
   let (leading, p) ← Lean.ofExcept <| ← (Lean.Parser.mkParserOfConstant st.categories `pubParser).run { env := ← Lean.getEnv, opts := {} } |>.toBaseIO
+  Lean.Parser.parserExtension.add (.token "priv_kw_refused_test") .global
   Lean.Parser.parserExtension.add (.parser `term `pubParser leading p 1024) .global
 "#;
     let dep_cat_src = r#"module
@@ -1098,15 +1099,38 @@ end
 public import Lean.Parser.Types
 meta import DepCat
 
-public meta def pubCatParser : Lean.ParserDescr := .cat `myRefusedCat 0
+public meta def pubCatParser : Lean.ParserDescr :=
+  .binary `andthen (.symbol "cat_kw_refused_test") (.cat `myRefusedCat 0)
 attribute [term_parser] pubCatParser
 "#;
     let app_all_seed = "module\nimport all Dep\ndef seedAll : Nat := 0\n";
     let app_all_src = "module\nimport all Dep\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okAll : Nat := 1\n";
-    let app_pub_src = "module\npublic import Dep\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef failPub : Nat := 1\n";
+    let app_pub_src = r#"module
+public import Dep
+meta import Lean.Elab.Command
+run_cmd do
+  let env ← Lean.getEnv
+  let st := Lean.Parser.parserExtension.getState env
+  let some cat := st.categories.find? `term | throwError "no term"
+  let (p, _) :: _ := cat.tables.leadingTable.getD `priv_kw_refused_test [] | throwError "no pubParser"
+  let ictx := Lean.Parser.mkInputContext "priv_kw_refused_test" "<test>"
+  let s := p.fn.run ictx { env, options := {} } st.tokens (Lean.Parser.mkParserState ictx.inputString)
+  if let some err := s.errorMsg then throwError err.toString
+"#;
     let app_with_cat_seed = "module\nmeta import DepCat\npublic import DepCatParser\ndef seedCat : Nat := 0\n";
     let app_with_cat_src = "module\nmeta import DepCat\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okCat : Nat := 1\n";
-    let app_no_cat_src = "module\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef failCat : Nat := 1\n";
+    let app_no_cat_src = r#"module
+public import DepCatParser
+meta import Lean.Elab.Command
+run_cmd do
+  let env ← Lean.getEnv
+  let st := Lean.Parser.parserExtension.getState env
+  let some cat := st.categories.find? `term | throwError "no term"
+  let (p, _) :: _ := cat.tables.leadingTable.getD `cat_kw_refused_test [] | throwError "no pubCatParser"
+  let ictx := Lean.Parser.mkInputContext "cat_kw_refused_test 1" "<test>"
+  let s := p.fn.run ictx { env, options := {} } st.tokens (Lean.Parser.mkParserState ictx.inputString)
+  if let some err := s.errorMsg then throwError err.toString
+"#;
 
     for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
         let workspace = root.join(name);
