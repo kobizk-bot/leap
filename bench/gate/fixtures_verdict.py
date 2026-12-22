@@ -11,13 +11,20 @@ PANIC = re.compile(r"^thread '.*' \(\d+\) panicked at .*:$|^thread '.*' panicked
 STOCK = re.compile(r"^no stock export of fixture \S+ \(([0-9a-f]+)\): ")
 
 
+def requested(path):
+    """The exports the tests asked for in the requests file PATH, {(test, key)}; none, and so no test set apart, when the
+    file is missing or any of it is not such a request (a run that crashed can leave half a line)."""
+    try:
+        return {(r["test"], r["key"]) for r in map(json.loads, path.read_text().splitlines())}
+    except (OSError, ValueError, KeyError, TypeError):
+        return set()
+
+
 def judge(d):
     """DIR's run, as the module says."""
     result = json.loads((d / "result.json").read_text())
     log = (d / "checkpoints.log").read_text(errors="replace") if (d / "checkpoints.log").is_file() else ""
-    requests = [json.loads(l) for l in (d / "stock-requests.jsonl").read_text().splitlines()] \
-        if (d / "stock-requests.jsonl").is_file() else []
-    requested = {(r["test"], r["key"]) for r in requests}
+    asked = requested(d / "stock-requests.jsonl")
     names = result.get("failedTests") or []
     # Every failure named once in libtest's final list, or the run is not accounted for.
     accounted = result.get("completed", False) and result.get("failed", 0) == len(names) == len(set(names))
@@ -35,7 +42,7 @@ def judge(d):
         heads = [i for i, l in enumerate(lines) if PANIC.match(l)]
         # Waived: one panic, whose message is stock_reference's, for an export this test requested.
         m = STOCK.match(lines[heads[0] + 1]) if unambiguous and len(heads) == 1 and heads[0] + 1 < len(lines) else None
-        if m and (name, m.group(1)) in requested:
+        if m and (name, m.group(1)) in asked:
             unreferenced.append(name)
             continue
         first = next((l.strip() for l in lines if l.strip() and not PANIC.match(l)), "")

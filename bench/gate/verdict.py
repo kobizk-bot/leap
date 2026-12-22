@@ -129,6 +129,11 @@ def checkpoints(out, failures):
     return r['unreferenced']
 
 
+def unchecked(awaiting):
+    """The lines that say which checkpoint tests (checkpoints()'s) a verdict says nothing of."""
+    return [f"  checkpoints {name}: unchecked, awaiting stock's export of a new fixture" for name in awaiting]
+
+
 def unit(out, failures):
     """The unit tests (unit-tests.sh's OUT/unit/result.jsonl): each crate's tests compiled, its cargo ran test binaries
     and failed only through failing tests, every test binary reached libtest's summary, and every test in it passed."""
@@ -586,7 +591,7 @@ def reruns(failures):
 
 def rerun(out, part, items):
     """rerun.sh's results for PART (its ITEMs, or the whole part) judged as the gate judges them."""
-    failures = []
+    failures, awaiting = [], []
     if part.startswith('mathlib'):
         cold(out, part, failures)
     elif part == 'core':
@@ -595,14 +600,17 @@ def rerun(out, part, items):
         core(out, failures)
         tests(out, failures)
     elif part == 'checks':
-        for check in (stock_olean, checkpoints, lsp):
-            check(out, failures)
+        stock_olean(out, failures)
+        awaiting = checkpoints(out, failures)
+        lsp(out, failures)
+    elif part == 'checkpoints':
+        awaiting = checkpoints(out, failures)
     elif part == 'projects':
         projects(out, failures, items)
     else:
-        {'tests': tests, 'unit': unit, 'ignored': ignored, 'stock-olean': stock_olean, 'checkpoints': checkpoints, 'lsp': lsp}[part](out, failures)
+        {'tests': tests, 'unit': unit, 'ignored': ignored, 'stock-olean': stock_olean, 'lsp': lsp}[part](out, failures)
     print('\n'.join([f"rerun {'PASSES' if not failures else 'FAILS'}: {part} {' '.join(items)}"] +
-                     [f'  {p} {i}: {f}' for p, i, f in failures]))
+                     [f'  {p} {i}: {f}' for p, i, f in failures] + unchecked(awaiting)))
     sys.exit(0 if not failures else 1)
 
 
@@ -687,7 +695,7 @@ def main():
     lines += [f"  {'runner: ' if kind(p, i) == 'runner' else ''}{p} {i}: {f}" for p, i, f in failures]
     lines += format_milestone_summary(milestone_reports)
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
-    lines += [f"checkpoints {name}: unchecked, awaiting stock's export of a new fixture" for name in awaiting]
+    lines += unchecked(awaiting)
     commands = reruns(failures)
     if commands:
         lines += ['To run the failing items again on an xlarge VM, in a built checkout with the shared data each line names synced, each line:']
