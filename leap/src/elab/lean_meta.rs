@@ -6292,7 +6292,7 @@ pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
     let now = std::time::SystemTime::now();
     // A pruning process may remove an idle directory between its creation and its use mark: then it is made again.
     loop {
-        crate::build::output::create_cache_dir(&dir);
+        crate::build::output::create_writable_cache_dir(&dir);
         match std::fs::File::open(&dir).and_then(|d| d.set_modified(now)) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             r => r.unwrap_or_else(|e| crate::build::output::cache_folder_error(&dir, e)),

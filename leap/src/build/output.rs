@@ -134,17 +134,21 @@ pub(crate) fn create_cache_dir(dir: &Path) {
     std::fs::create_dir_all(dir).unwrap_or_else(|e| cache_folder_error(dir, e));
 }
 
+/// [`create_cache_dir`], for a folder that files are written in next: one that cannot be written stops the process too.
+pub(crate) fn create_writable_cache_dir(dir: &Path) {
+    match crate::elab::lean_meta::writable(dir) {
+        Ok(true) => {}
+        Ok(false) => cache_folder_error(dir, io::ErrorKind::PermissionDenied.into()),
+        Err(e) => cache_folder_error(dir, e),
+    }
+}
+
 /// Make the folders a native compilation into `lib` writes in, with the native cache `native`, and check that they can
 /// be written, before it starts ([`cache_folder_error`]).
 pub(crate) fn prepare_native_folders(native: &Path, lib: &Path) {
     let [objects, work] = lean_native::folders(native);
     for dir in [lib.parent().expect("a library's folder"), &objects, &work] {
-        create_cache_dir(dir);
-        match crate::elab::lean_meta::writable(dir) {
-            Ok(true) => {}
-            Ok(false) => cache_folder_error(dir, io::ErrorKind::PermissionDenied.into()),
-            Err(e) => cache_folder_error(dir, e),
-        }
+        create_writable_cache_dir(dir);
     }
 }
 

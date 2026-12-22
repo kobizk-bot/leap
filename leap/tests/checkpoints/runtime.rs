@@ -1301,6 +1301,14 @@ fn an_unwritable_cache_folder_is_a_plain_error() {
         refused(run(&leap, &["build"]), &startup);
     }
     fs::set_permissions(&startup, fs::Permissions::from_mode(0o700)).unwrap();
+    // The last build made its own folder in there: one that cannot be opened, and one that cannot be filled.
+    let keys: Vec<_> = fs::read_dir(&startup).unwrap().map(|e| e.unwrap().path()).collect();
+    let [key] = &keys[..] else { panic!("one build's startup folder: {keys:?}") };
+    for mode in [0o000, 0o500] {
+        fs::set_permissions(key, fs::Permissions::from_mode(mode)).unwrap();
+        refused(run(&leap, &["build"]), key);
+    }
+    fs::set_permissions(key, fs::Permissions::from_mode(0o700)).unwrap();
 
     let native = cache.join("native");
     fs::remove_file(&native).unwrap();
