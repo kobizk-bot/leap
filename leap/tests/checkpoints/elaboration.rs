@@ -1245,5 +1245,5 @@ fn a_realization_has_its_own_macro_scopes() {
 /// Native Meta and simp entries take over environment additions and erasures a metaprogram made in the same command.
 #[test]
 fn metaprogram_environment_overlay_reaches_native_meta_and_simp() {
-    check_project(&[("MetaEnvOverlay", include_str!("../fixtures/meta_env_overlay.lean"))]);
+    check_project(&[("Aeneas", include_str!("../fixtures/meta_env_overlay.lean"))]);
 }

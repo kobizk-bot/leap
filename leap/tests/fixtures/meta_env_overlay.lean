@@ -7,9 +7,9 @@ namespace MetaEnvOverlay
 class Tag (α : Type) where
   val : Nat
 
-@[reducible] def tagNat : Tag Nat := ⟨1⟩
-@[reducible] def tagBool : Tag Bool := ⟨2⟩
-@[reducible] def tagString : Tag String := ⟨3⟩
+@[instance_reducible] def tagNat : Tag Nat := ⟨1⟩
+@[instance_reducible] def tagBool : Tag Bool := ⟨2⟩
+@[instance_reducible] def tagString : Tag String := ⟨3⟩
 
 def g (n : Nat) : Nat := n
 axiom g_eq (n : Nat) [Tag Nat] : g n = n
@@ -26,7 +26,7 @@ def simpWithConst (thmName : Name) (e : Expr) : MetaM Expr := do
   return (← simp e ctx).1.expr
 
 def simpDefault (e : Expr) : MetaM Expr := do
-  let ctx ← Simp.mkContext
+  let ctx ← Simp.mkContext (simpTheorems := #[← getSimpTheorems]) (congrTheorems := ← getSimpCongrTheorems)
   return (← simp e ctx).1.expr
 
 -- 1. `addInstance` (global, local, and inside `withoutModifyingEnv`) seen by `Lean.Meta.simp` in the same command.
@@ -52,13 +52,30 @@ run_meta do
 
 run_meta do
   let r2 ← simpWithConst ``g_eq (mkApp (mkConst ``g) (mkNatLit 7))
-  logInfo m!"1e next cmd: {r2}"
+  let r3 ← withoutModifyingEnv do
+    Attribute.erase ``tagNat `instance
+    simpWithConst ``g_eq (mkApp (mkConst ``g) (mkNatLit 7))
+  logInfo m!"1e next cmd: {r2}, after erase: {r3}"
+  -- `addDecl` + `addInstance` in the same command seen by `Lean.Meta.simp`.
+  withoutModifyingEnv do
+    let declName := `MetaEnvOverlay.dynTagStr
+    addDecl <| .defnDecl {
+      name := declName
+      levelParams := []
+      type := mkApp (mkConst ``Tag) (mkConst ``String)
+      value := mkApp2 (mkConst ``Tag.mk) (mkConst ``String) (mkNatLit 9)
+      hints := .abbrev
+      safety := .safe
+    }
+    setReducibleAttribute declName
+    addInstance declName .global 1000
+    let r4 ← simpWithConst ``gStr_eq (mkApp (mkConst ``gStr) (mkStrLit "dyn"))
+    logInfo m!"1f addDecl+addInstance+simp: {r4}"
 
--- 2. `addSimpTheorem` (global & local) and `simpExtension.erase` (theorem & unfold def) in the same command.
+-- 2. `addSimpTheorem` (global & local) and `simpExtension` erasure (theorem & unfold def) in the same command.
 def h (n : Nat) : Nat := n + 1
 axiom h_eq (n : Nat) : h n = n
 
-@[simp] axiom keep_or_erase (n : Nat) : n + 10 = n + 10
 @[simp] def unfoldMe (n : Nat) : Nat := n + 2
 @[simp] axiom preSimp (n : Nat) : h (n + 5) = 0
 
@@ -72,24 +89,22 @@ run_meta do
     let r2 ← simpDefault (mkApp (mkConst ``h) (mkNatLit 4))
     logInfo m!"2b addSimpTheorem local: {r2}"
   withoutModifyingEnv do
-    let before1 ← simpDefault (mkApp (mkConst ``preSimp) (mkNatLit 1))
     let ePre := mkApp (mkConst ``h) (mkApp2 (mkConst ``Nat.add) (mkNatLit 1) (mkNatLit 5))
     let rBefore ← simpDefault ePre
-    simpExtension.erase (.decl ``preSimp true false)
+    modifyEnv fun env => simpExtension.modifyState env (fun s => s.eraseCore (.decl ``preSimp true false))
     let rAfter ← simpDefault ePre
     let uBefore ← simpDefault (mkApp (mkConst ``unfoldMe) (mkNatLit 3))
-    simpExtension.erase (.decl ``unfoldMe true false)
+    modifyEnv fun env => simpExtension.modifyState env (fun s => s.eraseCore (.decl ``unfoldMe true false))
     let uAfter ← simpDefault (mkApp (mkConst ``unfoldMe) (mkNatLit 3))
-    let _ := before1
     logInfo m!"2c erase thm: before={rBefore}, after={rAfter}; erase unfold: before={uBefore}, after={uAfter}"
 
 -- 3. `setReducibleAttribute` / `setIrreducibleAttribute` seen by `whnf`, `whnfR`, `isDefEq`, `inferType`, `isProp`, `simp`.
 def semiDef : Nat := 42
-def semiProp : Prop := True
+def semiPropSort : Type := Prop
+axiom pVal : semiPropSort
 @[reducible] def redDef : Nat := 99
-
-def wrapSemi (x : semiDef = 42) : Nat := 0
-axiom semiProof : semiProp
+def semiFn : Type := Nat → Nat
+axiom fnVal : semiFn
 
 run_meta do
   withoutModifyingEnv do
@@ -98,8 +113,7 @@ run_meta do
     setReducibleAttribute ``semiDef
     let w1 ← whnfR e
     let d1 ← withReducible <| isDefEq e (mkNatLit 42)
-    let s1 ← simpDefault e
-    logInfo m!"3a setReducible: whnfR before={w0}, after={w1}, defEqR={d1}, simp={s1}"
+    logInfo m!"3a setReducible: whnfR before={w0}, after={w1}, defEqR={d1}"
   withoutModifyingEnv do
     let e := mkConst ``redDef
     let w0 ← whnf e
@@ -108,50 +122,60 @@ run_meta do
     let d1 ← isDefEq e (mkNatLit 99)
     logInfo m!"3b setIrreducible: whnf before={w0}, after={w1}, defEq={d1}"
   withoutModifyingEnv do
-    let p0 ← isProp (mkConst ``semiProp)
-    setIrreducibleAttribute ``semiProp
-    let p1 ← isProp (mkConst ``semiProp)
-    logInfo m!"3c isProp: before={p0}, after={p1}"
+    let p0 ← isProp (mkConst ``pVal)
+    setIrreducibleAttribute ``semiPropSort
+    let p1 ← isProp (mkConst ``pVal)
+    let tyOk0 ← try let _ ← inferType (mkApp (mkConst ``fnVal) (mkNatLit 0)); pure true catch _ => pure false
+    setIrreducibleAttribute ``semiFn
+    let tyOk1 ← try let _ ← inferType (mkApp (mkConst ``fnVal) (mkNatLit 0)); pure true catch _ => pure false
+    logInfo m!"3c isProp: before={p0}, after={p1}; inferType: before={tyOk0}, after={tyOk1}"
+  withoutModifyingEnv do
+    -- Local and global reducibility changes on an imported constant (`whnf_unchanged` fast path).
+    let impExpr := mkApp (mkConst ``Bool.not) (mkConst ``Bool.true)
+    let wImpR0 ← whnfR impExpr
+    withOptions (fun o => o.setBool `allowUnsafeReducibility true) do
+      Attribute.add ``Bool.not `reducible (← `(attr| reducible)) .local
+    resetCache
+    let wImpLocal ← whnfR impExpr
+    setIrreducibleAttribute ``Bool.not
+    let wImpIrr ← whnf impExpr
+    logInfo m!"3d imported red: before={wImpR0}, localRed={wImpLocal}, irr={wImpIrr}"
 
--- 4. `addUnificationHint` seen by `isDefEq` and `Lean.Meta.simp` in the same command.
-structure Box where
-  x : Nat
+-- 4. `addUnificationHint` seen by `isDefEq` in the same command.
+structure Magma where
+  carrier : Type
+  op : carrier → carrier → carrier
 
-def boxAdd (a b : Box) : Box := ⟨a.x + b.x⟩
-def boxZero : Box := ⟨0⟩
-def myHint (a : Box) (n : Nat) : UnificationHint :=
-  { pattern := boxAdd a boxZero =?= Box.mk n
-    constraints := [a =?= Box.mk n] }
-
-def boxFun (b : Box) : Nat := b.x
-axiom boxFun_eq (n : Nat) : boxFun (Box.mk n) = n
+def natMagma : Magma := ⟨Nat, Nat.add⟩
+def magmaHint (m : Magma) : Prop := m = natMagma → m.carrier = Nat
 
 run_meta do
   withoutModifyingEnv do
-    let lhs := mkApp2 (mkConst ``boxAdd) (mkApp (mkConst ``Box.mk) (mkNatLit 5)) (mkConst ``boxZero)
-    let m ← mkFreshExprMVar (some (mkConst ``Nat))
-    let rhs := mkApp (mkConst ``Box.mk) m
+    let m ← mkFreshExprMVar (some (mkConst ``Magma))
+    let lhs := mkProj ``Magma 0 m
+    let rhs := mkConst ``Nat
     let before ← withoutModifyingState <| isDefEq lhs rhs
-    addUnificationHint ``myHint .global
+    addUnificationHint ``magmaHint .local
     let after ← withoutModifyingState <| isDefEq lhs rhs
-    logInfo m!"4 unificationHint: before={before}, after={after}"
+    logInfo m!"4 unificationHint (local): before={before}, after={after}"
 
--- 5. `addDefaultInstance` seen by `synthInstance?` in the same command.
+-- 5. `addDefaultInstance` seen by `Term.elabTerm` + `synthesizeSyntheticMVarsNoPostponing` in the same command.
 class HasDefault (α : Type) where
   d : α
 
-instance : HasDefault Nat := ⟨0⟩
+@[instance_reducible] def defNatInst : HasDefault Nat := ⟨7⟩
 instance : HasDefault Bool := ⟨false⟩
-def defNatInst : HasDefault Nat := ⟨7⟩
 
 run_meta do
   withoutModifyingEnv do
     addInstance ``defNatInst .global 100
     addDefaultInstance ``defNatInst 1000
-    let m ← mkFreshExprMVar (some (mkSort 1))
-    let r ← synthInstance? (mkApp (mkConst ``HasDefault) m)
-    let mVal ← instantiateMVars m
-    logInfo m!"5 defaultInstance: ok={r.isSome}, ty={mVal}"
+    let (ty, val) ← Elab.Term.TermElabM.run' do
+      let e ← Elab.Term.elabTerm (← `(HasDefault.d)) none
+      Elab.Term.synthesizeSyntheticMVarsNoPostponing
+      let e ← instantiateMVars e
+      return (← inferType e, e)
+    logInfo m!"5 defaultInstance: ty={ty}, val={val}"
 
 -- 6. Nested `Simp.Methods` callback calling `addInstance` before nested `Simp.simp` (`continue_run`).
 run_meta do
@@ -159,7 +183,8 @@ run_meta do
     let thms ← ({} : SimpTheorems).addConst ``gStr_eq
     let ctx ← Simp.mkContext (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
     let target := mkApp (mkConst ``gStr) (mkStrLit "hi")
-    let methods : Simp.Methods := {
+    let baseMethods := Simp.mkDefaultMethodsCore #[]
+    let methods : Simp.Methods := { baseMethods with
       pre := fun e => do
         if e.isAppOf ``gStr then
           if (← synthInstance? (mkApp (mkConst ``Tag) (mkConst ``String))).isNone then
@@ -171,11 +196,10 @@ run_meta do
     let (res, _) ← Simp.main target ctx (methods := methods)
     logInfo m!"6 nested callback addInstance: {res.expr}"
 
--- 7. `addCongrTheorem` and `evalTactic` (`by simp` and `by symm`) in the same command.
-def pairWrap (a b : Nat) : Nat := a + b
-theorem pairWrap_congr {a a' b b' : Nat} (ha : a = a') (hb : b = b') :
-    pairWrap a b = pairWrap a' b' := by
-  subst ha; subst hb; rfl
+-- 7. `simpExtension` erasure, `addSimpCongrTheorem`, and `@[symm]` via `evalTactic` in the same command.
+opaque condWrap (p : Prop) (f : p → Nat) : Nat
+axiom condWrap_congr {p p' : Prop} (hp : p = p') {f : p → Nat} {f' : p' → Nat}
+    (hf : ∀ h : p', f (hp ▸ h) = f' h) : condWrap p f = condWrap p' f'
 
 def myRel (a b : Nat) : Prop := a = b
 theorem myRel_symm {a b : Nat} (h : myRel a b) : myRel b a := h.symm
@@ -188,23 +212,37 @@ def runTacticOnGoal (goalTy : Expr) (tac : TSyntax `tactic) : TermElabM Bool := 
   catch _ =>
     return false
 
-elab "check_tactic_overlays" : command => Command.liftTermElabM do
+run_meta do
+  -- 7a: `simpExtension` erasure seen by `evalTactic (by simp)`
   withoutModifyingEnv do
-    -- `simpExtension.erase` seen by `evalTactic (by simp)`
     let goalTy ← mkEq (mkApp (mkConst ``unfoldMe) (mkNatLit 3)) (mkNatLit 5)
-    let beforeErase ← runTacticOnGoal goalTy (← `(tactic| simp))
-    simpExtension.erase (.decl ``unfoldMe true false)
-    let afterErase ← runTacticOnGoal goalTy (← `(tactic| simp))
+    let beforeErase ← Elab.Term.TermElabM.run' <| runTacticOnGoal goalTy (← `(tactic| simp))
+    modifyEnv fun env => simpExtension.modifyState env (fun s => s.eraseCore (.decl ``unfoldMe true false))
+    let afterErase ← Elab.Term.TermElabM.run' <| runTacticOnGoal goalTy (← `(tactic| simp))
     logInfo m!"7a evalTactic simp erase: before={beforeErase}, after={afterErase}"
+  -- 7b: `@[symm]` added in same command seen by `evalTactic (by symm; exact h)`
   withoutModifyingEnv do
-    -- `@[symm]` added in same command seen by `evalTactic (by symm; exact h)`
-    withLocalDeclD `h (mkApp2 (mkConst ``myRel) (mkNatLit 1) (mkNatLit 2)) fun h => do
+    withLocalDeclD `h (mkApp2 (mkConst ``myRel) (mkNatLit 1) (mkNatLit 2)) fun _ => do
       let goalTy := mkApp2 (mkConst ``myRel) (mkNatLit 2) (mkNatLit 1)
-      let beforeSymm ← runTacticOnGoal goalTy (← `(tactic| symm; exact h))
-      Symm.symmExt.add (.decl ``myRel_symm) .global
-      let afterSymm ← runTacticOnGoal goalTy (← `(tactic| symm; exact h))
+      let tac ← `(tactic| (symm; exact $(mkIdent `h)))
+      let beforeSymm ← Elab.Term.TermElabM.run' <| runTacticOnGoal goalTy tac
+      Attribute.add ``myRel_symm `symm (← `(attr| symm)) .global
+      let afterSymm ← Elab.Term.TermElabM.run' <| runTacticOnGoal goalTy tac
       logInfo m!"7b evalTactic symm: before={beforeSymm}, after={afterSymm}"
-
-check_tactic_overlays
+  -- 7c: `addSimpCongrTheorem` (local) added in same command seen by `Lean.Meta.simp` and `evalTactic (by simp)`
+  withoutModifyingEnv do
+    addSimpTheorem simpExtension ``h_eq (post := true) (inv := false) .global 1000
+    let p := mkApp3 (mkConst ``Eq [1]) (mkConst ``Nat) (mkApp (mkConst ``h) (mkNatLit 2)) (mkNatLit 2)
+    let f := mkLambda `hp .default p (mkApp (mkConst ``h) (mkNatLit 3))
+    let lhs := mkApp2 (mkConst ``condWrap) p f
+    let rBefore ← simpDefault lhs
+    addSimpCongrTheorem ``condWrap_congr .local 1000
+    let rAfter ← simpDefault lhs
+    let m ← mkFreshExprMVar (← mkEq lhs (mkConst ``semiDef))
+    let rem ← Elab.Term.TermElabM.run' <| Tactic.run m.mvarId! (evalTactic (← `(tactic| conv => lhs; simp)))
+    let convAfter ← match rem with
+      | [g] => g.getType
+      | _ => pure lhs
+    logInfo m!"7c congr: before={rBefore}, after={rAfter}, convLhs={convAfter}"
 
 end MetaEnvOverlay

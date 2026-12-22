@@ -7975,6 +7975,8 @@ pub(super) fn sync_pext_names<C: Core>(
 impl Exts {
     #[inline(always)]
     pub(super) fn has_retired(&self) -> bool { !self.retired.is_empty() }
+    #[inline(always)]
+    pub(super) fn has_forwarded(&self) -> bool { self.forwarded_prefix.is_some() }
 }
 
 pub(super) fn overlay_diff<C: Core>(

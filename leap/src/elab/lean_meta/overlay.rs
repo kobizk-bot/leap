@@ -176,7 +176,7 @@ fn enter_mode<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, mode: Mode) -> R<Entered
 /// with zero reference-count operations.
 #[inline]
 fn unchanged_or_covered<C: Core>(rt: &Rt<H<C>>, csref: Ref<'_, StRef<lean::CoreState>>, mode: Mode) -> bool {
-    if rt.host.exts.forwarded_prefix.is_some() {
+    if rt.host.exts.has_forwarded() {
         return false;
     }
     let module = rt.host.elab_ref().module;
