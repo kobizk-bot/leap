@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""build.py inputs | prepare OUT TREE... | unit OUT ARM UNIT: the pieces of a qualified speed session, stock Lean beside
+"""build.py inputs | prepare OUT ARM | unit OUT ARM UNIT: the pieces of a qualified speed session, stock Lean beside
 leap, on a machine that is this command's alone (vm-only.sh) and on its CPUs 0-7. A session's runner calls them: how
 often it repeats a build, in what order, and how it scores them are its own.
 
-inputs prints, as JSON, what decides stock's times: the machine's setup, the shared data's Mathlib pin, projects and
-module lists, and the scripts that measure. A stock measurement stands for another session exactly when these are equal.
-prepare makes each leap checkout TREE's measured build (its own measure-build.sh) and stock's builds of Strata's and Veil's
-packages (stock-deps.sh), unmeasured, their logs in OUT.
-unit is one measured build of UNIT by ARM, `stock` or a prepared leap checkout, into OUT/records.json: of a verification
+inputs prints, as JSON, what decides stock's times: the machine's setup, the shared data's Mathlib pin, the projects'
+sources, Lake configurations, package pins and module lists, and the scripts that measure. A stock measurement stands for another session exactly when these are equal.
+prepare makes ARM ready, unmeasured, its logs in OUT: a leap checkout's measured build (its own measure-build.sh); for
+`stock` its builds of Strata's and Veil's packages (stock-deps.sh) and one build of every project, thrown away, so that a
+measured one finds the packages' builds and Lake's configurations made. The shared data's own packages have stock's
+builds already (the runner's part).
+unit is one measured build of UNIT by ARM, `stock` or a leap checkout, prepared, into OUT/records.json: of a verification
 project's own modules over its built dependencies (validate-part.sh's files-P for leap, stock-wall.py's build of the
 same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); of all of
 Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency); or
@@ -48,26 +50,40 @@ def sha(p):
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
+def sources(checkout):
+    """The content of CHECKOUT's own files: its sources and Lake configuration, not its packages, builds or history."""
+    h = hashlib.sha256()
+    for d, dirs, files in os.walk(checkout):
+        dirs[:] = sorted(x for x in dirs if x not in ('.lake', '.git'))
+        for f in sorted(files):
+            p = Path(d, f)
+            h.update(f'{p.relative_to(checkout)}\0{os.readlink(p) if p.is_symlink() else sha(p)}\n'.encode())
+    return h.hexdigest()
+
+
 def inputs():
     return {
         'machine': {'cpu': text(REPO / 'bench/cpu-id.sh'), 'kernel': platform.release(), 'cpus': os.cpu_count(),
                     'settings': {s: Path(s).read_text().strip() if Path(s).exists() else None for s in SETTINGS}},
         'mathlib': text('git', '-C', SHARED / 'ml-check', 'rev-parse', 'HEAD'),
         'mathlibToolchain': (SHARED / 'ml-check/lean-toolchain').read_text().strip(),
-        'projects': {p: {'lakeManifest': sha(c / 'lake-manifest.json'), 'toolchain': (c / 'lean-toolchain').read_text().strip(),
+        'projects': {p: {'sources': sources(c), 'lakeManifest': sha(c / 'lake-manifest.json'), 'toolchain': (c / 'lean-toolchain').read_text().strip(),
                          'modules': sha(SHARED / f'baseline-run/out/{p}/files.txt')} for p, c in PROJECTS.items()},
         'scripts': {s: sha(REPO / s) for s in SCRIPTS}}
 
 
-def prepare(out, trees):
+def prepare(out, arm):
     """The measured builds are where validate-part.sh runs the elaborator (target/release) and run.sh (target/measure)."""
     script = '''set -e
 "$1/bench/measure-build.sh" "$1" "$1/leap/target"
 cd "$1/leap"
 mkdir -p target/release
 cp -a target/measure/leap-elab target/measure/native target/measure/leap-launch target/release/'''
-    steps = [(f'build-{Path(t).name}', ['bash', '-c', script, '_', t]) for t in trees]
-    steps += [(f'stock-deps-{p}', ['bash', REPO / 'bench/stock-deps.sh', p]) for p in ('strata', 'veil')]
+    if arm == 'stock':
+        steps = [(f'stock-deps-{p}', ['bash', REPO / 'bench/stock-deps.sh', p]) for p in ('strata', 'veil')]
+        steps += [(f'stock-{p}', ['python3', '-B', REPO / 'bench/stock-wall.py', p, out / f'stock-{p}.json']) for p in PROJECTS]
+    else:
+        steps = [('measure-build', ['bash', '-c', script, '_', arm])]
     for name, command in steps:
         with open(out / f'{name}.log', 'w') as log:
             if subprocess.run([str(c) for c in command], stdout=log, stderr=subprocess.STDOUT).returncode != 0:
@@ -141,19 +157,23 @@ def unit(out, arm, name):
                 x.unlink()
 
 
+def resolved(arm):
+    return arm if arm == 'stock' else str(Path(arm).resolve())
+
+
 def main(args):
     match args:
         case ['inputs']:
             print(json.dumps(inputs(), indent=1))
-        case ['prepare', out, *trees] if trees:
+        case ['prepare', out, arm]:
             Path(out).mkdir(parents=True, exist_ok=True)
-            prepare(Path(out).resolve(), [str(Path(t).resolve()) for t in trees])
+            prepare(Path(out).resolve(), resolved(arm))
         case ['unit', out, arm, name] if name in UNITS:
             subprocess.run([REPO / 'bench/vm-only.sh', 'qualified/build.py'], check=True)
             Path(out).mkdir(parents=True)
-            unit(Path(out).resolve(), arm if arm == 'stock' else str(Path(arm).resolve()), name)
+            unit(Path(out).resolve(), resolved(arm), name)
         case _:
-            sys.exit('usage: build.py inputs | prepare OUT TREE... | unit OUT stock|TREE ' + '|'.join(UNITS))
+            sys.exit('usage: build.py inputs | prepare OUT stock|TREE | unit OUT stock|TREE ' + '|'.join(UNITS))
 
 
 if __name__ == '__main__':

@@ -69,6 +69,20 @@ d = Path(sys.argv[2], 'files/aeneas')
                                    f"#!/bin/sh\n[ $2 = {shape} ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
             self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])
 
+    def test_a_project_s_sources_are_its_files_but_no_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / '.lake/build').mkdir(parents=True)
+            (d / 'A.lean').write_text('def a := 1')
+            (d / 'lakefile.toml').write_text('name = "a"')
+            seen = [build.sources(d)]
+            (d / '.lake/build/A.olean').write_text('x')
+            self.assertEqual(build.sources(d), seen[0])
+            for f, text in (('A.lean', 'def a := 2'), ('lakefile.toml', 'name = "b"'), ('B.lean', '')):
+                (d / f).write_text(text)
+                seen.append(build.sources(d))
+            self.assertEqual(len(set(seen)), 4)
+
 
 if __name__ == '__main__':
     unittest.main()
