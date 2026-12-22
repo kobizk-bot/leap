@@ -74,7 +74,7 @@ sys.exit({exit})
             result = {'exit': 0, 'cacheDownloads': downloads, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
                       'peakCgroup': 1, 'downloadSeconds': None}
             records, _ = self.unit('leap', name, 'bench/memory-milestone/run.sh',
-                                   f"#!/bin/sh\n[ "$2 $BENCH_TIMED" = "{shape} 1" ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
+                                   f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
             self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])
 
     def test_a_project_s_sources_are_its_files_but_no_build(self):
