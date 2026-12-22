@@ -1105,10 +1105,32 @@ attribute [term_parser] pubCatParser
 "#;
     let app_all_seed = "module\nimport all Dep\ndef seedAll : Nat := 0\n";
     let app_all_src = "module\nimport all Dep\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okAll : Nat := 1\n";
-    let app_pub_src = "module\npublic import Dep\ndef failPub : Nat := priv_kw_refused_test\n";
+    let app_pub_src = r#"module
+public import Dep
+meta import Lean.Elab.Command
+run_cmd do
+  let env ← Lean.getEnv
+  let st := Lean.Parser.parserExtension.getState env
+  let some cat := st.categories.find? `term | throwError "no term"
+  let (p, _) :: _ := cat.tables.leadingTable.getD `priv_kw_refused_test [] | throwError "no pubParser"
+  let ictx := Lean.Parser.mkInputContext "priv_kw_refused_test" "<test>"
+  let s := p.fn.run ictx { env, options := {} } st.tokens (Lean.Parser.mkParserState ictx.inputString)
+  if let some err := s.errorMsg then throwError err.toString
+"#;
     let app_with_cat_seed = "module\nmeta import DepCat\npublic import DepCatParser\ndef seedCat : Nat := 0\n";
     let app_with_cat_src = "module\nmeta import DepCat\npublic import DepCatParser\nmeta import Lean.Elab.Command\nrun_cmd do Lean.logInfo m!\"hasTerm={(Lean.Parser.parserExtension.getState (← Lean.getEnv)).categories.contains `term}\"\ndef okCat : Nat := 1\n";
-    let app_no_cat_src = "module\npublic import DepCatParser\ndef failCat : Nat := cat_kw_refused_test 1\n";
+    let app_no_cat_src = r#"module
+public import DepCatParser
+meta import Lean.Elab.Command
+run_cmd do
+  let env ← Lean.getEnv
+  let st := Lean.Parser.parserExtension.getState env
+  let some cat := st.categories.find? `term | throwError "no term"
+  let (p, _) :: _ := cat.tables.leadingTable.getD `cat_kw_refused_test [] | throwError "no pubCatParser"
+  let ictx := Lean.Parser.mkInputContext "cat_kw_refused_test 1" "<test>"
+  let s := p.fn.run ictx { env, options := {} } st.tokens (Lean.Parser.mkParserState ictx.inputString)
+  if let some err := s.errorMsg then throwError err.toString
+"#;
 
     for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
         let workspace = root.join(name);
