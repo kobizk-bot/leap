@@ -15,7 +15,7 @@ use std::rc::Rc;
 /// Lean's `firstFrontendMacroScope`: the scope of the frontend outside a command's elaboration (its linters).
 pub(crate) const FRONTEND_SCOPE: u64 = 1;
 /// `firstFrontendMacroScope + 1`, where a fresh context's counter starts.
-const FIRST_SCOPE: u64 = FRONTEND_SCOPE + 1;
+pub(super) const FIRST_SCOPE: u64 = FRONTEND_SCOPE + 1;
 
 #[derive(Clone, Default)]
 struct Quot {
@@ -124,6 +124,12 @@ pub(crate) fn save_quot_scope() -> SavedQuotScope {
     })
 }
 
+/// `realizeAndReport` starts with an anonymous quotation context and a
+/// fresh macro scope supply, including in native callbacks.
+pub(super) fn with_realization_scope<T>(f: impl FnOnce() -> T) -> T {
+    with_quot_scope(SavedQuotScope { next: FIRST_SCOPE, realizing: true, ..save_quot_scope() }, f)
+}
+
 pub(crate) fn with_quot_scope<T>(saved: SavedQuotScope, f: impl FnOnce() -> T) -> T {
     let prev = QUOT.with(|q| {
         let mut q = q.borrow_mut();
@@ -156,6 +162,14 @@ pub fn names_hash(names: &Names, ns: &[Name]) -> u64 {
 }
 
 impl<C: Core> Elab<C> {
+    /// Run a realization with its own quotation context and frontend macro scope.
+    pub(super) fn in_realization_scope<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = std::mem::replace(&mut self.command_scope, FRONTEND_SCOPE);
+        let result = with_realization_scope(|| f(self));
+        self.command_scope = outer;
+        result
+    }
+
     /// A speculative command restores its quotation context and fresh scope supply with its state.
     pub(super) fn without_modifying_quot<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let saved = QUOT.with(|q| q.borrow().clone());
@@ -265,24 +279,6 @@ impl<C: Core> Elab<C> {
             q.handlers = handlers;
         });
         result
-    }
-
-    /// `f` as a realization runs (`realizeConst`'s `Core` run from a fresh state): names take scopes without a
-    /// quotation context, from `firstFrontendMacroScope + 1`; the enclosing context and counter after.
-    pub(super) fn with_realization_quot_context<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let outer = QUOT.with(|q| {
-            let mut q = q.borrow_mut();
-            let outer = (q.realizing, q.next);
-            q.realizing = true;
-            q.next = FIRST_SCOPE;
-            outer
-        });
-        let r = f(self);
-        QUOT.with(|q| {
-            let mut q = q.borrow_mut();
-            (q.realizing, q.next) = outer;
-        });
-        r
     }
 
     /// `withFreshMacroScope`'s scope.
