@@ -235,7 +235,7 @@ pub(super) struct FlatModSlot {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-pub(super) struct FlatScoped {
+pub struct FlatScoped {
     pub(super) scoped_ns: u32,
     pub(super) tag: u8,
     pub(super) flags: u8,
@@ -302,7 +302,7 @@ pub(super) struct FlatMeta {
 /// Borrowed slice of strings from either a dynamic `P` node or a flat `FlatParsers` archive.
 #[derive(Clone, Copy)]
 pub enum StrSlice<'a> {
-    Owned(&'a [Rc<str>]),
+    Owned(&'a [std::sync::Arc<str>]),
     Flat(&'a FlatParsers, &'a [FlatStr]),
 }
 
@@ -315,10 +315,10 @@ impl<'a> StrSlice<'a> {
         }
     }
 
-    pub fn to_rc_vec(&self) -> Vec<Rc<str>> {
+    pub fn to_rc_vec(&self) -> Vec<std::sync::Arc<str>> {
         match self {
             Self::Owned(s) => s.to_vec(),
-            Self::Flat(f, s) => s.iter().map(|r| Rc::from(f.str_at(r.off, r.len))).collect(),
+            Self::Flat(f, s) => s.iter().map(|r| std::sync::Arc::from(f.str_at(r.off, r.len))).collect(),
         }
     }
 
@@ -1058,8 +1058,8 @@ impl FlatParsers {
             }
             if s.pid == id {
                 return Some(Written {
-                    sym: Rc::from(self.str_at(s.sym_off, s.sym_len)),
-                    ascii: (s.flags & 1 != 0).then(|| Rc::from(self.str_at(s.ascii_off, s.ascii_len))),
+                    sym: std::sync::Arc::from(self.str_at(s.sym_off, s.sym_len)),
+                    ascii: (s.flags & 1 != 0).then(|| std::sync::Arc::from(self.str_at(s.ascii_off, s.ascii_len))),
                     preserve: s.flags & 2 != 0,
                 });
             }
@@ -1157,6 +1157,61 @@ impl FlatParsers {
             slot = (slot + 1) & mask;
         }
         false
+    }
+
+    /// Apply a flat-backed module's global entries directly into `scope`, deferring scoped entries
+    /// until their namespace is activated in single-module builds.
+    pub(super) fn apply_flat_module_once(
+        &self,
+        entries: &[FlatScoped],
+        scope: &mut Scope,
+        deferred: &mut FxHashMap<Name, Vec<super::engine::DeferredScoped>>,
+    ) {
+        let ranges = self.str_ranges();
+        for &e in entries {
+            if e.scoped_ns == u32::MAX {
+                match e.tag {
+                    SCOPED_TOKEN => scope.tokens.insert(self.str_at(e.a, e.b)),
+                    SCOPED_KIND => {
+                        let k = Name(e.a);
+                        if !scope.kinds.contains(&k) {
+                            scope.kinds.insert(k);
+                        }
+                    }
+                    SCOPED_CATEGORY => {
+                        let cat = Name(e.a);
+                        let decl = Name(e.b);
+                        let antiquot = e.c;
+                        let behavior = behavior_from_u8(e.flags).expect("valid behavior");
+                        scope.cats.entry(cat).or_insert_with(|| {
+                            Category { decl, behavior, tables: Tables::default(), antiquot, decls: Default::default() }.into()
+                        });
+                    }
+                    SCOPED_PARSER => {
+                        let cat = Name(e.a);
+                        if let Some(ct) = scope.cats.get_mut(&cat) {
+                            let decl = Name(e.b);
+                            let p = e.c;
+                            let prio = e.d;
+                            let leading = e.flags & 1 != 0;
+                            let first_tag = e.flags >> 1;
+                            match first_tag {
+                                FIRST_TOKENS | FIRST_OPT => {
+                                    let tks = &ranges[e.e as usize..e.e as usize + e.f as usize];
+                                    ct.add_flat_tokens(decl, leading, p, prio, tks.iter().map(|r| self.str_at(r.off, r.len)));
+                                }
+                                _ => {
+                                    ct.add_unindexed(decl, leading, p, prio);
+                                }
+                            }
+                        }
+                    }
+                    _ => unreachable!("validated FlatScoped tag"),
+                }
+            } else {
+                deferred.entry(Name(e.scoped_ns)).or_default().push(super::engine::DeferredScoped::Flat(e));
+            }
+        }
     }
 
     /// Apply a flat-backed module's entries directly into `scope`, avoiding `Rc<Vec<_>>` and `First::Tokens`
@@ -1308,7 +1363,7 @@ impl FlatParsers {
             let mut leading_table = im::HashMap::default();
             for row in &rows[fc.lead_tbl_start as usize..fc.lead_tbl_start as usize + fc.lead_tbl_len as usize] {
                 let tk = TokenStr::new(self.str_at(row.tok_off, row.tok_len));
-                let slice: Rc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
+                let slice: Arc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
                     .iter()
                     .map(|kv| (kv.key, kv.val))
                     .collect();
@@ -1321,7 +1376,7 @@ impl FlatParsers {
             let mut trailing_table = im::HashMap::default();
             for row in &rows[fc.trail_tbl_start as usize..fc.trail_tbl_start as usize + fc.trail_tbl_len as usize] {
                 let tk = TokenStr::new(self.str_at(row.tok_off, row.tok_len));
-                let slice: Rc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
+                let slice: Arc<[(Pid, u32)]> = cands[row.cand_start as usize..row.cand_start as usize + row.cand_len as usize]
                     .iter()
                     .map(|kv| (kv.key, kv.val))
                     .collect();
@@ -1404,7 +1459,7 @@ impl FlatParsers {
             meta.k,
             meta.c,
             builtin,
-            Rc::new(meta.alias_info),
+            Arc::new(meta.alias_info),
             antiquot_expr,
             header,
             header_tokens,

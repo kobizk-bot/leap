@@ -90,7 +90,7 @@ mod tests {
 
     /// `input` encoded into memory through the base writer, and loaded back.
     fn encoded(input: &Input) -> Arc<Image> {
-        let bytes = encode(input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let bytes = encode(input, &[], &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
         Image::load(flat::owned(&bytes), (0, 0)).unwrap()
     }
     struct Fixture(PathBuf);
@@ -139,7 +139,7 @@ mod tests {
     /// purpose.
     #[test]
     fn the_fixture_image_has_its_golden_digest() {
-        let mut bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let mut bytes = encode(&fixture(), b"registry", &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
         bytes[40..48].fill(0);
         assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "6fb4ea308b8707d43fefc43a8f24d637b8738bc10841eb9b69c8abf51e52ae0f");
     }
@@ -147,11 +147,11 @@ mod tests {
     /// An input loaded from an image encodes to the image's own bytes.
     #[test]
     fn a_loaded_image_encodes_to_its_own_bytes() {
-        let bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let bytes = encode(&fixture(), b"registry", &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
         let image = Image::load(flat::owned(&bytes), (3, 4)).unwrap();
         let registry = image.bootstrap().to_vec();
         let loaded = from_image(image, NonZeroUsize::MIN).unwrap();
-        assert_eq!(encode(&loaded, &registry, (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
+        assert_eq!(encode(&loaded, &registry, &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
     }
 
     /// A staged base dropped before its rename, after a partial write or a panic, leaves neither its temporary file
@@ -180,7 +180,7 @@ mod tests {
     /// sections out of order.
     #[test]
     fn the_writer_takes_empty_sections_in_order_into_an_empty_sink() {
-        let bytes = encode(&fixture(), &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let bytes = encode(&fixture(), &[], &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
         assert!(Image::load(flat::owned(&bytes), (3, 4)).unwrap().bootstrap().is_empty());
         let mut used = io::Cursor::new(vec![1u8]);
         used.set_position(1);
@@ -624,7 +624,7 @@ mod tests {
     }
     #[test]
     fn loader_rejects_bad_envelopes_before_records_are_decoded() {
-        let good = encode(&fixture(), &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let good = encode(&fixture(), &[], &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
         // Magic, version, hash, ABI, source identity, section id/width/count/offset.
         for offset in [0, 8, 16, 40, 48, 88, 96, 104, 112] {
             let mut damaged = good.clone();
@@ -672,9 +672,9 @@ mod tests {
     }
     #[test]
     fn encoding_a_mapped_base_does_not_populate_decoded_pages() {
-        let original = encode(&fixture(), &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let original = encode(&fixture(), &[], &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
         let loaded = from_image(Image::load(flat::owned(&original), (0, 0)).unwrap(), NonZeroUsize::MIN).unwrap();
-        let reencoded = encode(&loaded, &[], (0, 0), io::Cursor::new(Vec::new()))
+        let reencoded = encode(&loaded, &[], &[], (0, 0), io::Cursor::new(Vec::new()))
             .unwrap()
             .into_inner();
         assert_eq!(reencoded, original);
@@ -769,8 +769,8 @@ mod tests {
             incremental.env.name_keys().base().decoded_pages(),
             crate::storage::PageCache::pages(incremental.env.decls()).unwrap().decoded_pages(),
         );
-        let full_bytes = encode(&full, b"reg", (7, 8), io::Cursor::new(Vec::new())).unwrap().into_inner();
-        let inc_bytes = encode(&incremental, b"reg", (7, 8), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let full_bytes = encode(&full, b"reg", &[], (7, 8), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let inc_bytes = encode(&incremental, b"reg", &[], (7, 8), io::Cursor::new(Vec::new())).unwrap().into_inner();
 
         // Prefix byte-copy did not populate any additional decoded page cache on `incremental`.
         let decoded_after = (
@@ -942,7 +942,7 @@ mod tests {
     #[test]
     fn image_load_rejects_inconsistent_counts_and_rewind_encodes_cleanly() {
         // Negative Image::load count check: corrupt FREE_BOUNDS count above PACKED_NODES count.
-        let mut bytes = encode(&fixture(), b"reg", (1, 2), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let mut bytes = encode(&fixture(), b"reg", &[], (1, 2), io::Cursor::new(Vec::new())).unwrap().into_inner();
         // Header: 8B magic + 8B version + 24B hash + 6*8B metadata = 88B, then 20 * 32B section entries.
         // Section 19 (FREE_BOUNDS, index 18) starts at 88 + 18 * 32 = 664; its `n` field is at +16 = 680.
         let bad_n = (u32::MAX as u64).to_le_bytes();
@@ -982,7 +982,7 @@ mod tests {
             let fixture = Fixture::new();
             let mut input = Input::new(NonZeroUsize::MIN);
             input.read(crate::fixtures::text!("tests/nat-init").as_bytes(), None).unwrap();
-            let bytes = encode(&input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+            let bytes = encode(&input, &[], &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
             fs::write(&fixture.0, bytes).unwrap();
             for limit in ["0", "7", "8", "16", "16 ", "+16", "-1"] {
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1279,6 +1279,260 @@ mod tests {
         write_bootstrap(&input, &dest, &[], tc).unwrap();
         let bytes = fs::read(&dest).unwrap();
         assert!(load_bootstrap_mapped(flat::owned(&bytes), &[], tc, NonZeroUsize::MIN).is_ok());
+    }
+
+    fn build_bootstrap_replay(
+        module_specs: &[(u32, String, usize)],
+        toolchain: Digest,
+    ) -> (Input, Vec<(u32, Digest)>) {
+        use crate::declaration::{Declaration, Signature};
+        use crate::parse::artifact::{Import, Module, Provenance};
+
+        let mut replay = Input::new(NonZeroUsize::MIN);
+        let mut sections: Vec<(u32, Digest)> = Vec::new();
+        let mut committed: Vec<(u32, String, Vec<Import>, Vec<u8>, Digest)> = Vec::new();
+
+        for (i, (index, name, direct_repeats)) in module_specs.iter().enumerate() {
+            let mut producer = Input::new(NonZeroUsize::MIN);
+            for (dep_idx, dep_name, dep_imports, dep_bytes, dep_hash) in &committed {
+                producer.name_native_module(*dep_idx, dep_name).unwrap();
+                let dep_mod = Module {
+                    index: *dep_idx,
+                    name: dep_name,
+                    toolchain,
+                    imports: dep_imports,
+                    partial_axioms: &[],
+                    expose_all: true,
+                    expose_private_of: &[],
+                };
+                producer.import_module_artifact(&dep_mod, dep_bytes, *dep_hash).unwrap();
+            }
+            producer.name_native_module(*index, name).unwrap();
+            let imports: Vec<Import> = if *direct_repeats > 0 && !committed.is_empty() {
+                vec![Import { module: committed[0].0, hash: committed[0].4 }; *direct_repeats]
+            } else {
+                Vec::new()
+            };
+            let module = Module {
+                index: *index,
+                name,
+                toolchain,
+                imports: &imports,
+                partial_axioms: &[],
+                expose_all: true,
+                expose_private_of: &[],
+            };
+            let cp = producer.begin_module_artifact(&module).unwrap();
+            let prop = producer.t.node(Node::Sort(0));
+            let decl_name = producer.env.name(&format!("Mod{i}.ax"));
+            producer
+                .declare(Declaration::Axiom {
+                    signature: Signature { name: decl_name, params: vec![], ty: prop },
+                    unsafe_: false,
+                })
+                .unwrap();
+            producer.flush().unwrap();
+            let section = producer.commit_module_artifact(cp, &module, Provenance::Source).unwrap();
+            replay.name_native_module(*index, name).unwrap();
+            replay.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
+            sections.push((*index, section.hash));
+            committed.push((*index, name.clone(), imports, section.bytes, section.hash));
+        }
+
+        (replay, sections)
+    }
+
+    #[test]
+    fn write_bootstrap_streamed_matches_materialized_reference_across_boundaries() {
+        use crate::parse::artifact::materialize_bootstrap_registry_reference;
+        let dir = TempDir::new("stream-ref");
+        let tc: Digest = [0x44; 32];
+
+        // Empty registry + all four padding residues (sections.len() % 4 in {0, 1, 2, 3}),
+        // including a > 70 KiB module name and > 16,000 direct imports (> 64 KiB chunk flush).
+        let long_name = format!("LongMod_{}", "a".repeat(70 * 1024));
+        let specs = [
+            (1, "M0".to_string(), 0),
+            (2, long_name, 16_500),
+            (3, "M2".to_string(), 3),
+            (4, "M3".to_string(), 1),
+        ];
+
+        for count in 0..=specs.len() {
+            let (replay, sections) = build_bootstrap_replay(&specs[..count], tc);
+            let expected_reg = materialize_bootstrap_registry_reference(&replay, &sections, tc);
+            let expected_img = encode(&replay, &expected_reg, &[], BOOTSTRAP_SOURCE, io::Cursor::new(Vec::new()))
+                .unwrap()
+                .into_inner();
+
+            let dest = dir.0.join(format!("base-{count}"));
+            write_bootstrap(&replay, &dest, &sections, tc).unwrap();
+            let actual_img = fs::read(&dest).unwrap();
+            assert_eq!(actual_img, expected_img, "byte mismatch for {count} sections");
+
+            let loaded = load_bootstrap_mapped(flat::owned(&actual_img), &sections, tc, NonZeroUsize::MIN).unwrap();
+            let dest_re = dir.0.join(format!("base-re-{count}"));
+            write_bootstrap(&loaded, &dest_re, &sections, tc).unwrap();
+            assert_eq!(fs::read(&dest_re).unwrap(), expected_img, "extending re-encode mismatch for {count} sections");
+        }
+    }
+
+    #[test]
+    fn stream_bootstrap_modules_propagates_put_failure() {
+        #[derive(Debug)]
+        struct FailingSink {
+            inner: io::Cursor<Vec<u8>>,
+            written: usize,
+            limit: usize,
+        }
+        impl io::Write for FailingSink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                if self.written.saturating_add(buf.len()) > self.limit {
+                    return Err(io::Error::new(io::ErrorKind::WriteZero, "injected sink failure"));
+                }
+                let n = self.inner.write(buf)?;
+                self.written += n;
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.inner.flush()
+            }
+        }
+        impl io::Seek for FailingSink {
+            fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+                self.inner.seek(pos)
+            }
+        }
+
+        #[derive(Debug)]
+        struct RecordingSink {
+            inner: io::Cursor<Vec<u8>>,
+            written: usize,
+            writes: Vec<(usize, usize)>,
+        }
+        impl io::Write for RecordingSink {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                let start = self.written;
+                let n = self.inner.write(buf)?;
+                self.written += n;
+                self.writes.push((start, n));
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.inner.flush()
+            }
+        }
+        impl io::Seek for RecordingSink {
+            fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+                self.inner.seek(pos)
+            }
+        }
+
+        let tc: Digest = [0x55; 32];
+        let big_name = format!("Big_{}", "b".repeat(8 * 1024));
+        let direct_count = 16_500usize;
+        let chunk_bytes = 60 * 1024;
+        let residual_tail_bytes = (4 + direct_count * 4) % chunk_bytes;
+        assert_eq!(residual_tail_bytes, 4_564);
+        let specs = [
+            (1, "Base".to_string(), 0),
+            (2, big_name.clone(), direct_count),
+        ];
+        let (replay, sections) = build_bootstrap_replay(&specs, tc);
+        let head = encode_bootstrap_registry_head(&replay, &sections, tc).unwrap();
+        let recorded = encode(
+            &replay,
+            &head,
+            &sections,
+            BOOTSTRAP_SOURCE,
+            RecordingSink { inner: io::Cursor::new(Vec::new()), written: 0, writes: Vec::new() },
+        )
+        .unwrap();
+        let head_write_idx = recorded
+            .writes
+            .iter()
+            .position(|&(_, len)| len == head.len())
+            .expect("bootstrap head write");
+        let after_head = &recorded.writes[head_write_idx + 1..];
+        let name_write = after_head
+            .iter()
+            .copied()
+            .find(|&(_, len)| len == big_name.len())
+            .expect("streamed module name write");
+        let chunk_flush = after_head
+            .iter()
+            .copied()
+            .find(|&(_, len)| len == chunk_bytes)
+            .expect("60 KiB direct-ID chunk flush");
+        let residual_tail = after_head
+            .iter()
+            .copied()
+            .find(|&(start, len)| start > chunk_flush.0 && len == residual_tail_bytes)
+            .expect("residual direct-ID tail after 60 KiB flush");
+        let tables_write = after_head
+            .iter()
+            .copied()
+            .find(|&(start, len)| start > residual_tail.0 && len > 0)
+            .expect("encoded tables write after residual direct-ID tail");
+
+        // Fail inside each streamed put: start of stream, module name, 60 KiB direct-ID flush,
+        // residual direct-ID tail after the flush, and the trailing encoded tables write.
+        let stream_start = after_head[0].0;
+        let fault_limits = [
+            ("stream start", stream_start),
+            ("name bytes", name_write.0 + name_write.1 / 2),
+            ("60 KiB direct-ID flush", chunk_flush.0 + chunk_flush.1 / 2),
+            ("residual direct-ID tail start", residual_tail.0),
+            ("residual direct-ID tail mid", residual_tail.0 + residual_tail.1 / 2),
+            ("encoded tables", tables_write.0),
+        ];
+        for (label, limit) in fault_limits {
+            let sink = FailingSink {
+                inner: io::Cursor::new(Vec::new()),
+                written: 0,
+                limit,
+            };
+            let err = encode(&replay, &head, &sections, BOOTSTRAP_SOURCE, sink).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::WriteZero, "{label} (limit {limit})");
+        }
+    }
+
+    #[test]
+    fn write_bootstrap_refuses_before_staging_without_touching_filesystem() {
+        use std::sync::mpsc;
+
+        let dir = TempDir::new("prelock-refusal");
+        let tc: Digest = [0x66; 32];
+        let specs = [(1, "One".to_string(), 0), (2, "Two".to_string(), 1)];
+        let (replay, sections) = build_bootstrap_replay(&specs, tc);
+
+        let dest = dir.0.join("base");
+        let wrong_hash = [(sections[0].0, [0xff; 32]), sections[1]];
+        let wrong_order = [sections[1], sections[0]];
+        let bad_tc: Digest = [0x77; 32];
+
+        for (label, bad_secs, use_tc, expected_msg) in [
+            ("wrong order", wrong_order.as_slice(), tc, "must contain exactly the requested modules"),
+            ("missing section", &sections[..1], tc, "must contain exactly the requested modules"),
+            ("hash mismatch", wrong_hash.as_slice(), tc, "section identity mismatch"),
+            ("toolchain mismatch", sections.as_slice(), bad_tc, "section identity mismatch"),
+        ] {
+            let (entered_tx, _entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            release_tx.send(()).unwrap();
+            STAGING_HOOK.with(|slot| {
+                let prev = slot.borrow_mut().replace(StagingHook { entered: entered_tx, release: release_rx });
+                assert!(prev.is_none());
+            });
+
+            let err = write_bootstrap(&replay, &dest, bad_secs, use_tc).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::Other, "{label}");
+            assert!(err.to_string().contains(expected_msg), "{label}: got {err}");
+
+            let still_present = STAGING_HOOK.with(|slot| slot.borrow_mut().take().is_some());
+            assert!(still_present, "{label}: Staged::create must not run on pre-lock refusal");
+            assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0, "{label}: directory must stay empty");
+        }
     }
 
     #[test]

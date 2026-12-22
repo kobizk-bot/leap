@@ -3996,6 +3996,11 @@ private theorem queryApplyTerms {en out : nbe.Engine} {f x : nbe.V} {r : core.re
   rw [← Proof.Core.apply.eq_functions] at call
   terms_from_core call
 
+private theorem queryApplySpineTerms {en out : nbe.Engine} {f : nbe.V} {sp : U32} {r : core.result.Result nbe.V nbe.Fail}
+    (call : nbe.Engine.apply_spine en f sp = .ok (r, out)) : out.t = en.t := by
+  rw [← Proof.Core.apply_spine.eq_functions] at call
+  terms_from_core call
+
 private theorem queryInstantiateTerms {en out : nbe.Engine} {f x : nbe.V} {r : core.result.Result nbe.V nbe.Fail}
     (call : nbe.Engine.instantiate en f x = .ok (r, out)) : out.t = en.t := by
   rw [← Proof.Core.instantiate.eq_functions] at call
@@ -4186,6 +4191,18 @@ resume_proof quote_terms_frame := by
     obtain ⟨e, t⟩ := built
     cases Result.ok_injective hstep
     exact (laws.node hnode)
+  case Let val0 _ =>
+    peel hstep as ⟨applied, happ⟩
+    obtain ⟨r, en'⟩ := applied
+    have kept : en'.t = en.t := queryApplySpineTerms happ
+    cases r with
+    | Err _ =>
+      cases Result.ok_injective hstep
+      exact laws.of_eq kept
+    | Ok v' =>
+      peel hstep as ⟨quoted, hquote⟩
+      cases Result.ok_injective hstep
+      exact laws.trans (laws.of_eq kept) (ihQuote en' v' quoted hquote)
   case Proj n i base =>
     peel hstep as ⟨quoted, hquote⟩
     obtain ⟨r, en'⟩ := quoted

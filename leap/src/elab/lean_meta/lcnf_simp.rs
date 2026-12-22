@@ -24,7 +24,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use lean_rt::interp::R;
 use lean_rt::obj::{Any, Obj, ObjId, Ref};
 use lean_rt::typed::Erased;
-use lean_rt::view::{Array, List, Nat, Prod, StRef};
+use lean_rt::view::{Array, List, Nat, StRef};
 use lean_rt::views::{
     AssocList, AssocListMut, AssocListView, CompilerMState, ConstructorVal, CoreContext, CoreState,
     EstOut, EstOutView, Expr, ExprView, FVarId, HashMapRaw, LcnfAlt, LcnfAltView, LcnfArg,
@@ -63,8 +63,22 @@ impl<V> FVarMap<V> {
     }
 
     #[inline]
+    fn clear_bounded(&mut self, max_cap: usize) {
+        if self.table.capacity() > max_cap {
+            self.table = HashTable::new();
+        } else {
+            self.table.clear();
+        }
+    }
+
+    #[inline]
     pub(super) fn get(&self, k: Ref<'_, FVarId>) -> Option<&V> {
         let h = lean_rt::name::hash(k);
+        self.get_hashed(h, k)
+    }
+
+    #[inline]
+    fn get_hashed(&self, h: u64, k: Ref<'_, FVarId>) -> Option<&V> {
         self.table
             .find(h, |e| e.0 == h && (e.1.borrow().same(k) || lean_rt::name::eq(e.1.borrow(), k)))
             .map(|e| &e.2)
@@ -123,6 +137,21 @@ impl<V> FVarMap<V> {
         }
     }
 
+    #[inline]
+    fn upsert_overlay<T>(&mut self, k: Obj<FVarId>, d: Obj<T>)
+    where
+        V: OverlayUpsert<T>,
+    {
+        let h = lean_rt::name::hash(k.borrow());
+        if let Some(entry) = self.table.find_mut(h, |e| {
+            e.0 == h && (e.1.borrow().same(k.borrow()) || lean_rt::name::eq(e.1.borrow(), k.borrow()))
+        }) {
+            entry.2.update_existing(d);
+            return;
+        }
+        self.table.insert_unique(h, (h, k, V::updated(d)), |e| e.0);
+    }
+
     pub(super) fn drain(&mut self) -> impl Iterator<Item = (Obj<FVarId>, V)> + '_ {
         self.table.drain().map(|(_, k, v)| (k, v))
     }
@@ -140,6 +169,15 @@ impl FVarSet {
     #[inline]
     fn clear(&mut self) {
         self.table.clear();
+    }
+
+    #[inline]
+    fn clear_bounded(&mut self, max_cap: usize) {
+        if self.table.capacity() > max_cap {
+            self.table = HashTable::new();
+        } else {
+            self.table.clear();
+        }
     }
 
     #[inline]
@@ -199,6 +237,11 @@ trait OverlayErase: Sized {
     fn erased() -> Self;
 }
 
+trait OverlayUpsert<T>: Sized {
+    fn updated(v: Obj<T>) -> Self;
+    fn update_existing(&mut self, v: Obj<T>);
+}
+
 enum OverlayEntry<T> {
     Fresh(Obj<T>),
     Updated(Obj<T>),
@@ -213,6 +256,20 @@ impl<T> OverlayErase for OverlayEntry<T> {
     #[inline(always)]
     fn erased() -> Self {
         OverlayEntry::Erased
+    }
+}
+
+impl<T> OverlayUpsert<T> for OverlayEntry<T> {
+    #[inline(always)]
+    fn updated(v: Obj<T>) -> Self {
+        OverlayEntry::Updated(v)
+    }
+    #[inline(always)]
+    fn update_existing(&mut self, v: Obj<T>) {
+        match self {
+            OverlayEntry::Fresh(old) => *old = v,
+            _ => *self = OverlayEntry::Updated(v),
+        }
     }
 }
 
@@ -402,10 +459,14 @@ pub(super) struct LocalContextOverlay<const IMPURE: bool> {
     params: FVarMap<OverlayEntry<LcnfParam>>,
     lets: FVarMap<OverlayEntry<LcnfLetDecl>>,
     funs: FVarMap<OverlayEntry<LcnfFunDecl>>,
-    /// 2-bit monotonic Bloom filter over all FVarIds in `base_lctx.fun_decls` and `self.funs`.
-    fun_bloom: u64,
-    /// 2-bit monotonic Bloom filter over zero-arg FVar-alias LetDecls (`let x := y`) in `base_lctx.let_decls` and `self.lets`.
-    let_alias_bloom: u64,
+    /// Lazily-computed 512-bit monotonic Bloom filters over `base_lctx.{fun_decls, let_decls}`.
+    /// Only populated when `find_fun` / `find_fun_decl_prime*` is called so non-simp passes
+    /// (`lcnf_specialize`, `lcnf_to_lcnf`, `lcnf_mono`, `lcnf_impure`, `cse`) pay zero base scans.
+    base_blooms: std::cell::Cell<Option<(FVarBloom, FVarBloom)>>,
+    /// 512-bit monotonic Bloom filter over FVarIds inserted into `self.funs`.
+    overlay_fun_bloom: FVarBloom,
+    /// 512-bit monotonic Bloom filter over zero-arg FVar-alias LetDecls inserted into `self.lets`.
+    overlay_let_alias_bloom: FVarBloom,
     pub(super) name_x: Obj<Name>,
     pub(super) name_f: Obj<Name>,
     pub(super) name_y: Obj<Name>,
@@ -415,47 +476,92 @@ pub(super) struct LocalContextOverlay<const IMPURE: bool> {
     nat_expr: Option<Obj<Expr>>,
 }
 
-#[inline]
-fn fvar_bloom_bit(fv: Ref<'_, FVarId>) -> u64 {
-    let h = lean_rt::name::hash(fv);
-    (1u64 << (h & 63)) | (1u64 << ((h >> 6) & 63))
+#[derive(Clone, Copy)]
+struct FVarBloom([u64; 8]);
+
+impl FVarBloom {
+    const ZERO: Self = Self([0; 8]);
+    const ALL: Self = Self([u64::MAX; 8]);
+
+    #[inline(always)]
+    fn is_zero(&self) -> bool {
+        (self.0[0] | self.0[1] | self.0[2] | self.0[3] | self.0[4] | self.0[5] | self.0[6] | self.0[7]) == 0
+    }
+
+    #[inline(always)]
+    fn insert_hash(&mut self, h: u64) {
+        let b0 = (h & 511) as usize;
+        let b1 = ((h >> 9) & 511) as usize;
+        self.0[b0 >> 6] |= 1u64 << (b0 & 63);
+        self.0[b1 >> 6] |= 1u64 << (b1 & 63);
+    }
+
+    #[inline(always)]
+    fn insert(&mut self, fv: Ref<'_, FVarId>) {
+        self.insert_hash(lean_rt::name::hash(fv));
+    }
+
+    #[inline(always)]
+    fn may_contain(&self, h: u64) -> bool {
+        let b0 = (h & 511) as usize;
+        let b1 = ((h >> 9) & 511) as usize;
+        ((self.0[b0 >> 6] >> (b0 & 63)) & (self.0[b1 >> 6] >> (b1 & 63)) & 1) != 0
+    }
+
+    #[inline(always)]
+    fn union(self, other: Self) -> Self {
+        Self([
+            self.0[0] | other.0[0],
+            self.0[1] | other.0[1],
+            self.0[2] | other.0[2],
+            self.0[3] | other.0[3],
+            self.0[4] | other.0[4],
+            self.0[5] | other.0[5],
+            self.0[6] | other.0[6],
+            self.0[7] | other.0[7],
+        ])
+    }
 }
 
-fn compute_base_blooms<const IMPURE: bool>(lctx: Ref<'_, LcnfLCtx>) -> (u64, u64) {
+fn compute_base_blooms<const IMPURE: bool>(lctx: Ref<'_, LcnfLCtx>) -> (FVarBloom, FVarBloom) {
+    // Base blooms are computed lazily (only by `Decl.simp`), and 512 bits stays selective
+    // well past 256 buckets, so scanning up to 2048 buckets avoids falling back to `ALL`
+    // on large declarations while skipping pathological maps.
+    const MAX_SCAN_BUCKETS: usize = 2048;
     let f_map = if IMPURE { lctx.fun_decls_impure() } else { lctx.fun_decls_pure() };
-    let mut fun_bloom = 0u64;
+    let mut fun_bloom = FVarBloom::ZERO;
     if f_map.size().small() != Some(0) {
         let buckets = f_map.buckets();
-        if buckets.len() <= 256 {
+        if buckets.len() <= MAX_SCAN_BUCKETS {
             for i in 0..buckets.len() {
                 let mut list = buckets.get(i).unwrap();
                 while let AssocListView::Cons(c) = list.view() {
-                    fun_bloom |= fvar_bloom_bit(c.key());
+                    fun_bloom.insert(c.key());
                     list = c.tail();
                 }
             }
         } else {
-            fun_bloom = u64::MAX;
+            fun_bloom = FVarBloom::ALL;
         }
     }
     let l_map = if IMPURE { lctx.let_decls_impure() } else { lctx.let_decls_pure() };
-    let mut let_alias_bloom = 0u64;
+    let mut let_alias_bloom = FVarBloom::ZERO;
     if l_map.size().small() != Some(0) {
         let buckets = l_map.buckets();
-        if buckets.len() <= 128 {
+        if buckets.len() <= MAX_SCAN_BUCKETS {
             for i in 0..buckets.len() {
                 let mut list = buckets.get(i).unwrap();
                 while let AssocListView::Cons(c) = list.view() {
                     if let LcnfLetValueView::Fvar(f) = c.value().value().view()
                         && f.args().len() == 0
                     {
-                        let_alias_bloom |= fvar_bloom_bit(c.key());
+                        let_alias_bloom.insert(c.key());
                     }
                     list = c.tail();
                 }
             }
         } else {
-            let_alias_bloom = u64::MAX;
+            let_alias_bloom = FVarBloom::ALL;
         }
     }
     (fun_bloom, let_alias_bloom)
@@ -485,8 +591,9 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             params: FVarMap::new(),
             lets: FVarMap::new(),
             funs: FVarMap::new(),
-            fun_bloom: 0,
-            let_alias_bloom: 0,
+            base_blooms: std::cell::Cell::new(Some((FVarBloom::ZERO, FVarBloom::ZERO))),
+            overlay_fun_bloom: FVarBloom::ZERO,
+            overlay_let_alias_bloom: FVarBloom::ZERO,
             name_x: Obj::<Name>::of_str("_x"),
             name_f: Obj::<Name>::of_str("_f"),
             name_y: Obj::<Name>::of_str("_y"),
@@ -508,7 +615,6 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         let (ngen_prefix, ngen_idx) = core_st.with_value(rt, |st| {
             Some((st.ngen().name_prefix().to_owned(), st.ngen().idx().to_machine::<u64>()?))
         })?;
-        let (fun_bloom, let_alias_bloom) = compute_base_blooms::<IMPURE>(base_lctx.borrow());
         Some(Self {
             base_lctx: Some(base_lctx),
             ngen_prefix,
@@ -519,8 +625,9 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             params: FVarMap::new(),
             lets: FVarMap::new(),
             funs: FVarMap::new(),
-            fun_bloom,
-            let_alias_bloom,
+            base_blooms: std::cell::Cell::new(None),
+            overlay_fun_bloom: FVarBloom::ZERO,
+            overlay_let_alias_bloom: FVarBloom::ZERO,
             name_x: Obj::<Name>::of_str("_x"),
             name_f: Obj::<Name>::of_str("_f"),
             name_y: Obj::<Name>::of_str("_y"),
@@ -545,15 +652,15 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
         if !self.reload_ngen(rt, core_st) {
             return false;
         }
-        let (fun_bloom, let_alias_bloom) = compute_base_blooms::<IMPURE>(base_lctx.borrow());
         self.base_lctx = Some(base_lctx);
         self.next_idx = next_idx;
         self.next_idx_dirty = false;
         self.params.clear();
         self.lets.clear();
         self.funs.clear();
-        self.fun_bloom = fun_bloom;
-        self.let_alias_bloom = let_alias_bloom;
+        self.base_blooms.set(None);
+        self.overlay_fun_bloom = FVarBloom::ZERO;
+        self.overlay_let_alias_bloom = FVarBloom::ZERO;
         true
     }
 
@@ -610,6 +717,13 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             })?;
             self.base_lctx = new_lctx;
             self.next_idx_dirty = false;
+            if lctx_dirty {
+                if let Some((bf, bl)) = self.base_blooms.get() {
+                    self.base_blooms.set(Some((bf.union(self.overlay_fun_bloom), bl.union(self.overlay_let_alias_bloom))));
+                }
+                self.overlay_fun_bloom = FVarBloom::ZERO;
+                self.overlay_let_alias_bloom = FVarBloom::ZERO;
+            }
         } else if keep_snapshot {
             self.base_lctx = Some(c_st.with_value(rt, |st| st.lctx().to_owned()));
         }
@@ -766,8 +880,13 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
 
     #[inline]
     pub(super) fn find_let(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfLetDecl>> {
+        self.find_let_hashed(lean_rt::name::hash(fv), fv)
+    }
+
+    #[inline]
+    fn find_let_hashed(&self, h: u64, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfLetDecl>> {
         if !self.lets.is_empty()
-            && let Some(e) = self.lets.get(fv)
+            && let Some(e) = self.lets.get_hashed(h, fv)
         {
             return match e {
                 OverlayEntry::Fresh(d) | OverlayEntry::Updated(d) => Some(d.borrow()),
@@ -783,9 +902,9 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     }
 
     #[inline]
-    fn find_fun_raw(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfFunDecl>> {
+    fn find_fun_raw_hashed(&self, h: u64, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfFunDecl>> {
         if !self.funs.is_empty()
-            && let Some(e) = self.funs.get(fv)
+            && let Some(e) = self.funs.get_hashed(h, fv)
         {
             return match e {
                 OverlayEntry::Fresh(d) | OverlayEntry::Updated(d) => Some(d.borrow()),
@@ -801,30 +920,45 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     }
 
     #[inline]
+    fn blooms(&self) -> (FVarBloom, FVarBloom) {
+        let (bf, bl) = match self.base_blooms.get() {
+            Some(b) => b,
+            None => {
+                let b = compute_base_blooms::<IMPURE>(self.base());
+                self.base_blooms.set(Some(b));
+                b
+            }
+        };
+        (bf.union(self.overlay_fun_bloom), bl.union(self.overlay_let_alias_bloom))
+    }
+
+    #[inline]
     pub(super) fn find_fun(&self, fv: Ref<'_, FVarId>) -> Option<Ref<'_, LcnfFunDecl>> {
-        let b = fvar_bloom_bit(fv);
-        if (self.fun_bloom & b) != b {
+        let (fun_bloom, _) = self.blooms();
+        let h = lean_rt::name::hash(fv);
+        if !fun_bloom.may_contain(h) {
             return None;
         }
-        self.find_fun_raw(fv)
+        self.find_fun_raw_hashed(h, fv)
     }
 
     #[inline]
     fn find_fun_decl_prime_id<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Ref<'s, FVarId>> {
-        if self.fun_bloom == 0 {
+        let (fun_bloom, let_alias_bloom) = self.blooms();
+        if fun_bloom.is_zero() {
             return None;
         }
         loop {
-            let b = fvar_bloom_bit(fv);
-            if (self.fun_bloom & b) == b
-                && let Some(fd) = self.find_fun_raw(fv)
+            let h = lean_rt::name::hash(fv);
+            if fun_bloom.may_contain(h)
+                && let Some(fd) = self.find_fun_raw_hashed(h, fv)
             {
                 return Some(fd.fvar_id());
             }
-            if (self.let_alias_bloom & b) != b {
+            if !let_alias_bloom.may_contain(h) {
                 return None;
             }
-            if let Some(ld) = self.find_let(fv) {
+            if let Some(ld) = self.find_let_hashed(h, fv) {
                 if let LcnfLetValueView::Fvar(f) = ld.value().view()
                     && f.args().len() == 0
                 {
@@ -837,20 +971,21 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     }
 
     fn find_fun_decl_prime<'s>(&'s self, mut fv: Ref<'s, FVarId>) -> Option<Obj<LcnfFunDecl>> {
-        if self.fun_bloom == 0 {
+        let (fun_bloom, let_alias_bloom) = self.blooms();
+        if fun_bloom.is_zero() {
             return None;
         }
         loop {
-            let b = fvar_bloom_bit(fv);
-            if (self.fun_bloom & b) == b
-                && let Some(fd) = self.find_fun_raw(fv)
+            let h = lean_rt::name::hash(fv);
+            if fun_bloom.may_contain(h)
+                && let Some(fd) = self.find_fun_raw_hashed(h, fv)
             {
                 return Some(fd.to_owned());
             }
-            if (self.let_alias_bloom & b) != b {
+            if !let_alias_bloom.may_contain(h) {
                 return None;
             }
-            if let Some(ld) = self.find_let(fv) {
+            if let Some(ld) = self.find_let_hashed(h, fv) {
                 if let LcnfLetValueView::Fvar(f) = ld.value().view()
                     && f.args().len() == 0
                 {
@@ -899,14 +1034,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
     #[inline]
     pub(super) fn add_param_update(&mut self, p: Obj<LcnfParam>) {
         let fv = p.borrow().fvar_id().to_owned();
-        if let Some(entry) = self.params.get_mut(fv.borrow()) {
-            match entry {
-                OverlayEntry::Fresh(old) => *old = p,
-                _ => *entry = OverlayEntry::Updated(p),
-            }
-            return;
-        }
-        self.params.insert(fv, OverlayEntry::Updated(p));
+        self.params.upsert_overlay(fv, p);
     }
 
     #[inline]
@@ -917,7 +1045,7 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             if let LcnfLetValueView::Fvar(f) = dr.value().view()
                 && f.args().len() == 0
             {
-                self.let_alias_bloom |= fvar_bloom_bit(fvr);
+                self.overlay_let_alias_bloom.insert(fvr);
             }
             fvr.to_owned()
         };
@@ -932,39 +1060,25 @@ impl<const IMPURE: bool> LocalContextOverlay<IMPURE> {
             if let LcnfLetValueView::Fvar(f) = dr.value().view()
                 && f.args().len() == 0
             {
-                self.let_alias_bloom |= fvar_bloom_bit(fvr);
+                self.overlay_let_alias_bloom.insert(fvr);
             }
             fvr.to_owned()
         };
-        if let Some(entry) = self.lets.get_mut(fv.borrow()) {
-            match entry {
-                OverlayEntry::Fresh(old) => *old = d,
-                _ => *entry = OverlayEntry::Updated(d),
-            }
-            return;
-        }
-        self.lets.insert(fv, OverlayEntry::Updated(d));
+        self.lets.upsert_overlay(fv, d);
     }
 
     #[inline]
     pub(super) fn add_fun_fresh(&mut self, d: Obj<LcnfFunDecl>) {
         let fv = d.borrow().fvar_id().to_owned();
-        self.fun_bloom |= fvar_bloom_bit(fv.borrow());
+        self.overlay_fun_bloom.insert(fv.borrow());
         self.funs.insert(fv, OverlayEntry::Fresh(d));
     }
 
     #[inline]
     pub(super) fn add_fun_update(&mut self, d: Obj<LcnfFunDecl>) {
         let fv = d.borrow().fvar_id().to_owned();
-        self.fun_bloom |= fvar_bloom_bit(fv.borrow());
-        if let Some(entry) = self.funs.get_mut(fv.borrow()) {
-            match entry {
-                OverlayEntry::Fresh(old) => *old = d,
-                _ => *entry = OverlayEntry::Updated(d),
-            }
-            return;
-        }
-        self.funs.insert(fv, OverlayEntry::Updated(d));
+        self.overlay_fun_bloom.insert(fv.borrow());
+        self.funs.upsert_overlay(fv, d);
     }
 
     #[inline]
@@ -1822,6 +1936,80 @@ fn ctor_args_quick_match(a: Ref<'_, Array<LcnfArg>>, b: Ref<'_, Array<LcnfArg>>)
     true
 }
 
+struct SimpScratch {
+    subst: FVarMap<Obj<LcnfArg>>,
+    used: FVarSet,
+    binder_renaming: FVarMap<Obj<Name>>,
+    fun_decl_info: FVarMap<FunDeclInfo>,
+    discr_ctor: FVarMap<RustCtorInfo>,
+    ctor_discr: Vec<(u64, CtorDiscrEntry)>,
+    ctor_discr_index: FxHashMap<u64, SmallVec<[usize; 2]>>,
+    inline_stack_occs: FVarMap<u64>,
+    intr_sub: FVarMap<IntrSubst>,
+    expr_memo: FxHashMap<ObjId, Obj<Expr>>,
+}
+
+impl SimpScratch {
+    fn new() -> Self {
+        Self {
+            subst: FVarMap::new(),
+            used: FVarSet::new(),
+            binder_renaming: FVarMap::new(),
+            fun_decl_info: FVarMap::new(),
+            discr_ctor: FVarMap::new(),
+            ctor_discr: Vec::new(),
+            ctor_discr_index: FxHashMap::default(),
+            inline_stack_occs: FVarMap::new(),
+            intr_sub: FVarMap::new(),
+            expr_memo: FxHashMap::default(),
+        }
+    }
+
+    fn clear_for_pool(&mut self) {
+        const CAP: usize = 256;
+        self.subst.clear_bounded(CAP);
+        self.used.clear_bounded(CAP);
+        self.binder_renaming.clear_bounded(CAP);
+        self.fun_decl_info.clear_bounded(CAP);
+        self.discr_ctor.clear_bounded(CAP);
+        if self.ctor_discr.capacity() > CAP {
+            self.ctor_discr = Vec::new();
+        } else {
+            self.ctor_discr.clear();
+        }
+        if self.ctor_discr_index.capacity() > CAP {
+            self.ctor_discr_index = FxHashMap::default();
+        } else {
+            self.ctor_discr_index.clear();
+        }
+        self.inline_stack_occs.clear_bounded(CAP);
+        self.intr_sub.clear_bounded(CAP);
+        if self.expr_memo.capacity() > CAP {
+            self.expr_memo = FxHashMap::default();
+        } else {
+            self.expr_memo.clear();
+        }
+    }
+}
+
+thread_local! {
+    static SIMP_SCRATCH: std::cell::RefCell<Option<SimpScratch>> = const { std::cell::RefCell::new(None) };
+}
+
+fn take_simp_scratch() -> SimpScratch {
+    SIMP_SCRATCH.with(|cell| cell.borrow_mut().take()).unwrap_or_else(SimpScratch::new)
+}
+
+fn return_simp_scratch(mut scratch: SimpScratch) {
+    scratch.clear_for_pool();
+    SIMP_SCRATCH.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(scratch);
+        }
+    });
+}
+
 struct SimpRunner<'a> {
     c_ctx: Ref<'a, LcnfCompilerContext>,
     c_st: Ref<'a, StRef<CompilerMState>>,
@@ -1893,42 +2081,66 @@ impl<'a> SimpRunner<'a> {
         if !self.overlay.reload(rt, self.c_st, self.core_st) {
             return Err(SimpErr::BailToLean);
         }
-        self.env = self.core_st.with_value(rt, |st| st.env().to_owned());
+        let new_env = self.core_st.with_value(rt, |st| st.env().to_owned());
+        let env_changed = !new_env.borrow().same(self.env.borrow());
+        self.env = new_env;
+        if out.is_ok() {
+            let checked_env = Env::resolve(rt, self.env.borrow())?;
+            if env_changed
+                && (!env::elaborates_natively(rt, checked_env) || env::lean_states(checked_env.exts()))
+            {
+                return Err(SimpErr::BailToLean);
+            }
+            env::simp_decl_cache_begin(rt, checked_env, self.phase, self.small_threshold)?;
+            if env_changed {
+                let Some((folders, builtin_only)) =
+                    env::compiler::lookup_simp_folders_in_env(rt, checked_env)?
+                else {
+                    return Err(SimpErr::BailToLean);
+                };
+                self.folders = folders;
+                self.builtin_only_folders = builtin_only;
+            }
+        }
         out
     }
 
     // ---- FunDeclInfoMap.update ----
 
-    fn add_fun_occ(&mut self, fv: Ref<'_, FVarId>) {
-        match self.fun_decl_info.get_mut(fv) {
-            Some(info @ FunDeclInfo::Once) => *info = FunDeclInfo::Many,
+    #[inline]
+    fn add_fun_occ_map(info: &mut FVarMap<FunDeclInfo>, fv: Ref<'_, FVarId>) {
+        match info.get_mut(fv) {
+            Some(entry @ FunDeclInfo::Once) => *entry = FunDeclInfo::Many,
             Some(_) => {}
             None => {
-                self.fun_decl_info.insert(fv.to_owned(), FunDeclInfo::Once);
-            }
-        }
-    }
-
-    fn add_fun_ho_occ(&mut self, fv: Ref<'_, FVarId>) {
-        match self.fun_decl_info.get_mut(fv) {
-            Some(info @ FunDeclInfo::Once) => *info = FunDeclInfo::Many,
-            Some(_) => {}
-            None => {
-                self.fun_decl_info.insert(fv.to_owned(), FunDeclInfo::Many);
+                info.insert(fv.to_owned(), FunDeclInfo::Once);
             }
         }
     }
 
     #[inline]
-    fn add_arg_occ(&mut self, arg: Ref<'_, LcnfArg>) {
+    fn add_fun_ho_occ_map(info: &mut FVarMap<FunDeclInfo>, fv: Ref<'_, FVarId>) {
+        match info.get_mut(fv) {
+            Some(entry @ FunDeclInfo::Once) => *entry = FunDeclInfo::Many,
+            Some(_) => {}
+            None => {
+                info.insert(fv.to_owned(), FunDeclInfo::Many);
+            }
+        }
+    }
+
+    #[inline]
+    fn add_arg_occ_split(overlay: &PureOverlay, info: &mut FVarMap<FunDeclInfo>, arg: Ref<'_, LcnfArg>) {
         if let LcnfArgView::Fvar(f) = arg.view() {
-            if let Some(fv) = self.overlay.find_fun_decl_prime_id(f.fvar_id()).map(|x| x.to_owned()) {
-                self.add_fun_ho_occ(fv.borrow());
+            if let Some(fv) = overlay.find_fun_decl_prime_id(f.fvar_id()) {
+                Self::add_fun_ho_occ_map(info, fv);
             }
         }
     }
 
     fn update_fun_decl_info(&mut self, root: Ref<'_, LcnfCode>, must_inline: bool) {
+        let overlay = &self.overlay;
+        let info = &mut self.fun_decl_info;
         let mut stack: SmallVec<[Ref<'_, LcnfCode>; 16]> = SmallVec::new();
         let mut cur = root;
         loop {
@@ -1937,14 +2149,14 @@ impl<'a> SimpRunner<'a> {
                     match c.decl().value().view() {
                         LcnfLetValueView::Const(x) => {
                             for a in x.args().iter() {
-                                self.add_arg_occ(a);
+                                Self::add_arg_occ_split(overlay, info, a);
                             }
                         }
                         LcnfLetValueView::Fvar(x) => {
-                            if let Some(fv) = self.overlay.find_fun_decl_prime_id(x.fvar_id()).map(|y| y.to_owned()) {
-                                self.add_fun_occ(fv.borrow());
+                            if let Some(fv) = overlay.find_fun_decl_prime_id(x.fvar_id()) {
+                                Self::add_fun_occ_map(info, fv);
                                 for a in x.args().iter() {
-                                    self.add_arg_occ(a);
+                                    Self::add_arg_occ_split(overlay, info, a);
                                 }
                             }
                         }
@@ -1956,7 +2168,7 @@ impl<'a> SimpRunner<'a> {
                 LcnfCodeView::Fun(c) => {
                     let fd = c.decl();
                     if must_inline {
-                        self.fun_decl_info.insert(fd.fvar_id().to_owned(), FunDeclInfo::MustInline);
+                        info.insert(fd.fvar_id().to_owned(), FunDeclInfo::MustInline);
                     }
                     stack.push(c.k());
                     cur = fd.value();
@@ -1980,9 +2192,9 @@ impl<'a> SimpRunner<'a> {
                     }
                 }
                 LcnfCodeView::Jmp(j) => {
-                    self.add_fun_occ(j.fvar_id());
+                    Self::add_fun_occ_map(info, j.fvar_id());
                     for a in j.args().iter() {
-                        self.add_arg_occ(a);
+                        Self::add_arg_occ_split(overlay, info, a);
                     }
                 }
                 _ => {}
@@ -2115,26 +2327,42 @@ impl<'a> SimpRunner<'a> {
             return Ok(e.to_owned());
         }
         let key = e.id();
-        if let Some(cached) = memo.get(&key) {
+        if !memo.is_empty()
+            && let Some(cached) = memo.get(&key)
+        {
             return Ok(cached.clone());
         }
         let res = match e.view(rt)? {
             ExprView::Fvar(x) => {
-                let fv = x.fvar_id(rt)?;
-                match self.subst.get(fv).cloned() {
-                    None => Ok(e.to_owned()),
-                    Some(arg) => match arg.borrow().view() {
+                let mut cur_fv = x.fvar_id(rt)?;
+                let mut stepped = false;
+                loop {
+                    let Some(arg) = self.subst.get(cur_fv) else {
+                        return Ok(if !stepped {
+                            e.to_owned()
+                        } else {
+                            terms::mk_fvar(cur_fv.to_owned())
+                        });
+                    };
+                    match arg.borrow().view() {
                         LcnfArgView::Fvar(f2) => {
-                            let fv2 = f2.fvar_id();
-                            if fv2.same(fv) {
-                                return Ok(e.to_owned());
+                            let next_fv = f2.fvar_id();
+                            if next_fv.same(cur_fv) {
+                                return Ok(if !stepped {
+                                    e.to_owned()
+                                } else {
+                                    terms::mk_fvar(cur_fv.to_owned())
+                                });
                             }
-                            let e2 = terms::mk_fvar(fv2.to_owned());
-                            return self.norm_expr_go(rt, memo, e2.borrow());
+                            cur_fv = next_fv;
+                            stepped = true;
                         }
-                        LcnfArgView::Type(t) => return self.norm_expr_go(rt, memo, t.expr()),
+                        LcnfArgView::Type(t) => {
+                            let ty = t.expr().to_owned();
+                            return self.norm_expr_go(rt, memo, ty.borrow());
+                        }
                         LcnfArgView::Erased => return self.overlay.erased_expr(rt),
-                    },
+                    }
                 }
             }
             ExprView::App(a) => {
@@ -2201,7 +2429,9 @@ impl<'a> SimpRunner<'a> {
             return Ok(e.to_owned());
         }
         let mut memo = std::mem::take(&mut self.expr_memo);
-        memo.clear();
+        if !memo.is_empty() {
+            memo.clear();
+        }
         let res = self.norm_expr_go(rt, &mut memo, e);
         self.expr_memo = memo;
         res
@@ -3284,14 +3514,21 @@ impl<'a> SimpRunner<'a> {
                     }
                 }
                 if self.implemented_by {
-                    let imp = lean_rt::calls::lcnf_get_implemented_by(
-                        rt,
-                        self.env.clone(),
-                        c.decl_name().to_owned(),
-                    )?;
-                    if let Some(new_name) = imp.borrow().get() {
+                    let imp_opt = if let Some(cached) = env::impl_by_cache_get(rt, c.decl_name()) {
+                        cached
+                    } else {
+                        let imp = lean_rt::calls::lcnf_get_implemented_by(
+                            rt,
+                            self.env.clone(),
+                            c.decl_name().to_owned(),
+                        )?;
+                        let val = imp.borrow().get().map(|n| n.to_owned());
+                        env::impl_by_cache_insert(rt, c.decl_name().to_owned(), val.clone());
+                        val
+                    };
+                    if let Some(new_name) = imp_opt {
                         return Ok(Some(Obj::<LcnfLetValue>::const_(
-                            new_name.to_owned(),
+                            new_name,
                             c.us().to_owned(),
                             c.args().to_owned(),
                         )));
@@ -3408,70 +3645,75 @@ impl<'a> SimpRunner<'a> {
                 }
                 let decl_name = c.decl_name();
                 let args = c.args();
-                let cached = if let Some(entry) = env::simp_decl_cache_get(rt, decl_name) {
-                    entry
-                } else {
-                    let Some(decl_opt) = env::compiler::lookup_decl_for_inline_in_env(
-                        rt,
-                        self.env.borrow(),
-                        decl_name,
-                        self.phase,
-                        self.small_threshold,
-                        must_inline,
-                    )? else {
-                        return Err(SimpErr::BailToLean);
-                    };
-                    if decl_opt.is_none() {
-                        if !must_inline {
-                            return Ok(None);
-                        }
-                        env::simp_decl_cache_insert(rt, decl_name.to_owned(), env::SimpDeclCacheEntry::None);
+                let cached = match env::simp_decl_cache_get(rt, decl_name) {
+                    Some(env::SimpDeclCacheEntry::NotInlineNormal) if !must_inline => {
                         return Ok(None);
                     }
-                    let entry = match decl_opt.as_ref().map(|d| d.borrow()) {
-                        Some(decl) => match decl.value().view() {
-                            LcnfDeclValueView::Code(code_wrap) => {
-                                let code = code_wrap.code();
-                                let inline_attr = decl.inline_attr().get().map(|k| k.view());
-                                let is_if_reduce = matches!(inline_attr, Some(LcnfInlineAttributeKindView::InlineIfReduce));
-                                if !is_if_reduce && decl.recursive() {
-                                    env::SimpDeclCacheEntry::None
-                                } else {
-                                    let attr_or_small = match inline_attr {
-                                        Some(LcnfInlineAttributeKindView::AlwaysInline)
-                                        | Some(LcnfInlineAttributeKindView::Inline)
-                                        | Some(LcnfInlineAttributeKindView::InlineIfReduce) => true,
-                                        Some(LcnfInlineAttributeKindView::Noinline) => false,
-                                        _ => code_size_le(code, self.small_threshold),
-                                    };
-                                    let should_inline_normal = if !attr_or_small {
-                                        false
-                                    } else if self.phase == 0 {
-                                        let sig_name = decl.to_signature().name();
-                                        if name_ends_with_override(sig_name) {
-                                            false
+                    Some(entry @ (env::SimpDeclCacheEntry::None | env::SimpDeclCacheEntry::Code { .. })) => {
+                        entry
+                    }
+                    None | Some(env::SimpDeclCacheEntry::NotInlineNormal) => {
+                        let Some(lookup) = env::compiler::lookup_decl_for_inline_in_env(
+                            rt,
+                            self.env.borrow(),
+                            decl_name,
+                            self.phase,
+                            self.small_threshold,
+                            must_inline,
+                        )? else {
+                            return Err(SimpErr::BailToLean);
+                        };
+                        let entry = match lookup {
+                            env::InlineDeclLookup::Never => env::SimpDeclCacheEntry::None,
+                            env::InlineDeclLookup::NotInlineNormal => {
+                                env::SimpDeclCacheEntry::NotInlineNormal
+                            }
+                            env::InlineDeclLookup::Code(decl_obj) => {
+                                let decl = decl_obj.borrow();
+                                match decl.value().view() {
+                                    LcnfDeclValueView::Code(code_wrap) => {
+                                        let code = code_wrap.code();
+                                        let inline_attr = decl.inline_attr().get().map(|k| k.view());
+                                        let is_if_reduce = matches!(inline_attr, Some(LcnfInlineAttributeKindView::InlineIfReduce));
+                                        if !is_if_reduce && decl.recursive() {
+                                            env::SimpDeclCacheEntry::None
                                         } else {
-                                            let Some(is_inst) = env::is_instance_in_env(rt, self.env.borrow(), sig_name)? else {
-                                                return Err(SimpErr::BailToLean);
+                                            let attr_or_small = match inline_attr {
+                                                Some(LcnfInlineAttributeKindView::AlwaysInline)
+                                                | Some(LcnfInlineAttributeKindView::Inline)
+                                                | Some(LcnfInlineAttributeKindView::InlineIfReduce) => true,
+                                                Some(LcnfInlineAttributeKindView::Noinline) => false,
+                                                _ => code_size_le(code, self.small_threshold),
                                             };
-                                            !is_inst
+                                            let should_inline_normal = if !attr_or_small {
+                                                false
+                                            } else if self.phase == 0 {
+                                                let sig_name = decl.to_signature().name();
+                                                if name_ends_with_override(sig_name) {
+                                                    false
+                                                } else {
+                                                    let Some(is_inst) = env::is_instance_in_env(rt, self.env.borrow(), sig_name)? else {
+                                                        return Err(SimpErr::BailToLean);
+                                                    };
+                                                    !is_inst
+                                                }
+                                            } else {
+                                                true
+                                            };
+                                            env::SimpDeclCacheEntry::Code {
+                                                decl: decl.to_owned(),
+                                                is_if_reduce,
+                                                should_inline_normal,
+                                            }
                                         }
-                                    } else {
-                                        true
-                                    };
-                                    env::SimpDeclCacheEntry::Code {
-                                        decl: decl.to_owned(),
-                                        is_if_reduce,
-                                        should_inline_normal,
                                     }
+                                    LcnfDeclValueView::Extern(_) => env::SimpDeclCacheEntry::None,
                                 }
                             }
-                            LcnfDeclValueView::Extern(_) => env::SimpDeclCacheEntry::None,
-                        },
-                        None => env::SimpDeclCacheEntry::None,
-                    };
-                    env::simp_decl_cache_insert(rt, decl_name.to_owned(), entry.clone());
-                    entry
+                        };
+                        env::simp_decl_cache_insert(rt, decl_name.to_owned(), entry.clone());
+                        entry
+                    }
                 };
                 let env::SimpDeclCacheEntry::Code { decl, is_if_reduce, should_inline_normal } = cached else {
                     return Ok(None);
@@ -6126,31 +6368,15 @@ lean_rt::prim! {
         if env::lean_states(checked_env.exts()) {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         }
-        let folder_ext = lean_rt::calls::lcnf_folder_ext(rt)?;
-        let folder_state = env::persistent_state_default_in(
-            rt,
-            folder_ext.borrow().erase(),
-            checked_env,
-        )?;
-        let Ok(folder_pair) = folder_state.borrow().downcast::<Prod<List<Any>, SMap<Name, Any>>>() else {
+        let Some((folders, builtin_only_folders)) =
+            env::compiler::lookup_simp_folders_in_env(rt, checked_env)?
+        else {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
-        };
-        let folders = folder_pair.snd().to_owned();
-        let builtin_only_folders = match rt.find_str("Lean.Compiler.LCNF.Simp.ConstantFold.builtinFolders") {
-            Some(f) => {
-                let bf = rt.call_values(f, Vec::new())?;
-                let b = bf.borrow();
-                !b.is_scalar()
-                    && b.tag() == 0
-                    && b.num_objs() >= 2
-                    && folders.borrow().field1().erase().same(b.field(0))
-                    && folders.borrow().field2().erase().same(b.field(1))
-            }
-            _ => false,
         };
         let Some(overlay) = PureOverlay::from_state(rt, c_st, core_st) else {
             return rt.fallback_fn((decl, config, c_ctx, c_st, core_ctx, core_st, w));
         };
+        let scratch = take_simp_scratch();
         let mut runner = SimpRunner {
             c_ctx,
             c_st,
@@ -6171,19 +6397,31 @@ lean_rt::prim! {
             overlay,
             orig_c_st: None,
             orig_core_st: None,
-            subst: FVarMap::new(),
-            used: FVarSet::new(),
-            binder_renaming: FVarMap::new(),
-            fun_decl_info: FVarMap::new(),
-            discr_ctor: FVarMap::new(),
-            ctor_discr: Vec::new(),
-            ctor_discr_index: FxHashMap::default(),
-            inline_stack_occs: FVarMap::new(),
-            intr_sub: FVarMap::new(),
-            expr_memo: FxHashMap::default(),
+            subst: scratch.subst,
+            used: scratch.used,
+            binder_renaming: scratch.binder_renaming,
+            fun_decl_info: scratch.fun_decl_info,
+            discr_ctor: scratch.discr_ctor,
+            ctor_discr: scratch.ctor_discr,
+            ctor_discr_index: scratch.ctor_discr_index,
+            inline_stack_occs: scratch.inline_stack_occs,
+            intr_sub: scratch.intr_sub,
+            expr_memo: scratch.expr_memo,
             simplified: false,
         };
         let res = runner.run(rt, decl.clone());
+        return_simp_scratch(SimpScratch {
+            subst: std::mem::replace(&mut runner.subst, FVarMap::new()),
+            used: std::mem::replace(&mut runner.used, FVarSet::new()),
+            binder_renaming: std::mem::replace(&mut runner.binder_renaming, FVarMap::new()),
+            fun_decl_info: std::mem::replace(&mut runner.fun_decl_info, FVarMap::new()),
+            discr_ctor: std::mem::replace(&mut runner.discr_ctor, FVarMap::new()),
+            ctor_discr: std::mem::take(&mut runner.ctor_discr),
+            ctor_discr_index: std::mem::take(&mut runner.ctor_discr_index),
+            inline_stack_occs: std::mem::replace(&mut runner.inline_stack_occs, FVarMap::new()),
+            intr_sub: std::mem::replace(&mut runner.intr_sub, FVarMap::new()),
+            expr_memo: std::mem::take(&mut runner.expr_memo),
+        });
         match res {
             Ok(out_decl) => {
                 runner.orig_c_st = None;
@@ -6909,4 +7147,44 @@ lean_rt::prim! {
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(lcnf_decl_simp::<C>());
     rt.over_sig(lcnf_code_cse::<C>());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fvar_bloom_and_upsert_overlay_unit() {
+        let mut b1 = FVarBloom::ZERO;
+        assert!(b1.is_zero());
+        let fv1 = Obj::<Name>::of_str("_bloom_a");
+        let fv2 = Obj::<Name>::of_str("_bloom_b");
+        let h1 = lean_rt::name::hash(fv1.borrow());
+        let h2 = lean_rt::name::hash(fv2.borrow());
+        assert!(!b1.may_contain(h1));
+        b1.insert(fv1.borrow());
+        assert!(!b1.is_zero());
+        assert!(b1.may_contain(h1));
+        let mut b2 = FVarBloom::ZERO;
+        b2.insert(fv2.borrow());
+        let u = b1.union(b2);
+        assert!(u.may_contain(h1));
+        assert!(u.may_contain(h2));
+        assert!(FVarBloom::ALL.may_contain(h1));
+        assert!(FVarBloom::ALL.may_contain(h2));
+
+        // `upsert_overlay` preserves `Fresh` state on existing fresh entries and inserts `Updated` otherwise.
+        let mut map: FVarMap<OverlayEntry<Name>> = FVarMap::new();
+        map.insert(fv1.clone(), OverlayEntry::Fresh(Obj::<Name>::of_str("v1")));
+        map.upsert_overlay(fv1.clone(), Obj::<Name>::of_str("v2"));
+        assert!(matches!(map.get(fv1.borrow()), Some(OverlayEntry::Fresh(_))));
+        map.upsert_overlay(fv2.clone(), Obj::<Name>::of_str("v3"));
+        assert!(matches!(map.get(fv2.borrow()), Some(OverlayEntry::Updated(_))));
+        map.erase_overlay(fv1.borrow());
+        assert!(map.get(fv1.borrow()).is_none(), "erasing a Fresh entry removes it from the overlay");
+        map.erase_overlay(fv2.borrow());
+        assert!(matches!(map.get(fv2.borrow()), Some(OverlayEntry::Erased)));
+        map.upsert_overlay(fv2.clone(), Obj::<Name>::of_str("v4"));
+        assert!(matches!(map.get(fv2.borrow()), Some(OverlayEntry::Updated(_))));
+    }
 }

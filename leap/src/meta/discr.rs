@@ -6,7 +6,7 @@ use crate::expr::{E, Expr};
 use crate::name::{Name, Names};
 use crate::shared::Shared;
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Key {
@@ -83,11 +83,11 @@ impl Key {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Node {
     #[serde(deserialize_with = "node_values")]
-    vals: Rc<Vec<u32>>,
+    vals: Arc<Vec<u32>>,
     star: Option<u32>,
     children: Children,
     /// `children` by key, kept for nodes with many children.
-    index: Option<Rc<crate::shared::LayeredCopyMap<Key, u32>>>,
+    index: Option<Arc<crate::shared::LayeredCopyMap<Key, u32>>>,
     /// Whether this leaf had a repeated insertion (e.g. `insertVal` replacing an equal proof),
     /// which in Lean 4.37 forces its path out of `.suffix` into `.chain`/`.node`.
     #[serde(skip, default)]
@@ -103,29 +103,29 @@ impl Default for Node {
 impl Node {
     /// Clone an inherited zygote node into lane-owned storage without mutating inherited buffers on future edits.
     fn clone_for_lane_edit(&self) -> Self {
-        let vals = if self.vals.is_empty() { empty_values() } else { Rc::new((*self.vals).clone()) };
+        let vals = if self.vals.is_empty() { empty_values() } else { Arc::new((*self.vals).clone()) };
         let children = match &self.children {
             Children::Empty => Children::Empty,
-            Children::Small(xs) => Children::Small(Rc::new((**xs).clone())),
-            Children::Large(xs) => Children::Large(Rc::new((**xs).clone())),
+            Children::Small(xs) => Children::Small(Arc::new((**xs).clone())),
+            Children::Large(xs) => Children::Large(Arc::new((**xs).clone())),
         };
         let index = self.index.as_ref().map(|idx| {
             let mut copy = (**idx).clone();
             copy.freeze_for_lane();
-            Rc::new(copy)
+            Arc::new(copy)
         });
         Self { vals, star: self.star, children, index, forced: self.forced }
     }
 }
 
-fn empty_values() -> Rc<Vec<u32>> {
-    thread_local! { static EMPTY: Rc<Vec<u32>> = Rc::new(Vec::new()); }
+fn empty_values() -> Arc<Vec<u32>> {
+    thread_local! { static EMPTY: Arc<Vec<u32>> = Arc::new(Vec::new()); }
     EMPTY.with(Clone::clone)
 }
 
-fn node_values<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Rc<Vec<u32>>, D::Error> {
+fn node_values<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Arc<Vec<u32>>, D::Error> {
     let values = <Vec<u32> as serde::Deserialize>::deserialize(deserializer)?;
-    Ok(if values.is_empty() { empty_values() } else { Rc::new(values) })
+    Ok(if values.is_empty() { empty_values() } else { Arc::new(values) })
 }
 
 /// Short edge lists share one flat allocation. Branching nodes use persistent append storage.
@@ -133,8 +133,8 @@ fn node_values<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Rc<V
 enum Children {
     #[default]
     Empty,
-    Small(Rc<Vec<(Key, u32)>>),
-    Large(Rc<crate::shared::AppendVec<(Key, u32)>>),
+    Small(Arc<Vec<(Key, u32)>>),
+    Large(Arc<crate::shared::AppendVec<(Key, u32)>>),
 }
 
 impl Children {
@@ -155,21 +155,21 @@ impl Children {
         *self = if edges.is_empty() {
             Self::Empty
         } else if edges.len() < INDEX_MIN {
-            Self::Small(Rc::new(edges))
+            Self::Small(Arc::new(edges))
         } else {
-            Self::Large(Rc::new(edges.into()))
+            Self::Large(Arc::new(edges.into()))
         };
     }
     fn push(&mut self, value: (Key, u32)) {
         match self {
-            Self::Empty => *self = Self::Small(Rc::new(vec![value])),
-            Self::Small(xs) if xs.len() + 1 < INDEX_MIN => Rc::make_mut(xs).push(value),
+            Self::Empty => *self = Self::Small(Arc::new(vec![value])),
+            Self::Small(xs) if xs.len() + 1 < INDEX_MIN => Arc::make_mut(xs).push(value),
             Self::Small(xs) => {
                 let mut edges = crate::shared::AppendVec::from((**xs).clone());
                 edges.push(value);
-                *self = Self::Large(Rc::new(edges));
+                *self = Self::Large(Arc::new(edges));
             }
-            Self::Large(xs) => Rc::make_mut(xs).push(value),
+            Self::Large(xs) => Arc::make_mut(xs).push(value),
         }
     }
 }
@@ -186,8 +186,8 @@ impl<'de> serde::Deserialize<'de> for Children {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let xs = <Vec<(Key, u32)> as serde::Deserialize>::deserialize(deserializer)?;
         Ok(if xs.is_empty() { Self::Empty }
-            else if xs.len() < INDEX_MIN { Self::Small(Rc::new(xs)) }
-            else { Self::Large(Rc::new(xs.into())) })
+            else if xs.len() < INDEX_MIN { Self::Small(Arc::new(xs)) }
+            else { Self::Large(Arc::new(xs.into())) })
     }
 }
 
@@ -813,7 +813,7 @@ struct LaneNodes {
     /// of that delta.
     edited_bits: Shared<Vec<u64>>,
     /// Lane-local copies of edited inherited nodes (`n < frozen_len`).
-    overrides: im::HashMap<u32, Rc<Node>, rustc_hash::FxBuildHasher>,
+    overrides: im::HashMap<u32, Arc<Node>, rustc_hash::FxBuildHasher>,
     /// Lane-local appended nodes (`n >= frozen_len`), kept out of inherited `groups`.
     tail: Shared<Vec<NodePage>>,
 }
@@ -877,9 +877,9 @@ impl Nodes {
                     lane.edited_bits.resize(words, 0);
                 }
                 lane.edited_bits[w] |= bit;
-                lane.overrides.insert(n, Rc::new(copy));
+                lane.overrides.insert(n, Arc::new(copy));
             }
-            return Rc::make_mut(lane.overrides.get_mut(&n).expect("override node just inserted"));
+            return Arc::make_mut(lane.overrides.get_mut(&n).expect("override node just inserted"));
         }
         let j = i - self.frozen_len;
         &mut lane.tail[j / PAGE_LEN][j % PAGE_LEN]
@@ -1071,12 +1071,12 @@ impl Trie {
     }
     pub fn insert(&mut self, keys: &[Key], v: u32) {
         let n = self.ensure_leaf(keys);
-        self.edit(n, |node| Rc::make_mut(&mut node.vals).push(v));
+        self.edit(n, |node| Arc::make_mut(&mut node.vals).push(v));
     }
 
     pub(crate) fn edit_leaf<V>(&mut self, keys: &[Key], edit: impl FnOnce(&mut Vec<u32>) -> V) -> V {
         let node = self.ensure_leaf(keys);
-        self.edit(node, |node| edit(Rc::make_mut(&mut node.vals)))
+        self.edit(node, |node| edit(Arc::make_mut(&mut node.vals)))
     }
 
     /// Replace a caller's changed instance leaf, pruning paths with no values or descendants.
@@ -1098,7 +1098,7 @@ impl Trie {
                     if entry.children.len() < INDEX_MIN {
                         entry.index = None;
                     } else if let Some(index) = &mut entry.index {
-                        Rc::make_mut(index).remove(&key);
+                        Arc::make_mut(index).remove(&key);
                     }
                 }
             });
@@ -1122,7 +1122,7 @@ impl Trie {
             node = next;
         }
         self.edit(node, |leaf| {
-            Rc::make_mut(&mut leaf.vals).clear();
+            Arc::make_mut(&mut leaf.vals).clear();
             leaf.forced = false;
         });
         self.prune_empty_path(node, &parents, keep);
@@ -1156,7 +1156,7 @@ impl Trie {
             parents.push((n, k));
             n = next;
         }
-        self.edit(n, |node| Rc::make_mut(&mut node.vals).retain(|&x| x != v));
+        self.edit(n, |node| Arc::make_mut(&mut node.vals).retain(|&x| x != v));
         self.prune_empty_path(n, &parents, |_| false);
     }
     /// Remove `v`, the last value inserted at the leaf of `keys`, pruning empty paths left behind.
@@ -1168,7 +1168,7 @@ impl Trie {
             parents.push((n, k));
             n = next;
         }
-        assert_eq!(self.edit(n, |node| Rc::make_mut(&mut node.vals).pop()), Some(v));
+        assert_eq!(self.edit(n, |node| Arc::make_mut(&mut node.vals).pop()), Some(v));
         self.prune_empty_path(n, &parents, |_| false);
     }
     fn child_or_new(&mut self, n: u32, k: Key) -> u32 {
@@ -1187,9 +1187,9 @@ impl Trie {
         self.edit(n, |node| {
             node.children.push((k, c));
             if node.children.len() == INDEX_MIN {
-                node.index = Some(Rc::new(node.children.iter().copied().collect()));
+                node.index = Some(Arc::new(node.children.iter().copied().collect()));
             } else if let Some(index) = &mut node.index {
-                Rc::make_mut(index).insert(k, c);
+                Arc::make_mut(index).insert(k, c);
             }
         });
         c
@@ -1536,7 +1536,7 @@ impl InstTrie {
             if let Some(base_vals) = self.base_vals_at(keys) && !base_vals.is_empty() {
                 let base_copy = base_vals.to_vec();
                 self.added.edit(node, |entry| {
-                    let vals = Rc::make_mut(&mut entry.vals);
+                    let vals = Arc::make_mut(&mut entry.vals);
                     let mut merged = Vec::with_capacity(base_copy.len() + vals.len());
                     merged.extend_from_slice(&base_copy);
                     merged.extend_from_slice(vals);
@@ -1545,14 +1545,14 @@ impl InstTrie {
                 self.overridden.insert(node);
             }
         }
-        self.added.edit(node, |entry| edit(Rc::make_mut(&mut entry.vals)))
+        self.added.edit(node, |entry| edit(Arc::make_mut(&mut entry.vals)))
     }
 
     pub(crate) fn replace_leaf(&mut self, keys: &[Key], values: Vec<u32>) {
         let has_base = self.base_vals_at(keys).is_some_and(|v| !v.is_empty());
         if has_base {
             let node = self.added.ensure_leaf(keys);
-            self.added.edit(node, |entry| *Rc::make_mut(&mut entry.vals) = values);
+            self.added.edit(node, |entry| *Arc::make_mut(&mut entry.vals) = values);
             self.overridden.insert(node);
         } else if self.overridden.is_empty() {
             self.added.replace_leaf(keys, values);
@@ -2960,7 +2960,7 @@ mod tests {
         for (i, label) in ["a", "b"].into_iter().enumerate() {
             let name = m.n(label);
             m.info.instances.push(InstEntry {
-                name, class, prio: 1000.into(), synth_order: Rc::new(Vec::new()), scope: None, module: i as u32,
+                name, class, prio: 1000.into(), synth_order: Arc::new(Vec::new()), scope: None, module: i as u32,
             });
             let mut trie = InstTrie::new();
             trie.insert(&[Key::Star], i as u32);

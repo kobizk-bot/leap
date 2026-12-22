@@ -1018,6 +1018,7 @@ impl<C: Core> Elab<C> {
             let mut ps = Vec::new();
             self.collect_lparams_pub(p, &mut ps);
             let lps: Vec<Name> = self.level_names.iter().copied().filter(|n| ps.contains(n)).collect();
+            self.checked_prefix()?;
             let saved = self.save_env();
             let made = self.module_aux_lemmas.len();
             let n = self.mk_aux_lemma_kind(lps.clone(), p, v, "_proof", true, false, false)?;
@@ -1065,6 +1066,7 @@ impl<C: Core> Elab<C> {
                 if let Err(e) = verdict {
                     let report = self.m.take_kernel_report();
                     self.restore_env(&saved);
+                    if self.m.kernel_internal_failure().is_some() { return Err(e); }
                     return self.decide_kernel_failure(g, d, e, report.as_ref());
                 }
             }

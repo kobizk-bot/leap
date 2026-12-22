@@ -3780,10 +3780,10 @@ private noncomputable def coldStage2 (e1 : nbe.Engine) (x y : nbe.V) (unfolded :
         nbe.Val.casesOn v7
           (fun h1 spy =>
             nbe.Head.casesOn h
-              (fun _ _ => skip) (fun _ => skip) (fun _ _ _ => skip)
+              (fun _ _ => skip) (fun _ => skip) (fun _ _ => skip) (fun _ _ _ => skip)
               (fun fx =>
                 nbe.Head.casesOn h1
-                  (fun _ _ => skip) (fun _ => skip) (fun _ _ _ => skip)
+                  (fun _ _ => skip) (fun _ => skip) (fun _ _ => skip) (fun _ _ _ => skip)
                   (fun fy =>
                     (MBody.lift e1.view).bind fun v8 =>
                     (MBody.lift (v8.spine_len spx)).bind fun i =>
@@ -4618,7 +4618,7 @@ private noncomputable def onNeutral {α : Type 1} (v : nbe.Val) (miss : α)
 
 private noncomputable def onProjection {α : Type 1} (head : nbe.Head) (miss : α)
     (hit : U32 → U32 → nbe.V → α) : α :=
-  nbe.Head.casesOn head (fun _ _ => miss) (fun _ => miss) hit (fun _ => miss) (fun _ _ _ => miss)
+  nbe.Head.casesOn head (fun _ _ => miss) (fun _ => miss) (fun _ _ => miss) hit (fun _ => miss) (fun _ _ _ => miss)
 
 private noncomputable def projectionCompare {α : Type} (en : nbe.Engine) (x y : nbe.V)
     (fallback : nbe.Engine → DeltaRun α)

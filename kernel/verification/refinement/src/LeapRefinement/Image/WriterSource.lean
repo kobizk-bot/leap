@@ -102,7 +102,7 @@ def FreshWriter : Prop :=
     SinkFollows wi si abs →
     _root_.flat.fingerprint = Result.ok fp → WriterInputOK input →
     Kernel.snapshot.encode.shared_base_image input = Result.ok none →
-    Kernel.snapshot.encode.encode' wi si input (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
+    Kernel.snapshot.encode.encode' wi si input (Slice.from [] (by simp)) (Slice.from [] (by simp)) source w0 = Result.ok (.Ok w) →
     (∀ (c : U64) secs, secs.length = 20 → (abs w).bytes = streamOf fp source c secs →
       DirChecks (streamDir c.val secs) (bytesOfL (abs w).bytes)) →
     ∃ d, loadDirectory (formatOf source fp) (bytesOfL (abs w).bytes) = .ok d ∧

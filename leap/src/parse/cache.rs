@@ -21,7 +21,7 @@ enum StoredExpr {
 
 #[derive(Serialize, Deserialize)]
 enum Value {
-    Nat(u64), Str(Rc<str>), Name(Name), P(u32), Fn(u32), PInfo(u32), Stx(Stx),
+    Nat(u64), Str(std::sync::Arc<str>), Name(Name), P(u32), Fn(u32), PInfo(u32), Stx(Stx),
     Clo(Vec<u32>, StoredExpr), App(Head, Vec<u32>), Erased,
 }
 
@@ -225,7 +225,7 @@ mod tests {
         names.of("Snapshot.existing");
         let first = names.len();
         let source = concat!(
-            "{\"builtin\":{\"tokens\":[\"sample\"]}}\n",
+            "{\"builtin\":{\"tokens\":[\"sample\"],\"inits\":[],\"kinds\":[]}}\n",
             "{\"module\":[\"Dep\"],\"imports\":[],\"entries\":[{\"parser\":[\"Dep\",7,\"syntax\"],\"cat\":[\"term\"],\"prio\":42,\"scoped\":[\"Dep\"]}]}\n",
             "{\"module\":[\"Project\"],\"imports\":[{\"module\":[\"Dep\"],\"exported\":true}],\"entries\":[]}\n",
         );
@@ -537,7 +537,7 @@ mod tests {
             let mut interp = MockInterp { names: Names::new(), ran_handles: Vec::new() };
             let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, input, &[0], ps.antiquot_expr);
             let ctx = Ctx {
-                scope: Rc::new(ps.builtin.clone()),
+                scope: std::sync::Arc::new(ps.builtin.clone()),
                 prec: 0,
                 forbidden: Rc::new(Vec::new()),
                 quot_depth: 0,
@@ -679,7 +679,7 @@ mod tests {
             let mut interp = RecordingInterp { names, ran_handles: Vec::new() };
             let mut eng = Engine::new(&ps.g, &mut interp, &ps.k, "", &[0], ps.antiquot_expr);
             let ctx = Ctx {
-                scope: Rc::new(ps.builtin.clone()),
+                scope: std::sync::Arc::new(ps.builtin.clone()),
                 prec: 0,
                 forbidden: Rc::new(Vec::new()),
                 quot_depth: 0,

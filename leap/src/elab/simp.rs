@@ -4591,7 +4591,6 @@ impl<C: Core> Elab<C> {
         }
         Ok(changed.then(|| Step::Continue(Some(SRes::same(cur)))))
     }
-
     /// Whether `c` is one of the type annotations stripped by `Expr.consumeTypeAnnotations`.
     fn is_type_annotation_const(&self, c: Name) -> bool {
         let k = self.m.k();

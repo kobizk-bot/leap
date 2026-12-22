@@ -13,7 +13,7 @@ meta import LeapRefinement.Host.ReadsCores
 
 @[expose] public section
 
-derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0_loop1
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0_loop1
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.artifact.io.bootstrap.read_module_loop0_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.level_mask_of
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L001_4 Kernel.parse.ns_lex_order.closure.Insts.CoreOpsFunctionFnOnceTuplePairUsizeShared0JobTupleU64Shared1StrUsize.call_once

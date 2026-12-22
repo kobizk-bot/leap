@@ -205,7 +205,7 @@ impl<C: Core> Elab<C> {
     }
 
     pub(in crate::elab) fn declaration_range_entry(&self, name: Name, range: &Syntax, selection: &Syntax) -> Syntax {
-        let span = |s: &Syntax| Syntax::with_info(Node::Atom(Rc::from("")), s.synth_info());
+        let span = |s: &Syntax| Syntax::with_info(Node::Atom(std::sync::Arc::from("")), s.synth_info());
         Syntax::node(self.k.null, vec![Syntax::ident(name), span(range), span(selection)])
     }
 

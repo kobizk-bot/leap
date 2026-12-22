@@ -320,10 +320,11 @@ unbundled_bin_libs=$(find "$dist_unbundled/bin/native" -mindepth 1 2> /dev/null 
 # and only succeeds when the library is in the immutable base cache ($HOME/.cache/leap/native/toolchain/).
 cached_so=$(find "$work/home-unbundled/.cache/leap/native/toolchain" -name '*.so' | head -n 1)
 cached_so_name=$(basename "$cached_so")
-mkdir -p "$work/ws-iso/.lake/leap/run-cache/native/toolchain"
-cp "$cached_so" "$work/ws-iso/.lake/leap/run-cache/native/toolchain/$cached_so_name"
+iso_run_cache=$(realpath "$work/ws-iso")/.lake/leap/run-cache
+mkdir -p "$iso_run_cache/native/toolchain"
+cp "$cached_so" "$iso_run_cache/native/toolchain/$cached_so_name"
 if (cd "$work/ws-iso" && env -u LEAP_TOOLCHAIN HOME="$work/home-iso" \
-    LEAP_RUN_CACHE_DIR="$work/ws-iso/.lake/leap/run-cache" LEAP_CACHE_URL=http://127.0.0.1:9 \
+    LEAP_RUN_CACHE_DIR="$iso_run_cache" LEAP_CACHE_URL=http://127.0.0.1:9 \
     "$dist_unbundled/bin/leap" lean --offline RoDist.lean) > "$work/iso-planted.log" 2>&1; then
   echo "readonly-dist: isolated run loaded a planted .so from LEAP_RUN_CACHE_DIR/native/toolchain" >&2
   exit 1

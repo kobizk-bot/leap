@@ -160,16 +160,15 @@ impl Module {
 }
 
 const SET_INDEX: &str = "set-index.bin";
-const SET_INDEX_VERSION: u32 = 1;
+const SET_INDEX_VERSION: u32 = 2;
 
-#[derive(Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Clone)]
 struct SetIndexEntry {
     hash: Hash,
     header: Header,
     directory: crate::artifact::Directory,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
 struct SetIndex {
     version: u32,
     toolchain: Hash,
@@ -186,7 +185,7 @@ fn cache_index_path(manifest_hash: &Hash) -> PathBuf {
 fn set_index_header_matches(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> bool {
     use std::io::Read;
     let Ok(mut f) = std::fs::File::open(path) else { return false };
-    // `SetIndex` bincode layout: version (u32 LE) + toolchain ([u8; 32]) + manifest_hash ([u8; 32]) + modules.len (u64 LE).
+    // `SetIndex` flat binary layout: version (u32 LE) + toolchain ([u8; 32]) + manifest_hash ([u8; 32]) + modules.len (u64 LE).
     let mut prefix = [0u8; 4 + 32 + 32 + 8];
     if f.read_exact(&mut prefix).is_err() {
         return false;
@@ -235,27 +234,28 @@ fn try_read_stand_in_sidecar(
     if lines.next()? != crate::artifact::hex(manifest_hash) {
         return None;
     }
-    let mut parsed: Vec<(&str, Hash)> = Vec::new();
+    let mut parsed: Vec<(&str, &str, Hash)> = Vec::new();
     for line in lines {
         if line.is_empty() {
             continue;
         }
         let (module, hex) = line.split_once(' ')?;
         let hash = crate::artifact::of_hex(hex).ok()?;
-        parsed.push((module, hash));
+        parsed.push((module, hex, hash));
     }
     if parsed.is_empty() {
         return Some(rustc_hash::FxHashMap::default());
     }
-    let mut manifest_map: rustc_hash::FxHashMap<&str, Hash> = Default::default();
+    let mut manifest_map: rustc_hash::FxHashMap<&str, &str> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(parsed.len(), Default::default());
     for line in manifest.lines() {
         let (module, hex) = line.split_once(' ')?;
-        let hash = crate::artifact::of_hex(hex).ok()?;
-        manifest_map.insert(module, hash);
+        manifest_map.insert(module, hex);
     }
     let mut out = rustc_hash::FxHashMap::with_capacity_and_hasher(parsed.len(), Default::default());
-    for (module, hash) in parsed {
-        if manifest_map.get(module) != Some(&hash) {
+    for (module, hex, hash) in parsed {
+        let &m_hex = manifest_map.get(module)?;
+        if m_hex != hex && crate::artifact::of_hex(m_hex).ok() != Some(hash) {
             return None;
         }
         out.insert(module.to_owned(), hash);
@@ -263,22 +263,141 @@ fn try_read_stand_in_sidecar(
     Some(out)
 }
 
+fn encode_set_index(idx: &SetIndex) -> Vec<u8> {
+    fn intern_str<'a>(
+        intern: &mut rustc_hash::FxHashMap<&'a str, u32>,
+        str_blob: &mut Vec<u8>,
+        str_ends: &mut Vec<u32>,
+        s: &'a str,
+    ) -> u32 {
+        if let Some(&id) = intern.get(s) {
+            return id;
+        }
+        let id = u32::try_from(str_ends.len()).expect("string table below 2^32");
+        str_blob.extend_from_slice(s.as_bytes());
+        str_ends.push(u32::try_from(str_blob.len()).expect("string blob below 4 GiB"));
+        intern.insert(s, id);
+        id
+    }
+    let mut intern: rustc_hash::FxHashMap<&str, u32> =
+        rustc_hash::FxHashMap::with_capacity_and_hasher(idx.modules.len(), Default::default());
+    let mut str_blob = Vec::<u8>::with_capacity(idx.modules.len() * 28);
+    let mut str_ends = Vec::<u32>::with_capacity(idx.modules.len());
+    for m in &idx.modules {
+        intern_str(&mut intern, &mut str_blob, &mut str_ends, &m.header.module);
+        for d in &m.header.direct {
+            intern_str(&mut intern, &mut str_blob, &mut str_ends, &d.module);
+        }
+    }
+    let total_direct: usize = idx.modules.iter().map(|m| m.header.direct.len()).sum();
+    let est = 76 + 8 + str_blob.len() + str_ends.len() * 4 + idx.modules.len() * 340 + total_direct * 5;
+    let mut out = Vec::with_capacity(est);
+    // Prefix matches `set_index_header_matches`: version (u32 LE) + toolchain (32) + manifest_hash (32) + modules.len (u64 LE).
+    out.extend_from_slice(&idx.version.to_le_bytes());
+    out.extend_from_slice(&idx.toolchain);
+    out.extend_from_slice(&idx.manifest_hash);
+    out.extend_from_slice(&(idx.modules.len() as u64).to_le_bytes());
+    out.extend_from_slice(&(str_ends.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(str_blob.len() as u32).to_le_bytes());
+    out.extend_from_slice(&str_blob);
+    for end in str_ends {
+        out.extend_from_slice(&end.to_le_bytes());
+    }
+    for m in &idx.modules {
+        out.extend_from_slice(&m.hash);
+        out.extend_from_slice(&intern[m.header.module.as_str()].to_le_bytes());
+        out.push(m.header.origin as u8);
+        out.extend_from_slice(&m.header.base);
+        out.extend_from_slice(&(m.header.direct.len() as u32).to_le_bytes());
+        for d in &m.header.direct {
+            out.extend_from_slice(&intern[d.module.as_str()].to_le_bytes());
+            let flags = u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2);
+            out.push(flags);
+        }
+        m.directory.encode_flat(&mut out);
+    }
+    out
+}
+
+fn decode_set_index(bytes: &[u8], toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
+    fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (head, tail) = cur.split_at_checked(n)?;
+        *cur = tail;
+        Some(head)
+    }
+    fn read_u32(cur: &mut &[u8]) -> Option<u32> {
+        Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
+    }
+    let mut cur = bytes;
+    let version = read_u32(&mut cur)?;
+    let tc: Hash = take(&mut cur, 32)?.try_into().ok()?;
+    let mh: Hash = take(&mut cur, 32)?.try_into().ok()?;
+    let n_mods = usize::try_from(u64::from_le_bytes(take(&mut cur, 8)?.try_into().ok()?)).ok()?;
+    if version != SET_INDEX_VERSION || tc != *toolchain || mh != *manifest_hash || n_mods != expected_len {
+        return None;
+    }
+    let n_strings = read_u32(&mut cur)? as usize;
+    let blob_len = read_u32(&mut cur)? as usize;
+    let blob = std::str::from_utf8(take(&mut cur, blob_len)?).ok()?;
+    let ends_raw = take(&mut cur, n_strings.checked_mul(4)?)?;
+    let mut strings: Vec<&str> = Vec::with_capacity(n_strings);
+    let mut prev = 0usize;
+    for chunk in ends_raw.chunks_exact(4) {
+        let end = u32::from_le_bytes(chunk.try_into().unwrap()) as usize;
+        if end < prev || end > blob.len() || !blob.is_char_boundary(end) {
+            return None;
+        }
+        strings.push(&blob[prev..end]);
+        prev = end;
+    }
+    let mut modules = Vec::with_capacity(n_mods);
+    for _ in 0..n_mods {
+        let hash: Hash = take(&mut cur, 32)?.try_into().ok()?;
+        let mod_id = read_u32(&mut cur)? as usize;
+        let module = (*strings.get(mod_id)?).to_owned();
+        let origin = match take(&mut cur, 1)?[0] {
+            0 => crate::artifact::Origin::Built,
+            1 => crate::artifact::Origin::StandIn,
+            2 => crate::artifact::Origin::Bootstrap,
+            _ => return None,
+        };
+        let base: Hash = take(&mut cur, 32)?.try_into().ok()?;
+        let n_direct = read_u32(&mut cur)? as usize;
+        let direct_raw = take(&mut cur, n_direct.checked_mul(5)?)?;
+        let mut direct = Vec::with_capacity(n_direct);
+        for chunk in direct_raw.chunks_exact(5) {
+            let dep_id = u32::from_le_bytes(chunk[..4].try_into().unwrap()) as usize;
+            let flags = chunk[4];
+            if flags & !7 != 0 {
+                return None;
+            }
+            direct.push(crate::artifact::DirectImport {
+                module: (*strings.get(dep_id)?).to_owned(),
+                public: flags & 1 != 0,
+                all: flags & 2 != 0,
+                meta: flags & 4 != 0,
+            });
+        }
+        let directory = crate::artifact::Directory::decode_flat(&mut cur)?;
+        modules.push(SetIndexEntry {
+            hash,
+            header: Header { module, origin, base, direct },
+            directory,
+        });
+    }
+    if !cur.is_empty() {
+        return None;
+    }
+    Some(SetIndex { version, toolchain: tc, manifest_hash: mh, modules })
+}
+
 fn try_read_set_index(path: &Path, toolchain: &Hash, manifest_hash: &Hash, expected_len: usize) -> Option<SetIndex> {
     let bytes = std::fs::read(path).ok()?;
-    let idx: SetIndex = bincode::deserialize(&bytes).ok()?;
-    if idx.version == SET_INDEX_VERSION
-        && idx.toolchain == *toolchain
-        && idx.manifest_hash == *manifest_hash
-        && idx.modules.len() == expected_len
-    {
-        Some(idx)
-    } else {
-        None
-    }
+    decode_set_index(&bytes, toolchain, manifest_hash, expected_len)
 }
 
 fn try_write_set_index(path: &Path, idx: &SetIndex) -> bool {
-    let Ok(bytes) = bincode::serialize(idx) else { return false };
+    let bytes = encode_set_index(idx);
     crate::cli::write_atomic(path, &bytes).is_ok()
 }
 
@@ -337,6 +456,20 @@ pub(crate) fn publish_complete_dir(staging: &Path, dir: &Path, is_complete: impl
 /// While present, the next uncontended update runs a full `artifacts/` directory sweep and removes this marker.
 const UNPRUNED_MARKER: &str = ".unpruned";
 
+/// Canonical `imports.txt` flag string for an import edge (`p` public, `a` import all, `m` meta).
+pub(crate) const fn import_flags_str(public: bool, all: bool, meta: bool) -> &'static str {
+    match (public, all, meta) {
+        (false, false, false) => "",
+        (true, false, false) => "p",
+        (false, true, false) => "a",
+        (true, true, false) => "pa",
+        (false, false, true) => "m",
+        (true, false, true) => "pm",
+        (false, true, true) => "am",
+        (true, true, true) => "pam",
+    }
+}
+
 impl DependencySet {
     /// Whether `dir` holds a complete dependency set for this binary's artifact format: its `format` file matches
     /// the current toolchain, and its manifest, header, builtin parser state, and artifact directory are all present.
@@ -362,7 +495,7 @@ impl DependencySet {
         // `lossy-modules.txt`) is read consistently and any artifacts named by `modules.txt` remain unpruned while
         // `reader_lease` lives.
         let reader_lease = acquire_reader_lease(dir);
-        let (format, manifest, layers, raw_lossy, cached_idx) = {
+        let (format, manifest, manifest_hash, layers, raw_lossy, cached_idx) = {
             let _update_guard = lock_update(dir, false);
             let format = std::fs::read_to_string(dir.join("format")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("format").display()));
             let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
@@ -378,12 +511,11 @@ impl DependencySet {
             } else {
                 None
             };
-            (format, manifest, layers, raw_lossy, cached_idx)
+            (format, manifest, manifest_hash, layers, raw_lossy, cached_idx)
         };
         let toolchain = crate::artifact::toolchain();
         let ours = crate::artifact::hex(&toolchain);
         assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
-        let manifest_hash = *blake3::hash(manifest.as_bytes()).as_bytes();
         let store = dir.join("artifacts");
         let lines: Vec<&str> = manifest.lines().collect();
         if let Some(idx) = cached_idx {
@@ -427,7 +559,9 @@ impl DependencySet {
 
     /// The set's modules that the stock export `export` lists (its `modules.txt`): a project's pinned export is the
     /// project's import closure, so a build of the project loads its own dependencies of a set that several projects
-    /// share. They are closed under imports.
+    /// share. They are closed under imports. The result has no layers, as a published project set has none: a set
+    /// `leap build` wrote over the toolchain's (a workspace's baseline set) loses the toolchain modules the export does
+    /// not list, so its layers would no longer count its modules.
     pub fn within(self, export: &Path) -> DependencySet {
         let listed = std::fs::read_to_string(export.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", export.join("modules.txt").display()));
         let listed: rustc_hash::FxHashSet<&str> = listed.lines().collect();
@@ -438,7 +572,6 @@ impl DependencySet {
                 panic!("{}: {} imports {}, which {} does not list", self.dir.display(), m.header.module, d.module, export.display());
             }
         }
-        assert!(self.layers.is_none(), "{}: a probe's set is a toolchain's", self.dir.display());
         let lossy_modules = self.lossy_modules.into_iter().filter(|m| kept.contains(m.as_str())).collect();
         DependencySet { dir: self.dir, modules, layers: None, lossy_modules, reader_lease: self.reader_lease }
     }
@@ -552,13 +685,12 @@ impl DependencySet {
     }
 
     /// Each module's imports, as build-order indices with `imports.txt`'s flags: its header's direct imports.
-    pub fn imports(&self) -> Vec<Vec<(usize, String)>> {
+    pub fn imports(&self) -> Vec<Vec<(usize, &'static str)>> {
         let index: rustc_hash::FxHashMap<&str, usize> = self.names().enumerate().map(|(k, n)| (n, k)).collect();
         self.modules.iter().enumerate().map(|(k, a)| a.header.direct.iter().map(|d| {
             let j = *index.get(d.module.as_str()).unwrap_or_else(|| panic!("{} imports {}, which its dependency set lacks", a.header.module, d.module));
             assert!(j < k, "{} imports {}, which comes later in its dependency set", a.header.module, d.module);
-            let flags = [(d.public, 'p'), (d.all, 'a'), (d.meta, 'm')].into_iter().filter(|(on, _)| *on).map(|(_, c)| c).collect();
-            (j, flags)
+            (j, import_flags_str(d.public, d.all, d.meta))
         }).collect()).collect()
     }
 
@@ -1002,22 +1134,38 @@ impl DependencySet {
         let Ok(head_bytes) = std::fs::read(head) else { return false };
 
         let mut base_names = rustc_hash::FxHashSet::default();
-        let mut base_first_hash: Option<Hash> = None;
-        let mut base_last_hash: Option<Hash> = None;
+        let mut base_first_hex: Option<&str> = None;
+        let mut base_last_hex: Option<&str> = None;
         let mut base_len = 0usize;
         for line in base_manifest.lines() {
             if line.is_empty() {
                 continue;
             }
             let Some((name, hex_hash)) = line.split_once(' ') else { return false };
-            let Ok(hash) = crate::artifact::of_hex(hex_hash) else { return false };
-            if base_first_hash.is_none() {
-                base_first_hash = Some(hash);
+            if hex_hash.len() != 64 {
+                return false;
             }
-            base_last_hash = Some(hash);
+            if base_first_hex.is_none() {
+                base_first_hex = Some(hex_hash);
+            }
+            base_last_hex = Some(hex_hash);
             base_names.insert(name);
             base_len += 1;
         }
+        let base_first_hash = match base_first_hex {
+            Some(h) => {
+                let Ok(hash) = crate::artifact::of_hex(h) else { return false };
+                Some(hash)
+            }
+            None => None,
+        };
+        let base_last_hash = match base_last_hex {
+            Some(h) => {
+                let Ok(hash) = crate::artifact::of_hex(h) else { return false };
+                Some(hash)
+            }
+            None => None,
+        };
         let base_toolchain = base_layers.map_or(base_len, |l| l.toolchain);
         if base_toolchain > base_len {
             return false;
@@ -1449,6 +1597,8 @@ impl WsSetMeta {
     }
 }
 
+const SET_DATA_BIN_MAGIC: &[u8; 8] = b"LSDT0001";
+
 /// The part of a set module's data ([`ModuleData`]) a build reads at startup: its auxiliary renaming, its recursion
 /// metadata and whether it is a module of the module system. The rest of its JSON is skipped, not built.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1466,6 +1616,112 @@ struct SetVisibility {
 impl SetModuleData {
     pub(crate) fn is_module(&self) -> bool {
         self.visibility.module
+    }
+
+    /// Encode a slice of [`SetModuleData`] in the sparse binary sidecar format (`LSDT0001`): 1 byte per
+    /// module for `(is_module, recursion_kind)` plus sparse JSON payloads only for non-empty `renames` and
+    /// non-trivial `recursion`, avoiding thousands of per-module JSON DOM allocations on warm builds.
+    pub(crate) fn encode_bin(data: &[Self]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(16 + data.len());
+        out.extend_from_slice(SET_DATA_BIN_MAGIC);
+        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        let mut sparse_renames: Vec<(u32, Vec<u8>)> = Vec::new();
+        let mut sparse_recursions: Vec<(u32, Vec<u8>)> = Vec::new();
+        for (i, d) in data.iter().enumerate() {
+            let rec_kind: u8 = if d.recursion.is_null() {
+                0
+            } else if d.recursion.as_object().is_some_and(|o| o.is_empty()) {
+                1
+            } else {
+                sparse_recursions.push((i as u32, serde_json::to_vec(&d.recursion).expect("serialize recursion")));
+                2
+            };
+            if !d.renames.is_empty() {
+                sparse_renames.push((i as u32, serde_json::to_vec(&d.renames).expect("serialize renames")));
+            }
+            out.push(u8::from(d.visibility.module) | (rec_kind << 1));
+        }
+        out.extend_from_slice(&(sparse_renames.len() as u32).to_le_bytes());
+        for (idx, payload) in sparse_renames {
+            out.extend_from_slice(&idx.to_le_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        out.extend_from_slice(&(sparse_recursions.len() as u32).to_le_bytes());
+        for (idx, payload) in sparse_recursions {
+            out.extend_from_slice(&idx.to_le_bytes());
+            out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+            out.extend_from_slice(&payload);
+        }
+        out
+    }
+
+    /// Decode a [`SET_DATA_BIN_MAGIC`] file back into `Vec<SetModuleData>`. Returns `None` on bad magic,
+    /// truncation, or invalid payload.
+    pub(crate) fn decode_bin(bytes: &[u8]) -> Option<Vec<Self>> {
+        let mut cur = bytes.strip_prefix(SET_DATA_BIN_MAGIC)?;
+        fn take<'a>(cur: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+            let (head, tail) = cur.split_at_checked(n)?;
+            *cur = tail;
+            Some(head)
+        }
+        fn read_u32(cur: &mut &[u8]) -> Option<u32> {
+            Some(u32::from_le_bytes(take(cur, 4)?.try_into().ok()?))
+        }
+        let count = read_u32(&mut cur)? as usize;
+        let flags = take(&mut cur, count)?;
+        let mut out = Vec::with_capacity(count);
+        let mut expected_recursions = 0usize;
+        for &b in flags {
+            let is_module = b & 1 != 0;
+            let rec_kind = b >> 1;
+            let recursion = match rec_kind {
+                0 => serde_json::Value::Null,
+                1 => serde_json::Value::Object(serde_json::Map::new()),
+                2 => {
+                    expected_recursions += 1;
+                    serde_json::Value::Null
+                }
+                _ => return None,
+            };
+            out.push(SetModuleData {
+                renames: Vec::new(),
+                recursion,
+                visibility: SetVisibility { module: is_module },
+            });
+        }
+        let n_renames = read_u32(&mut cur)? as usize;
+        for _ in 0..n_renames {
+            let idx = read_u32(&mut cur)? as usize;
+            let len = read_u32(&mut cur)? as usize;
+            let payload = take(&mut cur, len)?;
+            let slot = out.get_mut(idx)?;
+            slot.renames = crate::json::from_slice_deep(payload).ok()?;
+        }
+        let n_recursions = read_u32(&mut cur)? as usize;
+        if n_recursions != expected_recursions {
+            return None;
+        }
+        for _ in 0..n_recursions {
+            let idx = read_u32(&mut cur)? as usize;
+            let len = read_u32(&mut cur)? as usize;
+            let payload = take(&mut cur, len)?;
+            if (flags.get(idx).copied()? >> 1) != 2 {
+                return None;
+            }
+            let slot = out.get_mut(idx)?;
+            slot.recursion = crate::json::from_slice_deep(payload).ok()?;
+        }
+        if !cur.is_empty() {
+            return None;
+        }
+        Some(out)
+    }
+
+    /// Read a snapshot's binary module data file (`LSDT0001`).
+    pub(crate) fn read_bin(path: &Path) -> Result<Vec<Self>, String> {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::decode_bin(&bytes).ok_or_else(|| format!("{}: invalid set module data", path.display()))
     }
 }
 
@@ -1497,7 +1753,7 @@ mod tests {
         std::fs::write(dir.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).unwrap();
         std::fs::write(dir.join("modules.txt"), manifest).unwrap();
         std::fs::write(dir.join("head.jsonl"), "").unwrap();
-        std::fs::write(dir.join(super::BUILTIN_PARSER), "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(dir.join(super::BUILTIN_PARSER), "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         if let Some(core) = core { std::fs::write(dir.join("core-id"), format!("{core}\n")).unwrap(); }
     }
 
@@ -1538,7 +1794,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
 
         let base_dir = dir.join("base");
         empty(&head, &parse, &base_dir);
@@ -1550,7 +1806,7 @@ mod tests {
         std::fs::create_dir_all(target.join("artifacts")).unwrap();
         std::fs::write(target.join("modules.txt"), "").unwrap();
         std::fs::write(target.join("head.jsonl"), "").unwrap();
-        std::fs::write(target.join(BUILTIN_PARSER), "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(target.join(BUILTIN_PARSER), "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         assert!(!DependencySet::is_complete(&target), "set missing format must not be treated as complete");
 
         // Writing over an incomplete target replaces it cleanly and yields a loadable set.
@@ -1577,7 +1833,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -1635,7 +1891,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         empty(&head, &parse, &base_dir);
         let base = DependencySet::load(&base_dir);
@@ -1753,7 +2009,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let empty_dir = dir.join("empty");
         super::empty(&head, &parse, &empty_dir);
 
@@ -1824,7 +2080,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let empty_dir = dir.join("empty");
         empty(&head, &parse, &empty_dir);
         let empty_loaded = DependencySet::load(&empty_dir);
@@ -1887,6 +2143,50 @@ mod tests {
     }
 
     #[test]
+    fn set_data_bin_round_trip_and_invalid_rejection() {
+        use super::{SetModuleData, SetVisibility};
+        let dir = std::env::temp_dir().join(format!("leap-set-data-bin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let sample = vec![
+            SetModuleData {
+                renames: Vec::new(),
+                recursion: serde_json::Value::Null,
+                visibility: SetVisibility { module: true },
+            },
+            SetModuleData {
+                renames: vec![(serde_json::json!(["str", 0, "A", "old"]), serde_json::json!(["str", 0, "A", "new"]))],
+                recursion: serde_json::json!({}),
+                visibility: SetVisibility { module: false },
+            },
+            SetModuleData {
+                renames: Vec::new(),
+                recursion: serde_json::json!({"wf": ["Foo"]}),
+                visibility: SetVisibility { module: true },
+            },
+        ];
+
+        let path = dir.join("set-data.bin");
+        let encoded = SetModuleData::encode_bin(&sample);
+        std::fs::write(&path, &encoded).unwrap();
+        let decoded = SetModuleData::read_bin(&path).unwrap();
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), serde_json::to_value(&sample).unwrap());
+
+        // Bad magic, truncation, trailing bytes, and missing file are rejected.
+        assert!(SetModuleData::decode_bin(b"BADMAGIC").is_none());
+        assert!(SetModuleData::decode_bin(&encoded[..encoded.len() - 1]).is_none());
+        let mut trailing = encoded.clone();
+        trailing.push(0);
+        assert!(SetModuleData::decode_bin(&trailing).is_none());
+        std::fs::write(&path, b"LSDT0001\xff\xff").unwrap();
+        assert!(SetModuleData::read_bin(&path).is_err());
+        assert!(SetModuleData::read_bin(&dir.join("missing.bin")).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn try_update_incremental_carries_forward_and_prunes_after_reader_release() {
         use std::os::unix::fs::MetadataExt;
         use super::*;
@@ -1896,7 +2196,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let store = dir.join("store");
         std::fs::create_dir_all(&store).unwrap();
 
@@ -2045,6 +2345,111 @@ mod tests {
         assert!(after_drop.modules.iter().any(|m| m.header.module == "Ws.A" && m.hash == ws_a2));
         assert!(!after_drop.modules.iter().any(|m| m.header.module == "Ws.B"));
         assert!(!crate::artifact::path(&set_dir.join("artifacts"), &ws_b4).exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_index_flat_codec_round_trips_and_rejects_corrupt() {
+        use super::*;
+        let dir = std::env::temp_dir().join(format!("leap-set-index-flat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = dir.join("store");
+        std::fs::create_dir_all(&store).unwrap();
+        let tc = [0x11u8; 32];
+        let mh = [0x22u8; 32];
+        let h1 = Header {
+            module: "Init.Core".into(),
+            origin: crate::artifact::Origin::Bootstrap,
+            base: [0x44u8; 32],
+            direct: vec![],
+        };
+        let hash1 = crate::artifact::store(&store, &h1, &[], &[(Section::Constants, b"c1")]).unwrap();
+        let (_, dir1) = crate::artifact::Artifact::header(&crate::artifact::path(&store, &hash1), &hash1).unwrap();
+
+        let h2 = Header {
+            module: "App.Main".into(),
+            origin: crate::artifact::Origin::StandIn,
+            base: [0x77u8; 32],
+            direct: vec![
+                crate::artifact::DirectImport {
+                    module: "Init.Core".into(),
+                    public: true,
+                    all: false,
+                    meta: true,
+                },
+                crate::artifact::DirectImport {
+                    module: "Init.Prelude".into(),
+                    public: false,
+                    all: true,
+                    meta: false,
+                },
+            ],
+        };
+        let hash2 = crate::artifact::store(
+            &store,
+            &h2,
+            &[],
+            &[(Section::Entries, b"e2"), (Section::ColdEntries, b"cold2")],
+        )
+        .unwrap();
+        let (_, dir2) = crate::artifact::Artifact::header(&crate::artifact::path(&store, &hash2), &hash2).unwrap();
+
+        let idx = SetIndex {
+            version: SET_INDEX_VERSION,
+            toolchain: tc,
+            manifest_hash: mh,
+            modules: vec![
+                SetIndexEntry { hash: hash1, header: h1, directory: dir1 },
+                SetIndexEntry { hash: hash2, header: h2, directory: dir2 },
+            ],
+        };
+        let bytes = encode_set_index(&idx);
+        let path = dir.join("set-index.bin");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(set_index_header_matches(&path, &tc, &mh, 2));
+        assert!(!set_index_header_matches(&path, &tc, &mh, 3));
+        assert!(!set_index_header_matches(&path, &[0u8; 32], &mh, 2));
+
+        let decoded = decode_set_index(&bytes, &tc, &mh, 2).expect("round-trip decode");
+        assert_eq!(decoded.version, idx.version);
+        assert_eq!(decoded.toolchain, idx.toolchain);
+        assert_eq!(decoded.manifest_hash, idx.manifest_hash);
+        assert_eq!(decoded.modules.len(), idx.modules.len());
+        for (a, b) in decoded.modules.iter().zip(&idx.modules) {
+            assert_eq!(a.hash, b.hash);
+            assert_eq!(a.header, b.header);
+            for sec in [Section::Constants, Section::Entries, Section::ColdEntries] {
+                assert_eq!(a.directory.place(sec).ok(), b.directory.place(sec).ok());
+            }
+        }
+
+        // Reject wrong version, trailing bytes, truncation, invalid origin, and unknown direct-import flags.
+        let mut bad_ver = bytes.clone();
+        bad_ver[0..4].copy_from_slice(&1u32.to_le_bytes());
+        assert!(decode_set_index(&bad_ver, &tc, &mh, 2).is_none());
+        let mut trailing = bytes.clone();
+        trailing.push(0);
+        assert!(decode_set_index(&trailing, &tc, &mh, 2).is_none());
+        assert!(decode_set_index(&bytes[..bytes.len() - 1], &tc, &mh, 2).is_none());
+        assert!(decode_set_index(&bytes[..40], &tc, &mh, 2).is_none());
+
+        let n_strings = u32::from_le_bytes(bytes[76..80].try_into().unwrap()) as usize;
+        let blob_len = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+        let entries_start = 84 + blob_len + n_strings * 4;
+        let origin0_off = entries_start + 32 + 4;
+        assert_eq!(bytes[origin0_off], crate::artifact::Origin::Bootstrap as u8);
+        let mut bad_origin = bytes.clone();
+        bad_origin[origin0_off] = 3;
+        assert!(decode_set_index(&bad_origin, &tc, &mh, 2).is_none());
+
+        // Entry 0: hash(32) + mod_id(4) + origin(1) + base(32) + n_direct(4) + dir1(17 + 1*49).
+        let entry1_start = entries_start + 32 + 4 + 1 + 32 + 4 + 17 + 49;
+        let flag0_off = entry1_start + 32 + 4 + 1 + 32 + 4 + 4;
+        assert_eq!(bytes[flag0_off], 1 | 4); // public | meta
+        let mut bad_flags = bytes.clone();
+        bad_flags[flag0_off] = 8;
+        assert!(decode_set_index(&bad_flags, &tc, &mh, 2).is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

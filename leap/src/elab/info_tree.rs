@@ -157,6 +157,8 @@ pub struct State {
     pub assignment: InfoAssignment,
     /// The proof trees of the asynchronous theorems whose holes the frozen trees have, filled once read.
     pub lazy: Vec<LazyBody>,
+    /// Reserved by the command that split this tree at a theorem signature.
+    pub(super) proof_epoch: Option<usize>,
     pub trees: Vec<Tree>,
     /// The trees of the enclosing nodes being recorded, set aside for their children's.
     pub frames: Vec<Vec<Tree>>,
@@ -167,7 +169,7 @@ pub struct State {
 
 impl Default for State {
     fn default() -> Self {
-        State { enabled: true, assignment: Default::default(), lazy: Vec::new(), trees: Vec::new(), frames: Vec::new(), tactic_elaborator: None }
+        State { enabled: true, assignment: Default::default(), lazy: Vec::new(), proof_epoch: None, trees: Vec::new(), frames: Vec::new(), tactic_elaborator: None }
     }
 }
 

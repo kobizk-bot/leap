@@ -363,14 +363,21 @@ impl<C: Core> Elab<C> {
         if let Some(n) = self.cached_aux_lemma(&lparams, ty, private, defeq) {
             return Ok(n);
         }
-        // A fresh name generator for `decl` (the attribute's, not the elaboration's), past the names already taken.
-        let name = self.with_aux_name_base(Name::ANON, |me| me.with_aux_name_base(decl, |me| me.mk_aux_decl_name("_simp")));
+        // `applyAttributesCore` shares one generator across the attributes. An earlier
+        // handler can fork it by adding a declaration even if it made no simp lemmas.
+        let name = self.with_aux_name_base(decl, |me| {
+            let name = me.mk_aux_decl_name("_simp");
+            me.fork_on_add(super::decl::AuxKind::ExposedThm, false);
+            name
+        });
         let value = self.m.instantiate_mvars(value);
         let value = crate::env::strip_unexported_mdata(self.m.st(), value);
         self.install_const(Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false }, crate::modules::Exported::AsIs)?;
         let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
-        self.module_aux_lemmas.push(super::AuxLemma { name, ty, private, defeq });
+        // The module cache outlives the declaration that created the type.
+        let key = self.m.env_get(name).expect("installed auxiliary").ty;
+        self.module_aux_lemmas.push(super::AuxLemma { name, ty: key, private, defeq });
         let lparams = self.m.find(name).expect("the auxiliary lemma just added").lparams.clone();
         self.share_aux_lemma(name, &lparams, ty, private, defeq);
         if defeq {

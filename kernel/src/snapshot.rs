@@ -9,7 +9,10 @@ use crate::{
     flat::{self, Image, *},
     parse::{
         Input,
-        artifact::{Digest, decode_bootstrap_registry, encode_bootstrap_registry},
+        artifact::{
+            Digest, decode_bootstrap_registry, encode_bootstrap_registry_head,
+            stream_bootstrap_modules,
+        },
     },
     storage::{PageRecord, StableHash, table},
     term::{Univ, level_record},
@@ -46,11 +49,17 @@ pub fn path(export: &Path) -> PathBuf {
 }
 
 /// Encode `input` into a fresh temporary file beside `destination`, synced to disk and not yet renamed into place.
-fn write_staged(destination: &Path, input: &Input, bootstrap: &[u8], source: (u64, u64)) -> io::Result<Staged> {
+fn write_staged(
+    destination: &Path,
+    input: &Input,
+    bootstrap: &[u8],
+    sections: &[(u32, Digest)],
+    source: (u64, u64),
+) -> io::Result<Staged> {
     let (staged, file) = Staged::create(destination)?;
     #[cfg(test)]
     tests::on_staged_created();
-    let file = match encode(input, bootstrap, source, BufWriter::with_capacity(1 << 22, file)) {
+    let file = match encode(input, bootstrap, sections, source, BufWriter::with_capacity(1 << 22, file)) {
         Ok(writer) => match writer.into_inner() {
             Ok(file) => file,
             Err(error) => return Err(staged.discard(error.into_error())),
@@ -128,12 +137,12 @@ pub fn write_bootstrap(
     toolchain: Digest,
 ) -> io::Result<()> {
     input.ensure_quiescent()?;
-    let registry = match encode_bootstrap_registry(input, sections, toolchain) {
+    let registry = match encode_bootstrap_registry_head(input, sections, toolchain) {
         Ok(registry) => registry,
         Err(error) => return Err(thaw::refused(&error.to_string())),
     };
     let guard = STAGING_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    let result = match write_staged(destination, input, &registry, BOOTSTRAP_SOURCE) {
+    let result = match write_staged(destination, input, &registry, sections, BOOTSTRAP_SOURCE) {
         Ok(staged) => staged.rename(destination),
         Err(error) => Err(error),
     };

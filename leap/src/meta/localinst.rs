@@ -5,7 +5,7 @@ use crate::expr::E;
 use crate::info::{Info, InstanceScope, InstanceScopeAction, InstanceScopeEvent, InstanceViewChange};
 use crate::name::Name;
 use rustc_hash::FxHashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 type ScopedRegistrations = im::HashMap<Name, im::Vector<u32>, rustc_hash::FxBuildHasher>;
 type InstanceOrder = (bool, u32, u32);
@@ -44,7 +44,7 @@ pub struct LocalInsts {
     /// The keys and class of a constant as an instance, `None` when its type is not a class.
     keys: FxHashMap<Name, Option<(Vec<Key>, Name)>>,
     /// Cached result of the leading `Open`-only prefix of `scope`, shared across snapshots of the same module view.
-    open_prefix: Rc<std::cell::RefCell<Option<OpenPrefixCache>>>,
+    open_prefix: Arc<std::sync::Mutex<Option<OpenPrefixCache>>>,
     /// Per-class hash of instance activations/erasures since import (Lean 4.37's `Instances.classChanges`),
     /// so adding, erasing, or opening/closing scoped instances of one class leaves cached searches that never
     /// consulted that class valid, and toggling a scope back restores the same signature.
@@ -104,10 +104,10 @@ impl Meta {
         }).collect()
     }
 
-    pub(crate) fn enter_instance_view_change(&mut self, change: Rc<InstanceViewChange>) {
+    pub(crate) fn enter_instance_view_change(&mut self, change: Arc<InstanceViewChange>) {
         self.promote_simp_only();
         let mut scope = self.local.scope.clone();
-        Rc::make_mut(&mut scope).push(InstanceScopeEvent {
+        Arc::make_mut(&mut scope).push(InstanceScopeEvent {
             after: self.info.instance_record_count(),
             action: InstanceScopeAction::View(change.clone()),
         });
@@ -126,7 +126,7 @@ impl Meta {
         let effects = active.iter().copied().map(InstanceScopeAction::Open)
             .chain(local.iter().map(|&(name, prio)| InstanceScopeAction::Local(name, prio.into())))
             .chain(erased.iter().copied().map(InstanceScopeAction::Erase));
-        let scope = Rc::new(effects.map(|action| InstanceScopeEvent { after, action }).collect());
+        let scope = Arc::new(effects.map(|action| InstanceScopeEvent { after, action }).collect());
         self.set_instance_scope(&scope);
     }
 
@@ -202,7 +202,7 @@ impl Meta {
         let imports_nodes = self.local.imports.node_count();
         let mut start = 0;
         if prefix_len > 0 {
-            let hit = self.local.open_prefix.borrow().as_ref().and_then(|c| {
+            let hit = self.local.open_prefix.lock().unwrap().as_ref().and_then(|c| {
                 let same = c.imported_records == self.local.imported_records
                     && c.imports_nodes == imports_nodes
                     && c.scoped.ptr_eq(&self.local.scoped_imports)
@@ -251,7 +251,7 @@ impl Meta {
                         }
                     }
                 }
-                *self.local.open_prefix.borrow_mut() = Some(OpenPrefixCache {
+                *self.local.open_prefix.lock().unwrap() = Some(OpenPrefixCache {
                     opens,
                     imported_records: self.local.imported_records,
                     imports_nodes,
@@ -422,7 +422,7 @@ impl Meta {
     fn allocate_instance(&mut self, name: Name, class: Name, prio: crate::record::InstancePriority, order: Vec<u32>) -> u32 {
         let index = self.info.instances.len() as u32;
         self.info.instances.push(crate::info::InstEntry {
-            name, class, prio, synth_order: Rc::new(order), scope: None, module: crate::info::ALWAYS,
+            name, class, prio, synth_order: Arc::new(order), scope: None, module: crate::info::ALWAYS,
         });
         self.push_instance_lparams(name);
         self.local.local_count += 1;
@@ -734,7 +734,7 @@ mod tests {
             keys: vec!["const:Class:0".into()],
             values: vec![(second, 1000.into(), vec![]), (first, 1000.into(), vec![])],
         };
-        m.enter_instance_view_change(Rc::new(InstanceViewChange {
+        m.enter_instance_view_change(Arc::new(InstanceViewChange {
             leaves: vec![leaf], opened: vec![], closed: vec![], erased: vec![], restored: vec![],
         }));
         assert_eq!(chosen(&mut m, ty), Some(first));
@@ -762,7 +762,7 @@ mod tests {
         m.initialize_instance_view();
         let local = m.n("localInst");
         m.env.push(Const { name: local, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
-        m.set_instance_scope(&Rc::new(vec![InstanceScopeEvent {
+        m.set_instance_scope(&Arc::new(vec![InstanceScopeEvent {
             after: m.info.instance_record_count(),
             action: InstanceScopeAction::Local(local, 1000.into()),
         }]));
@@ -790,7 +790,7 @@ mod tests {
         let k_empty = m.xkey(ty, &[], true).unwrap();
         m.xcache_put(k_empty, &Some(crate::meta::synth::Cached { expr: scoped_expr, num_mvars: 0, lparams: vec![] }));
         let before = m.local.scope.clone();
-        let with_local = Rc::new(vec![InstanceScopeEvent {
+        let with_local = Arc::new(vec![InstanceScopeEvent {
             after: m.info.instance_record_count(),
             action: InstanceScopeAction::Local(local, 10.into()),
         }]);
@@ -804,11 +804,11 @@ mod tests {
 
         // `[Open(ns), Local(local, 1000)]` and `[Local(local, 1000), Open(ns)]` differ in priority tie-break order.
         let after = m.info.instance_record_count();
-        let open_then_local = Rc::new(vec![
+        let open_then_local = Arc::new(vec![
             InstanceScopeEvent { after, action: InstanceScopeAction::Open(ns) },
             InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000.into()) },
         ]);
-        let local_then_open = Rc::new(vec![
+        let local_then_open = Arc::new(vec![
             InstanceScopeEvent { after, action: InstanceScopeAction::Local(local, 1000.into()) },
             InstanceScopeEvent { after, action: InstanceScopeAction::Open(ns) },
         ]);
@@ -825,14 +825,15 @@ mod tests {
 pub(crate) struct LightSaved {
     pub(crate) simp: Option<crate::info::SimpSaved>,
     pub(crate) red: Option<(crate::info::Reducibility, u64, smallvec::SmallVec<[(Name, crate::info::Red); 4]>, u64)>,
-    pub(crate) hints: Option<Option<Rc<super::unification_hint::Overlay>>>,
+    pub(crate) hints: Option<Option<Arc<super::unification_hint::Overlay>>>,
+    pub(crate) xcache: Option<super::xcache::XCache>,
 }
 
 /// State of an active top-level lightweight overlay: saved deltas until a non-overlay mutation promotes it to a
 /// full pre-overlay snapshot.
 pub(crate) enum SimpOnlyOverlay {
     Saved(LightSaved),
-    Promoted(EntriesSnapshot, Option<Rc<super::unification_hint::Overlay>>, smallvec::SmallVec<[(Name, crate::info::Red); 4]>, u64),
+    Promoted(EntriesSnapshot, Option<Arc<super::unification_hint::Overlay>>, smallvec::SmallVec<[(Name, crate::info::Red); 4]>, u64, Option<super::xcache::XCache>),
 }
 
 /// The engine's environment entries `Meta::save_entries` saved: its records' effects on `Info` and the instance
@@ -890,7 +891,7 @@ impl Meta {
         if let Some(hints) = &mut saved.hints {
             std::mem::swap(&mut self.hint_overlay, hints);
         }
-        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints, promoted_red_changes, promoted_red_hash));
+        self.simp_only_overlay = Some(SimpOnlyOverlay::Promoted(full, hints, promoted_red_changes, promoted_red_hash, saved.xcache));
     }
 
     /// Save the environment's entries, before records that last only until `restore_entries`.
@@ -918,7 +919,7 @@ impl Meta {
             && self.synth.view == saved.view
             && self.local.base == saved.local.base
             && self.local.local_count == saved.local.local_count
-            && Rc::ptr_eq(&self.local.scope, &saved.local.scope)
+            && Arc::ptr_eq(&self.local.scope, &saved.local.scope)
             && self.active_ns == saved.active
             && self.local_insts == saved.local_insts
             && self.erased_insts == saved.erased;

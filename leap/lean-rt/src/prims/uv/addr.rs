@@ -111,6 +111,7 @@ crate::prim! {
     /// `Std.Net.interfaceAddresses`: `InterfaceAddress` { name, physicalAddress, address, netmask; isInternal } of
     /// every IPv4 and IPv6 address.
     pub(crate) fn interface_addresses(rt, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let Ok(addresses) = ffi::interface_addresses() else {
             return invalid_argument("failed to get interface addresses");
         };

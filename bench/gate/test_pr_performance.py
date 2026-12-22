@@ -49,11 +49,11 @@ class Comparison(unittest.TestCase):
     def test_summary_names_each_regression(self):
         baseline = dict(wall=500, memory=200 * MIB)
         row = dict(base=dict(edit=baseline, warm=baseline),
-                   merge=dict(edit=dict(baseline, wall=750), warm=dict(baseline, memory=250 * MIB)))
+                   merge=dict(edit=dict(baseline, wall=750, memory=250 * MIB), warm=baseline))
         summary, errors = report([row] * 4, "abc", "def")
         self.assertEqual(len(errors), 2)
         self.assertIn("edit wall grew from 500.0 to 750.0 ms", errors[0])
-        self.assertIn("warm memory grew from 200.0 to 250.0 MiB", errors[1])
+        self.assertIn("edit memory grew from 200.0 to 250.0 MiB", errors[1])
         self.assertIn("4/4 | Regression", summary)
         self.assertIn("0/4 | Pass", summary)
 
@@ -101,14 +101,36 @@ class Steadiness(unittest.TestCase):
         self.assertEqual(status["state"], "failure")
         self.assertIn("edit wall", status["description"])
 
+    def test_the_status_names_only_changes_beyond_noise(self):
+        # #362: warm wall 25 -> 32 ms, +29% but under the 50 ms floor; #359: one slow pair.
+        samples = rows([700] * 4)
+        for r, wall in zip(samples, (25, 32, 33, 31)):
+            r["base"]["warm"]["wall"], r["merge"]["warm"]["wall"] = 25, wall
+        samples[0]["merge"]["edit"]["wall"] = 900
+        self.assertEqual(self.judged(samples), {"state": "success", "description": "Smoke passed · no change beyond noise"})
+        faster = rows([900, 910, 905, 895], [700, 710, 690, 705])
+        self.assertEqual(self.judged(faster)["description"], "Smoke passed · edit wall -22.2%")
+        slower = rows([700, 710, 690, 705], [900, 910, 905, 895])
+        self.assertEqual(self.judged(slower)["description"], "Smoke passed · edit wall +28.5%")
+
+    def test_the_warm_builds_memory_is_reported_not_judged(self):
+        # #379's queue run: the base arm's warm build at 66.8 MiB once, then 48.5; the merge's at 66.5.
+        samples = rows([700] * 4)
+        for r, base in zip(samples, (66.8, 48.5, 48.5, 48.4)):
+            r["base"]["warm"]["memory"], r["merge"]["warm"]["memory"] = base * MIB, 66.5 * MIB
+        self.assertEqual(self.judged(samples), {"state": "success", "description": "Smoke passed · no change beyond noise"})
+        summary, errors = report(samples, "abc", "def")
+        self.assertEqual(errors, [])
+        self.assertIn("| Not judged", summary)
+
     def test_a_failed_smoke_fails(self):
         self.assertEqual(self.judged(rows([700] * 4), smoke=False)["state"], "failure")
 
     def test_a_suspect_replaces_the_whole_first_set(self):
-        # A steady edit regression next to a suspect warm memory one: the second, clean set alone is judged.
+        # A steady edit regression next to a suspect edit memory one: the second, clean set alone is judged.
         first = rows([700, 710, 690, 705], [900, 910, 905, 895])
         for r, memory in zip(first, (260, 260, 260, 400)):
-            r["merge"]["warm"]["memory"] = memory * MIB
+            r["merge"]["edit"]["memory"] = memory * MIB
         second = rows([700] * 4)
         calls = []
         def rounds(tmp, trees, start, count):

@@ -6983,7 +6983,7 @@ mod tests {
         let layout = Layout {
             deps: 0, dep_end: 0,
             names: ["Public", "Private", "Client", "Other"].map(String::from).to_vec(),
-            imports: vec![vec![], vec![], vec![(1, "a".into()), (0, String::new())], vec![]],
+            imports: vec![vec![], vec![], vec![(1, "a"), (0, "")], vec![]],
             stock: vec![0; 4], files: vec![PathBuf::new(); 4], module: vec![true; 4],
             unbuildable: Default::default(), sourceless: vec![false; 4], oleans: vec![None; 4],
         };
@@ -7019,7 +7019,7 @@ mod tests {
             deps: 1,
             dep_end: 3,
             names: ["Base", "DepA", "DepB", "WsA", "WsB"].map(String::from).to_vec(),
-            imports: vec![vec![], vec![(0, String::new())], vec![(1, String::new())], vec![(0, String::new())], vec![(3, String::new())]],
+            imports: vec![vec![], vec![(0, "")], vec![(1, "")], vec![(0, "")], vec![(3, "")]],
             stock: vec![0; 5],
             files: vec![PathBuf::new(); 5],
             module: vec![false; 5],
@@ -7346,7 +7346,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("leap-withdraw-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let n = 2;
-        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, String::new())]],
+        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, "")]],
             stock: vec![usize::MAX; n], files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0,
             unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n], dep_end: 0 };
         let builder = Stripe::lane(dir.clone(), 0, 2);
@@ -7375,10 +7375,10 @@ mod tests {
         let imports = vec![
             vec![],
             vec![],
-            vec![(0, String::new())],
+            vec![(0, "")],
             vec![],
             vec![],
-            vec![(4, String::new())],
+            vec![(4, "")],
             vec![],
         ];
         let n = names.len();
@@ -7558,11 +7558,11 @@ mod tests {
             .collect();
         let imports = vec![
             vec![],
-            vec![(0, String::new())],
-            vec![(1, String::new())],
-            vec![(2, String::new())],
-            vec![(1, String::new())],
-            vec![(4, String::new())],
+            vec![(0, "")],
+            vec![(1, "")],
+            vec![(2, "")],
+            vec![(1, "")],
+            vec![(4, "")],
         ];
         let n = names.len();
         let layout = Layout {
@@ -7631,10 +7631,10 @@ mod tests {
         let imports = vec![
             vec![],
             vec![],
-            vec![(0, "p".to_string())],
-            vec![(2, "p".to_string()), (1, "p".to_string())],
-            vec![(1, "p".to_string())],
-            vec![(3, "p".to_string())],
+            vec![(0, "p")],
+            vec![(2, "p"), (1, "p")],
+            vec![(1, "p")],
+            vec![(3, "p")],
         ];
         let n = names.len();
         let layout = Layout {
@@ -7892,10 +7892,10 @@ mod tests {
         let mut imports = vec![vec![], vec![]];
         for i in 0..n_shared {
             names.push(format!("Shared{i}"));
-            imports.push(if i == 0 { vec![(0, String::new())] } else { vec![(2 + i - 1, String::new())] });
+            imports.push(if i == 0 { vec![(0, "")] } else { vec![(2 + i - 1, "")] });
         }
         names.push("SiblingTarget".into());
-        imports.push(vec![(2 + n_shared - 1, String::new())]);
+        imports.push(vec![(2 + n_shared - 1, "")]);
         let n = names.len();
         let layout = Layout {
             deps: 2,
@@ -8088,7 +8088,7 @@ mod tests {
         let n = 2;
         let layout = Layout {
             names: (0..n).map(|k| format!("M{k}")).collect(),
-            imports: vec![Vec::new(), vec![(0, String::new())]],
+            imports: vec![Vec::new(), vec![(0, "")]],
             stock: vec![usize::MAX; n],
             files: vec![PathBuf::new(); n],
             module: vec![false; n],
@@ -8744,7 +8744,7 @@ mod stand_in_validation_tests {
             deps: 0,
             dep_end: 0,
             names: ["A", "B", "C"].map(String::from).to_vec(),
-            imports: vec![vec![], vec![(0, "p".into())], vec![(1, "p".into())]],
+            imports: vec![vec![], vec![(0, "p")], vec![(1, "p")]],
             stock: vec![0; 3],
             files: vec![file_a.clone(), file_b.clone(), file_c.clone()],
             module: vec![true; 3],
@@ -8870,7 +8870,7 @@ mod stand_in_validation_tests {
             deps: 0,
             dep_end: 0,
             names: ["A", "B"].map(String::from).to_vec(),
-            imports: vec![vec![], vec![(0, "p".into())]],
+            imports: vec![vec![], vec![(0, "p")]],
             stock: vec![0; 2],
             files: vec![file_a.clone(), file_b.clone()],
             module: vec![false; 2],
@@ -8963,13 +8963,13 @@ mod stand_in_validation_tests {
             names: ["A", "B", "F", "G", "Z", "MixedAbsent", "W", "MixedWithdrawn"].map(String::from).to_vec(),
             imports: vec![
                 vec![],
-                vec![(0, "p".into())],
+                vec![(0, "p")],
                 vec![],
-                vec![(2, "p".into())],
+                vec![(2, "p")],
                 vec![],
-                vec![(4, "p".into()), (2, "p".into())], // imports [Z (absent), F (failed)] -> canonical visits F before Z
+                vec![(4, "p"), (2, "p")], // imports [Z (absent), F (failed)] -> canonical visits F before Z
                 vec![],
-                vec![(6, "p".into()), (2, "p".into())], // imports [W (withdrawn), F (failed)] -> canonical visits F before W
+                vec![(6, "p"), (2, "p")], // imports [W (withdrawn), F (failed)] -> canonical visits F before W
             ],
             stock: vec![0; 8],
             files: vec![PathBuf::new(); 8],
@@ -9170,15 +9170,15 @@ mod stand_in_validation_tests {
         //   6 = TransitiveImporter (cached hit importing 5)
         //   7 = StandInOnStandIn (cached hit with olean=true importing 4)
         let deps = 2;
-        let imports: Vec<Vec<(usize, String)>> = vec![
+        let imports: Vec<Vec<(usize, &'static str)>> = vec![
             vec![],
             vec![],
-            vec![(0, String::new())],
-            vec![(1, String::new())],
-            vec![(0, String::new())],
-            vec![(4, String::new())],
-            vec![(5, String::new())],
-            vec![(4, String::new())],
+            vec![(0, "")],
+            vec![(1, "")],
+            vec![(0, "")],
+            vec![(4, "")],
+            vec![(5, "")],
+            vec![(4, "")],
         ];
         let dep_on_stand_ins = vec![false, true];
         let mut memo = vec![None; imports.len()];
@@ -9284,9 +9284,9 @@ mod stand_in_validation_tests {
         let names: Vec<String> = vec!["M0".into(), "M1".into(), "M2".into(), "M3".into()];
         let imports = vec![
             vec![],
-            vec![(0, String::new())],
-            vec![(0, String::new()), (1, String::new())],
-            vec![(0, String::new()), (1, String::new()), (2, String::new())],
+            vec![(0, "")],
+            vec![(0, ""), (1, "")],
+            vec![(0, ""), (1, ""), (2, "")],
         ];
         let layout = Layout {
             names: names.clone(),
@@ -9368,7 +9368,7 @@ fn row_is_or_on_stand_ins(row: &Value) -> bool {
 /// memoizing into `memo` (`0..deps` comes from `dep_on_stand_ins`; `deps..` comes from `load_row`).
 fn module_on_stand_ins_with(
     deps: usize,
-    imports: &[Vec<(usize, String)>],
+    imports: &[Vec<(usize, &'static str)>],
     dep_on_stand_ins: &[bool],
     memo: &mut [Option<bool>],
     j: usize,

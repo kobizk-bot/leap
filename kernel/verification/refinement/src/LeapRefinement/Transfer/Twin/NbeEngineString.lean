@@ -225,11 +225,11 @@ private theorem same_opaque_atom_body_src
             nbe.Val.rec
               (fun hdy i7 =>
                 nbe.Head.rec
-                  (fun _ _ => retF) (fun _ => retF)
+                  (fun _ _ => retF) (fun _ => retF) (fun _ _ => retF)
                   (fun nx ix sx =>
                     if _ : i6.bv = 0#32 then
                       nbe.Head.rec
-                        (fun _ _ => retF) (fun _ => retF)
+                        (fun _ _ => retF) (fun _ => retF) (fun _ _ => retF)
                         (fun ny iy sy =>
                           if _ : i7.bv = 0#32 then
                             if _ : nx = ny then
@@ -243,7 +243,7 @@ private theorem same_opaque_atom_body_src
                   (fun _ _ cx =>
                     if _ : i6.bv = 0#32 then
                       nbe.Head.rec
-                        (fun _ _ => retF) (fun _ => retF) (fun _ _ _ => retF) (fun _ => retF)
+                        (fun _ _ => retF) (fun _ => retF) (fun _ _ => retF) (fun _ _ _ => retF) (fun _ => retF)
                         (fun _ _ cy =>
                           if _ : i7.bv = 0#32 then
                             nbe.Class.rec retF retF retF retF retF retF retF

@@ -1193,7 +1193,7 @@ pub(super) fn base_parsers(export_key: &str, pexport: &crate::parse::state::Expo
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1734,6 +1734,51 @@ mod tests {
         let _ = shared_probe.unlock();
     }
 
+    /// Opens `path` in a dedicated post-`exec` child so the test runner itself never holds the descriptor
+    /// (preventing concurrent tests' `fork()` calls from inheriting it until `exec` and flaking post-drop checks).
+    pub(crate) struct ChildFdHolder {
+        child: Option<std::process::Child>,
+    }
+
+    impl ChildFdHolder {
+        pub(crate) fn open(path: &Path) -> Self {
+            use std::io::Read as _;
+            let mut child = std::process::Command::new("sh")
+                .args(["-c", "exec 3>\"$1\" && printf r && { read _ || true; }", "holder"])
+                .arg(path)
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("spawn fd holder");
+            let mut ready = [0u8; 1];
+            child.stdout.as_mut().unwrap().read_exact(&mut ready).expect("fd holder ready");
+            assert_eq!(ready, *b"r");
+            Self { child: Some(child) }
+        }
+
+        pub(crate) fn release(mut self) {
+            use std::io::Write as _;
+            let mut child = self.child.take().unwrap();
+            if let Some(mut stdin) = child.stdin.take() {
+                stdin.write_all(b"\n").expect("signal fd holder");
+            }
+            let status = child.wait().expect("reap fd holder");
+            assert!(status.success(), "fd holder exited with {status}");
+        }
+    }
+
+    impl Drop for ChildFdHolder {
+        fn drop(&mut self) {
+            use std::io::Write as _;
+            if let Some(mut child) = self.child.take() {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(b"\n");
+                }
+                let _ = child.wait();
+            }
+        }
+    }
+
     #[test]
     fn ws_kernel_staging_reclaims_abandoned_nested_tmps_and_preserves_active_and_published() {
         let project = Project::new();
@@ -1781,7 +1826,7 @@ mod tests {
 
         // Also test an unlocked legacy file with dead PIDs that is STILL held open by a live process fd.
         let held_legacy = ws_root.join(format!("ws-staging-{dead_pid_a}-5.tmp.{dead_pid_b}.tmp"));
-        let held_legacy_fd = File::create(&held_legacy).unwrap();
+        let held_legacy_holder = ChildFdHolder::open(&held_legacy);
 
         sweep_ws_kernel_staging_in(&ws_root);
 
@@ -1795,8 +1840,8 @@ mod tests {
         assert!(held_legacy.is_file(), "open-fd legacy staging file must be preserved via process_holds");
         assert!(published_img.is_file(), "published kernel image must be preserved");
 
-        // Once the open fd closes, a subsequent sweep reclaims the dead-PID file.
-        drop(held_legacy_fd);
+        // Once the child holding the fd exits and is reaped, a subsequent sweep reclaims the dead-PID file.
+        held_legacy_holder.release();
         sweep_ws_kernel_staging_in(&ws_root);
         assert!(!held_legacy.exists(), "released dead-PID legacy staging file must be reclaimed");
 
@@ -1811,9 +1856,9 @@ mod tests {
     fn process_holds_matches_regular_file_fd() {
         let project = Project::new();
         let file_path = project.0.join("held.tmp");
-        let f = File::create(&file_path).unwrap();
+        let holder = ChildFdHolder::open(&file_path);
         assert_eq!(process_holds(&file_path).unwrap(), true);
-        drop(f);
+        holder.release();
         assert_eq!(process_holds(&file_path).unwrap(), false);
     }
 

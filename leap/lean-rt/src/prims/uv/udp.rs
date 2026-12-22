@@ -49,6 +49,7 @@ impl Socket {
 crate::prim! {
     /// `Socket.new`.
     pub(crate) fn udp_new(rt, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let uv = match UvHandle::udp() {
             Ok(uv) => uv,
             Err(r) => return uv_fail(r),
@@ -58,11 +59,13 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn udp_bind(rt, sock: Ref<Handle<Socket>>, addr: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         uv_status(sock.state().uv.udp_bind(&to_sockaddr(addr), REUSEADDR))
     }
 }
 crate::prim! {
     pub(crate) fn udp_connect(rt, sock: Ref<Handle<Socket>>, addr: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         uv_status(sock.state().uv.udp_connect(&to_sockaddr(addr)))
     }
 }
@@ -84,6 +87,7 @@ extern "C" fn on_send<H: Host>(req: *mut uv_req_t, status: i32) {
 crate::prim! {
     /// `Socket.send (socket : @&) (data : Array ByteArray) (addr : @& Option SocketAddress)`: the promise of the send.
     pub(crate) fn udp_send(rt, sock: Ref<Handle<Socket>>, data: Obj<Array<Any>>, addr: Ref<Opt<Any>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let data = data.downcast_elements::<ByteArray>().map_err(crate::interp::Trap)?;
         if let Some(err) = super::send_buf_size_error(data.borrow()) {
             return err;
@@ -145,6 +149,7 @@ fn already() -> R<Obj> {
 crate::prim! {
     /// `Socket.recv (socket : @&) (size : UInt64)`: the promise of a datagram of at most `size` bytes and its sender.
     pub(crate) fn udp_recv(rt, sock: Ref<Handle<Socket>>, size: u64, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let s = sock.state();
         if s.receiving() {
             return already();
@@ -189,6 +194,7 @@ extern "C" fn on_readable<H: Host>(h: *mut uv_handle_t, nread: isize, _buf: *con
 crate::prim! {
     /// `Socket.waitReadable (socket : @&)`: the promise that a datagram waits.
     pub(crate) fn udp_wait_readable(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let s = sock.state();
         if s.receiving() {
             return already();
@@ -207,6 +213,7 @@ crate::prim! {
 crate::prim! {
     /// `Socket.cancelRecv (socket : @&)`: the receive in progress stops, its promise dropped.
     pub(crate) fn udp_cancel_recv(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let s = sock.state();
         if !s.receiving() {
             return unit();
@@ -219,37 +226,44 @@ crate::prim! {
 }
 crate::prim! {
     pub(crate) fn udp_getpeername(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         name_of(sock.state().uv.udp_peername())
     }
 }
 crate::prim! {
     pub(crate) fn udp_getsockname(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         name_of(sock.state().uv.udp_sockname())
     }
 }
 crate::prim! {
     pub(crate) fn udp_set_broadcast(rt, sock: Ref<Handle<Socket>>, on: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         uv_status(sock.state().uv.udp_set_broadcast(on != 0))
     }
 }
 crate::prim! {
     pub(crate) fn udp_set_multicast_loop(rt, sock: Ref<Handle<Socket>>, on: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         uv_status(sock.state().uv.udp_set_multicast_loop(on != 0))
     }
 }
 crate::prim! {
     pub(crate) fn udp_set_multicast_ttl(rt, sock: Ref<Handle<Socket>>, ttl: u32, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         uv_status(sock.state().uv.udp_set_multicast_ttl(ttl as i32))
     }
 }
 crate::prim! {
     pub(crate) fn udp_set_ttl(rt, sock: Ref<Handle<Socket>>, ttl: u32, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         uv_status(sock.state().uv.udp_set_ttl(ttl as i32))
     }
 }
 crate::prim! {
     /// `Socket.setMembership (socket multicastAddr : @&) (interfaceAddr : @& Option IPAddr) (membership : UInt8)`.
     pub(crate) fn udp_set_membership(rt, sock: Ref<Handle<Socket>>, multicast: Ref, interface: Ref<Opt<Any>>, membership: u8, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let m = ip_addr_ntop(multicast);
         let i = interface.get().map(ip_addr_ntop);
         uv_status(sock.state().uv.udp_set_membership(&m, i.as_deref(), membership as i32))
@@ -258,6 +272,7 @@ crate::prim! {
 crate::prim! {
     /// `Socket.setMulticastInterface (socket interfaceAddr : @&)`.
     pub(crate) fn udp_set_multicast_interface(rt, sock: Ref<Handle<Socket>>, interface: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let i = ip_addr_ntop(interface);
         uv_status(sock.state().uv.udp_set_multicast_interface(&i))
     }
