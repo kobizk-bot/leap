@@ -81,11 +81,13 @@ files_part() {
   file_build "$bin" "$p" "$warm/$p" --startup-only "$@"
   dest=$out/files/$p
   # The measured build from a dropped page cache (cold: wall.json's wall and window), then the same build again from
-  # the page cache it left (warm: warm and warmWindow), each timed alone (file_build's $d.window.json).
+  # the page cache it left (warm: warm and warmWindow, its modules' statuses in warm-status.jsonl), each timed alone
+  # (file_build's $d.window.json).
   file_build "$bin" "$p" "$dest" "$@"
   WARM=1 file_build "$bin" "$p" "$warm/$p-warm" "$@"
   if [ -d "$dest" ]; then
     local cold_lanes warm_lanes
+    [ ! -s "$warm/$p-warm/status.jsonl" ] || cp "$warm/$p-warm/status.jsonl" "$dest/warm-status.jsonl"
     cold_lanes=$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)
     [ "$cold_lanes" -gt 0 ] || [ ! -s "$dest/status.jsonl" ] || cold_lanes=1
     warm_lanes=$(find "$warm/$p-warm/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)

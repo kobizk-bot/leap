@@ -81,7 +81,7 @@ mkdir -p target/release
 cp -a target/measure/leap-elab target/measure/native target/measure/leap-launch target/release/'''
     if arm == 'stock':
         steps = [(f'stock-deps-{p}', ['bash', REPO / 'bench/stock-deps.sh', p]) for p in ('strata', 'veil')]
-        steps += [(f'stock-{p}', ['python3', '-B', REPO / 'bench/stock-wall.py', p, out / f'stock-{p}.json']) for p in PROJECTS]
+        steps += [(f'stock-{p}', ['python3', '-B', REPO / 'bench/stock-wall.py', '--prepare', p]) for p in PROJECTS]
     else:
         steps = [('measure-build', ['bash', '-c', script, '_', arm])]
     for name, command in steps:
@@ -100,25 +100,35 @@ def suite_stock(p, out):
             for c, x in (('cold', w['windows'][0]), ('warm', w['warmWindow']))]
 
 
+def incomplete(status, expected):
+    """Why the file build with the module statuses STATUS (status.jsonl) is not one of exactly the modules EXPECTED, each
+    built once; None when it is."""
+    rows = [json.loads(l) for l in status.read_text().splitlines()] if status.exists() else []
+    built = [r['module'] for r in rows if r['status'] == 'built']
+    if expected and sorted(r['module'] for r in rows) == sorted(built) == sorted(expected):
+        return None
+    return f'{len(set(built) & set(expected))} of {len(expected)} modules built, {len(rows)} rows'
+
+
 def suite_leap(tree, p, out):
     env = {k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'STOCK_WALL')}
     with open(out / 'part.log', 'w') as log:
         r = subprocess.run([REPO / 'bench/validate-part.sh', tree, out, f'files-{p}'], env=env, stdout=log, stderr=subprocess.STDOUT)
-    wall, status = out / f'files/{p}/wall.json', out / f'files/{p}/status.jsonl'
-    if not wall.exists():
-        return [{'cache': c, 'ok': False, 'why': f'validate-part.sh exited {r.returncode}, no wall.json'} for c in ('cold', 'warm')]
+    wall = out / f'files/{p}/wall.json'
+    if r.returncode != 0 or not wall.exists():
+        return [{'cache': c, 'ok': False, 'why': f'validate-part.sh exited {r.returncode}'} for c in ('cold', 'warm')]
     w = json.loads(wall.read_text())
-    expected = len((SHARED / f'baseline-run/out/{p}/files.txt').read_text().split())
-    recorded = [json.loads(l) for l in status.read_text().splitlines()] if status.exists() else []
-    built = sum(1 for x in recorded if x.get('status') == 'built')
-    records = []
-    for cache, window, lanes, startup in (('cold', w['window'], w['lanes'], w['startupList']),
-                                          ('warm', w['warmWindow'], w['warmLanes'], w['warmStartupList'])):
-        why = None
+    expected = [f.removesuffix('.lean').replace('/', '.') for f in (SHARED / f'baseline-run/out/{p}/files.txt').read_text().split()]
+    records, cold = [], None
+    for cache, window, lanes, startup, status in (('cold', w['window'], w['lanes'], w['startupList'], 'status.jsonl'),
+                                                  ('warm', w['warmWindow'], w['warmLanes'], w['warmStartupList'], 'warm-status.jsonl')):
         if not window or window['exit'] != 0:
             why = 'no build' if not window else f'the build exited {window["exit"]}'
-        elif cache == 'cold' and built != expected:
-            why = f'{built} of {expected} modules built'
+        else:
+            why = incomplete(out / f'files/{p}' / status, expected)
+        # What a failed cold build left in the page cache is no warm build's start.
+        why = why or (cold and f'its cold build: {cold}')
+        cold = why
         records.append({'cache': cache, 'ok': why is None, 'why': why, 'window': window, 'lanes': lanes, 'startupList': startup})
     return records
 
@@ -129,7 +139,7 @@ def mathlib(arm, name, out):
     with open(out / 'mathlib.log', 'w') as log:
         r = subprocess.run([REPO / 'bench/memory-milestone/run.sh', side, MATHLIB[name], out / 'mathlib'], cwd=tree, env=env,
                            stdout=log, stderr=subprocess.STDOUT)
-    if not (out / 'mathlib/result.json').exists():
+    if r.returncode != 0 or not (out / 'mathlib/result.json').exists():
         return [{'cache': 'cold', 'ok': False, 'why': f'run.sh exited {r.returncode}'}]
     x = json.loads((out / 'mathlib/result.json').read_text())
     why = None
@@ -153,7 +163,7 @@ def unit(out, arm, name):
         for x in d.iterdir():
             if x.is_dir():
                 shutil.rmtree(x)
-            elif x.name not in ('status.jsonl', 'wall.json', 'memory.json'):
+            elif x.name not in ('status.jsonl', 'warm-status.jsonl', 'wall.json', 'memory.json'):
                 x.unlink()
 
 

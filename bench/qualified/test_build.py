@@ -29,7 +29,8 @@ class Records(unittest.TestCase):
                 build.unit(out, tmp if arm == 'leap' else arm, name)
             return json.loads((out / 'records.json').read_text()), sorted(str(p.relative_to(out)) for p in out.rglob('*') if p.is_file())
 
-    def leap_suite(self, window, status):
+    def leap_suite(self, window, status, warm=('built', 'built'), exit=0):
+        rows = lambda xs: ''.join(json.dumps({'module': m, 'status': s}) + chr(10) for m, s in zip('ABC', xs))
         wall = {'window': window, 'warmWindow': WINDOW, 'lanes': 8, 'warmLanes': 8, 'startupList': 'learned', 'warmStartupList': 'learned'}
         return self.unit('leap', 'aeneas', 'bench/validate-part.sh', f"""#!/usr/bin/env python3
 import sys
@@ -39,18 +40,25 @@ d = Path(sys.argv[2], 'files/aeneas')
 (d / 'lanes/0').mkdir(parents=True)
 (d / 'A.bin').write_text('output')
 (d / 'wall.json').write_text({json.dumps(json.dumps(wall))})
-(d / 'status.jsonl').write_text({json.dumps(''.join(json.dumps({'status': s}) + chr(10) for s in status))})
+(d / 'status.jsonl').write_text({json.dumps(rows(status))})
+(d / 'warm-status.jsonl').write_text({json.dumps(rows(warm))})
+sys.exit({exit})
 """)
 
     def test_a_complete_leap_build_is_measured_and_leaves_only_its_records(self):
         records, files = self.leap_suite(WINDOW, ['built', 'built'])
         self.assertEqual([(r['unit'], r['cache'], r['ok'], r['why']) for r in records],
                          [('aeneas', 'cold', True, None), ('aeneas', 'warm', True, None)])
-        self.assertEqual(files, ['files/aeneas/status.jsonl', 'files/aeneas/wall.json', 'part.log', 'records.json'])
+        self.assertEqual(files, ['files/aeneas/status.jsonl', 'files/aeneas/wall.json', 'files/aeneas/warm-status.jsonl', 'part.log', 'records.json'])
 
     def test_a_failed_module_or_build_is_no_measurement(self):
-        self.assertEqual(self.leap_suite(WINDOW, ['built', 'failed'])[0][0]['why'], '1 of 2 modules built')
-        self.assertEqual(self.leap_suite({**WINDOW, 'exit': 3}, ['built', 'built'])[0][0]['why'], 'the build exited 3')
+        whys = lambda *a, **k: [r['why'] for r in self.leap_suite(*a, **k)[0]]
+        self.assertEqual(whys(WINDOW, ['built', 'failed']), ['1 of 2 modules built, 2 rows', 'its cold build: 1 of 2 modules built, 2 rows'])
+        self.assertEqual(whys({**WINDOW, 'exit': 3}, ['built', 'built'])[0], 'the build exited 3')
+        # A module beyond the list, one built twice, or one that only the warm build failed.
+        self.assertEqual(whys(WINDOW, ['built', 'built', 'failed'])[0], '2 of 2 modules built, 3 rows')
+        self.assertEqual(whys(WINDOW, ['built', 'built'], warm=['built']), [None, '1 of 2 modules built, 1 rows'])
+        self.assertEqual(whys(WINDOW, ['built', 'built'], exit=4), ['validate-part.sh exited 4'] * 2)
 
     def test_a_script_that_left_nothing_is_no_measurement(self):
         for arm, name, script in (('leap', 'aeneas', 'bench/validate-part.sh'), ('stock', 'aeneas', 'bench/stock-wall.py'),
