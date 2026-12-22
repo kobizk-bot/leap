@@ -1416,34 +1416,26 @@ theorem derives_swap_nat_known
     obtain ⟨cty, d3⟩ := ih3 hLoc hin.2
     exact ⟨trivial, .convProof h1 h2 d1 d2 d3 (fun hd => (ih4 hd hLoc ⟨ctx, cty⟩).2)
       (fun hd => (ih5 hd hLoc ⟨cty, ctx⟩).2)⟩
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     obtain ⟨ct, d1⟩ := ih1 hLoc hin.2
     obtain ⟨cP, d2⟩ := ih2 hLoc ct
     obtain ⟨cdl, d3⟩ := ih3 hLoc hin.1
     obtain ⟨cdt, d4⟩ := ih4 hLoc cP
     obtain ⟨cbl, d7⟩ := ih7 hLoc ⟨hin.1, ⟨cdl, trivial⟩⟩
     obtain ⟨cbo, d8⟩ := ih8 hLoc ⟨hin.2, ⟨cdl, trivial⟩⟩
-    obtain ⟨ctl, d9⟩ := ih9 (noNatLocals_rescope hLoc _ _ _ _)
-      ⟨noNatEnvFor_push hin.1.2.2.2 ⟨cdl, trivial⟩, hin.1.2.1⟩
-    obtain ⟨ctb, d10⟩ := ih10 (noNatLocals_rescope hLoc _ _ _ _) cbo
     exact ⟨trivial, .convEta d1 d2 h3 d3 d4 (fun hd => (ih5 hd hLoc ⟨cdl, cdt⟩).2)
-      (fun hd => (ih6 hd hLoc ⟨cdt, cdl⟩).2) h8 h9 h10 h11 h12 d7 d8 d9 d10
-      (fun hd => (ih11 hd hLoc ⟨ctl, ctb⟩).2) (fun hd => (ih12 hd hLoc ⟨ctb, ctl⟩).2)
-      (fun hd => (ih13 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih14 hd hLoc ⟨cbo, cbl⟩).2)⟩
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+      (fun hd => (ih6 hd hLoc ⟨cdt, cdl⟩).2) h8 h9 h10 h11 h12 d7 d8
+      (fun hd => (ih9 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih10 hd hLoc ⟨cbo, cbl⟩).2)⟩
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     obtain ⟨ct, d1⟩ := ih1 hLoc hin.1
     obtain ⟨cP, d2⟩ := ih2 hLoc ct
     obtain ⟨cdl, d3⟩ := ih3 hLoc hin.2
     obtain ⟨cdt, d4⟩ := ih4 hLoc cP
     obtain ⟨cbl, d7⟩ := ih7 hLoc ⟨hin.2, ⟨cdl, trivial⟩⟩
     obtain ⟨cbo, d8⟩ := ih8 hLoc ⟨hin.1, ⟨cdl, trivial⟩⟩
-    obtain ⟨ctl, d9⟩ := ih9 (noNatLocals_rescope hLoc _ _ _ _)
-      ⟨noNatEnvFor_push hin.2.2.2.2 ⟨cdl, trivial⟩, hin.2.2.1⟩
-    obtain ⟨ctb, d10⟩ := ih10 (noNatLocals_rescope hLoc _ _ _ _) cbo
     exact ⟨trivial, .convEtaR d1 d2 h3 d3 d4 (fun hd => (ih5 hd hLoc ⟨cdl, cdt⟩).2)
-      (fun hd => (ih6 hd hLoc ⟨cdt, cdl⟩).2) h8 h9 h10 h11 h12 d7 d8 d9 d10
-      (fun hd => (ih11 hd hLoc ⟨ctl, ctb⟩).2) (fun hd => (ih12 hd hLoc ⟨ctb, ctl⟩).2)
-      (fun hd => (ih13 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih14 hd hLoc ⟨cbo, cbl⟩).2)⟩
+      (fun hd => (ih6 hd hLoc ⟨cdt, cdl⟩).2) h8 h9 h10 h11 h12 d7 d8
+      (fun hd => (ih9 hd hLoc ⟨cbl, cbo⟩).2) (fun hd => (ih10 hd hLoc ⟨cbo, cbl⟩).2)⟩
   | @convNatL _ k c h args h1 _ ih =>
     have ⟨h1', cc⟩ : NatCtor W₂ k c ∧ NoNatVal W₁ S_drop F_ok c := by
       cases k with

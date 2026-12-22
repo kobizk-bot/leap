@@ -605,6 +605,11 @@ derive_rec_mode Kernel.nbe.Engine.never_zero
 derive_rec_mode Kernel.nbe.Engine.pi_uses_binder
 derive_rec_mode Kernel.nbe.Engine.same_closure
 derive_rec_mode Kernel.nbe.Engine.same_head
+derive_rec_mode Kernel.nbe.Engine.absent_pair_loop
+derive_rec_mode Kernel.nbe.Engine.absent_pair
+derive_rec_mode Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_rec_mode Kernel.nbe.Engine.congruent_chain_loop0
+derive_rec_mode Kernel.nbe.Engine.congruent_chain
 derive_rec_mode Kernel.nbe.Engine.apply_stuck
 derive_rec_mode Kernel.nbe.Engine.check_proj_opaque
 private noncomputable def sameOpaqueRecBody (en0 : nbe.Engine) (x y : nbe.V)

@@ -4413,15 +4413,9 @@ worker_member Engine.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineV
     (capture, en, arg) ih legal ready run =>
   have fixed := ready.2.1
   have kept := WorkerKept.refl en
-  iterate 5 worker_frame_child (exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h.1⟩, fun ctx ht hk h => ⟨trivial, kept.2.1 ctx ht hk h.1⟩,
+  iterate 2 worker_frame_child (exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h.1⟩, fun ctx ht hk h => ⟨trivial, kept.2.1 ctx ht hk h.1⟩,
       fun k h => ⟨trivial, kept.2.2.trans h.1⟩⟩)
-  rename_i equal _
-  by_cases yes : equal = true
-  case neg =>
-    cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
-    exact ⟨fun t ht h => ⟨trivial, kept.1 t ht h.1⟩, fun ctx ht hk h => ⟨trivial, kept.2.1 ctx ht hk h.1⟩,
-      fun k h => ⟨trivial, kept.2.2.trans h.1⟩⟩
-  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok ((evalWith_dite_pos yes).symm.trans run))).2
+  have tail := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2
     legal ⟨fixed, trivial, trivial⟩
   exact ⟨fun t ht h => tail.2.1 t ht (kept.1 t ht h.1),
     fun ctx ht hk h => tail.2.2.1 ctx ht hk (kept.2.1 ctx ht hk h.1),
@@ -4536,20 +4530,6 @@ private theorem Worker.Engine.conv_eta (own : Option InputId) (t : term.Terms) (
     cases Result.ok_injective (MBody.evalWith_lift_ok ((evalWith_dite_neg yes).symm.trans run)).1
     exact kept
   worker_binder_tail ((evalWith_dite_pos yes).symm.trans run)
-
-worker_member Engine.body_type (en, lam, arg) ih legal ready run =>
-  obtain ⟨_, _, run⟩ := bind_lift_ok run
-  obtain ⟨node, _, run⟩ := bind_lift_ok run
-  cases node with
-  | Lam _ _ _ =>
-    obtain ⟨⟨_, _⟩, grow, run⟩ := bind_lift_ok run
-    have fixed := (WF.nbe.Engine.extend.teuc_wf _ _ _ _ _ _ _ ready.1 grow).2
-    have post := (ih _ _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ⟨fixed, trivial, trivial, trivial⟩
-    refine ⟨?_, fun ctx ht hk h => post.2.2.1 ctx ht hk (nbe.Engine.extend.names_kept ctx _ _ _ _ grow ht hk h).2,
-      fun k h => post.2.2.2 k (nbe.Engine.extend.key_kept k _ _ _ _ grow h).2⟩
-    intro t ht h
-    exact post.2.1 t ht (nbe.Engine.extend.phys_kept t _ _ _ _ grow ht h).2
-  | _ => exact (vis_not_ok (MBody.evalWith_lift_ok run).1).elim
 
 worker_member Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFail.call_once
     (capture, en, arg) ih legal ready run =>
@@ -6732,6 +6712,32 @@ private theorem worker_probe_stop (x : In Engine.probe_spines_loop.index)
         trivial⟩,
     fun _ h _ _ _ _ => kept.2.2.trans h⟩
 
+private theorem worker_probe_dispatch {α β γ : Type} {P : Prop}
+    {b : Bool} {r : core.result.Result Bool nbe.Fail}
+    {p1 : Bool → α} {p2 : Bool → β} {p3 : Bool → γ} {path : Sum α (Sum β γ)}
+    (finish : (do
+      let (b2, b3) ← core.mem.take Bool.Insts.CoreDefaultDefault b
+      if b2 = true then Result.ok (Sum.inl (p1 b3))
+      else match r with
+        | .Ok val => if val = true then Result.ok (Sum.inr (Sum.inl (p2 b3)))
+                     else Result.ok (Sum.inr (Sum.inr (p3 b3)))
+        | .Err _ => Result.ok (Sum.inr (Sum.inr (p3 b3)))) = Result.ok path)
+    (habort : path = Sum.inl (p1 false) → P)
+    (hok : path = Sum.inr (Sum.inl (p2 false)) → P)
+    (hstop : path = Sum.inr (Sum.inr (p3 false)) → P) : P := by
+  obtain ⟨⟨b2, b3⟩, take_eq, finish⟩ := bind_eq_ok finish
+  simp only [core.mem.take, core.default.DefaultBool.default, bind_ok] at take_eq
+  cases Result.ok_injective take_eq
+  cases b
+  case true => exact habort (Result.ok_injective finish).symm
+  case false =>
+    cases r with
+    | Ok val =>
+      cases val with
+      | true => exact hok (Result.ok_injective finish).symm
+      | false => exact hstop (Result.ok_injective finish).symm
+    | Err _ => exact hstop (Result.ok_injective finish).symm
+
 private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term.Terms) (ev : env.Environment)
     (c : synthetic.Context) (hst : StaticTransferWF t ev) (x : In Engine.probe_spines_loop.index) :
     MBodySpec (workerSpec own t ev c) (workerSpec own t ev c Engine.probe_spines_loop.index x)
@@ -6765,31 +6771,24 @@ private theorem Worker.Engine.probe_spines_loop (own : Option InputId) (t : term
     cases Result.ok_injective ret
     exact ((recur _ _ _ _ (MBody.evalWith_call_ok run)).2 legal ready).2
   obtain ⟨⟨r, first⟩, _, call, step⟩ := bind_call_ok ((evalWith_dite_neg equal).symm.trans step)
+  obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok step
   have child := ih _ _ _ _ _ call
   have post := child.2 legal ⟨ready.2.1, trivial, trivial⟩
+  obtain ⟨_, cut⟩ := child.1
+  have legal := allReplies_suffix (cut ▸ legal)
   have kept : WorkerKept x.2.1 first :=
     ⟨fun t ht h => (post.2.1 t ht h).2, fun ctx ht hk h => (post.2.2.1 ctx ht hk h).2,
       (post.2.2.2 _ rfl).2⟩
-  obtain ⟨_, cut⟩ := child.1
-  have legal := allReplies_suffix (cut ▸ legal)
-  obtain ⟨finish, rfl⟩ := MBody.evalWith_lift_ok step
-  simp only [core.mem.take, core.default.DefaultBool.default, bind_ok, Aeneas.Std.uncurry_apply_pair] at finish
-  by_cases exhausted : first.aborted = true
-  · erw [ite_eq_left exhausted] at finish
-    cases Result.ok_injective finish
+  clear step call child cut equal skip
+  refine worker_probe_dispatch finish (fun h => ?_) (fun h => ?_) (fun h => ?_)
+  · cases h
     have kept := kept.clearFailure
     exact worker_probe_next (next := { first with probe := none, aborted := false, failure := none })
       x kept post.1.2 ready legal (recur _ _ _ _ (MBody.evalWith_call_ok run))
-  erw [ite_eq_right exhausted] at finish
-  cases r
-  case' Ok =>
-    dsimp only at finish
-    split at finish
-    · cases Result.ok_injective finish
-      exact worker_probe_next (next := { first with probe := none, aborted := false })
-        x kept post.1.2 ready legal (recur _ _ _ _ (MBody.evalWith_call_ok run))
-  all_goals
-    cases Result.ok_injective finish
+  · cases h
+    exact worker_probe_next (next := { first with probe := none, aborted := false })
+      x kept post.1.2 ready legal (recur _ _ _ _ (MBody.evalWith_call_ok run))
+  · cases h
     cases Result.ok_injective (MBody.evalWith_lift_ok run).1
     exact worker_probe_stop x first _ _ kept
 
@@ -10791,7 +10790,7 @@ private def workerCgRoute (en : nbe.Engine) (s : Unit ⊕ CongruentAnswer) :=
 
 set_option hygiene false in
 local macro "worker_budget_child" : tactic => `(tactic| (
-  obtain ⟨⟨r, next, _⟩, _, call, run⟩ := bind_call_ok run
+  obtain ⟨⟨r, next, budget⟩, _, call, run⟩ := bind_call_ok run
   have child := ih _ _ _ _ _ call
   have post := child.2 legal (by repeat' first | exact fixed | exact trivial | constructor)
   have kept : WorkerKept en next := kept.trans
@@ -11265,6 +11264,31 @@ private theorem worker_delta_elim (own : Option InputId) (t : term.Terms) (ev : 
   exact kept.trans (worker_delta_finish own t ev c hst x a _ calls ih _ _ _ run legal fixed)
 
 set_option hygiene false in
+local macro "worker_delta_chain" : tactic => `(tactic| (
+  by_cases empty : budget = 0#u32
+  case neg =>
+    replace run := (evalWith_dite_neg empty).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_pos empty).symm.trans run
+  by_cases unfolded : x.2.2.2 = true
+  · replace run := (evalWith_dite_pos unfolded).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_neg unfolded).symm.trans run
+  by_cases inactive : core.option.Option.is_none next.probe = true
+  case neg =>
+    replace run := (evalWith_dite_neg inactive).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_pos inactive).symm.trans run
+  obtain ⟨⟨hit, e⟩, _, scan, run⟩ := bind_body_ok run
+  have src := Ext.congruent_chain_src (evalTransferWF_of_teuc hst fixed) legal scan
+  have kept : WorkerKept en e := kept.trans
+    ⟨fun t ht h => (nbe.Engine.congruent_chain.phys_kept t _ _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.congruent_chain.names_kept ctx _ _ _ _ src ht hk h).2,
+      (nbe.Engine.congruent_chain.key_kept _ _ _ _ _ src rfl).2⟩
+  have fixed := (WF.nbe.Engine.congruent_chain.teuc_wf t ev c _ _ _ _ fixed src).2
+  cases hit <;> worker_step_stop))
+
+set_option hygiene false in
 local macro "worker_delta_probe_branch" : tactic => `(tactic| (
   worker_step_require (same = true)
   worker_step_require (rank.1 > 0#u8)
@@ -11279,6 +11303,7 @@ local macro "worker_delta_probe_branch" : tactic => `(tactic| (
   · replace run := (evalWith_dite_pos yes).symm.trans run
     worker_step_stop
   replace run := (evalWith_dite_neg yes).symm.trans run
+  worker_delta_continue worker_delta_chain
   worker_step_compare))
 
 private theorem worker_delta_probe (own : Option InputId) (t : term.Terms) (ev : env.Environment)

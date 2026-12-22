@@ -65,7 +65,6 @@ derive_l014_teuc Engine.conv_structure_fields
 derive_l014_teuc Engine.conv_lambdas
 derive_l014_teuc Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut
 derive_l014_teuc Engine.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFail.call_mut_loop
-derive_l014_teuc Engine.body_type
 derive_l014_teuc Engine.string_constructor
 derive_l014_teuc Engine.string_list
 derive_l014_teuc Engine.string_list_loop

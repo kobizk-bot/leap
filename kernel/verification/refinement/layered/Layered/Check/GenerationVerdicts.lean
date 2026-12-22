@@ -557,6 +557,11 @@ derive_verdicts_frame Kernel.nbe.Engine.value_type_expected
 derive_verdicts_frame Kernel.nbe.Engine.subst_root
 derive_verdicts_frame Kernel.nbe.Engine.string_parts
 derive_verdicts_frame Kernel.nbe.Engine.absent_arguments
+derive_verdicts_frame Kernel.nbe.Engine.absent_pair_loop
+derive_verdicts_frame Kernel.nbe.Engine.absent_pair
+derive_verdicts_frame Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_verdicts_frame Kernel.nbe.Engine.congruent_chain_loop0
+derive_verdicts_frame Kernel.nbe.Engine.congruent_chain
 derive_verdicts_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_verdicts_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
 derive_verdicts_frame Kernel.nbe.Engine.pi_uses_binder

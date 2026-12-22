@@ -443,6 +443,7 @@ derive_source_key Kernel.nbe.region.Engine.insert_type
 derive_source_key Kernel.nbe.region.Engine.insert_infer
 derive_source_key Kernel.nbe.region.Engine.record_expensive_whnf
 
+derive_source_key Kernel.nbe.Engine.absent_pair_loop
 derive_source_key Kernel.nbe.Engine.push
 derive_source_key Kernel.nbe.Engine.nat
 derive_source_key Kernel.nbe.Engine.sort
@@ -898,6 +899,10 @@ derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.fast_key_env_inline
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.levels_eq
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.check_proj_opaque
 derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.same_head
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.absent_pair
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain_loop0
+derive_body_key Leap.Host.Twin.Body.Kernel.nbe.Engine.congruent_chain
 private theorem evalWith_ite_body {p : Prop} [Decidable p]
     {In : Unit → Type} {cc : ∀ i : Unit, In i → Core pureSignature (Bool × nbe.Engine)}
     {a b : MBody pureSignature Unit In (fun _ => Bool × nbe.Engine) (Bool × nbe.Engine)}

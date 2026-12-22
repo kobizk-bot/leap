@@ -507,6 +507,11 @@ derive_terms_frame Kernel.nbe.Engine.value_type_expected
 derive_terms_frame Kernel.nbe.Engine.subst_root
 derive_terms_frame Kernel.nbe.Engine.string_parts
 derive_terms_frame Kernel.nbe.Engine.absent_arguments
+derive_terms_frame Kernel.nbe.Engine.absent_pair_loop
+derive_terms_frame Kernel.nbe.Engine.absent_pair
+derive_terms_frame Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_terms_frame Kernel.nbe.Engine.congruent_chain_loop0
+derive_terms_frame Kernel.nbe.Engine.congruent_chain
 derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop0
 derive_terms_frame Kernel.nbe.Engine.infer_compound_loop1_loop1_loop1
 derive_terms_frame Kernel.nbe.Engine.pi_uses_binder

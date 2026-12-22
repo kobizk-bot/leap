@@ -705,28 +705,22 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.vtype .io y ty) →
       (dir = true → Derives W Δ (.conv tx ty)) → (dir = false → Derives W Δ (.conv ty tx)) →
       Derives W Δ (.conv x y)
-  | convEta {Δ d σ b h args t P dl dt k bl bo ps sc u pa tl tb dirD dirT dirB} :
+  | convEta {Δ d σ b h args t P dl dt k bl bo dirD dirB} :
       Derives W Δ (.vtype .io (.neutral h args) t) → Derives W Δ (.whnf t P) → IsPi P →
       Derives W Δ (.dom (.lam d σ b) dl) → Derives W Δ (.dom P dt) →
       (dirD = true → Derives W Δ (.conv dl dt)) → (dirD = false → Derives W Δ (.conv dt dl)) →
       σ.Below k → (CVal.neutral h args).Below k → P.Below k → dl.Below k → dt.Below k →
       Derives W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       Derives W Δ (.apply (.neutral h args) (.rigidVar k dl) bo) →
-      Derives W (Δ.rescope ps sc u pa) (.infer .full (σ.push (.rigidVar k dl)) b tl) →
-      Derives W (Δ.rescope ps sc u pa) (.vtype .full bo tb) →
-      (dirT = true → Derives W Δ (.conv tl tb)) → (dirT = false → Derives W Δ (.conv tb tl)) →
       (dirB = true → Derives W Δ (.conv bl bo)) → (dirB = false → Derives W Δ (.conv bo bl)) →
       Derives W Δ (.conv (.lam d σ b) (.neutral h args))
-  | convEtaR {Δ d σ b h args t P dl dt k bl bo ps sc u pa tl tb dirD dirT dirB} :
+  | convEtaR {Δ d σ b h args t P dl dt k bl bo dirD dirB} :
       Derives W Δ (.vtype .io (.neutral h args) t) → Derives W Δ (.whnf t P) → IsPi P →
       Derives W Δ (.dom (.lam d σ b) dl) → Derives W Δ (.dom P dt) →
       (dirD = true → Derives W Δ (.conv dl dt)) → (dirD = false → Derives W Δ (.conv dt dl)) →
       σ.Below k → (CVal.neutral h args).Below k → P.Below k → dl.Below k → dt.Below k →
       Derives W Δ (.apply (.lam d σ b) (.rigidVar k dl) bl) →
       Derives W Δ (.apply (.neutral h args) (.rigidVar k dl) bo) →
-      Derives W (Δ.rescope ps sc u pa) (.infer .full (σ.push (.rigidVar k dl)) b tl) →
-      Derives W (Δ.rescope ps sc u pa) (.vtype .full bo tb) →
-      (dirT = true → Derives W Δ (.conv tl tb)) → (dirT = false → Derives W Δ (.conv tb tl)) →
       (dirB = true → Derives W Δ (.conv bl bo)) → (dirB = false → Derives W Δ (.conv bo bl)) →
       Derives W Δ (.conv (.neutral h args) (.lam d σ b))
   | convNatL {Δ k c h args} : NatCtor W k c → Derives W Δ (.conv c (.neutral h args)) →
@@ -1170,14 +1164,12 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
     intro _ hE; exact .convNatPred h1 h2 (fun hd => ih1 hd hE) (fun hd => ih2 hd hE)
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro _ hE; exact .convProof h1 h2 (ih1 hE) (ih2 hE) (ih3 hE) (fun hd => ih4 hd hE) (fun hd => ih5 hd hE)
-  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     intro _ hE; exact .convEta (ih1 hE) (ih2 hE) h3 (ih3 hE) (ih4 hE) (fun hd => ih5 hd hE) (fun hd => ih6 hd hE)
-      h8 h9 h10 h11 h12 (ih7 hE) (ih8 hE) (ih9 hE) (ih10 hE)
-      (fun hd => ih11 hd hE) (fun hd => ih12 hd hE) (fun hd => ih13 hd hE) (fun hd => ih14 hd hE)
-  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+      h8 h9 h10 h11 h12 (ih7 hE) (ih8 hE) (fun hd => ih9 hd hE) (fun hd => ih10 hd hE)
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 =>
     intro _ hE; exact .convEtaR (ih1 hE) (ih2 hE) h3 (ih3 hE) (ih4 hE) (fun hd => ih5 hd hE) (fun hd => ih6 hd hE)
-      h8 h9 h10 h11 h12 (ih7 hE) (ih8 hE) (ih9 hE) (ih10 hE)
-      (fun hd => ih11 hd hE) (fun hd => ih12 hd hE) (fun hd => ih13 hd hE) (fun hd => ih14 hd hE)
+      h8 h9 h10 h11 h12 (ih7 hE) (ih8 hE) (fun hd => ih9 hd hE) (fun hd => ih10 hd hE)
   | convNatL h1 _ ih => intro _ hE; exact .convNatL h1 (ih hE)
   | convNatR h1 _ ih => intro _ hE; exact .convNatR h1 (ih hE)
   | convStrL _ _ _ ih1 ih2 ih3 => intro _ hE; exact .convStrL (ih1 hE) (ih2 hE) (ih3 hE)

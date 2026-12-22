@@ -1542,6 +1542,11 @@ derive_phys_frame Kernel.nbe.Engine.levels_eq
 derive_phys_frame Kernel.nbe.Engine.same_head
 derive_phys_frame Kernel.nbe.Engine.neutral_apply
 derive_phys_frame Kernel.nbe.Engine.absent_arguments
+derive_phys_frame Kernel.nbe.Engine.absent_pair_loop
+derive_phys_frame Kernel.nbe.Engine.absent_pair
+derive_phys_frame Kernel.nbe.Engine.congruent_chain_loop0_loop0
+derive_phys_frame Kernel.nbe.Engine.congruent_chain_loop0
+derive_phys_frame Kernel.nbe.Engine.congruent_chain
 derive_phys_frame Kernel.nbe.Engine.pi_uses_binder
 derive_phys_frame Kernel.nbe.Engine.eval_const_head
 derive_phys_frame Kernel.nbe.Engine.native_count
