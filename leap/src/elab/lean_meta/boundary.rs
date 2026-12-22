@@ -1087,7 +1087,7 @@ fn whnf_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_
         enter_in_view(rt, m, exported, Some(e))?
     } else { m.enter(rt)? };
     let x = entered_try!(rt, old, to_expr_here(rt, e));
-    let r = rt.elab().m.whnf(x);
+    let r = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| Ok(rt.elab().m.whnf(x))));
     let r = match reduction_result(rt, r) {
         Ok(r) => r,
         Err(e) => return old.leave_error(rt, e),
@@ -1414,7 +1414,7 @@ fn whnf_core_of<C: Core>(
 fn whnf_core_enter<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: MetaRefs<'_>) -> R<Obj<IoResult<lean::Expr>>> {
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
-    let r = rt.elab().m.whnf_core(x);
+    let r = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| Ok(rt.elab().m.whnf_core(x))));
     let r = match reduction_result(rt, r) {
         Ok(r) => r,
         Err(e) => return old.leave_error(rt, e),
@@ -1536,7 +1536,7 @@ fn infer_type_of<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, view: ExprV
     // A variable no context declares (grind's `introNext` takes the level of a type that mentions the hypothesis
     // it is about to add) is looked up only where its type is needed, as Lean's `inferType` does.
     let x = entered_try!(rt, old, to_expr_here(rt, e));
-    let r = rt.elab().m.infer(x);
+    let r = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| Ok(rt.elab().m.infer(x))));
     let r = match reduction_result(rt, r) {
         Ok(r) => r,
         Err(e) => return old.leave_error(rt, e),
@@ -1554,7 +1554,7 @@ pub(super) fn is_prop_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::E
     }
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
-    let r = rt.elab().m.is_prop(x);
+    let r = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| Ok(rt.elab().m.is_prop(x))));
     let ans = match reduction_result(rt, r) {
         Ok(ans) => ans,
         Err(e) => return old.leave_error(rt, e).map(Some),
@@ -1570,10 +1570,12 @@ pub(super) fn is_proof_slow_native<C: Core>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::
     }
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
-    let r = (|| {
-        let t = rt.elab().m.infer(x)?;
-        rt.elab().m.is_prop(t)
-    })();
+    let r = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| {
+        Ok((|| {
+            let t = rt.elab().m.infer(x)?;
+            rt.elab().m.is_prop(t)
+        })())
+    }));
     let ans = match reduction_result(rt, r) {
         Ok(ans) => ans,
         Err(e) => return old.leave_error(rt, e).map(Some),
@@ -1623,16 +1625,18 @@ pub(super) fn grind_proof_native<C: Core>(
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, e));
     enum Out { No, Proof(Expr), Decidable(Expr) }
-    let r: crate::meta::R<Out> = (|| {
-        let ty = rt.elab().m.infer(x)?;
-        if proof_known || rt.elab().m.is_prop(ty)? {
-            return Ok(Out::Proof(ty));
-        }
-        if let Some(p) = native_grind_decidable(&mut rt.elab().m, ty)? {
-            return Ok(Out::Decidable(p));
-        }
-        Ok(Out::No)
-    })();
+    let r: crate::meta::R<Out> = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| {
+        Ok((|| {
+            let ty = rt.elab().m.infer(x)?;
+            if proof_known || rt.elab().m.is_prop(ty)? {
+                return Ok(Out::Proof(ty));
+            }
+            if let Some(p) = native_grind_decidable(&mut rt.elab().m, ty)? {
+                return Ok(Out::Decidable(p));
+            }
+            Ok(Out::No)
+        })())
+    }));
     let out = match reduction_result(rt, r) {
         Ok(out) => out,
         Err(e) => return old.leave_error(rt, e).map(Some),
@@ -1719,15 +1723,17 @@ pub(super) fn grind_classify_type_native<C: Core>(
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, ty));
     enum Out { No, Proof, Decidable(Expr) }
-    let r: crate::meta::R<Out> = (|| {
-        if rt.elab().m.is_prop(x)? {
-            return Ok(Out::Proof);
-        }
-        if let Some(p) = native_grind_decidable(&mut rt.elab().m, x)? {
-            return Ok(Out::Decidable(p));
-        }
-        Ok(Out::No)
-    })();
+    let r: crate::meta::R<Out> = entered_try!(rt, old, super::overlay::with_defeq_core(rt, m.csref, |rt| {
+        Ok((|| {
+            if rt.elab().m.is_prop(x)? {
+                return Ok(Out::Proof);
+            }
+            if let Some(p) = native_grind_decidable(&mut rt.elab().m, x)? {
+                return Ok(Out::Decidable(p));
+            }
+            Ok(Out::No)
+        })())
+    }));
     let out = match reduction_result(rt, r) {
         Ok(out) => out,
         Err(e) => return old.leave_error(rt, e).map(Some),
@@ -1779,8 +1785,7 @@ fn is_def_eq_of<C: Core>(rt: &mut Rt<H<C>>, t: Ref<'_, lean::Expr>, s: Ref<'_, l
     let old = m.enter(rt)?;
     let x = entered_try!(rt, old, to_expr_here(rt, t));
     let y = entered_try!(rt, old, to_expr_here(rt, s));
-    let env = state_env(m.csref);
-    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with_defeq(rt, env, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
+    let r = match traced_meta(rt, m.cctx, |rt| super::overlay::with_defeq_core(rt, m.csref, |rt| Ok(rt.elab().m.is_def_eq(x, y)))) {
         Ok(r) => r,
         Err(t) => {
             leave(rt, old, &[])?;
@@ -1839,9 +1844,8 @@ fn synth_pending_of<C: Core>(rt: &mut Rt<H<C>>, mvar: Ref<'_, lean_rt::views::Na
         leave(rt, old, &[])?;
         return trap("index out of range");
     };
-    let env = state_env(m.csref);
     let r = entered_try!(rt, old, traced_meta(rt, m.cctx, |rt| {
-        super::overlay::with_synth(rt, env, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
+        super::overlay::with_synth_core(rt, m.csref, |rt| Ok(rt.elab().m.synth_pending(mv, depth)))
     }));
     let e = rt.elab().m.st().mvar(mv);
     let r = match r {
@@ -1896,9 +1900,8 @@ fn synth_instance_of<C: Core>(rt: &mut Rt<H<C>>, ty: Ref<'_, lean::Expr>, max: R
         matched.push((x, cls, fv_root));
     }
     // What Lean code brought into force in its environment (`classical`, `open … in`, its instances).
-    let env = state_env(m.csref);
-    let exporting = entered_try!(rt, old, super::env::Env::of(env.borrow())).exporting();
-    let r = super::overlay::with_synth(rt, env, |rt| {
+    let exporting = entered_try!(rt, old, m.csref.with_value(rt, |st| super::env::Env::of(st.env()).map(|e| e.exporting())));
+    let r = super::overlay::with_synth_core(rt, m.csref, |rt| {
         if !matched.is_empty() {
             let class_ok: Result<bool, crate::meta::Ex> = rt.elab().with_exporting(exporting, |elab| {
                 for &(x, cls, _) in &matched {
@@ -3687,9 +3690,8 @@ fn mk_app_m_of<C: Core>(rt: &mut Rt<H<C>>, head: AppHead<'_>, lean_xs: Ref<'_, A
         AppHead::Const(n) => Err(super::syntax::native_name_ref(&mut rt.host, n)),
         AppHead::Term(f) => Ok(entered_try!(rt, old, to_expr_here(rt, f))),
     };
-    let env = state_env(m.csref);
     let fresh0 = rt.elab().app_builder_fresh;
-    let r = super::overlay::with_synth(rt, env, |rt| {
+    let r = super::overlay::with_synth_core(rt, m.csref, |rt| {
         let e = rt.elab();
         Ok(match native_head {
             Err(c) => e.mk_app_m_built(c, &xs),

@@ -313,6 +313,7 @@ fn arrow_prop_const_fast<C: Core>(
 pub(super) struct MetaSession<'a> {
     mrefs: super::super::boundary::MetaRefs<'a>,
     entered: Option<super::super::boundary::EnteredMeta<'a>>,
+    overlay: Option<super::super::overlay::Entered>,
 }
 
 impl<'a> MetaSession<'a> {
@@ -322,6 +323,7 @@ impl<'a> MetaSession<'a> {
                 ctx: ctx.ctx, sref: ctx.state, cctx: ctx.core_ctx, csref: ctx.core_state,
             },
             entered: None,
+            overlay: None,
         }
     }
 
@@ -331,16 +333,34 @@ impl<'a> MetaSession<'a> {
             return Ok(false);
         }
         if self.entered.is_none() {
-            self.entered = Some(self.mrefs.enter(rt)?);
+            let old = self.mrefs.enter(rt)?;
+            match super::super::overlay::enter_defeq_core(rt, self.mrefs.csref) {
+                Ok(ov) => {
+                    self.entered = Some(old);
+                    self.overlay = Some(ov);
+                }
+                Err(err) => return super::super::boundary::abort(rt, old, err),
+            }
         }
         Ok(true)
     }
 
     pub(super) fn exit<C: Core>(&mut self, rt: &mut Rt<H<C>>, roots: &[crate::expr::Expr]) -> R<()> {
+        if let Some(ov) = self.overlay.take() {
+            super::super::overlay::leave(rt, ov);
+        }
         if let Some(old) = self.entered.take() {
             super::super::boundary::leave(rt, old, roots)?;
         }
         Ok(())
+    }
+
+    fn leave_error<C: Core>(&mut self, rt: &mut Rt<H<C>>, ex: crate::meta::Ex) -> R<Obj<IoResult<lean::Expr>>> {
+        if let Some(ov) = self.overlay.take() {
+            super::super::overlay::leave(rt, ov);
+        }
+        let old = self.entered.take().expect("native classification entered Meta");
+        old.leave_error(rt, ex)
     }
 }
 
@@ -1006,8 +1026,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
                 Ok(MarkClassification::Decidable(lean_expr(&mut rt.host, p)))
             }
             GrindEnteredOut::Err(ex) => {
-                let old = session.entered.take().expect("native classification entered Meta");
-                Ok(MarkClassification::Err(old.leave_error(rt, ex)?))
+                Ok(MarkClassification::Err(session.leave_error(rt, ex)?))
             }
         };
     }
@@ -1052,8 +1071,7 @@ pub(super) fn grind_proof_in_session<C: Core>(
                     Ok(MarkClassification::Decidable(lean_expr(&mut rt.host, p)))
                 }
                 GrindEnteredOut::Err(ex) => {
-                    let old = session.entered.take().expect("native classification entered Meta");
-                    Ok(MarkClassification::Err(old.leave_error(rt, ex)?))
+                    Ok(MarkClassification::Err(session.leave_error(rt, ex)?))
                 }
             };
         }

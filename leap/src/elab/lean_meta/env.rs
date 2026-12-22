@@ -8018,6 +8018,22 @@ pub(super) fn sync_pext_names<C: Core>(
 impl Exts {
     #[inline(always)]
     pub(super) fn has_retired(&self) -> bool { !self.retired.is_empty() }
+    #[inline(always)]
+    pub(super) fn has_forwarded(&self) -> bool { self.forwarded_prefix.is_some() }
+
+    /// Whether `checked` has the same extension states (and epoch, when retired records exist) that
+    /// `env::environment(rt, module)` would construct when `self.envs` has no cached entry for `module`.
+    #[inline]
+    pub(super) fn matches_module_base(&self, checked: Env<'_>) -> bool {
+        if self.forwarded_prefix.is_some() || self.realizations.active != 0 {
+            return false;
+        }
+        let same_exts = match &self.forwarded_exts {
+            Some(fexts) => checked.exts().same(fexts.ref_handle()),
+            None => exts_version(checked.exts()).ok() == Some(0),
+        };
+        same_exts && (self.retired.is_empty() || checked.epoch() == self.current_epoch)
+    }
 }
 
 pub(super) fn overlay_diff<C: Core>(

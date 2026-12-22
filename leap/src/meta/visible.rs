@@ -839,14 +839,18 @@ impl Meta {
         &mut self,
         simp: &std::rc::Rc<[crate::record::Record]>,
         defeq_tags: &std::rc::Rc<[(bool, Name)]>,
+        simp_erased: &[(Name, Name, bool)],
         other: &[crate::record::Record],
     ) {
-        if !simp.is_empty() || !defeq_tags.is_empty() {
-            let from = self.info.simp_identity();
-            let entered = self.info.entered_simp(&self.simp_entries, simp, defeq_tags);
+        if !simp.is_empty() || !defeq_tags.is_empty() || !simp_erased.is_empty() {
+            let can_cache = simp_erased.is_empty();
+            let from = can_cache.then(|| self.info.simp_identity());
+            let entered = can_cache && self.info.entered_simp(&self.simp_entries, simp, defeq_tags);
             if !entered {
+                let module = (!simp.is_empty() || !simp_erased.is_empty())
+                    .then(|| self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module"));
                 if !simp.is_empty() {
-                    let module = self.modules.as_ref().and_then(|m| m.current).expect("add_entry outside a module");
+                    let module = module.unwrap();
                     for r in simp.iter() {
                         self.info.add_record(&mut self.st.names, r, module);
                     }
@@ -858,7 +862,12 @@ impl Meta {
                         self.info.defeq.insert(name);
                     }
                 }
-                self.info.keep_entered_simp(&mut self.simp_entries, from, simp.clone(), defeq_tags.clone());
+                if !simp_erased.is_empty() {
+                    self.info.erase_simp_overlay(simp_erased, module.unwrap());
+                }
+                if let Some(from) = from {
+                    self.info.keep_entered_simp(&mut self.simp_entries, from, simp.clone(), defeq_tags.clone());
+                }
             }
             self.entries_changed();
         }

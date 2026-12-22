@@ -184,6 +184,15 @@ impl Info {
             }
         });
     }
+    /// Erase `(set, origin, inv)` entries for a temporary caller-environment overlay (restored by
+    /// `restore_simp_state`, without pushing onto `saved_simp`).
+    pub(crate) fn erase_simp_overlay(&mut self, entries: &[(Name, Name, bool)], module: u32) {
+        let simp_sets = self.simp_sets.clone();
+        for &(set, origin, inv) in entries {
+            let flat = simp_sets.get(&set);
+            self.update_simp_set(set, None, (origin, inv), |s, o| s.erase(flat, o, module));
+        }
+    }
     /// Lean's scoped extension applies a permanent entry to every state on the stack. A local
     /// entry reaches the states down to its delimiting scope. Save a set only when a local entry
     /// first changes it at that depth; imported flat sets remain mapped throughout.

@@ -330,10 +330,10 @@ pub trait Core: 'static {
     fn restore_xcache(&mut self, xcache: crate::meta::xcache::XCache);
 
     /// Bring into force what the environment of Lean code calling the engine has beyond the module's: the simp
-    /// records `simp`, `defeq`/`backward_defeq` tags `defeq_tags`, the other records `other`, and the scoped extension
-    /// views, until `exit_entries` brings the engine's back.
+    /// records `simp`, `defeq`/`backward_defeq` tags `defeq_tags`, newly erased simp origins `simp_erased`, the other
+    /// records `other`, and the scoped extension views, until `exit_entries` brings the engine's back.
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
-        other: &[crate::record::Record],
+        simp_erased: &[(Name, Name, bool)], other: &[crate::record::Record],
         instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved;
@@ -1457,14 +1457,14 @@ impl Core for Meta {
         self.xcache = xcache;
     }
     fn enter_entries(&mut self, simp: &std::rc::Rc<[crate::record::Record]>, defeq_tags: &std::rc::Rc<[(bool, Name)]>,
-        other: &[crate::record::Record],
+        simp_erased: &[(Name, Name, bool)], other: &[crate::record::Record],
         instances: Option<&std::sync::Arc<crate::info::InstanceViewChange>>,
         hints: Option<&crate::info::UnificationHintView>, reducibility: &[(Name, crate::info::Red)],
     ) -> EntriesSaved {
         if self.overlay_entries.is_empty() && self.entry_journals.is_empty()
             && other.is_empty() && instances.is_none()
         {
-            let has_simp = !simp.is_empty() || !defeq_tags.is_empty();
+            let has_simp = !simp.is_empty() || !defeq_tags.is_empty() || !simp_erased.is_empty();
             let saved_simp = has_simp.then(|| self.info.save_simp_state());
             let actual_red: smallvec::SmallVec<[(Name, crate::info::Red); 4]> = reducibility.iter()
                 .copied()
@@ -1480,7 +1480,7 @@ impl Core for Meta {
             ));
             self.overlay_entries.push(Vec::new());
             if has_simp {
-                self.apply_entered_records(simp, defeq_tags, &[]);
+                self.apply_entered_records(simp, defeq_tags, simp_erased, &[]);
             }
             if let Some(hints) = hints {
                 self.enter_hint_overlay(hints);
@@ -1505,7 +1505,7 @@ impl Core for Meta {
         };
         self.overlay_entries.push(Vec::new());
         // The caller's records are its environment's, in force for the native run only.
-        self.apply_entered_records(simp, defeq_tags, other);
+        self.apply_entered_records(simp, defeq_tags, simp_erased, other);
         if let Some(instances) = instances {
             self.enter_instance_view_change(instances.clone());
         }

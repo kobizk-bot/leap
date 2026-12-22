@@ -166,7 +166,7 @@ pub struct Counts {
 }
 
 /// Lean's `BEq Origin`: declarations by name and direction, the others by key.
-fn origin_eq(a: Ref<'_, lean::SimpOrigin>, b: Ref<'_, lean::SimpOrigin>) -> bool {
+pub(super) fn origin_eq(a: Ref<'_, lean::SimpOrigin>, b: Ref<'_, lean::SimpOrigin>) -> bool {
     match (a.view(), b.view()) {
         (SimpOriginView::Decl(x), SimpOriginView::Decl(y)) => x.decl_name().eq(y.decl_name()) && x.inv() == y.inv(),
         (SimpOriginView::Fvar(x), SimpOriginView::Fvar(y)) => x.fvar_id().eq(y.fvar_id()),
@@ -1478,54 +1478,71 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
     let old = refs.enter(rt)?;
     let senv = Rc::new(env);
     let prof = rt.profile.is_some() || rt.trace_frames;
-    let t0 = if prof { crate::instr::count() } else { 0 };
-    let mapped = map(rt, args, cfg);
-    if prof { rt.host.simp_counts.mapping += crate::instr::count() - t0; }
-    let mut m = match mapped {
-        Ok(m) => m,
-        Err(why) => {
-            drop(senv);
-            boundary::exit_config(rt, old)?;
-            return main_ir(rt, args, why);
-        }
-    };
-    let run = senv.id();
-    state::run_entered(rt, run);
-    let t = if prof { crate::instr::count() } else { 0 };
-    m.ctx.steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
-    // The caches a `Simp.State` carries from one `mainCore` to the next: those of the state this run is handed, when
-    // it is the one the last run returned.
-    if rt.host.simp_state_caches.as_ref().is_some_and(|(s, _)| s.borrow().addr() == args.s.borrow().addr()) {
-        let (_, caches) = rt.host.simp_state_caches.take().expect("the state's caches");
-        m.ctx.set_caches(caches);
-    }
-    // What the native simp adds for Lean code (`mkAuxLemma`, realizations) uses the caller's environment and generator.
-    let outer_core = rt.host.replace_core_state(Some(refs.csref.to_owned()));
-    let ngen_in = boundary::decl_ngen_from_core(&mut rt.host, refs.csref);
-    // In the caller's options (`diagnostics` decides what the run counts).
-    let r = ngen_in.and_then(|()| {
-        let r = lean_rt::calls::core_options(rt, refs.cctx)
-            .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, &senv, args.e.borrow())));
-        let ngen_out = boundary::decl_ngen_to_core(rt, refs.csref);
-        ngen_out.and(r)
-    });
-    rt.host.replace_core_state(outer_core);
-    let t_simp = if prof { crate::instr::count() } else { 0 };
     let orig_steps = simp_state.num_steps().to_machine().unwrap_or(u32::MAX);
-    let rec = if matches!(&r, Ok(Ok(_))) {
-        let st = &m.ctx.stats;
-        if st.used.is_empty() && st.diag.used.is_empty() && st.diag.tried.is_empty() && st.diag.congr.is_empty() && st.diag.bad_keys.is_empty() {
-            Some(RecordedKind::StepsOnly(m.ctx.steps))
-        } else {
-            Some(RecordedKind::Full(recorded(rt, &m)))
+    enum SimpRunOut {
+        Fallback(String),
+        Ran {
+            r: R<crate::meta::R<SRes>>,
+            rec: Option<RecordedKind>,
+            caches: Option<crate::elab::simp::SimpCaches>,
+            run: usize,
+            t: u64,
+            t_simp: u64,
+        },
+    }
+    let run_out = super::overlay::with_core(rt, refs.csref, |rt| {
+        let t0 = if prof { crate::instr::count() } else { 0 };
+        let mapped = map(rt, args, cfg);
+        if prof { rt.host.simp_counts.mapping += crate::instr::count() - t0; }
+        let mut m = match mapped {
+            Ok(m) => m,
+            Err(why) => return Ok(SimpRunOut::Fallback(why)),
+        };
+        let run = senv.id();
+        state::run_entered(rt, run);
+        let t = if prof { crate::instr::count() } else { 0 };
+        m.ctx.steps = orig_steps;
+        // The caches a `Simp.State` carries from one `mainCore` to the next: those of the state this run is handed, when
+        // it is the one the last run returned.
+        if rt.host.simp_state_caches.as_ref().is_some_and(|(s, _)| s.borrow().addr() == args.s.borrow().addr()) {
+            let (_, caches) = rt.host.simp_state_caches.take().expect("the state's caches");
+            m.ctx.set_caches(caches);
         }
-    } else { None };
-    let caches = rec.is_some().then(|| m.ctx.take_caches());
-    drop(m);
+        // What the native simp adds for Lean code (`mkAuxLemma`, realizations) uses the caller's environment and generator.
+        let outer_core = rt.host.replace_core_state(Some(refs.csref.to_owned()));
+        let ngen_in = boundary::decl_ngen_from_core(&mut rt.host, refs.csref);
+        // In the caller's options (`diagnostics` decides what the run counts).
+        let r = ngen_in.and_then(|()| {
+            let r = lean_rt::calls::core_options(rt, refs.cctx)
+                .and_then(|opts| super::options::with_native(rt, opts, |rt| native_simp(rt, &mut m, &senv, args.e.borrow())));
+            let ngen_out = boundary::decl_ngen_to_core(rt, refs.csref);
+            ngen_out.and(r)
+        });
+        rt.host.replace_core_state(outer_core);
+        let t_simp = if prof { crate::instr::count() } else { 0 };
+        let rec = if matches!(&r, Ok(Ok(_))) {
+            let st = &m.ctx.stats;
+            if st.used.is_empty() && st.diag.used.is_empty() && st.diag.tried.is_empty() && st.diag.congr.is_empty() && st.diag.bad_keys.is_empty() {
+                Some(RecordedKind::StepsOnly(m.ctx.steps))
+            } else {
+                Some(RecordedKind::Full(recorded(rt, &m)))
+            }
+        } else { None };
+        let caches = rec.is_some().then(|| m.ctx.take_caches());
+        drop(m);
+        Ok(SimpRunOut::Ran { r, rec, caches, run, t, t_simp })
+    });
     // Lean's metavariable context from the run's last callback's (else the entry one) and what the engine added
     // since: stock's callbacks run in the caller's `MetaM`.
     drop(senv);
-    let v0 = state::run_left(rt, run);
+    let (r, rec, caches, v0, t, t_simp) = match run_out {
+        Ok(SimpRunOut::Fallback(why)) => {
+            boundary::exit_config(rt, old)?;
+            return main_ir(rt, args, why);
+        }
+        Ok(SimpRunOut::Ran { r, rec, caches, run, t, t_simp }) => (r, rec, caches, state::run_left(rt, run), t, t_simp),
+        Err(err) => return boundary::abort(rt, old, err),
+    };
     let r = match r {
         Ok(r) => r,
         Err(err) => {
@@ -2473,20 +2490,22 @@ fn continue_run<'a, C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bo
         }
     };
     let outer_core = rt.host.replace_core_state(Some(m.csref.to_owned()));
-    let r = match boundary::decl_ngen_from_core(&mut rt.host, m.csref) {
-        Ok(()) => {
-            let r = match to_expr(&mut rt.host, e.erase()) {
-                Ok(e) => f(rt.elab(), &mut ctx, e),
-                Err(t) => Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))),
-            };
-            if let Err(t) = boundary::decl_ngen_to_core(rt, m.csref) {
-                Err(crate::meta::Ex::error(format!("meta layer: {}", t.0)))
-            } else {
-                r
+    let r = super::overlay::with_core(rt, m.csref, |rt| {
+        Ok(match boundary::decl_ngen_from_core(&mut rt.host, m.csref) {
+            Ok(()) => {
+                let r = match to_expr(&mut rt.host, e.erase()) {
+                    Ok(e) => f(rt.elab(), &mut ctx, e),
+                    Err(t) => Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))),
+                };
+                if let Err(t) = boundary::decl_ngen_to_core(rt, m.csref) {
+                    Err(crate::meta::Ex::error(format!("meta layer: {}", t.0)))
+                } else {
+                    r
+                }
             }
-        }
-        Err(t) => Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))),
-    };
+            Err(t) => Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))),
+        })
+    }).unwrap_or_else(|t| Err(crate::meta::Ex::error(format!("meta layer: {}", t.0))));
     rt.host.replace_core_state(outer_core);
     rt.host.simp_runs[active].ctx = ctx;
     let m = match callers {
