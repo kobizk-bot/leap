@@ -1783,9 +1783,28 @@ crate::prim! {
 crate::prim! {
     /// `IO.FS.renameIfNew (old new : @&)`.
     pub(crate) fn rename_if_new(rt, from: Ref, to: Ref, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let (from_p, _) = fs_path!(rt, from);
         let (to_p, _) = fs_path!(rt, to);
+        let (from_abs, to_abs) = (lexical_abs(&from_p), lexical_abs(&to_p));
+        observe(rt, |o| {
+            if !o.is_created_temp(&from_abs) || !o.is_created_temp(&to_abs) {
+                o.wrote_non_temp = true;
+            }
+        });
         let Err(code) = leap_sys::fs::rename_if_new(&from_p, &to_p) else {
+            if rt.io.is_capturing_values() {
+                let cap_from = absolute_path(&from_p);
+                let cap_to = absolute_path(&to_p);
+                observe(rt, |o| {
+                    if !o.is_created_temp(&from_abs) {
+                        o.captured.changed_paths.insert(cap_from);
+                    }
+                    if !o.is_created_temp(&to_abs) {
+                        o.captured.changed_paths.insert(cap_to);
+                    }
+                });
+            }
             rt.io.note_rename(&to_p);
             return unit();
         };
@@ -2598,5 +2617,50 @@ mod tests {
         // Once post-build `natives-check` / `@STOCK` starts (after_rename): overrides deactivate again.
         io.note_rename(&natives);
         assert!(io.active_post_freeze_child_env().is_empty());
+    }
+
+    #[test]
+    fn rename_if_new_checks_reader_side_effect_and_observes_paths() {
+        struct NoHost;
+        impl Host for NoHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        let dir = std::env::temp_dir().join(format!("leap-rename-if-new-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.txt");
+        let dst = dir.join("dst.txt");
+        std::fs::write(&src, "hello").unwrap();
+
+        let mut rt = Rt::new(NoHost);
+        let src_obj = Obj::string(src.to_str().unwrap());
+        let dst_obj = Obj::string(dst.to_str().unwrap());
+        let args = [src_obj.borrow().addr() as u64, dst_obj.borrow().addr() as u64, 1];
+
+        // Reader role must trap before renaming on disk.
+        let state = crate::interp::SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        rt.set_shared_refs(state.clone(), crate::interp::SharedRefRole::Reader);
+        let err = (rename_if_new().imp)(&mut rt, &args)
+            .err()
+            .expect("reader rename_if_new must trap");
+        assert!(err.0.contains("command reader performed external IO"), "unexpected trap: {}", err.0);
+        assert!(src.exists() && !dst.exists());
+        rt.clear_shared_refs();
+
+        // Owner/normal execution records wrote_non_temp and changed_paths.
+        rt.io.start_observing_with_values(None, None, None);
+        let word = (rename_if_new().imp)(&mut rt, &args).unwrap();
+        let res = <Obj as crate::typed::Plain>::decode(word).expect("EST.Out result");
+        assert_eq!(res.borrow().tag(), 0);
+        assert!(!src.exists() && dst.exists());
+        let obs = rt.io.take_observed().expect("observed IO");
+        assert!(obs.wrote_non_temp);
+        assert!(obs.captured.changed_paths.contains(&absolute_path(&src)));
+        assert!(obs.captured.changed_paths.contains(&absolute_path(&dst)));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
