@@ -4600,14 +4600,13 @@ fn extract_command_out<'a>(
 ) -> Option<(Ref<'a>, usize, usize, bool)> {
     let Ok(io_out) = r else { return None };
     let io_ref = io_out.borrow();
-    if io_ref.is_scalar() || io_ref.obj_tag() != 0 {
+    let Some(opt) = io_ref.ok() else {
         return None;
-    }
-    let opt = io_ref.erase().field(0);
-    if opt.is_scalar() {
+    };
+    let Some(tup) = opt.get() else {
         return None;
-    }
-    let tup = opt.field(0);
+    };
+    let tup = tup.erase();
     let env = tup.field(0);
     let tail = tup.field(1);
     let next = tail.field(0).downcast::<lean_rt::view::Nat>().ok()?.small()?;
@@ -9286,7 +9285,7 @@ impl<C: Core> Elab<C> {
         let rt = &mut meta.rt;
         let options = options::caller(rt).map_err(Ex::trap)?;
         let error = kernel_exception::kernel_result::<_, Any>(rt, Some(report), "", options.borrow()).map_err(Ex::trap)?;
-        frame::exception(rt, error.borrow().erase().field(0)).map_err(Ex::trap)
+        frame::exception(rt, error.borrow().error().expect("kernel error")).map_err(Ex::trap)
     }
 
     pub(super) fn simp_loop_linter_enabled(&mut self) -> R<bool> {

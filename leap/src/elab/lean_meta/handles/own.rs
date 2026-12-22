@@ -1001,7 +1001,7 @@ impl Objects {
     }
 
     /// [`Objects::copy_immutable`]'s value, of `root`'s type.
-    pub(crate) fn copy<C: Core, T: lean_rt::verified::Shape>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref<'_, T>) -> R<Obj<T>> {
+    pub(crate) fn copy<C: Core, T: lean_rt::verified::Shape + lean_rt::obj::Erasable>(&mut self, rt: &mut Rt<MetaHost<C>>, root: Ref<'_, T>) -> R<Obj<T>> {
         self.copy_immutable(rt, root.erase())?.0.downcast().or_else(trap)
     }
 

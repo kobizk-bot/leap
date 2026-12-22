@@ -301,22 +301,27 @@ impl LevelStore {
     pub fn get(&self, l: Level) -> LNode {
         let i = l.0 as usize;
         self.nodes.as_slice().get(i.wrapping_sub(self.first.0)).copied()
-            .unwrap_or_else(|| self.nonlocal_level(l).0)
+            .unwrap_or_else(|| self.nonlocal_level(l))
     }
     #[inline]
     pub fn flags(&self, l: Level) -> u8 {
         let i = l.0 as usize;
         self.flags.as_slice().get(i.wrapping_sub(self.first.0)).copied()
-            .unwrap_or_else(|| self.nonlocal_level(l).1)
+            .unwrap_or_else(|| self.nonlocal_flags(l))
+    }
+    // Keep node and flag loads independent in the persistent segment too.
+    // An inherited ID wraps past the private slice and selects the published prefix.
+    #[inline(never)]
+    fn nonlocal_level(&self, l: Level) -> LNode {
+        let i = (l.0 as usize).wrapping_sub(PERSIST_BASE as usize + self.pfirst.0);
+        self.pnodes.as_slice().get(i).copied()
+            .unwrap_or_else(|| self.prefix.as_ref().unwrap().level(l).unwrap().0)
     }
     #[inline(never)]
-    fn nonlocal_level(&self, l: Level) -> (LNode, u8) {
+    fn nonlocal_flags(&self, l: Level) -> u8 {
         let i = (l.0 as usize).wrapping_sub(PERSIST_BASE as usize + self.pfirst.0);
-        if let Some(&node) = self.pnodes.as_slice().get(i) {
-            (node, self.pflags[i])
-        } else {
-            self.prefix.as_ref().unwrap().level(l).unwrap()
-        }
+        self.pflags.as_slice().get(i).copied()
+            .unwrap_or_else(|| self.prefix.as_ref().unwrap().level(l).unwrap().1)
     }
     /// Whether `l` outlives the declaration: made before the checkpoint, or persisted.
     pub fn is_lasting(&self, l: Level) -> bool {
@@ -658,22 +663,28 @@ impl LevelStore {
         if let Some(&(s, n)) = self.lists.as_slice().get(i) {
             &self.list_data.as_slice()[s as usize..(s + n) as usize]
         } else {
-            self.nonlocal_list(l).0
+            self.nonlocal_list(l)
         }
     }
     #[inline]
     pub fn list_flags(&self, l: Levels) -> u8 {
         let i = (l.0 as usize).wrapping_sub(self.first.1);
-        self.list_flags.as_slice().get(i).copied().unwrap_or_else(|| self.nonlocal_list(l).1)
+        self.list_flags.as_slice().get(i).copied().unwrap_or_else(|| self.nonlocal_list_flags(l))
     }
     #[inline(never)]
-    fn nonlocal_list(&self, l: Levels) -> (&[Level], u8) {
+    fn nonlocal_list(&self, l: Levels) -> &[Level] {
         let i = (l.0 as usize).wrapping_sub(PERSIST_BASE as usize + self.pfirst.1);
         if let Some(&(s, n)) = self.plists.as_slice().get(i) {
-            (&self.plist_data.as_slice()[s as usize..(s + n) as usize], self.plist_flags[i])
+            &self.plist_data.as_slice()[s as usize..(s + n) as usize]
         } else {
-            self.prefix.as_ref().unwrap().list(l).unwrap()
+            self.prefix.as_ref().unwrap().list(l).unwrap().0
         }
+    }
+    #[inline(never)]
+    fn nonlocal_list_flags(&self, l: Levels) -> u8 {
+        let i = (l.0 as usize).wrapping_sub(PERSIST_BASE as usize + self.pfirst.1);
+        self.plist_flags.as_slice().get(i).copied()
+            .unwrap_or_else(|| self.prefix.as_ref().unwrap().list(l).unwrap().1)
     }
     pub fn list_len(&self) -> usize {
         self.first.1 + self.lists.len()
@@ -1027,6 +1038,9 @@ mod publication_tests {
         owner.persist_closed();
         let u = owner.succ(base);
         let us = owner.list(&[base, u]);
+        assert_eq!(owner.get(u), LNode::Succ(base));
+        assert_eq!(owner.flags(u), HAS_PARAM);
+        assert_eq!(owner.list_flags(us), HAS_PARAM);
         let addr = owner.list_get(us).as_ptr() as usize;
         let published = owner.publish();
         let later = owner.param(Name(2));
@@ -1037,6 +1051,8 @@ mod publication_tests {
             assert_eq!(reader.param(Name(1)), base);
             assert_eq!(reader.list(&[base]), base_list);
             assert_eq!(reader.succ(base), u);
+            assert_eq!(reader.get(u), LNode::Succ(base));
+            assert_eq!(reader.flags(u), HAS_PARAM);
             assert_eq!(reader.list(&[base, u]), us);
             assert_eq!(reader.list_get(us).as_ptr() as usize, addr);
             assert_eq!(reader.list_flags(us), HAS_PARAM);
@@ -1052,6 +1068,10 @@ mod publication_tests {
             assert_eq!(reader.list(&[local]), list);
             assert_eq!(reader.get(private), LNode::Param(Name(3)));
             assert_eq!(reader.list_get(later_list), &[private]);
+            assert_eq!(reader.flags(private), HAS_PARAM);
+            assert_eq!(reader.list_flags(later_list), HAS_PARAM);
+            assert_eq!(reader.flags(local), HAS_MVAR);
+            assert_eq!(reader.list_flags(list), HAS_MVAR);
         });
         for i in 3..5000 { owner.param(Name(i)); }
         assert_eq!(owner.get(later), LNode::Param(Name(2)));

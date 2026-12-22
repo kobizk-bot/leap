@@ -7,9 +7,12 @@
 # fresh project whose one module imports Mathlib (`lake new NAME math`, Mathlib required at the pin, its manifest as
 # `lake update` writes it); shape slice builds as user does the closure of a few Mathlib modules instead (below); shape cached is user with each tool's own published cache, from an empty home: `lake exe cache get` then `lake build` against `leap cache get` then `leap build`, by the extracted release this is run in (its archives are a published release's, over the network). The packages come from the shared pinned checkouts, not the network. Sampled: the build cgroup's anonymous memory (bench/cgroup-anon-peak.py: its peak and that peak's parts),
 # the process tree's total Pss (bench/memory-census/peak.py) and the wall time. With BENCH_TIMED=1, for a build whose time is what counts, Pss is not sampled: walking every
-# mapped page of the tree twice a second takes about 2% of a build's CPU time, on its cores. OUT/result.json: side, revision (leap's)
+# mapped page of the tree twice a second takes about 2% of a build's CPU time, on its cores; and after the build of
+# shape user (or slice) comes the wait after a small edit: a short theorem in the project's one module is replaced, three times, and the same
+# command builds it again, as a user's does (stock's without `--old`), from the page cache as it is; and for shape user the same in the middle of a real
+# project, CompPoly, a library of the project beside its own, built first. OUT/result.json: side, revision (leap's)
 # or Lean version (stock's), Mathlib pin, exit, wallSeconds, peakCgroup, peakCgroupPrivate, peakCgroupShmem,
-# peakCgroupMapped, peakPss (bytes; null with BENCH_TIMED), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
+# peakCgroupMapped, peakPss (bytes; null with BENCH_TIMED), edits and projectEdits (the rebuilds' windows, with BENCH_TIMED), shape, the machine (CPU, core count, running kernel release), the VM's reclaim over the run (vmstat's pgsteal and
 # workingset_refault_file, pages: load from outside the build shows there), and its speed: calibrationSeconds (a fixed
 # single-core workload's seconds before the build and after it) and stealPercent (the CPU time the hypervisor gave
 # other guests during the build).
@@ -89,6 +92,16 @@ rev = "$mathlib"
 [[lean_lib]]
 name = "U"
 EOF
+  if [ -n "$timed" ] && [ "$shape" = user ]; then
+    # CompPoly with the options of its own package: none.
+    cp -r --no-preserve=mode "$shared/projects/CompPoly/CompPoly" "$shared/projects/CompPoly/CompPoly.lean" "$project/"
+    cat >> "$project/lakefile.toml" <<'EOF'
+
+[[lean_lib]]
+name = "CompPoly"
+leanOptions = { relaxedAutoImplicit = true, weak.linter.mathlibStandardSet = false, maxSynthPendingDepth = 1, pp.unicode.fun = false }
+EOF
+  fi
   python3 - "$project" "$mathlib" "$mathlib_url" <<'MANIFEST'
 import json, sys
 from pathlib import Path
@@ -125,8 +138,9 @@ while read -r ws package path; do
   cp -a "$shared/projects/CompPoly/.lake/packages/$package/$path" "$packages/$package/$path"
 done < "$here/bench/file-build/mathlib-cold/native-inputs.txt"
 
-# Shape cached's two phases: when the cache's download started, and when it had ended and the build started.
-phases="phase() { date +%s.%N >> '$work/phases'; }; phase"
+# Shape cached's two phases: when the cache's download started, and when it had ended and the build started; a line each in
+# the output too, by which bench/qualified/build.py tells what the build itself fetched or built.
+phases="phase() { date +%s.%N >> '$work/phases'; echo 'run.sh: phase'; }; phase"
 case $side-$shape in
   leap-cached)
     revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$repo/metadata.json")
@@ -162,11 +176,13 @@ case $side-$shape in
       ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= TMPDIR="$work/tmp"
       PATH="$HOME/.cargo/bin:/usr/local/bin:/usr/bin:/bin" "$work/bin/leap" build --no-cache)
     [ -z "$lanes" ] || build+=(-j "$lanes")
+    rebuild=("${build[@]}")
     ;;
   stock-*)
     revision=$(cat "$project/lean-toolchain")
     build=(env -u LEAN_PATH LEAN_NUM_THREADS="$width" LAKE_ARTIFACT_CACHE=false LAKE_RESTORE_ARTIFACTS=false LAKE_NO_CACHE=true
       PATH="$HOME/.elan/bin:/usr/local/bin:/usr/bin:/bin" "$HOME/.elan/bin/lake" --old --no-cache build)
+    rebuild=("${build[@]:0:${#build[@]}-3}" --no-cache build)
     ;;
   *) echo "run.sh leap|stock root|user|slice|cached OUT" >&2; exit 2 ;;
 esac
@@ -215,6 +231,34 @@ effective_lanes=$width
 if [ "$side" = leap ]; then
   effective_lanes=$(for d in "$project"/.lake/leap/*/lanes; do find "$d" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | wc -l; done 2>/dev/null | sort -n | tail -1)
 fi
+# rebuilds NAME FILE TARGET: what standard input holds, its N the number of the edit, at the end of the project's FILE, three
+# times, and TARGET built again each time: OUT/NAME-I.json its window, with its exit, and OUT/NAME-I.out its output, whose
+# messages show whether this very edit was built (bench/qualified/build.py).
+rebuilds() {
+  local i text
+  text=$(cat)
+  cp "$project/$2" "$work/edited"
+  for i in 1 2 3; do
+    { cat "$work/edited"; printf '\n%s\n' "${text//N/$i}"; } > "$project/$2"
+    (cd "$project" && python3 -B "$here/bench/window.py" --cpus "$cpus" "$out/$1-$i.json" taskset -c "$cpus" "${rebuild[@]}" "$3") > "$out/$1-$i.out" 2>&1 || true
+  done
+}
+if [ -n "$timed" ] && [ "$status" = 0 ]; then case $shape in user|slice)
+  rebuilds edit U/Basic.lean U <<'LEAN'
+theorem editN (a b : ℕ) : (a + b) ^ 2 = a ^ 2 + 2 * a * b + b ^ 2 := by ring
+
+#print axioms editN
+LEAN
+esac; fi
+if [ -n "$timed" ] && [ "$status" = 0 ] && [ "$shape" = user ] &&
+   (cd "$project" && taskset -c "$cpus" "${rebuild[@]}" CompPoly) > "$out/project.out" 2>&1; then
+  # A tenth of CompPoly's modules import this one.
+  rebuilds project-edit CompPoly/Univariate/EuclideanAlgorithm.lean CompPoly <<'LEAN'
+theorem editN (a b : ℕ) : a + b = b + a := by omega
+
+#check editN
+LEAN
+fi
 python3 - "$out" "$side" "$shape" "$revision" "$mathlib" "$status" "$wall" "$work/before" "$work/after" "$calibrated" \
   "$work/steal-before" "$work/steal-after" "$("$here/bench/cpu-id.sh")" "$width" "$cpus" "$lanes" "$effective_lanes" "$startup_list" "$work/phases" <<'RESULT'
 import json, os, sys
@@ -239,6 +283,7 @@ marks = [float(x) for x in Path(phases).read_text().split()] if shape == 'cached
         'cores': len([l for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('processor')]),
         'kernel': os.uname().release,
     },
+    **{k: [json.loads(p.read_text()) for p in sorted(out.glob(f'{f}-?.json'))] for k, f in (('edits', 'edit'), ('projectEdits', 'project-edit'))},
     'reclaimPages': {k: b[k] - a[k] for k in a},
     'calibrationSeconds': [float(c) for c in calibrated.split()],
     'stealPercent': round(100 * (s1 - s0) / max(1, t1 - t0), 2),
