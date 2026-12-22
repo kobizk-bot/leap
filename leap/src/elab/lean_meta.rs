@@ -766,7 +766,7 @@ impl<C: Core> Host for MetaHost<C> {
                 None if !rt.host.has_elab() => return Ok(false),
                 None => {
                     let module = rt.elab().module;
-                    env::environment(rt, module)?
+                    env::resolve_environment(rt, module)?
                 }
             };
             let n = rt.fns[f as usize].name().to_owned();

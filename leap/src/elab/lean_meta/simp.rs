@@ -1956,20 +1956,41 @@ fn callback_names<C: Core>(rt: &mut Rt<H<C>>, ns: &[Name]) -> Obj<Array<lean::Na
     Obj::array_of(ns.into_iter())
 }
 
+fn sort_callback_names(names: &mut [Obj<lean::Name>]) {
+    names.sort_by(|a, b| lean_rt::name::quick_cmp(a.borrow(), b.borrow()));
+}
+
+fn sort_callback_erased<T>(entries: &mut [(u8, Option<Obj<lean::Name>>, u32, bool, T)]) {
+    entries.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| match (&a.1, &b.1) {
+                (Some(x), Some(y)) => lean_rt::name::quick_cmp(x.borrow(), y.borrow()),
+                _ => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+}
+
 /// Encode the run's theorem overlay, putting each proof's metavariables in the callback's frame.
 fn callback_thms_inputs<C: Core>(rt: &mut Rt<H<C>>, ctx: &SimpCtx, roots: &mut Vec<Expr>) -> R<[Obj; 5]> {
     use crate::elab::simp_stats::{Origin, OriginId};
     let thms = callback_theorems(rt, ctx, 0, roots)?;
-    let mut unfold: Vec<Obj> = ctx.unfold.iter().map(|&n| super::syntax::lean_name_owned(&mut rt.host, n).erase()).collect();
-    unfold.extend(ctx.unfold_fvars.iter().map(|&x| super::handles::fvar_name(&mut rt.host, x).erase()));
-    let erased: Vec<_> = ctx.erased.iter().map(|&id| {
-        let origin = match id {
-            OriginId::Decl(name, inv) => Origin::Decl { name, post: true, inv },
-            OriginId::Fvar(x) => Origin::Fvar(x),
-            OriginId::Key(n) => Origin::Other(n),
-        };
-        lean_origin(rt, &[], &origin)
+    let mut unfold_names: Vec<Obj<lean::Name>> = ctx.unfold.iter()
+        .map(|&n| super::syntax::lean_name_owned(&mut rt.host, n))
+        .collect();
+    sort_callback_names(&mut unfold_names);
+    let mut unfold_fvars: Vec<u32> = ctx.unfold_fvars.iter().copied().collect();
+    unfold_fvars.sort_unstable();
+    let mut unfold: Vec<Obj> = unfold_names.into_iter().map(Obj::erase).collect();
+    unfold.extend(unfold_fvars.into_iter().map(|x| super::handles::fvar_name(&mut rt.host, x).erase()));
+    let mut erased_entries: Vec<_> = ctx.erased.iter().map(|&id| match id {
+        OriginId::Decl(name, inv) => (0u8, Some(super::syntax::lean_name_owned(&mut rt.host, name)), 0u32, inv, Origin::Decl { name, post: true, inv }),
+        OriginId::Fvar(x) => (1u8, None, x, false, Origin::Fvar(x)),
+        OriginId::Key(n) => (2u8, Some(super::syntax::lean_name_owned(&mut rt.host, n)), 0u32, false, Origin::Other(n)),
     }).collect();
+    sort_callback_erased(&mut erased_entries);
+    let erased: Vec<_> = erased_entries.into_iter().map(|(_, _, _, _, origin)| lean_origin(rt, &[], &origin)).collect();
     let has_base = ctx.base.is_some_and(|base| ctx.sets.first() == Some(&base));
     Ok([callback_names(rt, &ctx.sets).erase(), Obj::scalar(has_base as usize), Obj::<Array<lean::MetaSimpTheorem>>::array_of(thms.into_iter()).erase(),
         Obj::<Array<Any>>::array_of(unfold.into_iter()).erase(), Obj::<Array<lean::SimpOrigin>>::array_of(erased.into_iter()).erase()])
@@ -3651,4 +3672,32 @@ mod tests {
         }).unwrap().join().unwrap();
     }
 
+    #[test]
+    fn callback_overlay_order_is_independent_of_input_order() {
+        let mk = |parts: &[&str]| parts.iter().fold(Obj::<lean::Name>::anonymous_impl(), |p, s| lean_rt::name::mk_str(p, s));
+        let mut a = vec![mk(&["Auto", "List", "ofFun"]), mk(&["Nat", "add"]), mk(&["Bool", "and"])];
+        let mut b = vec![mk(&["Bool", "and"]), mk(&["Auto", "List", "ofFun"]), mk(&["Nat", "add"])];
+        sort_callback_names(&mut a);
+        sort_callback_names(&mut b);
+        assert_eq!(a.iter().map(|n| n.borrow().to_string()).collect::<Vec<_>>(),
+            b.iter().map(|n| n.borrow().to_string()).collect::<Vec<_>>());
+
+        let mut ea = vec![
+            (2u8, Some(mk(&["Key", "b"])), 0u32, false, 1),
+            (1u8, None, 9u32, false, 2),
+            (0u8, Some(mk(&["A", "x"])), 0u32, true, 3),
+            (0u8, Some(mk(&["A", "x"])), 0u32, false, 4),
+            (1u8, None, 2u32, false, 5),
+        ];
+        let mut eb = vec![
+            (1u8, None, 2u32, false, 5),
+            (0u8, Some(mk(&["A", "x"])), 0u32, false, 4),
+            (2u8, Some(mk(&["Key", "b"])), 0u32, false, 1),
+            (0u8, Some(mk(&["A", "x"])), 0u32, true, 3),
+            (1u8, None, 9u32, false, 2),
+        ];
+        sort_callback_erased(&mut ea);
+        sort_callback_erased(&mut eb);
+        assert_eq!(ea.iter().map(|e| e.4).collect::<Vec<_>>(), eb.iter().map(|e| e.4).collect::<Vec<_>>());
+    }
 }
