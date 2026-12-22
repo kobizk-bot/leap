@@ -665,6 +665,7 @@ theorem step.Engine_conv_delta {W : World} {o : Option InputId} (x : In Engine.c
     Layered.Nbe.Physical.PureTrial.conv_delta_stepP
       hpre
       (by intros; exact KnotSrc.same_head_src (by assumption) (by assumption) (by assumption))
+      (by intros; exact KnotSrc.congruent_chain_src (by assumption) (by assumption) (by assumption))
       (fun q hq => of_post.Engine_step (fun x w mid h => (hcc Engine.step.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_congruent (fun x w mid h => (hcc Engine.congruent.index x q w mid h).2 hq))
       (fun q hq => of_post.Engine_probe_spines (fun x w mid h => (hcc Engine.probe_spines.index x q w mid h).2 hq))

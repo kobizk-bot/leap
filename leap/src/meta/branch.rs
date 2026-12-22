@@ -40,7 +40,7 @@ struct FreeVar {
     bi: BI,
     nondep: bool,
     home: Ctx,
-    inst: bool,
+    inst_class: Option<u32>,
     kind: FreeVarKind,
 }
 
@@ -107,7 +107,7 @@ impl BranchContext {
                 bi: d.bi,
                 nondep: d.nondep,
                 home: d.home,
-                inst: d.inst,
+                inst_class: d.inst_class.map(|n| roots.name(n)),
                 kind: match d.kind {
                     LocalKind::Default => FreeVarKind::Default,
                     LocalKind::ImplDetail => FreeVarKind::ImplDetail,
@@ -224,7 +224,7 @@ impl BranchContext {
                     bi: d.bi,
                     nondep: d.nondep,
                     home: d.home,
-                    inst: d.inst,
+                    inst_class: d.inst_class.map(|n| names[n as usize]),
                     kind: match d.kind {
                         FreeVarKind::Default => LocalKind::Default,
                         FreeVarKind::ImplDetail => LocalKind::ImplDetail,

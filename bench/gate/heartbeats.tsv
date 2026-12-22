@@ -17,6 +17,7 @@
 # reason: approved in #300 on next. A fold of constants over a mapped expression visits one node per traversal-cache probe, including hits, as for a traversal of an interned expression (lab/ideas/heartbeats.md, rules 3 and 4).
 # reason: approved in #328 on next. The frontend formats trace.Elab.info after the command sample, when Lean.Language.Lean reports the finished info tree. In-command traces and diagnostics still count toward elaboration (lab/ideas/heartbeats.md, G2).
 # reason: approved in #365 on next. A fiber switch transfers the whole counter and preserves the task's fractional native work in its registers. Only a public set clears the fraction (lab/ideas/heartbeats.md, rules 1, 5 and 6).
+# reason: Measure checker instructions once per endpoint reply in read_done, including across restage and replace_lost, without changing any heartbeat costs in lab/ideas/heartbeats.md
 leap/lean-native/src/emit.rs	alloc_ctor	native	58c1844ae1764170	1
 leap/lean-rt/src/externs.rs	table	read		1
 leap/lean-rt/src/externs.rs	table	set		1
@@ -71,8 +72,6 @@ leap/src/expr.rs	intern	unit	crate::units::Path::Store	1
 leap/src/expr.rs	intern_slow	unit	crate::units::Path::Store	1
 leap/src/expr.rs	note_persisted_use	unit	crate::units::Path::Store	1
 leap/src/kernel/worker.rs	read_done	instructions		1
-leap/src/kernel/worker.rs	replace_lost	instructions		1
-leap/src/kernel/worker.rs	restage	instructions		1
 leap/src/meta/defeq.rs	defeq_binding_go	unit	crate::units::Path::Defeq	1
 leap/src/meta/defeq.rs	defeq_go	unit	crate::units::Path::Defeq	1
 leap/src/meta/defeq.rs	eqv_go	unit	crate::units::Path::Eqv	1

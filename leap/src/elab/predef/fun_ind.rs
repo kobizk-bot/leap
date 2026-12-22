@@ -475,7 +475,25 @@ pub struct FunIndInfo {
     pub params: Vec<&'static str>,
 }
 
+impl FunIndInfo {
+    pub(crate) fn from_record(induct_name: Name, fun_name: Name, level_mask: Vec<bool>, params: &[String]) -> Option<Self> {
+        let params: Option<Vec<&'static str>> = params.iter().map(|p| match p.as_str() {
+            "dropped" => Some("dropped"),
+            "param" => Some("param"),
+            "target" => Some("target"),
+            _ => None,
+        }).collect();
+        Some(Self { fun_name, induct_name, level_mask, params: params? })
+    }
+}
+
 impl<C: Core> Elab<C> {
+    /// Record an imported or Lean-realized `FunIndInfo` in the current elaborator's definition metadata.
+    pub(crate) fn record_fun_ind_info(&mut self, name: Name, fun_name: Name, level_mask: Vec<bool>, params: &[String]) {
+        if let Some(info) = FunIndInfo::from_record(name, fun_name, level_mask, params) {
+            self.command.definitions.fun_ind_infos.insert(name, info);
+        }
+    }
     /// The recursion metadata of the cliques whose functions are constants from `first` on, as JSON: what a module
     /// checkpoint carries for [`Self::restore_recursion`].
     pub fn recursion_json(&self, first: usize) -> serde_json::Value {

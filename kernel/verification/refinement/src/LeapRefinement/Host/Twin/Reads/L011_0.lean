@@ -22,6 +22,7 @@ meta import LeapRefinement.Host.ReadsCores
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.declaration.identical.Input.identical_block_loop0_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.inductive.Nested.group_order
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.inductive.zero_rank_scan_family_loop0
+derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.nbe.Engine.congruent_chain_loop0
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.nbe.string_schema.matches_schema
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.parse.artifact.arena.read_terms_loop
 derive_reads_for Twin LeapRefinement.Host.Twin.Bodies.L011_0 Kernel.parse.artifact.decls.read_directory

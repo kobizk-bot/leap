@@ -268,16 +268,8 @@ impl Meta {
                 if !st.check() {
                     return Ok(Res { expr: e, ty: None });
                 }
-                match self.instantiate_type(n, us) {
-                    Some(ty) => Ok(Res { expr: e, ty: Some(ty) }),
-                    None => {
-                        if self.find(n).is_none() {
-                            err(format!("unknown constant `{}`", self.st_ref().names.display(n)))
-                        } else {
-                            err(format!("incorrect number of universe levels for `{}`", self.st_ref().names.display(n)))
-                        }
-                    }
-                }
+                let ty = self.instantiate_type(n, us).ok_or_else(|| self.invalid_constant(e, n))?;
+                Ok(Res { expr: e, ty: Some(ty) })
             }
             E::App(..) => self.lth_cached(e, st, |me, st| me.lth_visit_app_args(e, st)),
             E::Pi(..) => self.lth_cached(e, st, |me, st| me.lth_visit_forall(e, st)),

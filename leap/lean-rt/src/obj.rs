@@ -2672,8 +2672,7 @@ pub(crate) fn inc_n(o: O, n: u32) {
     Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>).retain_n(n);
 }
 
-#[cold]
-#[inline(never)]
+#[inline(always)]
 fn increase_shared(h: &Header, n: u32) {
     h.rc.fetch_sub(n as i32, Ordering::Relaxed);
 }
@@ -2701,8 +2700,7 @@ fn release_obj(o: O) {
     }
 }
 
-#[cold]
-#[inline(never)]
+#[inline(always)]
 fn release_shared(h: &Header) -> bool {
     h.rc.fetch_add(1, Ordering::AcqRel) == -1
 }

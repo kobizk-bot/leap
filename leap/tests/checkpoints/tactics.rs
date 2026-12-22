@@ -486,6 +486,11 @@ fn mctx_floor_reconciles_mutations_and_compression() {
     check_project(&[("CompPoly", include_str!("../fixtures/mctx_floor_reconcile.lean"))]);
 }
 
+#[test]
+fn erased_declarations_and_kept_assignments_match_lean() {
+    check_project(&[("CompPoly", include_str!("../fixtures/kept_assignments.lean"))]);
+}
+
 /// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
 /// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
 /// instance, though its instance search names a metavariable as the first run named another.
@@ -779,4 +784,40 @@ fn solve_by_elim_edge_cases_match_stock() {
 #[test]
 fn wrapper_builtins_match_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/wrapper_builtins.lean"))]);
+}
+
+/// The first search opens imported telescopes in the scope that initialized the tree.
+/// A hidden binder type fails even if the result is a single wildcard.
+#[test]
+fn library_search_checks_binder_visibility_when_exporting() {
+    check_project(&[
+        ("CompPoly.Fields.BN254", include_str!("../fixtures/library_search_visibility_import.lean")),
+        ("CompPoly", include_str!("../fixtures/library_search_visibility.lean")),
+    ]);
+}
+
+/// Conditional match equation proving (`proveCondEqThm`) handles `simpIfTarget` and `splitIfTarget?` + `trySubst` natively.
+#[test]
+fn match_cond_eq_if_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_if.lean"))]);
+}
+
+#[test]
+fn match_cond_eq_simp_if_state_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_simp_if_state.lean"))]);
+}
+
+/// Native `fun_induction` and `fun_cases` match stock Lean across explicit args, bare-identifier call
+/// collection, `generalizing`, non-fvar/let target generalization, `tactic.fun_induction.unfolding`,
+/// multi-LHS alternatives, imported definitions, and error paths.
+#[test]
+fn fun_induction_cases_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/fun_induction_cases.lean"))]);
+}
+
+/// Realizing functional induction and cases principles for imported `.olean` recursive definitions
+/// via `Lean.Meta.getFunInduct?` matches stock Lean.
+#[test]
+fn fun_induction_imported_realize_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/fun_induction_imported_realize.lean"))]);
 }

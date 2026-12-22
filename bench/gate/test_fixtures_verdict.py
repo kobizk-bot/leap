@@ -1,4 +1,4 @@
-"""Unit tests for bench/gate/fixtures-verdict.py."""
+"""Unit tests for bench/gate/fixtures_verdict.py."""
 import json
 from pathlib import Path
 import subprocess
@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().with_name("fixtures-verdict.py")
+SCRIPT = Path(__file__).resolve().with_name("fixtures_verdict.py")
 KEY = "8f9d01c587b642969aaa26a58aa087b6"
 STOCK = f"no stock export of fixture CompPoly ({KEY}): validation's fixtures part makes it; by hand, on a VM, run"
 

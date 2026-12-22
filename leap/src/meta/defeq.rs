@@ -676,8 +676,8 @@ impl Meta {
                     if !self.defeq(xt, ds2[i])? {
                         return Ok(false);
                     }
-                    if self.is_class(xt)?.is_some() {
-                        self.fvars[id as usize].inst = true;
+                    if let Some(class) = self.is_class(xt)? {
+                        self.fvars[id as usize].inst_class = Some(class);
                         let mut c = base;
                         for &y in fvars.iter() {
                             c = self.push_node_pub(c, self.fvar_id(y));
@@ -1330,14 +1330,7 @@ impl Meta {
                 let n = self.st.lv.list_get(us).len();
                 match self.find(c) {
                     Some(k) if k.lparams.len() == n => Ok(()),
-                    Some(_) => Err(Ex::error("incorrect number of universe levels")),
-                    None => {
-                        let text = format!("Unknown constant `{}`", self.st.names.display(c));
-                        let msg = super::Msg::Throw { lean: super::LeanThrow::UnknownConstant(c), args: Vec::new() };
-                        let ctx = super::projection::DiagnosticReader::capture(self);
-                        let data = crate::elab::lean_meta::StructuredMessage::native(ctx, msg);
-                        Err(Ex::error(super::ErrMsg::from(text).with_structure(data)))
-                    }
+                    _ => Err(self.invalid_constant(e, c)),
                 }
             }
             E::Proj(_, _, x) => {

@@ -22,11 +22,11 @@ struct AltInfo {
 }
 
 /// Lean's `ElimInfo`.
-struct ElimInfo {
+pub(super) struct ElimInfo {
     elim: Expr,
     elim_ty: Expr,
     motive_pos: usize,
-    targets_pos: Vec<usize>,
+    pub(super) targets_pos: Vec<usize>,
     alts: Vec<AltInfo>,
 }
 
@@ -48,7 +48,7 @@ struct ElimApp {
 
 impl<C: Core> Elab<C> {
     /// Lean's `getElimExprInfo`.
-    fn tac_elim_info(&mut self, elim: Expr) -> R<ElimInfo> {
+    pub(super) fn tac_elim_info(&mut self, elim: Expr) -> R<ElimInfo> {
         let elim_ty = self.m.infer(elim)?;
         // `getElimNameInfo`'s `getBaseName?`: the eliminator's namespace when it is an inductive type.
         let head = self.m.st_ref().app_fn(elim);
@@ -1220,12 +1220,28 @@ impl<C: Core> Elab<C> {
     /// `induction x (generalizing ys)? (with alts)?` (Lean's `evalInduction`).
     pub(super) fn tac_induction(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        let incremental = std::mem::replace(&mut self.tac_incremental, false);
+        let setup = (|| {
+            self.goal_type(g);
+            let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
+            goals[0] = g;
+            self.goal_type(g);
+            let info = self.elim_name_info(g, &stx.arg(2), &targets, true)?;
+            let targets = self.add_implicit_targets(&info, &targets)?;
+            Ok((info, targets))
+        })();
+        self.tac_incremental = incremental;
+        let (info, targets) = setup?;
+        self.eval_induction_core(stx, info, targets, 3, 4, goals)
+    }
+
+    /// Lean's `evalInductionCore`: shared between `induction` and `fun_induction`.
+    pub(super) fn eval_induction_core(
+        &mut self, stx: &Syntax, info: ElimInfo, targets: Vec<Expr>,
+        gen_pos: usize, alts_pos: usize, goals: &mut Goals,
+    ) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
-        goals[0] = g;
-        self.goal_type(g);
-        let info = self.elim_name_info(g, &stx.arg(2), &targets, true)?;
-        let targets = self.add_implicit_targets(&info, &targets)?;
         let elim = info.elim;
         // `checkInductionTargets`.
         let mut ids = Vec::new();
@@ -1240,11 +1256,10 @@ impl<C: Core> Elab<C> {
             ids.push(x);
         }
         let mut user = Vec::new();
-        if stx.arg(3).nargs() > 0 {
-            for v in stx.arg(3).arg(1).args() {
-                let Some(n) = v.ident_name() else { continue };
-                let Some((x, _)) = self.resolve_local(n) else { return err("induction: unknown generalized variable") };
-                user.push(self.m.fvar_id(x));
+        let gen_stx = stx.arg(gen_pos);
+        if gen_stx.nargs() > 0 {
+            for v in gen_stx.arg(1).args() {
+                user.push(self.location_fvar(v)?);
             }
         }
         let (generalized, g) = self.generalize_vars(g, &user, &targets, elim)?;
@@ -1252,7 +1267,7 @@ impl<C: Core> Elab<C> {
         let tag = self.m.mdecl(g).user_name;
         let app = self.with_ref(&stx.arg(1), |me| me.mk_elim_app(&info, &targets, tag))?;
         self.set_motive_arg(g, &app, &ids)?;
-        let opt_alts = stx.arg(4);
+        let opt_alts = stx.arg(alts_pos);
         self.check_induction_with_no_alts("induction", &opt_alts)?;
         // `evalInductionCore` runs the alternatives in the generalized goal's context (`mvarId.withContext`), the
         // ambient one of the Lean code they run.
@@ -1272,12 +1287,28 @@ impl<C: Core> Elab<C> {
     /// `cases x (with alts)?` (Lean's `evalCases`).
     pub(super) fn tac_cases(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
         let g = self.main_goal_pub(goals)?;
+        let incremental = std::mem::replace(&mut self.tac_incremental, false);
+        let setup = (|| {
+            self.goal_type(g);
+            let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
+            goals[0] = g;
+            self.goal_type(g);
+            let info = self.elim_name_info(g, &stx.arg(2), &targets, false)?;
+            let targets = self.add_implicit_targets(&info, &targets)?;
+            Ok((info, targets))
+        })();
+        self.tac_incremental = incremental;
+        let (info, targets) = setup?;
+        self.eval_cases_core(stx, info, targets, 3, goals)
+    }
+
+    /// Lean's `evalCasesCore`: shared between `cases` and `fun_cases`.
+    pub(super) fn eval_cases_core(
+        &mut self, stx: &Syntax, info: ElimInfo, targets: Vec<Expr>,
+        alts_pos: usize, goals: &mut Goals,
+    ) -> R<()> {
+        let g = self.main_goal_pub(goals)?;
         self.goal_type(g);
-        let (targets, g) = self.elim_targets(g, &stx.arg(1))?;
-        goals[0] = g;
-        self.goal_type(g);
-        let info = self.elim_name_info(g, &stx.arg(2), &targets, false)?;
-        let targets = self.add_implicit_targets(&info, &targets)?;
         let tag = self.m.mdecl(g).user_name;
         let app = self.with_ref(&stx.arg(1), |me| me.mk_elim_app(&info, &targets, tag))?;
         let ts: Vec<Expr> = info.targets_pos.iter().map(|&i| self.m.instantiate_mvars(app.args[i])).collect();
@@ -1285,7 +1316,7 @@ impl<C: Core> Elab<C> {
         let g = self.generalize_targets_eq(g, motive_ty, &ts)?;
         let (news, g) = self.intro_n(g, ts.len(), &[], false, false)?;
         self.set_motive_arg(g, &app, &news)?;
-        let opt_alts = stx.arg(3);
+        let opt_alts = stx.arg(alts_pos);
         self.check_induction_with_no_alts("case analysis", &opt_alts)?;
         // `evalCasesCore` runs the alternatives in the context of the goal with the targets introduced.
         let lctx = self.m.mdecl(g).lctx;

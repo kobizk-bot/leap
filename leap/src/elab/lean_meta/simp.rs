@@ -1333,7 +1333,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
         Ok(res) => std::iter::once(res.expr).chain(res.proof).collect(),
         Err(_) => Vec::new(),
     };
-    boundary::leave_from(rt, old, &roots, v0)?;
+    let caller = boundary::leave_from(rt, old, &roots, v0)?;
     rt.host.simp_counts.native.0 += 1;
     let d = if prof { crate::instr::count() - t } else { 0 };
     rt.host.simp_counts.native.1 += d;
@@ -1365,7 +1365,7 @@ fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, args: &MainCore<'_>) -> R<MainOut> {
             }
             Ok(MainOut::ok(Obj::pair(ro, state)))
         }
-        Err(e) => boundary::ex_result(rt, e),
+        Err(e) => caller.ex_result(rt, e),
     }
 }
 
@@ -2169,8 +2169,8 @@ fn active_run<C: Core, T>(rt: &Rt<H<C>>, methods: Ref<'_, T>) -> Option<usize> {
 /// Run `f` on the native run `ctx` with the step's expression `e` and its `MetaM` references `m` (borrowed) as
 /// `mainCore` runs the native simp: Lean's metavariable context synchronized in, and back with what the engine added
 /// (`roots` of the value).
-fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: boundary::MetaRefs<'_>, active: usize, roots: impl Fn(&T) -> Vec<Expr>,
-    f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<crate::meta::R<T>> {
+fn continue_run<'a, C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: boundary::MetaRefs<'a>, active: usize, roots: impl Fn(&T) -> Vec<Expr>,
+    f: impl FnOnce(&mut Elab<C>, &mut SimpCtx, Expr) -> crate::meta::R<T>) -> R<(boundary::ExitedMeta<'a>, crate::meta::R<T>)> {
     let old = m.enter(rt)?;
     // The step's callbacks continue the caller's context: a run's callbacks through the run's callback context, a
     // native simp tactic's through its callback frames. The caller then goes on from what they left of it.
@@ -2219,15 +2219,15 @@ fn continue_run<C: Core, T>(rt: &mut Rt<H<C>>, e: Ref<'_, lean::Expr>, m: bounda
         }
     };
     let rs = r.as_ref().map(&roots).unwrap_or_default();
-    boundary::leave_from(rt, old, &rs, m)?;
-    Ok(r)
+    let caller = boundary::leave_from(rt, old, &rs, m)?;
+    Ok((caller, r))
 }
 
 /// The `EIO` result of a native step: `ok` with `v`, or the error thrown.
-fn step_out<C: Core, T, U>(rt: &mut Rt<H<C>>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> Obj<U>) -> R<Obj<IoResult<U>>> {
+fn step_out<C: Core, T, U: lean_rt::verified::Shape>(rt: &mut Rt<H<C>>, caller: boundary::ExitedMeta<'_>, r: crate::meta::R<T>, v: impl FnOnce(&mut Rt<H<C>>, T) -> Obj<U>) -> R<Obj<IoResult<U>>> {
     match r {
         Ok(x) => Ok(Obj::<IoResult<U>>::ok(v(rt, x))),
-        Err(e) => boundary::ex_result(rt, e),
+        Err(e) => caller.ex_result(rt, e),
     }
 }
 
@@ -2299,7 +2299,7 @@ lean_rt::prim! {
         let call_depth = ctx.borrow().discharge_depth();
         let call_in_dsimp = ctx.borrow().in_d_simp();
         let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
-        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, res_roots, |m, rctx, e| {
+        let (caller, r) = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, res_roots, |m, rctx, e| {
             let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
             let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
             let saved_used = std::mem::take(&mut rctx.stats.used);
@@ -2316,7 +2316,7 @@ lean_rt::prim! {
         if r.is_ok() {
             record_used_in_sref(rt, sref.borrow(), delta_used)?;
         }
-        step_out(rt, r, lean_result)
+        step_out(rt, caller, r, lean_result)
     }
 }
 
@@ -2336,7 +2336,7 @@ lean_rt::prim! {
         let call_depth = ctx.borrow().discharge_depth();
         let call_in_dsimp = ctx.borrow().in_d_simp();
         let mut delta_used = crate::elab::simp_stats::UsedSimps::default();
-        let r = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, |&e| vec![e], |m, rctx, e| {
+        let (caller, r) = continue_run(rt, e.borrow(), boundary::MetaRefs::of(&mctx, &msref, &cctx, &csref), run, |&e| vec![e], |m, rctx, e| {
             let outer_depth = std::mem::replace(&mut rctx.discharge_depth, call_depth);
             let outer_in_dsimp = std::mem::replace(&mut rctx.in_dsimp, call_in_dsimp);
             let saved_used = std::mem::take(&mut rctx.stats.used);
@@ -2349,7 +2349,7 @@ lean_rt::prim! {
         if r.is_ok() {
             record_used_in_sref(rt, sref.borrow(), delta_used)?;
         }
-        step_out(rt, r, |rt, e| boundary::lean_expr(&mut rt.host, e))
+        step_out(rt, caller, r, |rt, e| boundary::lean_expr(&mut rt.host, e))
     }
 }
 
@@ -2361,8 +2361,8 @@ lean_rt::prim! {
         };
         let post = kind.small() != Some(0);
         let m = boundary::MetaRefs { ctx: mctx, sref: msref, cctx, csref };
-        let r = continue_run(rt, e.borrow(), m, run, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
-        step_out(rt, r, lean_step)
+        let (caller, r) = continue_run(rt, e.borrow(), m, run, step_roots, |m, ctx, e| if post { m.simp_post(ctx, e) } else { m.simp_pre(ctx, e) })?;
+        step_out(rt, caller, r, lean_step)
     }
 }
 
@@ -2373,8 +2373,8 @@ lean_rt::prim! {
             return rt.fallback_fn((e, methods, ctx, sref, mctx, msref, cctx, csref, w));
         };
         let m = boundary::MetaRefs { ctx: mctx, sref: msref, cctx, csref };
-        let r = continue_run(rt, e.borrow(), m, run, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
-        step_out(rt, r, lean_opt_expr)
+        let (caller, r) = continue_run(rt, e.borrow(), m, run, |p: &Option<Expr>| p.iter().copied().collect(), |m, ctx, e| m.discharge_proof(ctx, e))?;
+        step_out(rt, caller, r, lean_opt_expr)
     }
 }
 

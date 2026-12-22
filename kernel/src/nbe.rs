@@ -6561,6 +6561,65 @@ impl<'a> Engine<'a> {
         }
     }
 
+    /// Two applications differing only at binders absent from the exposed
+    /// definition and its residual type need no argument reductions.
+    fn absent_pair(&mut self, x: V, y: V) -> bool {
+        let (Val::Neutral(Head::Const(n, _, Class::Definition), sx), Val::Neutral(_, sy)) =
+            (self.view().val(x), self.view().val(y)) else {
+            return false;
+        };
+        if self.view().spine_len(sx) > 64 || self.view().spine_len(sx) != self.view().spine_len(sy)
+            || !self.same_head(x, y)
+        {
+            return false;
+        }
+        let absent = self.absent_arguments(n);
+        let mut i = 0;
+        while i < self.view().args(sx).len() {
+            if (i >= 64 || (absent >> i) & 1 == 0) && self.view().args(sx)[i] != self.view().args(sy)[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+
+    /// Follow the single outstanding argument of equally headed applications.
+    /// A miss leaves the ordinary argument comparison available.
+    fn congruent_chain(&mut self, mut x: V, mut y: V) -> bool {
+        // Every descent goes to an older value, so the value count bounds the walk.
+        let mut fuel = self.s.vals.len();
+        while x != y {
+            if fuel == 0 {
+                return false;
+            }
+            fuel -= 1;
+            let (Val::Neutral(_, sx), Val::Neutral(_, sy)) = (self.view().val(x), self.view().val(y)) else {
+                return false;
+            };
+            if !self.same_head(x, y) || self.view().spine_len(sx) != self.view().spine_len(sy) {
+                return false;
+            }
+            let mut next = None;
+            let mut i = 0;
+            while i < self.view().args(sx).len() {
+                let a = self.view().args(sx)[i];
+                let b = self.view().args(sy)[i];
+                if a != b && !self.absent_pair(a, b) {
+                    if next.is_some() {
+                        return false;
+                    }
+                    next = Some((a, b));
+                }
+                i += 1;
+            }
+            let Some((a, b)) = next else { return true };
+            x = a;
+            y = b;
+        }
+        true
+    }
+
     /// Whether `x` and `y` are equal by structure, comparing at most `budget`
     /// pairs: known equal, or equal heads with congruent spines, closures with
     /// congruent domains and bodies, equal sorts and literals. Nothing is
@@ -6800,7 +6859,9 @@ impl<'a> Engine<'a> {
         let mut budget = PROBE_BUDGET;
         if same
             && rank > 0
-            && (self.congruent(x, y, &mut budget)? || self.probe_spines(x, y)?)
+            && (self.congruent(x, y, &mut budget)?
+                || (budget == 0 && !unfolded && self.probe.is_none() && self.congruent_chain(x, y))
+                || self.probe_spines(x, y)?)
         {
             return Ok(Step::Done(true));
         }

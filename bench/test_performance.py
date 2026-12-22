@@ -38,6 +38,25 @@ class PerformanceTest(unittest.TestCase):
         self.assertTrue(regression(Change('span', 'comppoly', None, 200_000_000, 210_000_000)))
         self.assertFalse(regression(Change('span', 'comppoly', None, 10_000, 100_000)))
 
+    def test_invalid_module_counters_exclude_the_span_and_preserve_memory(self):
+        for bad in [dict(measurements(100, 200), countersSound=False), measurements((1 << 47) - 100, 200)]:
+            good = measurements(90, 150)
+            changes = compare({'p': {'M': good}}, {'p': {'M': bad}}, {'p'})
+            self.assertEqual([c.metric for c in changes], ['memory'])
+            with tempfile.TemporaryDirectory() as tmp:
+                result(Path(tmp), {'M': bad}, [('M', 200)])
+                self.assertIsNone(build_span(Path(tmp) / 'files/comppoly'))
+
+    def test_bad_zygote_unit_excludes_the_span_with_sound_module_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result(Path(tmp), {'M': measurements(100, 200)}, [('M', 200)])
+            directory = Path(tmp) / 'files/comppoly'
+            path = directory / 'trace.jsonl'
+            unit = dict(unit='M/restore', module='M', stage='restore', instructions=100, after=[], resource='zygote')
+            for bad in [dict(countersSound=False), dict(instructions=1 << 47), dict(instructions=-1)]:
+                path.write_text(json.dumps({**unit, **bad}) + '\n')
+                self.assertIsNone(build_span(directory))
+
     def test_the_span_is_the_closures_in_lanes(self):
         # Independent modules a one-lane build ran one after the other run side by side in lanes.
         with tempfile.TemporaryDirectory() as tmp:

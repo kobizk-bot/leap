@@ -16,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import span
+from performance import counters_sound
 
 out, baselines = sys.argv[1], sys.argv[2:]
 projects = sorted(p for p in os.listdir(out) if os.path.exists(f'{out}/{p}/status.jsonl'))
@@ -73,11 +74,17 @@ for p in projects:
                     break
     logs = []
     elaborate, core = 0, 0
+    sound_trace = True
     statuses = list(map(json.loads, open(f'{out}/{p}/status.jsonl')))
     for s in statuses:
         count(('modules', 'all'), p)
-        elaborate += s['instructions']['elaborate']
-        ct = s.get('coreTactics') or {}
+        sound = counters_sound(s)
+        if sound:
+            elaborate += s['instructions']['elaborate']
+        else:
+            count(('modules', 'excluded from speed for unsound counters'), p)
+            sound_trace = False
+        ct = s.get('coreTactics') if sound else None
         if ct:
             count(('Lean core elaborators on the meta layer (inclusive)', 'modules'), p)
             count(('Lean core elaborators on the meta layer (inclusive)', 'runs'), p, sum(v[0] for v in ct.values()))
@@ -92,6 +99,8 @@ for p in projects:
             count(('modules', 'built on own imports'), p)
             if s['compatible']:
                 count(('modules', 'of those, compatible with stock'), p)
+                if not sound:
+                    continue
                 ours = sum(s['instructions'][k] for k in STAGES)
                 for k in STAGES:
                     count(('instructions of the compatible modules (G)', k), p, s['instructions'][k])
@@ -107,7 +116,7 @@ for p in projects:
             count(('modules', "blocked by an import stock's export could not stand in for"), p)
     if logs:
         count(('speed', 'geomean of stock over ours'), p, math.exp(sum(logs) / len(logs)))
-    ours = span.span(span.read(f'{out}/{p}/trace.jsonl')) if os.path.exists(f'{out}/{p}/trace.jsonl') else None
+    ours = span.span(span.read(f'{out}/{p}/trace.jsonl')) if sound_trace and os.path.exists(f'{out}/{p}/trace.jsonl') else None
     theirs = None
     for b in baselines:
         if os.path.exists(f'{b}/{p}/baseline.jsonl'):

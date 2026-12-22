@@ -56,7 +56,14 @@ def files(out):
             for path in (out / 'files').glob('*/status.jsonl')}
 
 
+def counters_sound(row):
+    """Allow for PMU overflow jumps just below 2**47 in historical module rows."""
+    return row.get('countersSound', True) and all(0 <= n < 1 << 46 for n in row.get('instructions', {}).values())
+
+
 def measurement(row, metric):
+    if metric == 'instructions' and not counters_sound(row):
+        return None
     record, key = ('instructions', 'total') if metric == 'instructions' else ('memory', 'peakPrivate')
     value = row.get(record, {}).get(key)
     return value if type(value) is int and value > 0 else None
@@ -81,6 +88,9 @@ def build_span(directory):
     (memory.json), which undercounts."""
     path, memory = directory / 'trace.jsonl', directory / 'memory.json'
     if not path.is_file() or memory.is_file() and json.loads(memory.read_text()).get('countersTimeShared'):
+        return None
+    status = directory / 'status.jsonl'
+    if status.is_file() and any(not counters_sound(json.loads(line)) for line in status.read_text().splitlines()):
         return None
     return span.span(span.in_lanes(span.read(path)))
 

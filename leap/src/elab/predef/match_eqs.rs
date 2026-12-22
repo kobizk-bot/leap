@@ -213,7 +213,9 @@ impl<C: Core> Elab<C> {
                 let info_enabled = std::mem::replace(&mut self.info.enabled, false);
                 let hb = self.m.enter_realization_heartbeats();
                 let eta = self.m.enter_eta_struct(false);
-                let r = self.as_realization_of(m, |me| me.with_realization_quot_context(|me| me.match_eqns_existing(m, base, splitter)));
+                let r = self.as_realization_of(m, |me| {
+                    me.in_realization_scope(|me| me.match_eqns_existing(m, base, splitter))
+                });
                 self.m.exit_eta_struct(eta);
                 self.m.leave_realization_heartbeats(hb);
                 self.info.enabled = info_enabled;

@@ -10603,7 +10603,7 @@ private def workerCgRoute (en : nbe.Engine) (s : Unit ⊕ CongruentAnswer) :=
 
 set_option hygiene false in
 local macro "worker_budget_child" : tactic => `(tactic| (
-  obtain ⟨⟨r, next, _⟩, _, call, run⟩ := bind_call_ok run
+  obtain ⟨⟨r, next, budget⟩, _, call, run⟩ := bind_call_ok run
   have child := ih _ _ _ _ _ call
   have post := child.2 legal (by repeat' first | exact fixed | exact trivial | constructor)
   have kept : WorkerKept en next := kept.trans
@@ -11077,6 +11077,31 @@ private theorem worker_delta_elim (own : Option InputId) (t : term.Terms) (ev : 
   exact kept.trans (worker_delta_finish own t ev c hst x a _ calls ih _ _ _ run legal fixed)
 
 set_option hygiene false in
+local macro "worker_delta_chain" : tactic => `(tactic| (
+  by_cases empty : budget = 0#u32
+  case neg =>
+    replace run := (evalWith_dite_neg empty).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_pos empty).symm.trans run
+  by_cases unfolded : x.2.2.2 = true
+  · replace run := (evalWith_dite_pos unfolded).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_neg unfolded).symm.trans run
+  by_cases inactive : core.option.Option.is_none next.probe = true
+  case neg =>
+    replace run := (evalWith_dite_neg inactive).symm.trans run
+    worker_step_stop
+  replace run := (evalWith_dite_pos inactive).symm.trans run
+  obtain ⟨⟨hit, e⟩, _, scan, run⟩ := bind_body_ok run
+  have src := Ext.congruent_chain_src (evalTransferWF_of_teuc hst fixed) legal scan
+  have kept : WorkerKept en e := kept.trans
+    ⟨fun t ht h => (nbe.Engine.congruent_chain.phys_kept t _ _ _ _ src ht h).2,
+      fun ctx ht hk h => (nbe.Engine.congruent_chain.names_kept ctx _ _ _ _ src ht hk h).2,
+      (nbe.Engine.congruent_chain.key_kept _ _ _ _ _ src rfl).2⟩
+  have fixed := (WF.nbe.Engine.congruent_chain.teuc_wf t ev c _ _ _ _ fixed src).2
+  cases hit <;> worker_step_stop))
+
+set_option hygiene false in
 local macro "worker_delta_probe_branch" : tactic => `(tactic| (
   worker_step_require (same = true)
   worker_step_require (rank.1 > 0#u8)
@@ -11091,6 +11116,7 @@ local macro "worker_delta_probe_branch" : tactic => `(tactic| (
   · replace run := (evalWith_dite_pos yes).symm.trans run
     worker_step_stop
   replace run := (evalWith_dite_neg yes).symm.trans run
+  worker_delta_continue worker_delta_chain
   worker_step_compare))
 
 private theorem worker_delta_probe (own : Option InputId) (t : term.Terms) (ev : env.Environment)
