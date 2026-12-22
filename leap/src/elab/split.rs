@@ -369,7 +369,13 @@ impl<C: Core> Elab<C> {
     /// Simplify the selected conditional using the hypotheses present before entering the target.
     pub(super) fn simp_if_goal(&mut self, g: u32, hyp: Option<u32>, use_decide: bool, use_new_semantics: bool) -> R<u32> {
         self.goal_type(g);
-        let cfg = SimpCfg { dsimp: false, fail_if_unchanged: false, let_to_have: true, ..SimpCfg::neutral() };
+        let cfg = SimpCfg {
+            dsimp: false,
+            fail_if_unchanged: false,
+            let_to_have: true,
+            instances: self.m.opts().dsimp_instances,
+            ..SimpCfg::neutral()
+        };
         let mut ctx = SimpCtx::new(Vec::new(), cfg);
         ctx.simprocs = false;
         ctx.may_close_goal = false;

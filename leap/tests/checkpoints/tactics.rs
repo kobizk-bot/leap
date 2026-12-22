@@ -801,3 +801,8 @@ fn library_search_checks_binder_visibility_when_exporting() {
 fn match_cond_eq_if_matches_stock() {
     check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_if.lean"))]);
 }
+
+#[test]
+fn match_cond_eq_simp_if_state_matches_stock() {
+    check_project(&[("CompPoly", include_str!("../fixtures/match_cond_eq_simp_if_state.lean"))]);
+}

@@ -77,16 +77,8 @@ impl<C: Core> Elab<C> {
         if let Some(info) = self.m.st_ref().head_const(lhs).and_then(|n| self.m.info().sparse_cases_on.get(&n)).map(|s| s.to_owned())
             && self.backtracking(&mut gs, |me, gs| { *gs = me.sparse_equation_goals(g, lhs, &info)?; Ok(()) })?.is_ok()
         { return Ok(gs); }
-        let ite = self.m.k().ite;
-        let dite = self.m.k().dite;
-        if self.mentions_any(target, &[ite, dite]) {
-            if let Some(next) = self.simplify_or_split_matcher_if(g)? {
-                return Ok(next);
-            }
-        } else {
-            // `simpIfTarget` without a conditional rewrites nothing, but its simp pass realizes the congruence
-            // theorems it visits.
-            self.realize_simp_congrs(target, super::congr_simp::MatcherStop::None)?;
+        if let Some(next) = self.simplify_or_split_matcher_if(g)? {
+            return Ok(next);
         }
         self.goal_type(g);
         for h in self.m.ctx_fvars(self.m.lctx()) {
@@ -102,14 +94,20 @@ impl<C: Core> Elab<C> {
         ])
     }
 
-    /// Lean's `proveCondEqThm` `simpIfTarget`/`splitIfTarget?` steps (native replacement for
-    /// `Leap.simplifyOrSplitMatcherIf`): try `simpIfTarget (useDecide := true) (useNewSemantics := true)`,
-    /// and if unchanged (keeping any realized congruence theorems) or on catchable error, try
+    /// Lean's `proveCondEqThm` `simpIfTarget`/`splitIfTarget?` steps (`MatchEqs.lean`): try
+    /// `simpIfTarget (useDecide := true) (useNewSemantics := true)`, rolling back state if it
+    /// leaves the goal unchanged or throws a catchable error, then try
     /// `splitIfTarget? (useNewSemantics := true)` followed by `trySubst` on the positive branch.
     fn simplify_or_split_matcher_if(&mut self, g: u32) -> R<Option<Goals>> {
         let mut gs = vec![g];
-        let simp_res = self.backtracking(&mut gs, |me, _| me.simp_if_goal(g, None, true, true))?;
-        if let Ok(new_g) = simp_res && new_g != g {
+        let simp_res = self.backtracking(&mut gs, |me, _| {
+            let new_g = me.simp_if_goal(g, None, true, true)?;
+            if new_g == g {
+                return err("simpIf failed");
+            }
+            Ok(new_g)
+        })?;
+        if let Ok(new_g) = simp_res {
             return Ok(Some(vec![new_g]));
         }
         let split_res = self.backtracking(&mut gs, |me, _| {

@@ -1257,8 +1257,12 @@ impl<C: Core> Elab<C> {
         if ctx.ac {
             return self.ac_post(ctx, e);
         }
-        // `Meta.unfold` gives `Simp.main` a `pre` method only; `Methods.post` defaults to `done`.
-        if ctx.unfold_pre.is_some_and(|u| !matches!(u, UnfoldPre::MatcherPushArg)) {
+        // `Meta.unfold`, `zetaDeltaTarget`, `Split.simpMatch` and `Split.simpMatchCore` give
+        // `Simp.main` a `pre` method only; `Methods.post` defaults to `done`.
+        // `SplitIf.simpIfTarget` / `simpIfLocalDecl` (`UnfoldPre::Conditionals`) and
+        // `WF.mkUnfoldProof` (`UnfoldPre::MatcherPushArg`) use `Simp.DefaultMethods.methods`,
+        // whose `post` method is `postDefault`.
+        if ctx.unfold_pre.is_some_and(|u| !matches!(u, UnfoldPre::MatcherPushArg | UnfoldPre::Conditionals { .. })) {
             return Ok(Step::Done(SRes::same(e)));
         }
         if let Some(r) = self.rewrite(ctx, e, true, false)? {
