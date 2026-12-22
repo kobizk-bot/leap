@@ -2553,6 +2553,19 @@ impl<H: Host> Rt<H> {
         self.release_owned(self.current(), args);
     }
 
+    /// Resolve a lazily loaded specialization before its override inspects
+    /// the argument types with [`Rt::object_arg`].
+    pub fn resolve_current_head(&mut self) -> R<()> {
+        let f = self.current();
+        if self.fns[f as usize].head.is_none() {
+            H::resolve(self, f)?;
+            if self.fns[f as usize].head.is_none() {
+                return trap(format!("no IR for {}", self.name_of(f)));
+            }
+        }
+        Ok(())
+    }
+
     /// Argument `i` of the running function's arguments `args`, borrowed while they are, when its declaration passes
     /// it as an object: what a primitive of positional arguments (a specialization's) reads.
     #[inline(always)]
@@ -7850,8 +7863,8 @@ mod tests {
                 rt.host.resolved += 1;
                 rt.fns[f as usize].head = Some(DeclHead::new(
                     rt.fns[f as usize].name(),
-                    vec![Param { x: 0, borrow: true, ty: Ty::U64 }],
-                    Ty::U64,
+                    vec![Param { x: 0, borrow: true, ty: Ty::Object }],
+                    Ty::Object,
                     None,
                 ).into());
                 let code = Code {
@@ -7868,13 +7881,23 @@ mod tests {
         fn delegating_prim(rt: &mut Rt<LazyHost>, a: &[u64]) -> R<u64> {
             rt.fallback(a)
         }
+        fn inspecting_prim(rt: &mut Rt<LazyHost>, a: &[u64]) -> R<u64> {
+            rt.resolve_current_head()?;
+            assert_eq!(rt.object_arg(a, 0).unwrap().unbox(), 49);
+            rt.fallback(a)
+        }
         let mut rt = Rt::new(LazyHost { resolved: 0 });
         rt.prim("Lazy.spec", delegating_prim, Own::Borrow);
+        rt.prim("Lazy.inspect", inspecting_prim, Own::Borrow);
         let f = rt.fun_id_of(Obj::<crate::views::Name>::of_str("Lazy.spec").persist());
         assert!(rt.fns[f as usize].head.is_none());
         assert_eq!(rt.call(f, &[99]).unwrap(), 99);
         assert_eq!(rt.host.resolved, 1);
         assert!(rt.fns[f as usize].head.is_some());
+        let g = rt.fun_id_of(Obj::<crate::views::Name>::of_str("Lazy.inspect").persist());
+        assert!(rt.fns[g as usize].head.is_none());
+        assert_eq!(rt.call(g, &[99]).unwrap(), 99);
+        assert_eq!(rt.host.resolved, 2);
     }
 
     #[test]

@@ -1238,3 +1238,13 @@ fn frontend_info_report_preserves_linter_locals_and_message_order() {
     ordered(synchronous, &["linter message", "captured output", "[Elab.info]"]);
     assert!(!synchronous.contains("localIndex"), "{messages}");
 }
+
+#[test]
+fn inference_and_checking_report_the_constant_with_its_universe_arguments() {
+    check_project(&[("CompPoly", include_str!("../fixtures/constant_universes.lean"))]);
+}
+
+#[test]
+fn exporting_unknown_constant_preserves_exporting_reader() {
+    check_project(&[("CompPoly", include_str!("../fixtures/exporting_unknown_constant.lean"))]);
+}

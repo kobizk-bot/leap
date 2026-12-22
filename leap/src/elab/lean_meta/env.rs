@@ -4265,22 +4265,6 @@ pub(super) fn retire_discarded<C: Core>(rt: &mut Rt<H<C>>, names: &[Name], epoch
     Ok(())
 }
 
-/// Whether native type inference can use the installed declaration in this Core environment.
-pub(super) fn has_current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> bool {
-    in_environments_view(rt, |rt| current_type_binding(rt, env, name))
-}
-
-fn current_type_binding<C: Core>(rt: &mut Rt<H<C>>, env: Env<'_>, name: Ref<'_>) -> bool {
-    let scope = env.scope();
-    if scope != 0 && scope != rt.host.exts.realizations.active() { return false; }
-    let n = super::syntax::native_name_ref(&mut rt.host, name);
-    let consts = env.constants();
-    let public = env.exporting();
-    retired_constant(rt, consts, n, public).is_none()
-        && !rt.host.exts.hidden_at(consts, n)
-        && (!public || rt.elab().m.contains_public(n))
-}
-
 /// The generation of `FindMemo`'s entries made under the engine's current lookup state.
 fn memo_generation<C: Core>(h: &mut H<C>) -> u64 {
     let (found, revision) = h.elab_ref().m.find_revision();

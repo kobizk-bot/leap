@@ -1100,16 +1100,7 @@ impl Conv {
         }
         let mut v = Vec::new();
         for x in rt.elab().m.ctx_insts(c) {
-            let d = rt.elab().m.fdecl(x).clone();
-            if !d.inst {
-                continue;
-            }
-            let saved = rt.elab().m.lctx();
-            rt.elab().m.set_lctx(c);
-            let cls = rt.elab().m.is_class(d.ty);
-            rt.elab().m.set_lctx(saved);
-            // A local instance's class: `isClass?` answered when the local was declared one.
-            let Ok(Some(cls)) = cls else { continue };
+            let Some(cls) = rt.elab().m.fdecl(x).inst_class else { continue };
             let fv = rt.elab().m.st().fvar(x);
             let fv = self.expr(rt, fv)?;
             v.push(Obj::<lean::LocalInstance>::new(syntax::lean_name_owned(&mut rt.host, cls), fv));

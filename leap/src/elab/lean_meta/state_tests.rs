@@ -2528,6 +2528,14 @@ fn level_inspection_of_a_snapshot_leaves_live_inputs_alone() {
         let frozen = hand_over(rt, base.clone(), &[]).unwrap();
         sync(rt, base.borrow()).unwrap();
         assert_eq!(rt.elab().m.lassignment(i), None);
+        let _snapshot = super::super::env::retain_value(rt, handle.borrow()).unwrap();
+        assert!(rt.host.sync.inputs.ids.is_empty());
+        with_diagnostic_context(rt, base.borrow(), |rt| {
+            handles::proj(rt, handle.borrow().erase(), 0)?;
+            assert_eq!(rt.host.sync.inputs.ids, [i]);
+            Ok(())
+        }).unwrap();
+        assert!(rt.host.sync.inputs.ids.is_empty());
         let value = terms::levels::instantiate_frozen_level(rt, frozen.borrow(), handle.borrow()).unwrap();
         assert!(matches!(value.borrow().view(rt).unwrap(), lean::LevelView::Zero));
         assert!(rt.host.sync.inputs.ids.is_empty());
