@@ -1044,12 +1044,6 @@ impl<C: Core> Elab<C> {
 
     /// The end of the file: Lean leaves the namespaces and sections still open as they are.
     pub fn end_file(&mut self) -> R<()> {
-        let retract: Vec<Name> = self.command.held_realizations.iter()
-            .filter_map(|(&n, held)| (!held.consts.is_empty() && self.m.module_of(n).is_none()).then_some(n)).collect();
-        if !retract.is_empty() {
-            self.m.engine().kernel_pending.retain(|n| !retract.contains(n));
-            self.m.retract_declarations(&retract)?;
-        }
         Ok(())
     }
 

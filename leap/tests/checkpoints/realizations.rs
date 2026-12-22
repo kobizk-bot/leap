@@ -1354,3 +1354,23 @@ partial_fixpoint
 #print equations find42
 "#)]);
 }
+
+/// The equations a check realizes and discards depend on each other. The module keeps none of them, and the kernel
+/// still checks the theorem that was layered above them.
+#[test]
+fn a_discarded_equation_leaves_with_its_splitter() {
+    let project = check_project(&[("Aeneas", r#"def fact : Nat → Nat
+  | 0 => 1
+  | n+1 => (n+1) * fact n
+
+#guard_msgs (drop info) in
+#check fact.eq_def
+
+#guard_msgs (drop info) in
+#check fact.eq_2
+
+theorem factZero : fact 0 = 1 := rfl
+"#)]);
+    let names = ir_names(&project, "Aeneas");
+    assert!(!names.iter().any(|n| n.ends_with(".splitter")), "{names:?}");
+}

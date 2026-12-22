@@ -4428,6 +4428,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
     entries.extend(uses.into_iter().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta }));
     let entries = module_records(e, entries, &own);
+    if let Some(kernel) = &mut e.m.kernel {
+        kernel.keep_module(&e.m.env, &own);
+    }
     let refs: Vec<&crate::env::Const> = consts.iter().collect();
     if !refs.is_empty() {
         // The kernel checks while the caller writes the module's persistent-extension entries.
