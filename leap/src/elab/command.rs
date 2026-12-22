@@ -3759,11 +3759,10 @@ impl<C: Core> Elab<C> {
         Ok(())
     }
 
-    /// Lean's `registerNamespace`: `ns` a namespace for the rest of the file, and for importers unless it is the
-    /// anonymous one (which a top-level `section` registers, and which the module's records never carry) or an
-    /// exported import declares it.
+    /// Lean's `registerNamespace`: export even the anonymous namespace registered by a top-level
+    /// section. Importers need it to resolve a bare `_root_` in open declarations.
     pub(super) fn register_namespace(&mut self, ns: Name) -> R<()> {
-        if self.command.file_namespaces.insert(ns).is_none() && ns != Name::ANON && !self.m.namespace_exported(ns) {
+        if self.command.file_namespaces.insert(ns).is_none() && !self.m.namespace_exported(ns) {
             self.new_namespaces.push(ns);
         }
         Ok(())

@@ -426,6 +426,12 @@ impl Meta {
                 if alpha && self.st.ex.has_any_mvar(ty) {
                     return None;
                 }
+                // Building a cross-declaration key is optional. Expanding a delayed proof
+                // here can repeat the whole enclosing proof for every instance subgoal,
+                // spending the search budget before the key even reaches its size check.
+                if val.is_some_and(|v| self.st.ex.has_mvar(v)) {
+                    return None;
+                }
                 let val = val.map(|v| self.instantiate_mvars(v));
                 if !alpha {
                     toks.push(bi_code(bi));
@@ -1531,6 +1537,27 @@ mod tests {
         let key_b = m.xkey(goal_b, &[], true).unwrap();
         m.xcache_put(key_a, &Some(Cached { expr, num_mvars: 0, lparams: Vec::new() }));
         assert!(m.xcache_get(&key_b).is_none());
+    }
+
+    #[test]
+    fn cross_declaration_key_skips_a_delayed_let_value() {
+        use super::super::MKind;
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let arg = m.push_local_raw(Name::ANON, prop, None, BI::Default);
+        let delayed = m.new_mvar(prop, MKind::SyntheticOpaque);
+        let pending = m.new_mvar(prop, MKind::SyntheticOpaque);
+        let E::MVar(d) = m.st.get(delayed) else { unreachable!() };
+        let E::MVar(p) = m.st.get(pending) else { unreachable!() };
+        m.assign_delayed(d, vec![m.fvar_id(arg)], p);
+        m.assign(p, arg);
+        let value = m.st.app(delayed, arg);
+        let local = m.push_local_raw(Name::ANON, prop, Some(value), BI::Default);
+        assert!(m.xkey(local, &[], true).is_none());
+        assert!(m.xkey(local, &[], false).is_none());
+        assert_eq!(m.instantiate_mvars(value), arg);
+        let resolved = m.push_local_raw(Name::ANON, prop, Some(arg), BI::Default);
+        assert!(m.xkey(resolved, &[], true).is_some());
     }
 
     #[test]

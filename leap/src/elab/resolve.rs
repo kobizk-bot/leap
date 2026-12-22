@@ -762,6 +762,29 @@ mod tests {
     use crate::env::{Const, Env, Kind, Store};
     use crate::meta::Meta;
 
+    #[test]
+    fn bare_root_requires_a_registered_namespace_and_survives_import() {
+        let empty = || {
+            let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+            let mut modules = crate::modules::Modules::empty();
+            modules.current = Some(modules.add_module(m.st.names.of("Example"), &[], false));
+            m.modules = Some(modules);
+            Elab::new(m)
+        };
+        let mut producer = empty();
+        let root = producer.m.st.names.of("_root_");
+        assert!(producer.resolve_namespace(root).is_err());
+        producer.register_namespace(Name::ANON).unwrap();
+        producer.finish_command().unwrap();
+
+        let mut consumer = empty();
+        for entry in producer.effects.entries.visible_since(0) {
+            consumer.m.install_entry(entry);
+        }
+        let root = consumer.m.st.names.of("_root_");
+        assert_eq!(consumer.resolve_namespace(root).unwrap(), [Name::ANON]);
+    }
+
     fn imported_private() -> (Elab<Meta>, Name, Name) {
         let mut st = Store::empty();
         let module = st.names.of("Importer");

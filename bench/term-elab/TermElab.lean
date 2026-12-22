@@ -1259,8 +1259,8 @@ def exportMeta (dir : System.FilePath) (modules : List Name) (only? : Option (Li
       for (a, t) in aliasExtension.getModuleEntries env i do
         o.emit [("alias", nameToJson a), ("target", nameToJson t)]
       for n in namespaceEntries env i do
-        unless n.isAnonymous do
-          o.emit [("namespace", nameToJson n)]
+        -- The anonymous namespace is needed by `open _root_ renaming …`.
+        o.emit [("namespace", nameToJson n)]
       o.h.flush
   discard <| act.toIO { fileName := "<meta>", fileMap := default, options := {}, maxHeartbeats := 0 }
     { env }

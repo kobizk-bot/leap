@@ -1247,3 +1247,15 @@ fn a_realization_has_its_own_macro_scopes() {
 fn metaprogram_environment_overlay_reaches_native_meta_and_simp() {
     check_project(&[("Aeneas", include_str!("../fixtures/meta_env_overlay.lean"))]);
 }
+
+/// A bare root in a renaming declaration needs the anonymous namespace from imports.
+#[test]
+fn open_root_renaming() {
+    check_project(&[("CompPoly", include_str!("../fixtures/open_root_renaming.lean"))]);
+}
+
+/// Polynomial cancellation with a symbolic natural power in both occurrences of the product.
+#[test]
+fn ring_power_cancellation() {
+    check_project(&[("CompPoly", include_str!("../fixtures/ring_power_cancellation.lean"))]);
+}

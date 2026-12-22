@@ -25,6 +25,7 @@
 {"backwardDefeq":["ULift","down_up"]}
 {"alias":["false"],"target":["Bool","false"]}
 {"namespace":["cond"]}
+{"namespace":[]}
 {"coeDecl":["CoeHead","coe"]}
 {"meta":["coeFunNotation"]}
 {"macro":["Std","Do","term⌜_⌝"],"decl":["Std","Do","_aux_Std_Do_SPred_Notation___macroRules_Std_Do_term⌜_⌝_1"],"scope":null}

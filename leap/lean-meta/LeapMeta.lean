@@ -6057,8 +6057,8 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
   for (a, t) in stockEntries AliasEntry d aliasExtension.name do
     emit [("alias", nameToJson a), ("target", nameToJson t)]
   for n in stockEntries Name d namespacesExt.name do
-    unless n.isAnonymous do
-      emit [("namespace", nameToJson n)]
+    -- The anonymous namespace is needed by `open _root_ renaming …`.
+    emit [("namespace", nameToJson n)]
   out.get
 
 /-- The accumulator of a constant fold whose caller discards the traversal state. -/
