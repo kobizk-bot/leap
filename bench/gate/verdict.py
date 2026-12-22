@@ -16,6 +16,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / 'bench/lean-tests'))
+sys.path.insert(0, str(HERE))
+import fixtures_verdict
 
 
 def rows(path):
@@ -108,21 +110,23 @@ def stock_olean(out, failures):
 
 
 def checkpoints(out, failures):
-    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints/result.json): must build,
-    run to completion without crashing, and pass every test; each failing test is a failure of its own."""
-    path = out / 'checkpoints/result.json'
-    if not path.is_file():
+    """The elaborator's checkpoints test binary (bench/gate/checkpoints.sh's OUT/checkpoints): must build, run to
+    completion without crashing, and pass every test; each failing test is a failure of its own. Returns the tests that
+    stopped only for want of stock's export of a new fixture (fixtures_verdict.py): validation makes it, and until it
+    has they are unchecked, as in the merge queue, not failed."""
+    d = out / 'checkpoints'
+    if not (d / 'result.json').is_file():
         failures.append(('checkpoints', '', 'no result (see checkpoints.log)'))
-        return
-    r = json.loads(path.read_text())
-    if not r.get('completed') or r.get('passed', 0) + r.get('failed', 0) == 0:
-        failures.append(('checkpoints', '', first_line(r.get('detail')) or 'did not complete'))
-        return
-    names = r.get('failedTests') or []
-    for name in names:
-        failures.append(('checkpoints', name, 'failed (see checkpoints/checkpoints.log)'))
-    if r.get('failed', 0) > len(names):
-        failures.append(('checkpoints', '', f"{r['failed']} tests failed (see checkpoints/checkpoints.log)"))
+        return []
+    r = fixtures_verdict.judge(d)
+    if not r['completed'] or r['passed'] + r['failures'] == 0:
+        failures.append(('checkpoints', '', first_line(r['detail']) or 'did not complete'))
+        return []
+    for t in r['failed']:
+        failures.append(('checkpoints', t['test'], f"{t['first'][:200] or 'failed'} (see checkpoints/checkpoints.log)"))
+    if not r['accounted']:
+        failures.append(('checkpoints', '', f"{r['failures']} tests failed, not each named once (see checkpoints/checkpoints.log)"))
+    return r['unreferenced']
 
 
 def unit(out, failures):
@@ -654,6 +658,7 @@ def main():
             rep = milestone(out, name, failures)
             if rep is not None:
                 milestone_reports[name] = rep
+    awaiting = []
     if any(name == 'core-tests' for name, *_ in shards):
         core(out, failures)
         tests(out, failures)
@@ -665,12 +670,12 @@ def main():
         ignored(out, failures)
     if any(name == 'checks' for name, *_ in shards):
         stock_olean(out, failures)
-        checkpoints(out, failures)
+        awaiting = checkpoints(out, failures)
         lsp(out, failures)
     runner_parts = set(runner) | {p for n in runner for p in SHARD_PARTS.get(n, ())}
     kind = lambda part, item='': 'runner' if part in runner_parts or part == 'gate' or item.endswith('incomplete') else 'candidate'
     verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),
-               'failures': [{'part': p, 'item': i, 'first': f, 'class': kind(p, i)} for p, i, f in failures]}
+               'failures': [{'part': p, 'item': i, 'first': f, 'class': kind(p, i)} for p, i, f in failures], 'awaitingStock': awaiting}
     if milestone_reports:
         verdict['milestone'] = milestone_reports
     (out / 'verdict.json').write_text(json.dumps(verdict, indent=1) + '\n')
@@ -682,6 +687,7 @@ def main():
     lines += [f"  {'runner: ' if kind(p, i) == 'runner' else ''}{p} {i}: {f}" for p, i, f in failures]
     lines += format_milestone_summary(milestone_reports)
     lines += [f'measurement {name} exited {status} (see {name}.log); not part of the verdict' for name, status in measured]
+    lines += [f"checkpoints {name}: unchecked, awaiting stock's export of a new fixture" for name in awaiting]
     commands = reruns(failures)
     if commands:
         lines += ['To run the failing items again on an xlarge VM, in a built checkout with the shared data each line names synced, each line:']

@@ -34,6 +34,21 @@ class CheckpointsTest(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn('409 tests failed', failures[0][2])
 
+    def test_a_missing_stock_export_is_unchecked_not_failed(self):
+        key = '8f9d01c587b642969aaa26a58aa087b6'
+        names = ['a_test', 'b_test']
+        block = lambda name, line: f"---- {name} stdout ----\n\nthread '{name}' (12) panicked at tests/checkpoints.rs:1:5:\n{line}\n\n"
+        with tempfile.TemporaryDirectory() as d:
+            c = Path(d, 'checkpoints')
+            c.mkdir()
+            (c / 'result.json').write_text(json.dumps({'completed': True, 'passed': 3, 'failed': 2, 'failedTests': names}))
+            (c / 'checkpoints.log').write_text('\nfailures:\n\n' + block('a_test', f'no stock export of fixture X ({key}): made later')
+                                               + block('b_test', 'assertion failed') + '\nfailures:\n    a_test\n    b_test\n')
+            (c / 'stock-requests.jsonl').write_text(json.dumps({'test': 'a_test', 'key': key}) + '\n')
+            failures = []
+            self.assertEqual(verdict.checkpoints(Path(d), failures), ['a_test'])
+        self.assertEqual([(i, f.split(' (')[0]) for _, i, f in failures], [('b_test', 'assertion failed')])
+
     def test_no_result_and_incomplete_fail(self):
         self.assertIn('no result', judge(None)[0][2])
         self.assertIn('did not run', judge({'completed': False, 'exit': 139, 'passed': 0, 'failed': 0,
