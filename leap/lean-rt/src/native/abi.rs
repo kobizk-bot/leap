@@ -429,6 +429,7 @@ fn advise_library(addr: usize, advice: Advice) {
         unsafe {
             let (info, phdrs) = (&*info, std::slice::from_raw_parts((*info).dlpi_phdr, (*info).dlpi_phnum as usize));
             let (at, advice) = &*data.cast::<(usize, Advice)>();
+            let page = leap_sys::mmap::page_size();
             let loads = || phdrs.iter().filter(|h| h.p_type == libc::PT_LOAD);
             if !loads().any(|h| (info.dlpi_addr as usize + h.p_vaddr as usize..info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize).contains(at)) {
                 return 0;
@@ -436,10 +437,10 @@ fn advise_library(addr: usize, advice: Advice) {
             for h in loads() {
                 let start = info.dlpi_addr as usize + h.p_vaddr as usize;
                 let (begin, end, mode) = match advice {
-                    Advice::ReadOnTouch => (start & !4095, start + h.p_memsz as usize, libc::MADV_RANDOM),
+                    Advice::ReadOnTouch => (start & !(page - 1), start + h.p_memsz as usize, libc::MADV_RANDOM),
                     Advice::ReleaseCode => {
                         if h.p_flags & (libc::PF_X | libc::PF_W) != libc::PF_X { continue; }
-                        (start.next_multiple_of(4096), (start + h.p_filesz as usize) & !4095, libc::MADV_DONTNEED)
+                        (start.next_multiple_of(page), (start + h.p_filesz as usize) & !(page - 1), libc::MADV_DONTNEED)
                     }
                 };
                 if begin < end { libc::madvise(begin as *mut libc::c_void, end - begin, mode); }

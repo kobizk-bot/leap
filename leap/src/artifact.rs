@@ -537,10 +537,10 @@ pub fn map_immutable(file: &std::fs::File) -> io::Result<memmap2::Mmap> {
     leap_sys::mmap::map_immutable(file)
 }
 
-/// Map a byte range of an immutable file read-only, page-aligning the mapping offset and returning `(mmap, prefix)`
+/// Map a byte range of an immutable file read-only from the host page it starts in, returning `(mmap, prefix)`
 /// where `&mmap[prefix..prefix + len]` is the requested slice.
 pub fn map_immutable_range(file: &std::fs::File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
-    leap_sys::mmap::map_immutable_range(file, offset, len, PAGE)
+    leap_sys::mmap::map_immutable_range(file, offset, len)
 }
 
 /// An artifact's mapping reads only the pages its readers touch: a build maps a dependency's artifact to read a few of

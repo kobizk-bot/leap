@@ -100,17 +100,33 @@ impl<T: Copy> MapAllocation<T> {
     }
 }
 
+/// The host's page size, which `mmap`'s file offsets and `madvise`'s addresses are multiples of. x86-64 has 4 KiB pages;
+/// an AArch64 kernel is built with 4, 16 or 64 KiB ones and says which in the auxiliary vector (`AT_PAGESZ`).
+#[inline]
+pub fn page_size() -> usize {
+    if cfg!(target_arch = "x86_64") { return 4096; }
+    static PAGE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *PAGE.get_or_init(|| {
+        const AT_PAGESZ: usize = 6;
+        let auxv = std::fs::read("/proc/self/auxv").expect("the auxiliary vector");
+        let word = |b: &[u8]| usize::from_ne_bytes(b.try_into().expect("a word"));
+        auxv.chunks_exact(2 * size_of::<usize>()).map(|pair| pair.split_at(size_of::<usize>()))
+            .find(|(key, _)| word(key) == AT_PAGESZ).map(|(_, value)| word(value))
+            .filter(|page| *page >= 4096 && page.is_power_of_two()).expect("the page size in the auxiliary vector")
+    })
+}
+
 /// Map an immutable file read-only: callers only pass files written atomically by rename and never mutated in place.
 pub fn map_immutable(file: &File) -> io::Result<memmap2::Mmap> {
     // SAFETY: leap's artifacts, snapshots, exports, and caches are replaced only by atomic rename, never written in place.
     unsafe { memmap2::Mmap::map(file) }
 }
 
-/// Map a byte range of an immutable file read-only, page-aligning the mapping offset and returning `(mmap, prefix)`
-/// where `&mmap[prefix..prefix + len]` is the requested slice.
-pub fn map_immutable_range(file: &File, offset: usize, len: usize, page: usize) -> io::Result<(memmap2::Mmap, usize)> {
-    let aligned = (offset / page) * page;
-    let prefix = offset - aligned;
+/// Map a byte range of an immutable file read-only from the host page it starts in, returning `(mmap, prefix)` where
+/// `&mmap[prefix..prefix + len]` is the requested slice.
+pub fn map_immutable_range(file: &File, offset: usize, len: usize) -> io::Result<(memmap2::Mmap, usize)> {
+    let prefix = offset % page_size();
+    let aligned = offset - prefix;
     // SAFETY: callers only pass immutable files replaced atomically by rename, never mutated in place.
     let mmap = unsafe { memmap2::MmapOptions::new().offset(aligned as u64).len(prefix + len).map(file)? };
     Ok((mmap, prefix))

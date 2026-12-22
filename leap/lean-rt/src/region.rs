@@ -6,6 +6,7 @@
 //! parts of a module-system module (`.olean`, `.olean.server`, `.olean.private`; `.ir.sig`, `.ir`) are
 //! written as one compaction, so later parts point into earlier ones, which are given as dependencies.
 use crate::obj::*;
+use leap_sys::mmap::page_size;
 use std::fs::File;
 use std::os::unix::io::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt};
@@ -85,9 +86,12 @@ pub struct RegionRange {
 impl RegionRange {
     pub fn begin(self) -> usize { self.begin }
     pub fn size(self) -> usize { self.size }
+    /// Advise the pages that hold the range. A section inside a pack starts on a 4 KiB boundary, which may be inside a
+    /// host page: that page's other sections are the pack's too, and as clean.
     fn advise(self, advice: libc::c_int) {
+        let before = self.begin % page_size();
         // SAFETY: constructed only from an un-displaced permanent `Region` (`begin == base`, `size > 0`).
-        unsafe { libc::madvise(self.begin as *mut libc::c_void, self.size, advice); }
+        unsafe { libc::madvise((self.begin - before) as *mut libc::c_void, before + self.size, advice); }
     }
     /// Release clean file-backed pages back to the OS (`MADV_DONTNEED`).
     pub fn release_pages(self) {
@@ -253,37 +257,6 @@ pub fn decode_ptr(region: &Region, rel: usize) -> Option<O> {
         return None;
     };
     Some(std::ptr::with_exposed_provenance_mut(addr))
-}
-
-/// The host page size, read once from the auxiliary vector. It is a kernel setting: aarch64 kernels use 4, 16, or 64
-/// KiB, and `mmap` rejects a file offset that is not a multiple of it.
-fn page_size() -> usize {
-    static PAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let cached = PAGE.load(std::sync::atomic::Ordering::Relaxed);
-    if cached != 0 {
-        return cached;
-    }
-    let page = auxv_page_size();
-    PAGE.store(page, std::sync::atomic::Ordering::Relaxed);
-    page
-}
-
-fn auxv_page_size() -> usize {
-    const AT_PAGESZ: usize = 6;
-    let auxv = std::fs::read("/proc/self/auxv").unwrap_or_default();
-    let w = std::mem::size_of::<usize>();
-    for pair in auxv.chunks_exact(2 * w) {
-        let key = usize::from_ne_bytes(pair[..w].try_into().unwrap());
-        let val = usize::from_ne_bytes(pair[w..].try_into().unwrap());
-        if key == AT_PAGESZ && val >= 4096 && val.is_power_of_two() {
-            return val;
-        }
-        if key == 0 {
-            break;
-        }
-    }
-    // Linux always publishes AT_PAGESZ. 4 KiB is the architectural minimum, and the only base page on x86-64.
-    4096
 }
 
 /// Map the region of `size` bytes at `offset` of `file` (at `path`), whose bytes hash to `content`
