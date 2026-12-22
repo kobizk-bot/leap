@@ -19,7 +19,7 @@
 #   core-tests    Lean core and the Lean tests (bench/gate/shard-core-tests.sh), then CompPoly's,
 #                 CompStark's and Aeneas's guard modules (bench/gate/shard-projects.sh) with the same release build,
 #                 over the projects' published baseline when it fits (bench/ci/baseline.sh), judged together by verdict.py
-#   unit          the checks job's work, then the elaborator's, lean-rt's and the kernel's unit tests
+#   unit          the checks job's work, then the elaborator's, lean-rt's, lean-native's and the kernel's unit tests
 #                 (bench/gate/unit-tests.sh), judged by verdict.py
 #   fixtures      the elaborator's checkpoint and fixture tests (bench/gate/shard-fixtures.sh) with a release build;
 #                 a test that stops only for want of stock's export of a new fixture is unchecked until validation

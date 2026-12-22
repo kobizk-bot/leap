@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bench/gate/unit-tests.sh OUT: the elaborator's and lean-rt's unit tests (`cargo test --release --lib --bins`), the
+# bench/gate/unit-tests.sh OUT: the elaborator's, lean-rt's and lean-native's unit tests (`cargo test --release`), the
 # kernel's tests (`cargo test --release --locked`, its integration tests too) and, where kernel/Cargo.toml defines the
 # feature, the kernel's host-failure tests (`--features fault-injection --test cli`, unit kernel-faults), every binary
 # run whatever another's tests did, each unit's output in OUT/unit-UNIT.log, into OUT/result.jsonl (unit-results.py's
@@ -17,12 +17,13 @@ repo=$(pwd)
 here=$(cd "$(dirname "$0")" && pwd)
 rm -rf "$out"
 mkdir -p "$out"
-units=(leap lean-rt kernel)
+units=(leap lean-rt lean-native kernel)
 grep -q '^fault-injection *=' "$repo/kernel/Cargo.toml" && units+=(kernel-faults)
 for unit in "${units[@]}"; do
   case $unit in
     leap) crate=leap args=(--lib --bins) ;;
     lean-rt) crate=leap/lean-rt args=(--lib --bins --tests) ;;
+    lean-native) crate=leap args=(-p lean-native --lib) ;;
     kernel) crate=kernel args=(--locked) ;;
     kernel-faults) crate=kernel args=(--locked --features fault-injection --test cli) ;;
   esac

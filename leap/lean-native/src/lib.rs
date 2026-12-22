@@ -1609,7 +1609,7 @@ mod tests {
         for (k, (indirect, optimized)) in [(Default::default(), true), (through_stubs.clone(), true), (Default::default(), false), (through_stubs, false)].into_iter().enumerate() {
             let code = module_code(Obj::<Name>::of_str("ModWide").borrow(), &refs, indirect);
             let work = dir.join(k.to_string());
-            std::fs::create_dir_all(work.join("work")).unwrap();
+            for folder in folders(&work) { std::fs::create_dir_all(folder).unwrap(); }
             let lib = work.join("mod.so");
             if optimized {
                 let (ll, obj) = (work.join("mod.ll"), work.join("mod.o"));
