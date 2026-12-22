@@ -273,7 +273,7 @@ pub(super) const NAME_MEMO_BITS: u32 = 12;
 /// whose objects never reach here: [`super::stock_ir_heads`]), so its address names it for the run (in
 /// `persistent_name_memo`, else `native_names`); any other is found by its cached hash in `name_memo` when the entry
 /// there has its components.
-pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>) -> Name {
+pub(super) fn native_name_ref<C: Core, T: lean_rt::obj::Erasable>(h: &mut MetaHost<C>, name: Ref<'_, T>) -> Name {
     let o = name.erase();
     if o.is_scalar() {
         return Name::ANON;
@@ -328,7 +328,7 @@ pub(super) fn native_name_ref<C: Core, T>(h: &mut MetaHost<C>, name: Ref<'_, T>)
 
 /// The native name of a Lean name `o` (borrowed) when the native name table has it, without adding it: a name the table
 /// lacks names no constant.
-pub fn known_native_name<C: Core, T>(h: &mut MetaHost<C>, o: Ref<'_, T>) -> Option<Name> {
+pub fn known_native_name<C: Core, T: lean_rt::obj::Erasable>(h: &mut MetaHost<C>, o: Ref<'_, T>) -> Option<Name> {
     let o = o.erase();
     if o.is_scalar() {
         return Some(Name::ANON);
