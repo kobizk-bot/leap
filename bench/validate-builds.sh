@@ -50,7 +50,7 @@ file_build() {
   python3 -B "$(dirname "$0")/startup-lists.py" snapshot "$lists" > "$d.lists-before"
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     BENCH_CPUS=$cpus LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
-    python3 -B "$(dirname "$0")/window.py" --cpus "$cpus" "$d.window.json" taskset -c "$cpus" /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
+    python3 -B "$(dirname "$0")/window.py" --cpus "$cpus" "$d.window.json" taskset -c "$cpus" /usr/bin/systemd-run --user --scope --slice-inherit -q --collect -p MemoryAccounting=yes bash -c \
     'python3 -B "$SAMPLER" "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.stat" "$PEAK" & sampler=$!
      "$@"; status=$?; kill $sampler; wait $sampler; exit $status' _ \
     "$bin" build "${checkout[$p]}" "$deps" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
@@ -81,11 +81,13 @@ files_part() {
   file_build "$bin" "$p" "$warm/$p" --startup-only "$@"
   dest=$out/files/$p
   # The measured build from a dropped page cache (cold: wall.json's wall and window), then the same build again from
-  # the page cache it left (warm: warm and warmWindow), each timed alone (file_build's $d.window.json).
+  # the page cache it left (warm: warm and warmWindow, its modules' statuses in warm-status.jsonl), each timed alone
+  # (file_build's $d.window.json).
   file_build "$bin" "$p" "$dest" "$@"
   WARM=1 file_build "$bin" "$p" "$warm/$p-warm" "$@"
   if [ -d "$dest" ]; then
     local cold_lanes warm_lanes
+    [ ! -s "$warm/$p-warm/status.jsonl" ] || cp "$warm/$p-warm/status.jsonl" "$dest/warm-status.jsonl"
     cold_lanes=$(find "$dest/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)
     [ "$cold_lanes" -gt 0 ] || [ ! -s "$dest/status.jsonl" ] || cold_lanes=1
     warm_lanes=$(find "$warm/$p-warm/lanes" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' 2>/dev/null | wc -l)
