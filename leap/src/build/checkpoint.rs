@@ -1956,13 +1956,11 @@ impl<'a> Zygote<'a> {
         self.pending_dep_write.take()
     }
 
-    /// Wait briefly for and publish any still-pending background dependency kernel image write at successful
-    /// shutdown. Returns `Some(write)` if the write did not finish within the exit grace window so the caller
-    /// shuts down the kernel worker before dropping the staging directory.
+    /// Publish at successful shutdown, retaining a stalled write until after worker shutdown.
     pub(super) fn finish_pending_dep_write(&mut self) -> Option<super::driver::DetachedDepKernelWrite> {
         self.pending_dep_write
             .take()
-            .and_then(|dep_write| dep_write.finish_bounded(&mut self.cx.e.m.kernel))
+            .and_then(|dep_write| dep_write.finish_bounded(&mut self.cx.e.m.kernel, &self.cx.out))
     }
 
     /// Transfer any on-demand fallback dependency image lease out of `Zygote` so the caller keeps it alive

@@ -8485,6 +8485,9 @@ fn report_build_rows_to_writers(
 
 fn format_phase_progress(row: &serde_json::Value) -> Option<String> {
     let phase = row["phase"].as_str()?;
+    if phase == "save-ws-kernel" {
+        return Some("Saving workspace kernel image...".into());
+    }
     let done = row["done"].as_u64()?;
     let total = row["total"].as_u64()?;
     let label = match phase {
@@ -13148,6 +13151,10 @@ mod tests {
         let err = super::format_status_header("✖ [1/2] Building Foo", true, true, true, Some(super::LogLevel::Error));
         assert_eq!(err, "\x1B[1;31m✖ [1/2] Building Foo\x1B[m");
 
+        assert_eq!(
+            super::format_phase_progress(&serde_json::json!({"phase": "save-ws-kernel"})).as_deref(),
+            Some("Saving workspace kernel image..."),
+        );
         assert_eq!(
             super::format_phase_progress(&serde_json::json!({"phase": "restore", "done": 128, "total": 500})).as_deref(),
             Some("Restoring cached modules (128/500)..."),
