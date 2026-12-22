@@ -10,7 +10,7 @@ use crate::meta::{Ctx, Transparency};
 use crate::name::Name;
 use lean_rt::interp::{R, Rt, Trap};
 use lean_rt::obj::{Any, Obj, Ref};
-use lean_rt::typed::{Erased, Value};
+use lean_rt::typed::{Erased, Signature as _, Value};
 use lean_rt::view::{Array, IoResult, Opt, StRef};
 use lean_rt::views::{self as lean, EstOutView};
 
@@ -133,7 +133,7 @@ impl<C: Core> crate::elab::Elab<C> {
                         None => Obj::scalar(0),
                     };
                     let async_mode = ext_ref.field(0).field(2).to_owned();
-                    rt.call_values(find_fn, vec![
+                    rt.call_ir_values(find_fn, vec![
                         Value::Obj(inst),
                         Value::Obj(ext_ref.to_owned()),
                         Value::Obj(env.into_obj()),
@@ -158,10 +158,18 @@ impl<C: Core> crate::elab::Elab<C> {
         let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
         let rt = &mut meta.rt;
         let caller = rt.host.sync.suspend();
-        let floor = rt.elab().m.level_floor();
-        let depth = rt.elab().m.mctx_depth();
+        let (lctx, transparency, floor, depth) = {
+            let m = &rt.elab().m;
+            (m.lctx(), m.transparency(), m.level_floor(), m.mctx_depth())
+        };
         let result = (|| -> R<crate::meta::R<Option<Name>>> {
-            let Some(f) = rt.find_str("Lean.Meta.getFunInduct?") else { return Ok(Ok(None)) };
+            if rt.find_str(lean_rt::overrides::GetFunInduct::NAME).is_none() {
+                return Ok(Ok(None));
+            }
+            let f = rt.ir_fn::<lean_rt::overrides::GetFunInduct>()?;
+            if let Some(cell) = rt.host.core_state() {
+                super::frame::take_macro_scope(cell.borrow())?;
+            }
             let ref_stx = super::syntax::to_lean_owned(&mut rt.host, &reference);
             let epoch0 = rt.host.exts.newest_epoch();
             let spec = super::frame::current_scope_spec(rt, super::frame::FrameIn {
@@ -169,21 +177,17 @@ impl<C: Core> crate::elab::Elab<C> {
             })?;
             let env0 = env::State::of(spec.borrow().env());
             let cctx = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased)?;
+            let cctx = super::io_value(rt, cctx, "Core context")?;
             let cstate = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased)?;
             let csref = rt.new_ref(cstate);
             let initial = super::messages::resume_core(rt, csref.borrow())?;
             let lean_name = lean_name_owned(&mut rt.host, fun_name);
+            let outer_core = rt.host.replace_core_state(Some(csref.clone()));
             let out = super::layers::in_lean_frame(rt, |rt| {
-                rt.call_values(f, vec![
-                    Value::Scalar(unfolding as u64),
-                    Value::Scalar(cases as u64),
-                    Value::Obj(lean_name.erase()),
-                    Value::Obj(cctx.erase()),
-                    Value::Obj(csref.clone().erase()),
-                    Value::Obj(Obj::scalar(0)),
-                ])
-            })?;
-            let out = out.downcast::<IoResult<Opt<lean::Name>>>().map_err(Trap)?;
+                rt.call_ir_sig(f, (unfolding, cases, lean_name, cctx.borrow(), csref.borrow(), Erased))
+            });
+            rt.host.replace_core_state(outer_core);
+            let out = out?;
             super::boundary::decl_ngen_from_core(&mut rt.host, csref.borrow())?;
             let final_state = csref.borrow().get_owned();
             super::advance_macro_scope(final_state.borrow().next_macro_scope())?;
@@ -195,8 +199,13 @@ impl<C: Core> crate::elab::Elab<C> {
             };
             Ok(res)
         })();
-        rt.elab().m.set_mctx_depth(depth);
-        rt.elab().m.set_level_floor(floor);
+        {
+            let m = &mut rt.elab().m;
+            m.set_mctx_depth(depth);
+            m.set_level_floor(floor);
+            m.set_lctx(lctx);
+            m.set_transparency(transparency);
+        }
         super::state::resume(rt, caller);
         drop(meta);
         result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
