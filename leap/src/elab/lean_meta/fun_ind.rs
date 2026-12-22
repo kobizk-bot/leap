@@ -1,16 +1,18 @@
 //! Re-entry for source-defined functional principles. Imported recursion metadata stays in Lean's extension states.
 #![forbid(unsafe_code)]
 use crate::elab::lean_meta::lend::Lend as _;
-use super::{MetaHost, env};
+use crate::elab::predef::fun_ind::FunIndInfo;
+use super::{Meta, MetaHost, env};
 use super::syntax::{lean_name_owned, native_name_ref};
 use crate::core::Core;
 use crate::env::Kind;
 use crate::meta::{Ctx, Transparency};
-use lean_rt::interp::{R, Rt};
-use lean_rt::obj::{Obj, Ref};
-use lean_rt::typed::Erased;
-use lean_rt::view::{IoResult, Opt, StRef};
-use lean_rt::views as lean;
+use crate::name::Name;
+use lean_rt::interp::{R, Rt, Trap};
+use lean_rt::obj::{Any, Obj, Ref};
+use lean_rt::typed::{Erased, Value};
+use lean_rt::view::{Array, IoResult, Opt, StRef};
+use lean_rt::views::{self as lean, EstOutView};
 
 // `getFunInduct? (unfolding) (cases) (declName)` and the Core context, state reference and world.
 fn get_fun_induct_in<C: Core>(
@@ -77,4 +79,126 @@ lean_rt::prim! {
 
 pub(super) fn register<C: Core>(rt: &mut Rt<MetaHost<C>>) {
     rt.over_sig(get_fun_induct::<C>());
+}
+
+fn decode_fun_ind_info<C: Core>(rt: &mut Rt<MetaHost<C>>, opt: Ref<'_>) -> R<Option<FunIndInfo>> {
+    if opt.is_scalar() {
+        return Ok(None);
+    }
+    let info = opt.field(0);
+    let fun_name = native_name_ref(&mut rt.host, info.field(0).downcast::<lean::Name>().map_err(Trap)?);
+    let induct_name = native_name_ref(&mut rt.host, info.field(1).downcast::<lean::Name>().map_err(Trap)?);
+    let mask_arr = info.field(2).downcast::<Array<Any>>().map_err(Trap)?;
+    let level_mask: Vec<bool> = mask_arr.iter().map(|b| b.unbox() != 0).collect();
+    let params_arr = info.field(3).downcast::<Array<Any>>().map_err(Trap)?;
+    let mut params = Vec::with_capacity(params_arr.len());
+    for p in params_arr.iter() {
+        let kind = match p.unbox() {
+            0 => "dropped",
+            1 => "param",
+            2 => "target",
+            k => return Err(Trap(format!("invalid FunIndParamKind tag {k}"))),
+        };
+        params.push(kind);
+    }
+    Ok(Some(FunIndInfo { fun_name, induct_name, level_mask, params }))
+}
+
+impl<C: Core> crate::elab::Elab<C> {
+    /// Look up `induct_name` in Lean's `Lean.Meta.funIndInfoExt` (`getFunIndInfoForInduct?`),
+    /// reading imported `.olean` entries natively without entering Lean bytecode where possible.
+    pub(in crate::elab) fn lean_meta_fun_ind_info(&mut self, induct_name: Name) -> crate::meta::R<Option<FunIndInfo>> {
+        let module = self.module;
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let result = (|| -> R<Option<FunIndInfo>> {
+            let ext_ref = match rt.host.exts.fun_ind_info_ext {
+                Some(p) => p,
+                None => {
+                    let Some(f) = rt.find_str("Lean.Meta.funIndInfoExt") else { return Ok(None) };
+                    let p = rt.call_values(f, Vec::new())?.persist();
+                    rt.host.exts.fun_ind_info_ext = Some(p);
+                    p
+                }
+            };
+            let env = env::environment(rt, module)?;
+            let lean_name = lean_name_owned(&mut rt.host, induct_name);
+            let checked = env::Env::of(env.ref_handle())?;
+            let opt = match env::map_decl_ext_find(rt, ext_ref, checked, lean_name.borrow().erase())? {
+                Some(opt) => opt,
+                None => {
+                    let Some(find_fn) = rt.find_str("Lean.MapDeclarationExtension.find?._redArg") else { return Ok(None) };
+                    let inst = match rt.find_str("Lean.Meta.instInhabitedFunIndInfo") {
+                        Some(f) => rt.call_values(f, Vec::new())?,
+                        None => Obj::scalar(0),
+                    };
+                    let async_mode = ext_ref.field(0).field(2).to_owned();
+                    rt.call_values(find_fn, vec![
+                        Value::Obj(inst),
+                        Value::Obj(ext_ref.to_owned()),
+                        Value::Obj(env.into_obj()),
+                        Value::Obj(lean_name.erase()),
+                        Value::Obj(async_mode),
+                        Value::Scalar(0),
+                    ])?
+                }
+            };
+            decode_fun_ind_info(rt, opt.borrow())
+        })();
+        drop(meta);
+        result.map_err(crate::meta::Ex::trap)
+    }
+
+    /// Realize an imported stock `.olean` function's functional induction principle via Lean's
+    /// `Lean.Meta.getFunInduct?`, taking up the realized constants, records, and diagnostics.
+    pub(in crate::elab) fn lean_meta_get_fun_induct(
+        &mut self, unfolding: bool, cases: bool, fun_name: Name,
+    ) -> crate::meta::R<Option<Name>> {
+        let reference = self.get_ref().clone();
+        let Some(mut meta) = Meta::enter(self) else { return Ok(None) };
+        let rt = &mut meta.rt;
+        let caller = rt.host.sync.suspend();
+        let floor = rt.elab().m.level_floor();
+        let depth = rt.elab().m.mctx_depth();
+        let result = (|| -> R<crate::meta::R<Option<Name>>> {
+            let Some(f) = rt.find_str("Lean.Meta.getFunInduct?") else { return Ok(Ok(None)) };
+            let ref_stx = super::syntax::to_lean_owned(&mut rt.host, &reference);
+            let epoch0 = rt.host.exts.newest_epoch();
+            let spec = super::frame::current_scope_spec(rt, super::frame::FrameIn {
+                lctx: Ctx(0), roots: &[], ref_stx, command: false,
+            })?;
+            let env0 = env::State::of(spec.borrow().env());
+            let cctx = lean_rt::calls::frame_spec_core_context(rt, spec.clone(), Erased)?;
+            let cstate = lean_rt::calls::frame_spec_core_state(rt, spec.borrow(), Erased)?;
+            let csref = rt.new_ref(cstate);
+            let initial = super::messages::resume_core(rt, csref.borrow())?;
+            let lean_name = lean_name_owned(&mut rt.host, fun_name);
+            let out = super::layers::in_lean_frame(rt, |rt| {
+                rt.call_values(f, vec![
+                    Value::Scalar(unfolding as u64),
+                    Value::Scalar(cases as u64),
+                    Value::Obj(lean_name.erase()),
+                    Value::Obj(cctx.erase()),
+                    Value::Obj(csref.clone().erase()),
+                    Value::Obj(Obj::scalar(0)),
+                ])
+            })?;
+            let out = out.downcast::<IoResult<Opt<lean::Name>>>().map_err(Trap)?;
+            super::boundary::decl_ngen_from_core(&mut rt.host, csref.borrow())?;
+            let final_state = csref.borrow().get_owned();
+            super::advance_macro_scope(final_state.borrow().next_macro_scope())?;
+            super::frame::finish_environment(rt, &env0, final_state.borrow().env(), epoch0)?;
+            super::messages::finish_core(rt, initial, csref.borrow())?;
+            let res = match out.borrow().view() {
+                EstOutView::Ok(v) => Ok(v.field0().get().map(|n| native_name_ref(&mut rt.host, n))),
+                EstOutView::Error(v) => Err(super::frame::exception(rt, v.field0())?),
+            };
+            Ok(res)
+        })();
+        rt.elab().m.set_mctx_depth(depth);
+        rt.elab().m.set_level_floor(floor);
+        super::state::resume(rt, caller);
+        drop(meta);
+        result.unwrap_or_else(|t| Err(crate::meta::Ex::trap(t)))
+    }
 }
