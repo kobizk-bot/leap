@@ -161,6 +161,17 @@ def rebuild(cache, x, out):
             'wallSeconds': [w['wallSeconds'] for w in x[windows]], 'rebuilt': None if middle is None else built[middle], 'lanes': None, 'startupList': None}
 
 
+def uncached(output):
+    """Why a new project's build, whose OUTPUT has a line where each of its phases starts, is not one over Mathlib's published
+    cache: either tool's download ends well when some of it failed, and its build then makes up for that. None when it is.
+    The parts leap's download leaves for a build that needs them (its deferred packs) are the build's own."""
+    phases = output.split('run.sh: phase\n')
+    if len(phases) != 3:
+        return f'{len(phases) - 1} of 2 phases'
+    built, fetched = len(re.findall(r'Built Mathlib\b', phases[2])), len(re.findall(r'downloaded \S+ \(\d+ modules', phases[2]))
+    return f'after the download the build built {built} modules of Mathlib and downloaded {fetched} packages' if built or fetched else None
+
+
 def mathlib(arm, name, out):
     side, tree = ('stock', REPO) if arm == 'stock' else ('leap', arm)
     env = {**{k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}, 'BENCH_TIMED': '1'}
@@ -175,6 +186,8 @@ def mathlib(arm, name, out):
         why = f'the build exited {x["exit"]}'
     elif x['cacheDownloads'] and name != 'new-project':
         why = f'the build took {x["cacheDownloads"]} things from the leap cache: not cold'
+    elif name == 'new-project':
+        why = uncached((out / 'mathlib/build.out').read_text(errors='replace'))
     records = [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
                 'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
     if MATHLIB[name] == 'user':

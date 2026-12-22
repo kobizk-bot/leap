@@ -138,8 +138,9 @@ while read -r ws package path; do
   cp -a "$shared/projects/CompPoly/.lake/packages/$package/$path" "$packages/$package/$path"
 done < "$here/bench/file-build/mathlib-cold/native-inputs.txt"
 
-# Shape cached's two phases: when the cache's download started, and when it had ended and the build started.
-phases="phase() { date +%s.%N >> '$work/phases'; }; phase"
+# Shape cached's two phases: when the cache's download started, and when it had ended and the build started; a line each in
+# the output too, by which bench/qualified/build.py tells what the build itself fetched or built.
+phases="phase() { date +%s.%N >> '$work/phases'; echo 'run.sh: phase'; }; phase"
 case $side-$shape in
   leap-cached)
     revision=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$repo/metadata.json")
