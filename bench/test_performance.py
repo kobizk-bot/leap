@@ -39,7 +39,7 @@ class PerformanceTest(unittest.TestCase):
         self.assertFalse(regression(Change('span', 'comppoly', None, 10_000, 100_000)))
 
     def test_invalid_module_counters_exclude_the_span_and_preserve_memory(self):
-        for bad in [dict(measurements(100, 200), countersSound=False), measurements(1 << 47, 200)]:
+        for bad in [dict(measurements(100, 200), countersSound=False), measurements((1 << 47) - 100, 200)]:
             good = measurements(90, 150)
             changes = compare({'p': {'M': good}}, {'p': {'M': bad}}, {'p'})
             self.assertEqual([c.metric for c in changes], ['memory'])

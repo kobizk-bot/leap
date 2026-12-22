@@ -57,8 +57,8 @@ def files(out):
 
 
 def counters_sound(row):
-    """Also reject wrapped stages from builds without an explicit counter flag."""
-    return row.get('countersSound', True) and all(0 <= n < 1 << 47 for n in row.get('instructions', {}).values())
+    """Allow for PMU overflow jumps just below 2**47 in historical module rows."""
+    return row.get('countersSound', True) and all(0 <= n < 1 << 46 for n in row.get('instructions', {}).values())
 
 
 def measurement(row, metric):
