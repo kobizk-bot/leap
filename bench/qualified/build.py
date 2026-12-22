@@ -14,7 +14,8 @@ unit is one measured build of UNIT by ARM, `stock` or a leap checkout, prepared,
 project's own modules over its built dependencies (validate-part.sh's files-P for leap, stock-wall.py's build of the
 same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); of all of
 Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency),
-the latter then again after a small edit of the project's own module, the middle of three such builds (edit); or
+the latter then again after a small edit, the middle of three such builds, of the project's one module (edit) and of a
+module in the middle of a real project (project-edit); or
 of a fresh project over each tool's published Mathlib cache, its download included (new-project), where ARM is an
 extracted leap release (memory-milestone/run.sh's shapes root, user and cached). Leap picks its own lanes. Each record
 says whether the build is a measurement (ok, or why not), with its window (bench/window.py: raw wall seconds,
@@ -136,9 +137,28 @@ def suite_leap(tree, p, out):
     return records
 
 
-def edited(output, i):
-    """Whether run.sh's rebuild after edit I, whose output is the file OUTPUT, built that edit: its `#print axioms` was run."""
-    return output.exists() and re.search(rf"'edit{i}' (depends on axioms: \[|does not depend on any axioms)", output.read_text(errors='replace')) is not None
+# A timed build of Mathlib as a dependency goes on with two kinds of rebuild after an edit (run.sh's rebuilds): each reading's
+# windows in its result, its outputs' name, what the N-th's output says when it built that edit, and which modules it builds.
+REBUILDS = {'edit': ('edits', 'edit', r"'editN' (depends on axioms: \[|does not depend on any axioms)", 'U'),
+            'project-edit': ('projectEdits', 'project-edit', r'editN \(a b : ℕ\) : a \+ b = b \+ a', 'CompPoly')}
+
+
+def rebuild(cache, x, out):
+    """The record of the reading CACHE of REBUILDS, of run.sh's result X and its outputs in OUT: the middle one of the three by
+    wall time. Its lanes are unknown: what run.sh counts is the cold build's."""
+    windows, name, shown, library = REBUILDS[cache]
+    texts = [f.read_text(errors='replace') if (f := out / f'{name}-{i}.out').exists() else '' for i in (1, 2, 3)]
+    built = [len(re.findall(rf'Built {library}\b', t)) for t in texts]
+    why = None
+    if len(x[windows]) != 3:
+        why = f'{len(x[windows])} of 3 rebuilds'
+    for i, (w, t) in enumerate(zip(x[windows], texts), 1):
+        why = why or (f'rebuild {i} exited {w["exit"]}' if w['exit'] != 0 else None if re.search(shown.replace('N', str(i)), t) else f'rebuild {i} did not build its edit')
+    if why is None and cache == 'project-edit' and min(built) < 2:
+        why = 'a rebuild built no module that imports the edited one'
+    middle = sorted(range(3), key=lambda i: x[windows][i]['wallSeconds'])[1] if why is None else None
+    return {'cache': cache, 'ok': why is None, 'why': why, 'window': None if middle is None else x[windows][middle],
+            'wallSeconds': [w['wallSeconds'] for w in x[windows]], 'rebuilt': None if middle is None else built[middle], 'lanes': None, 'startupList': None}
 
 
 def mathlib(arm, name, out):
@@ -158,14 +178,7 @@ def mathlib(arm, name, out):
     records = [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
                 'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
     if MATHLIB[name] == 'user':
-        # The builds again after a small edit: the middle one by wall time. Their lanes are unknown: what run.sh counts is
-        # the cold build's.
-        edits = sorted(x['edits'], key=lambda w: w['wallSeconds'])
-        why = why or next((f'the rebuild after edit {i} exited {w["exit"]}' for i, w in enumerate(x['edits'], 1) if w['exit'] != 0), None)
-        why = why or next((f'the rebuild after edit {i} did not build it' for i in (1, 2, 3) if not edited(out / f'mathlib/edit-{i}.out', i)), None)
-        why = why or (None if len(edits) == 3 else f'{len(edits)} of 3 rebuilds')
-        records.append({'cache': 'edit', 'ok': why is None, 'why': why, 'window': edits[1] if why is None else None,
-                        'wallSeconds': [w['wallSeconds'] for w in edits], 'lanes': None, 'startupList': None})
+        records += [{**r, 'ok': False, 'why': why, 'window': None} if why else r for r in (rebuild(c, x, out / 'mathlib') for c in REBUILDS)]
     return records
 
 

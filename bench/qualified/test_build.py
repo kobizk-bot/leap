@@ -68,39 +68,47 @@ sys.exit({exit})
             self.assertTrue(records and not any(r['ok'] for r in records), name)
             self.assertIn('exited 2', records[0]['why'])
 
-    BUILT = "info: U/Basic.lean:7:0: 'edit{}' depends on axioms: [propext]"
+    EDITED = {'edit': "info: U/Basic.lean:7:0: 'editN' depends on axioms: [propext]\n[1/2] Built U.Basic (1s)\n[2/2] Built U (1s)",
+              'project-edit': 'info: CompPoly/A.lean:7:0: editN (a b : ℕ) : a + b = b + a\n[1/3] Built CompPoly.A (1s)\n[2/3] Built CompPoly.B (1s)\n[3/3] Built CompPoly (1s)'}
+    WINDOWS = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
 
-    def mathlib(self, name, shape, outputs=(BUILT, "info: U/Basic.lean:7:0: 'edit{}' does not depend on any axioms", BUILT), **result):
-        """unit()'s records of Mathlib's unit NAME, whose run.sh, given SHAPE for a timed build, leaves RESULT and the rebuilds'
-        OUTPUTS."""
-        left = ''.join(f"cat > $3/edit-{i}.out <<'X'\n{o.format(i)}\nX\n" for i, o in enumerate(outputs, 1))
+    def mathlib(self, name, shape, outputs={}, **result):
+        """unit()'s records of Mathlib's unit NAME, whose run.sh, given SHAPE for a timed build, leaves RESULT and its rebuilds'
+        outputs, those of OUTPUTS ({(reading, N): text}) instead of EDITED's."""
+        windows = self.WINDOWS if shape == 'user' else []
         result = {'exit': 0, 'cacheDownloads': 0, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
-                  'peakCgroup': 1, 'downloadSeconds': None, 'edits': [], **result}
+                  'peakCgroup': 1, 'downloadSeconds': None, 'edits': windows, 'projectEdits': windows, **result}
+        left = ''.join(f"cat > $3/{k}-{i}.out <<'X'\n{outputs.get((k, i), t).replace('N', str(i))}\nX\n" for k, t in self.EDITED.items() for i in (1, 2, 3))
         return self.unit('leap', name, 'bench/memory-milestone/run.sh',
                          f"#!/bin/sh\n[ $2-$BENCH_TIMED = {shape}-1 ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n{left}")[0]
 
     def test_a_mathlib_build_from_source_that_took_from_the_cache_is_no_measurement(self):
-        edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
         for name, shape, downloads, ok in (('mathlib-dependency', 'user', 0, True), ('mathlib-dependency', 'user', 7, False),
                                            ('mathlib-workspace', 'root', 0, True), ('new-project', 'cached', 7, True)):
-            records = self.mathlib(name, shape, cacheDownloads=downloads, edits=edits if shape == 'user' else [])
-            self.assertEqual([(r['cache'], r['ok']) for r in records], [(c, ok) for c in (('cold', 'edit') if shape == 'user' else ('cold',))])
+            records = self.mathlib(name, shape, cacheDownloads=downloads)
+            self.assertEqual([(r['cache'], r['ok']) for r in records],
+                             [(c, ok) for c in (('cold', 'edit', 'project-edit') if shape == 'user' else ('cold',))])
 
     def test_the_rebuild_after_an_edit_is_the_middle_of_three(self):
-        edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
-        _, edit = self.mathlib('mathlib-dependency', 'user', edits=edits)
-        self.assertEqual((edit['window']['wallSeconds'], edit['wallSeconds']), (4.0, [3.0, 4.0, 9.0]))
-        self.assertIsNone(edit['lanes'])
+        _, edit, project = self.mathlib('mathlib-dependency', 'user')
+        self.assertEqual((edit['window']['wallSeconds'], edit['wallSeconds'], edit['rebuilt'], edit['lanes']), (4.0, [3.0, 9.0, 4.0], 2, None))
+        self.assertEqual((project['window']['wallSeconds'], project['rebuilt']), (4.0, 3))
 
-    def test_a_rebuild_that_failed_or_did_not_build_its_edit_is_no_measurement_and_the_cold_build_stays_one(self):
-        edits = [{**WINDOW, 'wallSeconds': s} for s in (3.0, 9.0, 4.0)]
-        warning = "warning: U/Basic.lean:7:0: declaration 'edit{}' uses an old instance"
-        for why, left in (('2 of 3 rebuilds', {'edits': edits[:2]}),
-                          ('the rebuild after edit 2 exited 1', {'edits': [edits[0], {**WINDOW, 'exit': 1}, edits[2]]}),
-                          ('the rebuild after edit 2 did not build it', {'edits': edits, 'outputs': (self.BUILT, warning, self.BUILT)}),
-                          ('the rebuild after edit 3 did not build it', {'edits': edits, 'outputs': (self.BUILT, self.BUILT, "'edit2' depends on axioms: [propext]")})):
-            cold, edit = self.mathlib('mathlib-dependency', 'user', **left)
-            self.assertEqual((cold['ok'], edit['ok'], edit['why']), (True, False, why))
+    def test_a_rebuild_that_failed_or_did_not_build_its_edit_is_no_measurement_and_the_others_stay(self):
+        failed = [self.WINDOWS[0], {**WINDOW, 'exit': 1}, self.WINDOWS[2]]
+        for reading, why, left in (
+                ('edit', '2 of 3 rebuilds', {'edits': self.WINDOWS[:2]}),
+                ('project-edit', '0 of 3 rebuilds', {'projectEdits': []}),
+                ('edit', 'rebuild 2 exited 1', {'edits': failed}),
+                ('project-edit', 'rebuild 2 exited 1', {'projectEdits': failed}),
+                ('edit', 'rebuild 2 did not build its edit', {'outputs': {('edit', 2): "warning: U/Basic.lean:7:0: declaration 'edit2' uses an old instance"}}),
+                ('edit', 'rebuild 3 did not build its edit', {'outputs': {('edit', 3): self.EDITED['edit'].replace('N', '2')}}),
+                ('project-edit', 'rebuild 1 did not build its edit', {'outputs': {('project-edit', 1): 'Built CompPoly.A\nBuilt CompPoly.B'}}),
+                ('project-edit', 'a rebuild built no module that imports the edited one',
+                 {'outputs': {('project-edit', 1): 'editN (a b : ℕ) : a + b = b + a\nBuilt CompPoly.A'}})):
+            records = self.mathlib('mathlib-dependency', 'user', **left)
+            self.assertEqual({r['cache']: r['why'] for r in records}, {'cold': None, 'edit': None, 'project-edit': None, reading: why})
+            self.assertEqual([r['cache'] for r in records if not r['ok']], [reading])
 
     def test_a_project_s_sources_are_its_files_but_no_build(self):
         with tempfile.TemporaryDirectory() as tmp:
