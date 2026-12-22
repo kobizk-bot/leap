@@ -413,6 +413,8 @@ kinds! {
     tactic_left = "Lean.Parser.Tactic.left",
     tactic_right = "Lean.Parser.Tactic.right",
     tactic_cases = "Lean.Parser.Tactic.cases",
+    tactic_fun_induction = "Lean.Parser.Tactic.funInduction",
+    tactic_fun_cases = "Lean.Parser.Tactic.funCases",
     tactic_solve_by_elim = "Lean.Parser.Tactic.solveByElim",
     tactic_apply_assumption = "Lean.Parser.Tactic.applyAssumption",
     tactic_apply_rules = "Lean.Parser.Tactic.applyRules",

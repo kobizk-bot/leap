@@ -61,7 +61,7 @@ mod registry;
 pub(crate) use registry::LeanRegistration;
 pub(super) use messages::Captures;
 pub(super) use messages::{InfoReport, LeanMessage, LeanMessageLog, LeanSnapshotTasks, MatchedMarkersRef, SnapshotTaskObj, has_errors};
-mod options;
+pub(in crate::elab) mod options;
 mod term_reader;
 pub(super) use term_reader::TermReader;
 pub use options::ScopeOptions;
@@ -8631,6 +8631,9 @@ impl<C: Core> Elab<C> {
             .then(|| push_record(self.m.st_ref().names.display(self.module).to_string(), &r, self.effects.entries.layer));
         if let crate::record::Record::ExtraModUse { module, exported, meta } = r {
             self.command.mod_uses.record((module, exported, meta), self.async_proof);
+        }
+        if let crate::record::Record::FunIndInfo { name, fun_name, ref level_mask, ref params } = r {
+            self.record_fun_ind_info(name, fun_name, level_mask.clone(), params);
         }
         self.m.add_held_entry(&r);
         // An `example` discards its environment, the entries its Lean code's realizations made with it.

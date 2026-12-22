@@ -39,6 +39,7 @@ pub mod goal;
 mod location;
 pub mod grind_attr;
 pub mod hygiene;
+mod fun_induction;
 pub mod induction;
 mod ind_pred_below;
 pub mod initialize;
