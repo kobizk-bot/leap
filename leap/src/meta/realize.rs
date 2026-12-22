@@ -161,13 +161,14 @@ impl EnvironmentReader {
     pub(crate) fn release(&mut self, inner: Meta) {
         self.buffers = Some(inner.st.into_buffers());
         self.index = Some(inner.env.into_reader());
-        self.memos = Some(super::RealizationMemos {
-            imv_memo: inner.imv_memo,
-            assign_epoch: inner.assign_epoch,
-            undo_epoch: inner.undo_epoch,
-            whnf_memo: inner.whnf_memo,
-            infer_memo: inner.infer_memo,
-        });
+        self.memos = Some(super::RealizationMemos::recycle(
+            inner.imv_memo,
+            inner.assign_epoch,
+            inner.delayed_wb_epoch,
+            inner.undo_epoch,
+            inner.whnf_memo,
+            inner.infer_memo,
+        ));
     }
 }
 
@@ -612,22 +613,14 @@ impl Meta {
         self.realization_stores.push(inner.st);
         self.realization_envs.push(inner.env);
         if self.realization_memos.len() < 2 {
-            let imv_epoch = inner.assign_epoch.wrapping_add(inner.delayed_wb_epoch);
-            let (assign_epoch, undo_epoch) = if imv_epoch < u64::MAX - 1 && inner.undo_epoch < u64::MAX - 1 {
-                (imv_epoch.max(inner.assign_epoch) + 1, inner.undo_epoch + 1)
-            } else {
-                (1, 1)
-            };
-            inner.whnf_memo.clear();
-            inner.infer_memo.clear();
-            inner.imv_memo.clear(assign_epoch, undo_epoch);
-            self.realization_memos.push(super::RealizationMemos {
-                imv_memo: inner.imv_memo,
-                assign_epoch,
-                undo_epoch,
-                whnf_memo: inner.whnf_memo,
-                infer_memo: inner.infer_memo,
-            });
+            self.realization_memos.push(super::RealizationMemos::recycle(
+                inner.imv_memo,
+                inner.assign_epoch,
+                inner.delayed_wb_epoch,
+                inner.undo_epoch,
+                inner.whnf_memo,
+                inner.infer_memo,
+            ));
         }
     }
 
@@ -833,6 +826,80 @@ mod tests {
         reader.join().unwrap();
         assert!(m.find(private).is_none());
         assert_eq!(m.find(later).unwrap().ty, prop);
+    }
+
+    #[test]
+    fn environment_reader_release_invalidates_evaluator_memos() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let ty_a = m.st.names.of("A");
+        let ty_b = m.st.names.of("B");
+        let val_a = m.st.names.of("a");
+        let val_b = m.st.names.of("b");
+        let id_a = m.st.names.of("idA");
+        let id_b = m.st.names.of("idB");
+        let x = m.st.names.of("x");
+        let prop = m.st.prop();
+        let prop = m.st.persist(prop).unwrap();
+        let type0 = m.st.sort(crate::level::Level::ONE);
+        let type0 = m.st.persist(type0).unwrap();
+        let a_ty = m.st.cnst(ty_a, &[]);
+        let a_ty = m.st.persist(a_ty).unwrap();
+        let b_ty = m.st.cnst(ty_b, &[]);
+        let b_ty = m.st.persist(b_ty).unwrap();
+        let a_val = m.st.cnst(val_a, &[]);
+        let a_val = m.st.persist(a_val).unwrap();
+        let b_val = m.st.cnst(val_b, &[]);
+        let b_val = m.st.persist(b_val).unwrap();
+        let id_a_ty = m.st.forall(x, a_ty, a_ty, BI::Default);
+        let id_a_ty = m.st.persist(id_a_ty).unwrap();
+        let bvar0 = m.st.bvar(0);
+        let id_a_val = m.st.lam(x, a_ty, bvar0, BI::Default);
+        let id_a_val = m.st.persist(id_a_val).unwrap();
+        let id_b_ty = m.st.forall(x, b_ty, b_ty, BI::Default);
+        let id_b_ty = m.st.persist(id_b_ty).unwrap();
+        let id_b_val = m.st.lam(x, b_ty, bvar0, BI::Default);
+        let id_b_val = m.st.persist(id_b_val).unwrap();
+        let id_a_const = m.st.cnst(id_a, &[]);
+        let id_a_const = m.st.persist(id_a_const).unwrap();
+        let id_b_const = m.st.cnst(id_b, &[]);
+        let id_b_const = m.st.persist(id_b_const).unwrap();
+        let axiom = |name, ty| Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false };
+        let defn = |name, ty, value| Const {
+            name, lparams: vec![], ty, kind: Kind::Def { value, hints: crate::env::Hints::Regular(1), safety: crate::env::Safety::Safe }, unsafe_: false,
+        };
+        m.env.push(axiom(ty_a, prop));
+        m.env.push(axiom(ty_b, type0));
+        m.env.push(axiom(val_a, a_ty));
+        m.env.push(axiom(val_b, b_ty));
+        m.env.push(defn(id_a, id_a_ty, id_a_val));
+        m.env.push(defn(id_b, id_b_ty, id_b_val));
+        let state = std::sync::Arc::new(m.realization_environment(false));
+        let first = m.publish_environment(state.clone()).unwrap();
+        let second = m.publish_environment(state).unwrap();
+
+        let mut reader = EnvironmentReader::default();
+        let mut job1 = reader.enter(first);
+        let e1 = job1.st.app(id_a_const, a_val);
+        let mv1 = job1.new_mvar(a_ty, super::super::MKind::Natural);
+        let mv1_id = match job1.st.get(mv1) { crate::expr::E::MVar(id) => id, _ => unreachable!() };
+        job1.assign(mv1_id, a_val);
+        let app_mv1 = job1.st.app(id_a_const, mv1);
+        assert_eq!(job1.whnf(e1).unwrap(), a_val);
+        assert_eq!(job1.infer_type(e1).unwrap(), a_ty);
+        assert_eq!(job1.instantiate_mvars(app_mv1).unwrap(), e1);
+        reader.release(job1);
+
+        let mut job2 = reader.enter(second);
+        let e2 = job2.st.app(id_b_const, b_val);
+        // Same scratch Expr ID as job1's `e1` because the store restarts at the published boundary.
+        assert_eq!(e2, e1);
+        let mv2 = job2.new_mvar(b_ty, super::super::MKind::Natural);
+        let app_mv2 = job2.st.app(id_b_const, mv2);
+        assert_eq!(app_mv2, app_mv1);
+        assert_eq!(job2.whnf(e2).unwrap(), b_val);
+        assert_eq!(job2.infer_type(e2).unwrap(), b_ty);
+        assert_eq!(job2.instantiate_mvars(app_mv2).unwrap(), app_mv2);
+        reader.release(job2);
     }
 
     #[test]

@@ -1246,11 +1246,35 @@ fn empty_infer_memo() -> InferMemo {
 }
 
 pub(super) struct RealizationMemos {
-    pub(super) imv_memo: memo::ImvMemo,
-    pub(super) assign_epoch: u64,
-    pub(super) undo_epoch: u64,
-    pub(super) whnf_memo: WhnfMemo,
-    pub(super) infer_memo: InferMemo,
+    imv_memo: memo::ImvMemo,
+    assign_epoch: u64,
+    undo_epoch: u64,
+    whnf_memo: WhnfMemo,
+    infer_memo: InferMemo,
+}
+
+impl RealizationMemos {
+    /// Clear all evaluator memos and advance epochs before pooling so recycled tables never leak
+    /// answers across independent realizations or reader jobs.
+    pub(super) fn recycle(
+        mut imv_memo: memo::ImvMemo,
+        assign_epoch: u64,
+        delayed_wb_epoch: u64,
+        undo_epoch: u64,
+        mut whnf_memo: WhnfMemo,
+        mut infer_memo: InferMemo,
+    ) -> Self {
+        let imv_epoch = assign_epoch.wrapping_add(delayed_wb_epoch);
+        let (assign_epoch, undo_epoch) = if imv_epoch < u64::MAX - 1 && undo_epoch < u64::MAX - 1 {
+            (imv_epoch.max(assign_epoch) + 1, undo_epoch + 1)
+        } else {
+            (1, 1)
+        };
+        whnf_memo.clear();
+        infer_memo.clear();
+        imv_memo.clear(assign_epoch, undo_epoch);
+        Self { imv_memo, assign_epoch, undo_epoch, whnf_memo, infer_memo }
+    }
 }
 
 type MVarNames = im::HashMap<Name, u32, rustc_hash::FxBuildHasher>;
@@ -2145,7 +2169,7 @@ impl Meta {
                 empty_infer_memo(),
             )
         } else if let Some(memos) = memos {
-            // Memos were cleared and their epochs advanced when `restore_realization` pooled them.
+            // Memos were cleared and their epochs advanced when `RealizationMemos::recycle` pooled them.
             (memos.imv_memo, memos.assign_epoch, memos.undo_epoch, memos.whnf_memo, memos.infer_memo)
         } else {
             (
