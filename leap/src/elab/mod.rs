@@ -3142,8 +3142,8 @@ pub(in crate::elab) struct RealizationStart {
     replayed: usize,
 }
 
-/// A memoized realization whose branch left the environment. Its declaration,
-/// compiler work and kernel submission return together on the first kept replay.
+/// A memoized realization whose branch left the environment. Its declaration and compiler work return together on the
+/// first kept replay. The kernel keeps its check until the module ends (`BuildKernel::keep_module`).
 #[derive(Clone, Default)]
 pub(in crate::elab) struct HeldRealization {
     consts: Vec<crate::env::Const>,
@@ -3344,13 +3344,6 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Re-enter the existing installation at the position of its kept request.
-    fn resume_realization_check(&mut self, n: Name) {
-        if self.m.module_of(n).is_none() && self.m.engine().kernel.is_some() {
-            self.m.engine().kernel_pending.push(n);
-        }
-    }
-
     /// Realized constant `n` is on the caller's branch, and its held entries are the module's again until a command
     /// exports them or leaves the environment again.
     pub(in crate::elab) fn restore_realization(&mut self, n: Name) {
@@ -3380,7 +3373,6 @@ impl<C: Core> Elab<C> {
                         self.note_realized(n);
                     }
                 }
-                self.resume_realization_check(n);
                 self.effects.consts.extend(held.consts);
             }
             if restore_aux { self.aux_decls.extend(held.aux_decls); }

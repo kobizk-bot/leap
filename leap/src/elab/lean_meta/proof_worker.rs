@@ -265,7 +265,6 @@ impl Realized {
                     if !e.m.adopt_const(&c, export) {
                         return Err(format!("conflicting held proof realization {}", e.m.st.names.display(c.name)));
                     }
-                    e.resume_realization_check(c.name);
                     replayed.push(c.name);
                     made.push(c);
                     continue;
