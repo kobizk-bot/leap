@@ -10150,6 +10150,11 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
     // Let the helper builds read the same snapshots a fresh installation will map.
     bundle_toolchain_startup_snapshots(&base, &out);
     let work = TempDir::new("leap-bundle-ranges");
+    let work_home = ("HOME", work.path().display().to_string());
+    let bundled_slots = out.join("native-slots");
+    if bundled_slots.is_dir() {
+        copy_bundled_slots(&bundled_slots, &work.path().join(".cache/leap/native-slots"));
+    }
     let mut captures = Vec::new();
     for (kind, module, source) in programs {
         let capture = work.path().join(kind);
@@ -10157,7 +10162,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
         // from source in a private home, staging their sets beside the bundle for hard links.
         let env = [
             on.clone(),
-            ("HOME", work.path().display().to_string()),
+            work_home.clone(),
             (crate::build::startup_files::CAPTURE, capture.display().to_string()),
         ];
         let stage = TempPath::new(crate::build::deps::sibling_temp(&out.join("helpers"), "capture"));
@@ -10193,7 +10198,7 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
             let leap = std::env::current_exe().expect("this executable");
             let cwd = std::env::current_dir().expect("current directory");
             let args = [String::from("frontend-options")];
-            let (code, _, output) = run_resolver(&set_dir, &args, &leap, &cwd, &[on.clone()]);
+            let (code, _, output) = run_resolver(&set_dir, &args, &leap, &cwd, &[on.clone(), work_home.clone()]);
             if code != 0 {
                 fail(&format!("bundle-programs: LakeOptions frontend-options failed: {}", String::from_utf8_lossy(&output)));
             }
@@ -10201,8 +10206,12 @@ pub fn bundle_programs_command(args: &[String]) -> i32 {
                 .unwrap_or_else(|e| fail(&format!("bundle-programs: invalid frontend-options JSON: {e}")));
             let fe_path = out.join("frontend-options.json");
             write_output(&fe_path, &output);
-            bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on);
+            bundle_prebuilt_pkg_configs(&set_dir, &base_set, &out, &on, &work_home);
         }
+    }
+    let work_slots = work.path().join(".cache/leap/native-slots");
+    if work_slots.is_dir() {
+        copy_bundled_slots(&work_slots, &bundled_slots);
     }
     crate::build::startup_files::bundle(&base, &out, base_set.key(), &captures);
     if let Some(mut guard) = cleanup { guard.disarm(); }
@@ -10217,6 +10226,7 @@ fn bundle_prebuilt_pkg_configs(
     base_set: &crate::build::deps::DependencySet,
     out: &Path,
     toolchain_env: &(&str, String),
+    home_env: &(&str, String),
 ) {
     let leap = std::env::current_exe().expect("this executable");
     let tc_key = crate::artifact::hex(&base_set.key());
@@ -10229,7 +10239,7 @@ fn bundle_prebuilt_pkg_configs(
         .to_string();
     let dest_dir = out.join("package-configs");
     let lake_cfg_dir = out.join("lake-config");
-    let env = [toolchain_env.clone(), ("LEAN_GITHASH", githash.clone())];
+    let env = [toolchain_env.clone(), home_env.clone(), ("LEAN_GITHASH", githash.clone())];
 
     let eval_one = |name: &str, source_bytes: &[u8], opts: &[(String, String)], tag: &str| {
         let pkg_dir = work.join(format!("{name}-{tag}"));
@@ -10297,6 +10307,24 @@ fn bundle_prebuilt_pkg_configs(
     }
 }
 
+/// Copy finalized native slot sidecars (`*.slots-*`) from `src` into `dst`.
+fn copy_bundled_slots(src: &Path, dst: &Path) {
+    std::fs::create_dir_all(dst).unwrap_or_else(|e| fail(&format!("{}: {e}", dst.display())));
+    for entry in std::fs::read_dir(src).unwrap_or_else(|e| fail(&format!("{}: {e}", src.display()))) {
+        let entry = entry.unwrap_or_else(|e| fail(&format!("{}: {e}", src.display())));
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else { continue };
+        if !name_str.contains(".slots-") {
+            continue;
+        }
+        let from = entry.path();
+        if from.is_file() {
+            let to = dst.join(&name);
+            copy_atomic(&from, &to).unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+        }
+    }
+}
+
 /// Recursively copy directory `src` into `dst`, skipping lock/temporary files and `module-visibility.bin`
 /// (which hashes `dev`/`ino` and is rebuilt cheaply per install).
 fn copy_bundled_dir(src: &Path, dst: &Path) {
@@ -10346,6 +10374,10 @@ fn bundle_toolchain_startup_snapshots(base: &Path, out: &Path) {
     let startup_src = fake_home.join(".cache/leap/startup");
     if startup_src.is_dir() {
         copy_bundled_dir(&startup_src, &out.join("startup"));
+    }
+    let slots_src = fake_home.join(".cache/leap/native-slots");
+    if slots_src.is_dir() {
+        copy_bundled_slots(&slots_src, &out.join("native-slots"));
     }
 }
 

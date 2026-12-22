@@ -202,39 +202,38 @@ struct Library {
     resolved_loaded: bool,
 }
 
-/// Where the slots of library `lib` resolved under function directory `key` are kept beside `lib`.
-fn resolved_path(lib: &std::path::Path, key: &blake3::Hash) -> std::path::PathBuf {
+/// Where persisted resolved native slots are read from and written to.
+#[derive(Clone, Debug, Default)]
+pub struct SlotsCache {
+    /// Trusted directories searched in order when reading persisted resolved slots.
+    pub read_dirs: Vec<std::path::PathBuf>,
+    /// Writable directory where newly resolved slots are persisted, or `None` to never write
+    /// (e.g. an isolated run whose run cache is project-writable).
+    pub write_dir: Option<std::path::PathBuf>,
+}
+
+/// Relocatable filename for the slots of library `lib` resolved under function directory `key`:
+/// native libraries loaded by leap are content-addressed by their filename (`<key>.so`).
+fn slots_filename(lib: &std::path::Path, key: &blake3::Hash) -> std::ffi::OsString {
     let mut name = lib.file_name().expect("a library file").to_os_string();
     name.push(format!(".slots-{}", hex(&key.as_bytes()[..16])));
-    lib.with_file_name(name)
+    name
 }
 
-/// Where the slots of library `lib` resolved under function directory `key` are kept in the writable cache `cache_dir`.
-fn cached_resolved_path(cache_dir: &std::path::Path, lib: &std::path::Path, key: &blake3::Hash) -> std::path::PathBuf {
-    let mut name = lib.file_name().expect("a library file").to_os_string();
-    let mut h = blake3::Hasher::new();
-    h.update(lib.as_os_str().as_encoded_bytes());
-    if let Ok(meta) = std::fs::metadata(lib) {
-        h.update(&crate::region::file_identity(&meta));
-    }
-    name.push(format!("-{}.slots-{}", hex(&h.finalize().as_bytes()[..8]), hex(&key.as_bytes()[..16])));
-    cache_dir.join(name)
-}
-
-/// Read persisted resolved slots for `lib`: prefers the writable cache directory when configured, falling back to any
-/// pre-bundled sidecar beside `lib`.
+/// Read persisted resolved slots for `lib` from the first matching directory in `cache.read_dirs`.
 fn read_resolved_for(
-    slots_cache_dir: Option<&std::path::Path>,
+    cache: &SlotsCache,
     lib: &std::path::Path,
     key: &blake3::Hash,
     nslots: &[usize],
 ) -> Option<Vec<Box<[u32]>>> {
-    if let Some(dir) = slots_cache_dir {
-        if let Some(r) = read_resolved(&cached_resolved_path(dir, lib, key), nslots) {
+    let file = slots_filename(lib, key);
+    for dir in &cache.read_dirs {
+        if let Some(r) = read_resolved(&dir.join(&file), nslots) {
             return Some(r);
         }
     }
-    read_resolved(&resolved_path(lib, key), nslots)
+    None
 }
 
 /// Write merged resolved slots to `path` atomically, ignoring write failures and cleaning up any temp file.
@@ -738,7 +737,7 @@ impl<H: Host> Rt<H> {
         };
         if !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded {
             let key = self.directory_key;
-            let slots_cache = self.slots_cache_dir.as_deref();
+            let slots_cache = &self.slots_cache;
             let st = self.native.as_mut().unwrap();
             let lib = &mut st.libraries[lib_idx];
             lib.resolved_loaded = true;
@@ -765,7 +764,7 @@ impl<H: Host> Rt<H> {
         for lib_idx in 0..nlibs {
             let need_load = !self.native.as_ref().unwrap().libraries[lib_idx].resolved_loaded;
             if need_load {
-                let slots_cache = self.slots_cache_dir.as_deref();
+                let slots_cache = &self.slots_cache;
                 let st = self.native.as_mut().unwrap();
                 let lib = &mut st.libraries[lib_idx];
                 lib.resolved_loaded = true;
@@ -1073,7 +1072,9 @@ impl<H: Host> Rt<H> {
     /// those kept before (see [`Library`]): for each library with a slot resolved anew, merged into what the file holds
     /// now (the build's other processes keep theirs too), written only when that gains a slot.
     pub fn save_resolved_slots(&self) {
-        let (Some(st), Some(key)) = (self.native.as_ref(), self.directory_key.as_ref()) else { return };
+        let (Some(st), Some(key), Some(write_dir)) =
+            (self.native.as_ref(), self.directory_key.as_ref(), self.slots_cache.write_dir.as_deref())
+        else { return };
         if st.newly_resolved.is_empty() { return; }
         let imported = self.fns.imported_len() as u64;
         // By library: each slot resolved anew, as its module's position, the slot and its function plus one.
@@ -1087,14 +1088,10 @@ impl<H: Host> Rt<H> {
             if k >= lib.nslots[m.position] { continue; }
             anew[m.library].push((m.position, k, w));
         }
-        let slots_cache = self.slots_cache_dir.as_deref();
         for (lib, anew) in st.libraries.iter().zip(anew) {
             if anew.is_empty() { continue; }
-            let path = match slots_cache {
-                Some(dir) => cached_resolved_path(dir, &lib.path, key),
-                None => resolved_path(&lib.path, key),
-            };
-            let mut resolved = read_resolved_for(slots_cache, &lib.path, key, &lib.nslots)
+            let path = write_dir.join(slots_filename(&lib.path, key));
+            let mut resolved = read_resolved_for(&self.slots_cache, &lib.path, key, &lib.nslots)
                 .unwrap_or_else(|| vec![Box::default(); lib.nslots.len()]);
             let mut gained = false;
             for (position, k, w) in anew {
@@ -1336,44 +1333,64 @@ mod tests {
     }
 
     #[test]
-    fn resolved_slots_use_writable_cache_dir_without_touching_readonly_lib_dir() {
+    fn resolved_slots_use_trusted_dirs_and_never_touch_readonly_dist() {
         use std::os::unix::fs::PermissionsExt;
 
         let root = std::env::temp_dir().join(format!("leap-native-slots-ro-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dist_native = root.join("dist/bin/native");
+        let dist_slots = root.join("dist/programs/native-slots");
         let cache_slots = root.join("cache/native-slots");
+        let untrusted_slots = root.join("run-cache/native-slots");
         std::fs::create_dir_all(&dist_native).unwrap();
         let lib = dist_native.join("0123456789abcdef.so");
         std::fs::write(&lib, b"fake-so").unwrap();
         let key = blake3::hash(b"dir-key");
         let nslots = [3usize, 2usize];
 
-        // Pre-bundled sidecar beside the library is still readable when cache is empty.
+        // Pre-bundled sidecar lives in `programs/native-slots` (relocatable across install paths).
         let bundled = vec![vec![11u32, 0, 12].into_boxed_slice(), Box::default()];
-        write_resolved(&resolved_path(&lib, &key), &bundled);
+        let bundled_path = dist_slots.join(slots_filename(&lib, &key));
+        write_resolved(&bundled_path, &bundled);
 
-        // Lock down the distribution directory read-only.
+        // Lock down the distribution directories read-only.
         std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o444)).unwrap();
+        std::fs::set_permissions(&bundled_path, std::fs::Permissions::from_mode(0o444)).unwrap();
         std::fs::set_permissions(&dist_native, std::fs::Permissions::from_mode(0o555)).unwrap();
+        std::fs::set_permissions(&dist_slots, std::fs::Permissions::from_mode(0o555)).unwrap();
 
-        let from_bundled = read_resolved_for(Some(&cache_slots), &lib, &key, &nslots).expect("read bundled slots");
+        let normal = SlotsCache {
+            read_dirs: vec![cache_slots.clone(), dist_slots.clone()],
+            write_dir: Some(cache_slots.clone()),
+        };
+        let from_bundled = read_resolved_for(&normal, &lib, &key, &nslots).expect("read bundled slots");
         assert_eq!(from_bundled, bundled);
 
-        // Writing updated slots goes strictly into `cache_slots` and never touches `dist_native`.
+        // Writing updated slots goes strictly into `cache_slots` and never touches `dist_native` or `dist_slots`.
         let merged = vec![vec![11u32, 13, 12].into_boxed_slice(), vec![21, 0].into_boxed_slice()];
-        let cache_path = cached_resolved_path(&cache_slots, &lib, &key);
+        let cache_path = cache_slots.join(slots_filename(&lib, &key));
         write_resolved(&cache_path, &merged);
         assert!(cache_path.is_file(), "slots sidecar written to cache dir");
-        let from_cache = read_resolved_for(Some(&cache_slots), &lib, &key, &nslots).expect("read cached slots");
-        assert_eq!(from_cache, merged);
+        assert_eq!(read_resolved_for(&normal, &lib, &key, &nslots).expect("read cached slots"), merged);
 
-        // Only the original `.so` and pre-bundled `.slots-*` exist in `dist_native`.
+        // Isolated run: reads only trusted base + bundled dirs, ignores any untrusted run-cache file, writes nothing.
+        let poisoned = vec![vec![999u32, 999, 999].into_boxed_slice(), vec![999, 999].into_boxed_slice()];
+        write_resolved(&untrusted_slots.join(slots_filename(&lib, &key)), &poisoned);
+        let isolated = SlotsCache {
+            read_dirs: vec![dist_slots.clone()],
+            write_dir: None,
+        };
+        assert_eq!(read_resolved_for(&isolated, &lib, &key, &nslots).expect("isolated read"), bundled);
+        assert!(isolated.write_dir.is_none());
+
+        // Only the original `.so` exists in `dist_native`.
         let dist_entries: Vec<_> = std::fs::read_dir(&dist_native).unwrap().map(|e| e.unwrap().file_name()).collect();
-        assert_eq!(dist_entries.len(), 2);
+        assert_eq!(dist_entries.len(), 1);
 
         std::fs::set_permissions(&dist_native, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&dist_slots, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::set_permissions(&lib, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::set_permissions(&bundled_path, std::fs::Permissions::from_mode(0o644)).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 }
