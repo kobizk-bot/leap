@@ -2876,6 +2876,10 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
 /// Per-traversal immutable-range membership checker backed by a 16-entry TLS span cache, keeping both the
 /// most recently hit non-immutable (heap) span and immutable (region) span in registers so mixed graphs do
 /// not ping-pong through the TLS cache.
+///
+/// A cache miss lazily holds a read guard on `IMMUTABLE_RANGES` until `SpanLookup` is dropped, so callers
+/// must not keep a `SpanLookup` alive across `register_immutable_range`/`unregister_immutable_range` or any
+/// call that constructs another `SpanLookup`.
 pub(crate) struct SpanLookup<'a> {
     min: usize,
     max: usize,
@@ -4634,11 +4638,17 @@ mod tests {
         assert!(arr.get().array_get(0).same(direct.get()));
         assert_eq!(arr.get().array_get(1).addr(), base + 0x100);
         // Dual-slot SpanLookup handles alternating heap and immutable addresses without deref.
-        let mut span = SpanLookup::new();
-        let heap_addr = direct.get().addr();
-        for _ in 0..4 {
-            assert!(!span.is_immutable(heap_addr));
-            assert!(span.is_immutable(base + 0x100));
+        // Force a TLS cache miss so `span` acquires the `IMMUTABLE_RANGES` read guard and must be
+        // dropped before `unregister_immutable_range` takes the write lock.
+        IMMUTABLE_SPAN_CACHE.with(|cache| cache.epoch.set(0));
+        {
+            let mut span = SpanLookup::new();
+            let heap_addr = direct.get().addr();
+            for _ in 0..4 {
+                assert!(!span.is_immutable(heap_addr));
+                assert!(span.is_immutable(base + 0x100));
+            }
+            assert!(span.guard.is_some());
         }
         unregister_immutable_range(base, 4096);
         assert!(!is_in_immutable_range(base + 0x100));
