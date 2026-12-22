@@ -2813,6 +2813,9 @@ LEAN
 
   # Prebuild stock `.olean`s and prime default workspace build
   (cd "$dashd_dir/ws" && "$TC/lake" build) >/dev/null 2>&1
+  # Let stock `.olean` mtimes settle past `plan_cache`'s 2s `RACY` window so `leap build`
+  # writes a settled `dependency-set.json` memo that later non-overridden `leap lean` calls hit.
+  sleep 3
   run_in "$dashd_dir/ws" "$LEAP" build >/dev/null
   set_before=$(cd "$dashd_dir/ws/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
 
@@ -3010,6 +3013,9 @@ LEAN
 
   # Prebuild stock `.olean`s and warm default `leap build`
   (cd "$dashd_dir/ws-strict" && "$TC/lake" build App) >/dev/null 2>&1
+  # Let stock `.olean` mtimes settle past `plan_cache`'s 2s `RACY` window so `leap build`
+  # writes a settled `dependency-set.json` memo that later non-overridden `leap lean` calls hit.
+  sleep 3
   run_in "$dashd_dir/ws-strict" "$LEAP" build App >/dev/null
   strict_set_before=$(cd "$dashd_dir/ws-strict/.lake/leap" && sha256sum dependency-set.json set/modules.txt set/artifacts/* | sha256sum)
 
