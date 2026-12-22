@@ -174,11 +174,15 @@ impl<H: Host> Rt<H> {
     /// region it inherited from this one at its fork, so the same object here: this process never unmaps either) whose
     /// name is the one learned, decode each function's
     /// signature, prepare the code of each function with a declaration and no code yet, and compute each constant
-    /// without an initializer that a process computed: one that fails is left to the processes, as before. A constant
+    /// without an initializer that a process computed without an effect: one that fails is left to the processes. A
+    /// process that already has the value of a constant with an effect (one that writes a reference or prints a message)
+    /// learns the constants made from it all the same, so one that needs a constant no process learned is left to the
+    /// processes too: computed here, the effect would be missing from each of their modules. A constant
     /// no process computed stays uncomputed, as Lean's interpreter computes a constant at its first use: a closed term
     /// of a function never called may not terminate. Returns the declarations added and the functions prepared.
     pub fn absorb(&mut self, learned: &[Learned]) -> (usize, usize) {
         let (mut added, mut prepared) = (0, 0);
+        let mut computed_ids = Vec::new();
         for (name, addr, computed) in learned {
             let f = if *addr != 0
                 // SAFETY: `save_learned` keeps only addresses in images or build regions inherited from this process at fork.
@@ -202,14 +206,27 @@ impl<H: Host> Rt<H> {
                 self.code_of(f);
                 prepared += 1;
             }
-            if *computed && !self.fns[f as usize].const_failed && self.computable(f) {
+            if *computed {
+                self.pure_constants.insert(f);
+                computed_ids.push(f);
+            }
+        }
+        // Each constant once all of this report's are known: a report lists them in no order of need.
+        self.absorbing = true;
+        for f in computed_ids {
+            if !self.fns[f as usize].const_failed && self.computable(f) {
                 // A constant's value is persistent, or shared with a reference for each use.
                 match self.constant(f) {
                     Ok(v) => self.release_constant_use(f, v),
-                    Err(_) => self.fns[f as usize].const_failed = true,
+                    Err(_) => {
+                        self.fns[f as usize].const_failed = true;
+                        // The refusal is handled: its frames are not the next trap's.
+                        self.trapped_frames.clear();
+                    }
                 }
             }
         }
+        self.absorbing = false;
         self.refuse_signature_errors();
         (added, prepared)
     }
