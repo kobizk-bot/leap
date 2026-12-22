@@ -203,8 +203,11 @@ print(f'{sum(whole(h) for h in hashes)} of {len(hashes)}')
 PY
 }
 
-# 1. The shipped image: a build that reads no proof fetches nothing.
+# 1. The shipped image: a build that reads no proof fetches nothing. The snapshot came with the visibility cache the
+# producer's build added to it and its parser import plan, which this build reads rather than makes.
 consumer image
+ls "$HOME"/.cache/leap/snapshots/*/module-visibility.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its visibility cache"
+ls "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin > /dev/null 2>&1 || fail "image: the get installed the snapshot without its parser import plan"
 before=$(partial)
 stop
 leap build Root > "$work/image.log" 2>&1 || { cat "$work/image.log" >&2; fail "image: the build over the shipped image failed with the server down"; }
@@ -229,11 +232,12 @@ grep -q "^downloaded what a build derived from dep's dependency set" "$work/imag
   || { cat "$work/image-evicted-get.log" >&2; fail "image: a get did not bring the derived files the cache let go"; }
 
 # 1d. A snapshot that is not the one a build writes, the rest of the derived files good: a snapshot without nodes.bin,
-# its seal listing it no more, and one with module-visibility.bin (which a process adds to its snapshot after its seal)
-# of junk, its seal not listing it and listing it. A get installs the image and not the snapshot, and records nothing as
+# its seal listing it no more, and one with a module-visibility.bin (the visibility cache a process adds to its snapshot
+# after its seal, which the pack carries) of junk, its seal not listing it and listing it, and one of a visibility cache
+# that decodes but is of other modules than the set's. A get installs the image and not the snapshot, and records nothing as
 # had; the build makes the snapshot itself.
-# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file or sealed-extra-file); its
-# original kept beside it.
+# tamper HOW: dep's manifest naming a snapshot pack changed so (drop-nodes, extra-file, sealed-extra-file,
+# other-set-file or junk-parser-plan); its original kept beside it.
 tamper() {
   python3 - "$work/served" "$1" <<'PY'
 import hashlib, io, json, os, shutil, subprocess, sys, tarfile
@@ -261,6 +265,12 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
         snapshot = os.path.dirname(info.name)
         if how == 'drop-nodes' and name == 'nodes.bin':
             continue
+        if how == 'junk-parser-plan' and name.startswith('parser-plan-'):
+            data = b'junk'
+            info.size = len(data)
+        # The producer's visibility cache, which the junk one below replaces.
+        if how in ('extra-file', 'sealed-extra-file', 'other-set-file') and name == 'module-visibility.bin':
+            continue
         if how == 'drop-nodes' and name == 'snapshot.json':
             seal = json.loads(data)
             del seal['files']['nodes.bin']
@@ -276,6 +286,12 @@ with tarfile.open(fileobj=out, mode='w', format=tarfile.USTAR_FORMAT) as t:
         info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
         info.size = 4
         t.addfile(info, io.BytesIO(b'junk'))
+    if how == 'other-set-file':
+        # A visibility cache that decodes, of no modules: an empty name delta and seven zero counts.
+        data = b'LMVB0001' + (8).to_bytes(4, 'little') + bytes(8 + 7 * 4)
+        info = tarfile.TarInfo(snapshot + '/module-visibility.bin')
+        info.size = len(data)
+        t.addfile(info, io.BytesIO(data))
 packed = subprocess.run(['zstd', '-q', '-c'], input=out.getvalue(), check=True, capture_output=True).stdout
 pack_id = hashlib.sha256(packed).hexdigest()
 open(os.path.join(packs, pack_id + '.tar.zst'), 'wb').write(packed)
@@ -284,19 +300,46 @@ compressed = subprocess.run(['zstd', '-q', '-c'], input=json.dumps(m).encode(), 
 open(path, 'wb').write(compressed)
 PY
 }
+# derived_set: the dependency set dep's served manifest names what its build derived from.
+derived_set() {
+  python3 - "$work/served" <<'PY'
+import json, os, subprocess, sys
+served = sys.argv[1]
+for d, _, fs in os.walk(served):
+    for f in fs:
+        if d.endswith('manifests') and f.endswith('.json.zst'):
+            m = json.loads(subprocess.run(['zstd', '-dcq', os.path.join(d, f)], check=True, capture_output=True).stdout)
+            if m.get('derived'):
+                print(m['derived']['set'])
+                sys.exit()
+sys.exit('no manifest names what a build derived')
+PY
+}
 # untamper: dep's manifest as packed.
 untamper() { for f in $(find "$work/served" -name '*.json.zst.orig'); do mv "$f" "${f%.orig}"; done; }
-for how in drop-nodes extra-file sealed-extra-file; do
+for how in drop-nodes extra-file sealed-extra-file other-set-file; do
   settle
   tamper $how
   consumer "snapshot-$how"
   grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-$how-get.log" \
     || { cat "$work/snapshot-$how-get.log" >&2; fail "snapshot-$how: a get took the snapshot or told of no failure"; }
-  ls -d "$HOME"/.cache/leap/snapshots/*-image-* > /dev/null 2>&1 || fail "snapshot-$how: the image did not install beside the refused snapshot"
+  ls "$HOME"/.cache/leap/snapshots/"$(derived_set)"-image-*/kernel.image > /dev/null 2>&1 || fail "snapshot-$how: the image did not install beside the refused snapshot"
   ! ls "$HOME"/.cache/leap/downloads/*.derived > /dev/null 2>&1 || fail "snapshot-$how: a get with a refused snapshot recorded the derived files as had"
   leap build Root > "$work/snapshot-$how.log" 2>&1 || { cat "$work/snapshot-$how.log" >&2; fail "snapshot-$how: the build without the snapshot failed"; }
   untamper
 done
+# 1e. A parser import plan of junk under its own name: the snapshot installs, and the build makes the plan again rather
+# than abort on it.
+settle
+tamper junk-parser-plan
+consumer snapshot-junk-parser-plan
+! grep -q "warning: the leap cache: dep: .*the snapshot: " "$work/snapshot-junk-parser-plan-get.log" \
+  || { cat "$work/snapshot-junk-parser-plan-get.log" >&2; fail "junk-parser-plan: a get refused the snapshot"; }
+plan=$(grep -lx junk "$HOME"/.cache/leap/snapshots/*/parser-plan-*.bin || true)
+[ -n "$plan" ] || fail "junk-parser-plan: the get did not install the plan as the pack holds it"
+leap build Root > "$work/snapshot-junk-parser-plan.log" 2>&1 || { cat "$work/snapshot-junk-parser-plan.log" >&2; fail "junk-parser-plan: the build over a junk parser plan failed"; }
+[ "$(head -c 8 "$plan")" = LEAPEXP1 ] || fail "junk-parser-plan: the build did not make the plan again"
+untamper
 
 # 2. No image, the server down: the kernel replays the dependencies' sections, whose modules build from source.
 consumer noimage

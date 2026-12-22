@@ -3,6 +3,7 @@
 //! applies it to the parser state as the corresponding `ParserFn` does, with the same syntax stack, positions,
 //! precedences, errors and caches.
 use super::eval::V;
+use std::sync::Arc;
 use super::flat_parsers::{FlatNode, FlatParsers, PView};
 use super::lex::{Kind, LexError, Lexer, Tok};
 use super::stx::{Info, Stx};
@@ -52,8 +53,8 @@ pub enum P {
     OrElse(Pid, Pid),
     Node(Name, Pid),
     TrailingNodeAux(Name, Pid),
-    Error(Rc<str>),
-    ErrorAtSavedPos(Rc<str>, bool),
+    Error(Arc<str>),
+    ErrorAtSavedPos(Arc<str>, bool),
     CheckPrec(u32),
     CheckLhsPrec(u32),
     SetLhsPrec(u32),
@@ -63,14 +64,14 @@ pub enum P {
     Recover(Pid, Pid),
     OptionalNoAntiquot(Pid),
     Lookahead(Pid),
-    NotFollowedBy(Pid, Rc<str>),
+    NotFollowedBy(Pid, Arc<str>),
     ManyNoAntiquot(Pid),
     Many1NoAntiquot(Pid),
     Many1Unbox(Pid),
     SepByNoAntiquot { p: Pid, sep: Pid, trailing: bool, one: bool },
-    SymbolNoAntiquot(Rc<str>),
-    NonReservedSymbolNoAntiquot(Rc<str>, bool),
-    UnicodeSymbolNoAntiquot(Box<(Rc<str>, Rc<str>)>),
+    SymbolNoAntiquot(Arc<str>),
+    NonReservedSymbolNoAntiquot(Arc<str>, bool),
+    UnicodeSymbolNoAntiquot(Box<(Arc<str>, Arc<str>)>),
     TokenWithAntiquot(Pid),
     /// A literal token of the kind (`numLitNoAntiquot`, `strLitNoAntiquot`, ...), with its first-token key and
     /// the description its errors expect.
@@ -82,26 +83,26 @@ pub enum P {
     /// `hygieneInfoNoAntiquot`, its node kind (`hygieneInfo`) given for its info.
     HygieneInfoNoAntiquot(Name),
     FieldIdxFn,
-    DocCommentOpen(Rc<str>),
+    DocCommentOpen(Arc<str>),
     CommentBody,
-    CheckWsBefore(Rc<str>),
-    CheckNoWsBefore(Rc<str>),
-    CheckLinebreakBefore(Rc<str>),
-    CheckColEq(Rc<str>),
-    CheckColGe(Rc<str>),
-    CheckColGt(Rc<str>),
-    CheckLineEq(Rc<str>),
+    CheckWsBefore(Arc<str>),
+    CheckNoWsBefore(Arc<str>),
+    CheckLinebreakBefore(Arc<str>),
+    CheckColEq(Arc<str>),
+    CheckColGe(Arc<str>),
+    CheckColGt(Arc<str>),
+    CheckLineEq(Arc<str>),
     CheckNoImmediateColon,
     WithPosition(Pid),
     WithPositionAfterLinebreak(Pid),
     WithoutPosition(Pid),
-    WithForbidden(Rc<str>, Pid),
+    WithForbidden(Arc<str>, Pid),
     WithoutForbidden(Pid),
     Eoi,
     Category(Name, u32),
     WithCache(Name, Pid),
     WithResetCache(Pid),
-    SetExpected(Rc<[Rc<str>]>, Pid),
+    SetExpected(Rc<[Arc<str>]>, Pid),
     PushNone,
     WithAntiquot(Pid, Pid, Antiquot),
     WithoutInfo(Pid),
@@ -125,7 +126,7 @@ pub enum P {
     Lean(u32, Name, Rc<PInfo>),
     /// A parser structure: its function and its info.
     Mk(Pid, Rc<PInfo>),
-    WithForbiddens(Rc<[Rc<str>]>, Pid),
+    WithForbiddens(Rc<[Arc<str>]>, Pid),
     /// `withoutVersoSyntax`, `ifVersoFn` and `ifVersoModuleDocsFn` (with `true`).
     WithoutVerso(Pid),
     IfVerso(Pid, Pid, bool),
@@ -139,7 +140,7 @@ pub enum P {
     Ch(char, bool),
     Raw(Pid, bool),
     FinishCommentBlock(bool, u32),
-    CheckStackTop(u32, Rc<str>),
+    CheckStackTop(u32, Arc<str>),
     InterpolatedStr(Pid),
     /// `withOpen` (the command on the stack is an `open`, with `true`) and `withOpenDecl`.
     WithOpen(Pid, bool),
@@ -150,8 +151,8 @@ pub enum P {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LitInfo {
     pub kind: Name,
-    pub key: Rc<str>,
-    pub desc: Rc<str>,
+    pub key: Arc<str>,
+    pub desc: Arc<str>,
 }
 
 /// What runs the Lean functions parsers take as arguments: predicates on characters and on syntax.
@@ -160,8 +161,8 @@ pub struct LitInfo {
 #[derive(Clone, Debug)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Written {
-    pub sym: Rc<str>,
-    pub ascii: Option<Rc<str>>,
+    pub sym: Arc<str>,
+    pub ascii: Option<Arc<str>>,
     pub preserve: bool,
 }
 
@@ -1403,9 +1404,9 @@ pub enum Behavior {
 #[derive(Clone, Default)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Tables {
-    pub leading_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
+    pub leading_table: im::HashMap<TokenStr, Arc<[(Pid, u32)]>>,
     pub leading_parsers: Vec<(Pid, u32)>,
-    pub trailing_table: im::HashMap<TokenStr, Rc<[(Pid, u32)]>>,
+    pub trailing_table: im::HashMap<TokenStr, Arc<[(Pid, u32)]>>,
     pub trailing_parsers: Vec<(Pid, u32)>,
     /// Monotonic registration sequence per category table so reindexing an unindexed parser preserves exact
     /// registration order relative to token-indexed candidates.
@@ -1441,14 +1442,22 @@ pub struct Category {
 }
 
 /// What parsing a command sees of the environment: the token table and the categories.
+/// A scoped parser-extension entry deferred until its namespace is activated in single-module builds.
+#[derive(Clone)]
+pub enum DeferredScoped {
+    Flat(super::flat_parsers::FlatScoped),
+    Decoded(Scoped),
+    Raw(Arc<str>, crate::parse::state::Entry),
+}
+
 #[derive(Clone)]
 pub struct Scope {
     pub tokens: TokenTable,
     pub cats: im::HashMap<Name, Shared<Category>>,
     /// The scoped entries of the visible modules by namespace, and the namespaces whose entries are active.
     pub scoped: im::HashMap<Name, im::Vector<Scoped>>,
-    /// Uncompiled scoped entries deferred until their namespace is activated in single-module builds.
-    pub deferred_scoped: im::HashMap<Name, Rc<Vec<(Rc<str>, crate::parse::state::Entry)>>>,
+    /// Scoped entries deferred until their namespace is activated in single-module builds.
+    pub deferred_scoped: im::HashMap<Name, Arc<Vec<DeferredScoped>>>,
     pub active: FxHashSet<Name>,
     /// The syntax node kinds (`isValidSyntaxNodeKind`).
     pub kinds: crate::name::NameSet,
@@ -1642,7 +1651,7 @@ impl Category {
                 let table = if leading { &mut self.tables.leading_table } else { &mut self.tables.trailing_table };
                 let indexed_reg = &mut self.tables.indexed_reg;
                 for &tk in &uniq_tks {
-                    let previous = table.get(&tk).map_or(&[][..], Rc::as_ref);
+                    let previous = table.get(&tk).map_or(&[][..], Arc::as_ref);
                     let mut seen_counts: smallvec::SmallVec<[((Pid, u32), usize); 8]> = smallvec::SmallVec::new();
                     let mut insert_at = previous.len();
                     for (idx, &(q, q_prio)) in previous.iter().enumerate() {
@@ -1670,7 +1679,7 @@ impl Category {
                     next.extend_from_slice(&previous[..insert_at]);
                     next.push((p, prio));
                     next.extend_from_slice(&previous[insert_at..]);
-                    table.insert(tk, Rc::from(next));
+                    table.insert(tk, Arc::from(next));
                 }
                 let mut entry_seqs = indexed_reg.get(&(leading, p, prio)).cloned().unwrap_or_default();
                 let pos = entry_seqs.iter().position(|&s| seq >= s).unwrap_or(entry_seqs.len());
@@ -1729,7 +1738,7 @@ impl Category {
         for tk in tks {
             if !seen.contains(&tk) {
                 seen.push(tk);
-                let previous = table.get(tk).map_or(&[][..], Rc::as_ref);
+                let previous = table.get(tk).map_or(&[][..], Arc::as_ref);
                 let candidates = std::iter::once((p, prio)).chain(previous.iter().copied()).collect();
                 table.insert(TokenStr::new(tk), candidates);
             }
@@ -1758,8 +1767,8 @@ impl Category {
 #[derive(Clone, Debug)]
 pub struct Error {
     pub unexpected_tk: Stx,
-    pub unexpected: Rc<str>,
-    pub expected: Vec<Rc<str>>,
+    pub unexpected: Arc<str>,
+    pub expected: Vec<Arc<str>>,
 }
 
 impl PartialEq for Error {
@@ -1769,7 +1778,7 @@ impl PartialEq for Error {
 }
 
 impl Error {
-    fn new(unexpected: Rc<str>, expected: Vec<Rc<str>>) -> Error {
+    fn new(unexpected: Arc<str>, expected: Vec<Arc<str>>) -> Error {
         Error { unexpected_tk: Stx::Missing, unexpected, expected }
     }
     fn merge(self, e2: Error) -> Error {
@@ -1837,8 +1846,8 @@ pub struct Ctx {
     pub quot_depth: u32,
     pub suppress_inside_quot: bool,
     pub saved_pos: Option<u32>,
-    pub forbidden: Rc<Vec<Rc<str>>>,
-    pub scope: Rc<Scope>,
+    pub forbidden: Rc<Vec<Arc<str>>>,
+    pub scope: Arc<Scope>,
     /// Namespaces opened by an enclosing `open … in` in the command being parsed.
     pub opened: Rc<Vec<Name>>,
     /// The options `doc.verso` and `doc.verso.module`.
@@ -1955,7 +1964,7 @@ impl St {
         self.stack.push(Stx::Missing);
     }
     /// `mkUnexpectedTokenErrors`: the error is at the token on top of the stack, which becomes missing.
-    fn mk_unexpected_token(&mut self, ex: Vec<Rc<str>>, ini_pos: u32) {
+    fn mk_unexpected_token(&mut self, ex: Vec<Arc<str>>, ini_pos: u32) {
         let tk = if self.size() > 0 { self.stack.pop().unwrap() } else { Stx::Missing };
         self.pos = if ini_pos > 0 { ini_pos } else { tk.head_info().and_then(Info::pos).expect("token position") };
         self.set_error(Error { unexpected_tk: tk, unexpected: "".into(), expected: ex });
@@ -2603,7 +2612,7 @@ impl<'a> Engine<'a> {
                             // the parser cache.
                             let mut scope = (*c.scope).clone();
                             self.g.for_each_info_cached_token(p, |tk| scope.tokens.insert(tk));
-                            let c2 = Ctx { scope: Rc::new(scope), ..c.clone() };
+                            let c2 = Ctx { scope: Arc::new(scope), ..c.clone() };
                             let drop = std::mem::replace(&mut s.drop, 0);
                             let cache = std::mem::take(&mut s.cache);
                             self.run(p, &c2, s);
@@ -2650,7 +2659,7 @@ impl<'a> Engine<'a> {
                         }
                     }
                 }
-                let c2 = Ctx { scope: Rc::new(scope), opened: Rc::new(opened), ..c.clone() };
+                let c2 = Ctx { scope: Arc::new(scope), opened: Rc::new(opened), ..c.clone() };
                 let drop = std::mem::replace(&mut s.drop, 0);
                 let cache = std::mem::take(&mut s.cache);
                 self.run(p, &c2, s);
@@ -2728,7 +2737,7 @@ impl<'a> Engine<'a> {
     /// `rawAux`: the text from `start` as an atom, with the whitespace after it if `trailing`.
     fn raw_aux(&mut self, start: u32, trailing: bool, c: &Ctx, s: &mut St) {
         let stop = s.pos;
-        let val: Rc<str> = self.src[start as usize..stop as usize].into();
+        let val: Arc<str> = self.src[start as usize..stop as usize].into();
         let trail = if trailing {
             self.whitespace(c, s);
             s.pos
@@ -2940,7 +2949,7 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn satisfy_symbol(&mut self, ok: impl Fn(&Rc<str>) -> bool, ex: impl Fn() -> Vec<Rc<str>>, c: &Ctx, s: &mut St) {
+    fn satisfy_symbol(&mut self, ok: impl Fn(&Arc<str>) -> bool, ex: impl Fn() -> Vec<Arc<str>>, c: &Ctx, s: &mut St) {
         let ini = s.pos;
         self.token_with(&ex, c, s);
         if s.has_error() {
@@ -3060,7 +3069,7 @@ impl<'a> Engine<'a> {
         let Some([found, extra]) = self.indexed(&ct.tables.leading_table, ct.behavior, c, s) else { return };
         let ps = [&ct.tables.leading_parsers[..], found, extra];
         if ps.iter().all(|p| p.is_empty()) {
-            let desc: Rc<str> = self.rt.names().display(cat).into();
+            let desc: Arc<str> = self.rt.names().display(cat).into();
             self.token(vec![desc.clone()], c, s);
             if s.has_error() {
                 return;
@@ -3101,7 +3110,7 @@ impl<'a> Engine<'a> {
 
     /// `indexed`: the parsers for the next token, or `None` with the error state when there is no token.
     /// Borrow the table's runs in parser order. Only `Both` can add a second run.
-    fn indexed<'t>(&mut self, map: &'t im::HashMap<TokenStr, Rc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<[&'t [(Pid, u32)]; 2]> {
+    fn indexed<'t>(&mut self, map: &'t im::HashMap<TokenStr, Arc<[(Pid, u32)]>>, b: Behavior, c: &Ctx, s: &mut St) -> Option<[&'t [(Pid, u32)]; 2]> {
         if s.tk_cache.start != s.pos {
             let (ini, pos) = (s.size(), s.pos);
             self.token(Vec::new(), c, s);
@@ -3201,11 +3210,11 @@ impl<'a> Engine<'a> {
     }
 
     /// `tokenFn`.
-    pub fn token(&mut self, expected: Vec<Rc<str>>, c: &Ctx, s: &mut St) {
+    pub fn token(&mut self, expected: Vec<Arc<str>>, c: &Ctx, s: &mut St) {
         self.token_with(|| expected, c, s);
     }
 
-    fn token_with(&mut self, expected: impl FnOnce() -> Vec<Rc<str>>, c: &Ctx, s: &mut St) {
+    fn token_with(&mut self, expected: impl FnOnce() -> Vec<Arc<str>>, c: &Ctx, s: &mut St) {
         let i = s.pos;
         if self.at_end(i) {
             s.set_error(Error::new("unexpected end of input".into(), expected()));

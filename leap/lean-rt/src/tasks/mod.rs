@@ -39,7 +39,7 @@ static NEXT_RUNTIME_ID: AtomicUsize = AtomicUsize::new(1);
 /// of this process.
 #[derive(Default)]
 struct SharedState {
-    runtimes: rustc_hash::FxHashMap<usize, u32>,
+    runtimes: rustc_hash::FxHashMap<usize, (u32, bool)>,
     in_transit: rustc_hash::FxHashMap<u32, usize>,
 }
 
@@ -146,15 +146,47 @@ pub struct Tasks {
     pub(crate) sync: sync::Waits,
 }
 
+/// Only the thread running a command can park its runtime. Nested
+/// waits and a command entered without a runtime have nothing to undo.
+pub(crate) fn while_parked<T>(id: usize, wait: impl FnOnce() -> T) -> T {
+    struct Resume(usize);
+    impl Drop for Resume {
+        fn drop(&mut self) {
+            if let Some((_, active)) = SHARED_STATE.lock().unwrap().runtimes.get_mut(&self.0) {
+                *active = true;
+            }
+        }
+    }
+
+    let parked = id != 0 && SHARED_STATE.lock().unwrap().runtimes.get_mut(&id)
+        .is_some_and(|(_, active)| std::mem::take(active));
+    let _resume = parked.then(|| {
+        notify_shared_completion();
+        Resume(id)
+    });
+    wait()
+}
+
 impl Tasks {
     pub(crate) fn new() -> Self {
         let mut tasks = Self::default();
         tasks.id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         assert!(tasks.id <= MAX_RUNTIME_ID, "runtime identity exhausted");
-        SHARED_STATE.lock().unwrap().runtimes.insert(tasks.id, std::process::id());
+        SHARED_STATE.lock().unwrap().runtimes.insert(tasks.id, (std::process::id(), true));
         tasks
     }
     pub fn owner_id(&self) -> usize { self.id }
+    pub fn is_active(&self) -> bool {
+        SHARED_STATE.lock().unwrap().runtimes.get(&self.id).is_some_and(|(_, running)| *running)
+    }
+    /// A runtime parked outside its command jobs cannot resolve a promise.
+    /// Keep its identity registered so shared tasks still name their owner.
+    pub fn set_active(&mut self, active: bool) {
+        if let Some((_, running)) = SHARED_STATE.lock().unwrap().runtimes.get_mut(&self.id) {
+            *running = active;
+        }
+        if !active { notify_shared_completion(); }
+    }
     /// Whether the scheduler still has queued, dependent, waiting, or suspended cooperative tasks.
     pub fn has_pending(&self) -> bool {
         self.ready.iter().any(|q| !q.is_empty())
@@ -485,7 +517,7 @@ fn task_may_complete_remotely(task: Ref<'_>, my_id: usize, here: u32, state: &Sh
     }
     let owner = task.task_owner();
     let has_other_thread = || {
-        state.runtimes.iter().any(|(&id, &pid)| id != my_id && pid == here)
+        state.runtimes.iter().any(|(&id, &(pid, active))| id != my_id && pid == here && active)
             || state.in_transit.get(&here).copied().unwrap_or(0) > 0
     };
     if owner == my_id {
@@ -493,7 +525,7 @@ fn task_may_complete_remotely(task: Ref<'_>, my_id: usize, here: u32, state: &Sh
     } else if owner == ESCAPED_CONTEXT {
         has_other_thread()
     } else {
-        state.runtimes.get(&owner) == Some(&here)
+        state.runtimes.get(&owner) == Some(&(here, true))
     }
 }
 
@@ -561,14 +593,18 @@ fn pure_task<H: Host>(rt: &mut Rt<H>, result: Obj) -> Obj {
     task
 }
 
-fn value<H: Host>(_rt: &Rt<H>, task: Ref<'_>) -> R<Option<Obj>> {
-    if let Some(val) = task.task_result_owned() {
-        if task.task_action_scalar() == Some(FAILED_ACTION) {
-            return Err(Trap(val.borrow().str().to_owned()));
-        }
-        return Ok(Some(val));
+/// A completed task's value, without running any work. The payload
+/// of a failed task is its trap text, never a value of the result type.
+pub fn try_result(task: Ref<'_>) -> R<Option<Ref<'_>>> {
+    let Some(value) = task.task_result() else { return Ok(None) };
+    if task.task_action_scalar() == Some(FAILED_ACTION) {
+        return Err(Trap(value.str().to_owned()));
     }
-    Ok(None)
+    Ok(Some(value))
+}
+
+fn value<H: Host>(_rt: &Rt<H>, task: Ref<'_>) -> R<Option<Obj>> {
+    Ok(try_result(task)?.map(Ref::to_owned))
 }
 
 /// Execute a ready action. For a bind whose resulting task is pending, the next action forwards its value.
@@ -1109,6 +1145,33 @@ mod tests {
         assert!(!rt.import_thunks);
     }
 
+    #[test]
+    fn only_the_outer_command_wait_reactivates_the_runtime() {
+        let mut tasks = Tasks::new();
+        let id = tasks.owner_id();
+        while_parked(id, || {
+            assert!(!tasks.is_active());
+            while_parked(id, || assert!(!tasks.is_active()));
+            assert!(!tasks.is_active());
+        });
+        assert!(tasks.is_active());
+        tasks.set_active(false);
+        while_parked(id, || assert!(!tasks.is_active()));
+        assert!(!tasks.is_active());
+    }
+
+    #[test]
+    fn an_interpreter_failure_is_never_published_as_a_successful_task() {
+        use crate::containers::transfer::{Access, Heap};
+        let mut rt = Rt::new(NoHost);
+        let task = pending_task(&mut rt, Obj::scalar(0));
+        assert!(try_result(task.borrow()).unwrap().is_none());
+        fail_task(&mut rt, task.borrow(), Trap("failed to evaluate".into()));
+        let publish = Heap::<()>::publish(&[task.borrow()], |_| Ok(Access::Inspect));
+        assert_eq!(publish.err().as_deref(), Some("failed to evaluate"));
+        assert_eq!(task_value(&mut rt, task).err().unwrap().0, "failed to evaluate");
+    }
+
     /// A lane forked from the zygote waits on a task of a runtime whose thread the fork did not copy; a runtime that
     /// ended stands in for it.
     #[test]
@@ -1171,11 +1234,11 @@ mod tests {
         assert!(task.borrow().task_has_shared_resolver());
 
         let mut state = SharedState::default();
-        state.runtimes.insert(my_id, here);
+        state.runtimes.insert(my_id, (here, true));
         assert!(!task_may_complete_remotely(task.borrow(), my_id, here, &state));
 
         // Another runtime or handoff from a parent process before fork() cannot complete in this child.
-        state.runtimes.insert(my_id + 1, here.wrapping_add(1));
+        state.runtimes.insert(my_id + 1, (here.wrapping_add(1), true));
         state.in_transit.insert(here.wrapping_add(1), 1);
         assert!(!task_may_complete_remotely(task.borrow(), my_id, here, &state));
 
@@ -1185,8 +1248,10 @@ mod tests {
 
         // Once the handoff is consumed, another live runtime in this process still keeps waiting.
         state.in_transit.remove(&here);
-        state.runtimes.insert(my_id + 2, here);
+        state.runtimes.insert(my_id + 2, (here, true));
         assert!(task_may_complete_remotely(task.borrow(), my_id, here, &state));
+        state.runtimes.insert(my_id + 2, (here, false));
+        assert!(!task_may_complete_remotely(task.borrow(), my_id, here, &state));
         drop(promise);
     }
 }

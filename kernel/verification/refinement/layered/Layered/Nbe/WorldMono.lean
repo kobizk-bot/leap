@@ -282,6 +282,7 @@ theorem TagRel.mono {fits fits' : Std.U32 → nbe.Class → Prop} (hf : ∀ n c,
   | const h1 h2 => exact .const (hf _ _ h1) (hf _ _ h2)
   | proj _ ih => exact .proj ih
   | stuck _ ih => exact .stuck ih
+  | letVal _ _ ihv iht => exact .letVal ihv iht
   | nil => exact .nil
   | cons _ _ ih1 ih2 => exact .cons ih1 ih2
   | env _ ih => exact .env ih
@@ -361,6 +362,7 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | whnfRefl => intro _ hX; exact .whnfRefl
   | whnfStep _ _ ih1 ih2 => intro _ hX; exact .whnfStep (ih1 hX) (ih2 hX)
   | stepLocal _ _ h3 ih1 ih2 => intro _ hX; exact .stepLocal (ih1 hX) (ih2 hX) (by wm hX h3)
+  | stepLet _ ih => intro _ hX; exact .stepLet (ih hX)
   | stepProj _ _ _ ih1 ih2 ih3 => intro _ hX; exact .stepProj (ih1 hX) (ih2 hX) (ih3 hX)
   | stepSucc h1 h2 h3 h4 h5 _ ih =>
     intro _ hX; exact .stepSucc (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih hX)
@@ -492,6 +494,7 @@ theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f
   | headConst h1 h2 h3 _ ih => intro _ hX; exact .headConst (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih hX)
   | headProj _ _ ih1 ih2 => intro _ hX; exact .headProj (ih1 hX) (ih2 hX)
   | headStuck _ ih => intro _ hX; exact .headStuck (ih hX)
+  | headLet => intro _ _; exact .headLet
   | inferBound h1 h2 _ ih => intro _ hX; exact .inferBound (by wm hX h1) (by wm hX h2) (ih hX)
   | inferFree h1 h2 h3 => intro _ hX; exact .inferFree (by wm hX h1) (by wm hX h2) (by wm hX h3)
   | inferSort h1 h2 h3 => intro _ hX; exact .inferSort (by wm hX h1) (by wm hX h2) (fun hg => ⟨(h3 hg).1, fun hs => ((h3 hg).2 hs).mono_world hX⟩)

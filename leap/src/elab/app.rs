@@ -96,7 +96,6 @@ pub(super) struct EnvSaved {
     matchers: usize,
     entries: usize,
     layers: (crate::record::RecordLayerMask, crate::record::RecordLayerMask),
-    pending_mod_uses: super::command_state::PendingModUses,
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
@@ -105,6 +104,8 @@ pub(super) struct EnvSaved {
     realized: usize,
     replayed: usize,
     eqn_thm_owner: super::PersistentMap<Name, Name>,
+    main_projections: super::PersistentSet<Name>,
+    mod_uses: super::command_state::ModUses,
 }
 
 /// An overloaded alternative's state (Lean's `observing`): its metavariable assignments, pending problems, level
@@ -282,7 +283,6 @@ impl<C: Core> Elab<C> {
             matchers: self.module_matchers.len(),
             entries: self.new_entries.len(),
             layers: (self.new_entries.save_visibility(), self.effects.entries.save_visibility()),
-            pending_mod_uses: self.command.pending_mod_uses.clone(),
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
@@ -291,6 +291,8 @@ impl<C: Core> Elab<C> {
             realized: self.realized_undo.len(),
             replayed: self.replayed.len(),
             eqn_thm_owner: self.command.eqn_thm_owner.clone(),
+            main_projections: self.command.main_projections.clone(),
+            mod_uses: self.command.mod_uses.clone(),
         }
     }
     /// What was added to the environment since `base`, to replay with [`Self::replay_env`].
@@ -320,9 +322,9 @@ impl<C: Core> Elab<C> {
             entries_since: self.m.branch_entries(&base.environment),
             aux_decls,
             command_aux_commits,
-            aux_lemmas: self.module_aux_lemmas[base.aux_lemmas..].to_vec(),
+            aux_lemmas: self.module_aux_lemmas.iter().skip(base.aux_lemmas).copied().collect(),
             aux_restore: self.aux_restore[base.aux_restore..].to_vec(),
-            matchers: self.module_matchers[base.matchers..].to_vec(),
+            matchers: self.module_matchers.iter().skip(base.matchers).copied().collect(),
             entries: self.new_entries.since(base.entries),
             compile_queue,
             inline_marks,
@@ -374,8 +376,9 @@ impl<C: Core> Elab<C> {
         }
         self.branch_decls.extend(f.branch_decls.iter().copied());
         self.command.eqn_thm_owner = f.after.eqn_thm_owner.clone();
+        self.command.main_projections = f.after.main_projections.clone();
+        self.command.mod_uses = f.after.mod_uses.clone();
         self.restore_hint_scopes(&f.after);
-        self.command.pending_mod_uses.clone_from(&f.after.pending_mod_uses);
         self.new_entries.restore_visibility(&f.after.layers.0);
         self.effects.entries.restore_visibility(&f.after.layers.1);
         let aux = self.m.aux_len();
@@ -426,9 +429,10 @@ impl<C: Core> Elab<C> {
 
     pub(super) fn restore_env(&mut self, s: &EnvSaved) {
         self.restore_hint_scopes(s);
-        self.command.pending_mod_uses.clone_from(&s.pending_mod_uses);
         self.restore_environment_storage(s);
         self.command.eqn_thm_owner = s.eqn_thm_owner.clone();
+        self.command.main_projections = s.main_projections.clone();
+        self.command.mod_uses = s.mod_uses.clone();
         self.command.marked_meta.truncate(s.marked_meta);
         let mut undone = Vec::new();
         while self.realized_undo.len() > s.realized {
@@ -551,8 +555,10 @@ impl<C: Core> Elab<C> {
         for c in self.m.env().since(self.m.st_ref(), consts0) {
             if let crate::env::Kind::Def { value, .. } = c.kind {
                 added.push((c.name, c.lparams.clone(), value));
-            } else if let crate::env::Kind::Thm { ref value, .. } = c.kind {
-                added.push((c.name, c.lparams.clone(), self.m.thm_value(value)));
+            } else if let crate::env::Kind::Thm { ref value, .. } = c.kind
+                && let Some(proof) = self.m.thm_value(value)
+            {
+                added.push((c.name, c.lparams.clone(), proof));
             }
         }
         self.restore_command_aux_commits(s.command_aux_commits);

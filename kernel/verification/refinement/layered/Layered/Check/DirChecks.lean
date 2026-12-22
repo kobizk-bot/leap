@@ -868,9 +868,21 @@ theorem encode_dir_checks : EncodeDirChecks := by
   cases r19 with
   | Err e => exact absurd (Result.ok_injective h) (by simp)
   | Ok u19 =>
-  have hfin := h
-
-  clear h
+  replace h := bind_eq_ok h
+  obtain ⟨⟨r20, x20⟩, h20, hfin⟩ := h
+  have hx20 : r20 = .Ok () ∧ x20 = x19 := by
+    unfold parse.artifact.io.bootstrap.stream_bootstrap_modules at h20
+    unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h20
+    simp only [Std.bind_ok] at h20
+    rw [parse.artifact.io.bootstrap.stream_bootstrap_modules_loop0.eq_def] at h20
+    have hnext : core.slice.iter.IteratorSliceIter.next
+        { slice := Slice.from ([] : List (U32 × Array U8 32#usize)) (Nat.zero_le _), i := 0 } =
+        Result.ok (none, { slice := Slice.from [] (Nat.zero_le _), i := 0 }) := by
+      unfold core.slice.iter.IteratorSliceIter.next; simp
+    rw [hnext, Std.bind_ok] at h20
+    exact Prod.mk.inj (Result.ok_injective h20).symm
+  rcases hx20 with ⟨rfl, rfl⟩
+  clear h20
   simp only [env.Environment.impl.names] at ha
   cases Result.ok_injective ha
   exact dir_checks_of_fresh_writes hs hfp hok hx0 h1 h2 h3 h4 h5 h6 h7 htn h8 h9 h10 h11

@@ -7,6 +7,7 @@ namespace Layered.Stateful.EvalPollSim.L014
 derive_l014_step reduction.Engine.scoped_whnf
 derive_l014_step Engine.whnf_walk
 derive_l014_step Engine.whnf_walk_inner
+split_l014_step Engine.whnf_walk_inner_loop0 16
 derive_l014_step Engine.whnf_walk_inner_loop0
 split_l014_step Engine.step 4
 split_l014_step Engine.step 2

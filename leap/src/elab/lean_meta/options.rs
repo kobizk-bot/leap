@@ -9,15 +9,18 @@ use lean_rt::obj::*;
 use lean_rt::typed::Erased;
 use lean_rt::view::{IoResult, Str};
 use lean_rt::views as lean;
-use std::{cell::{Cell, RefCell}, rc::Rc};
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex, atomic::{AtomicU64, Ordering}};
+
+// Scope and caller snapshots can originate on different evaluators. Their
+// order survives checkout without renumbering the enclosing lexical scopes.
+static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
     // Native elaboration re-enters the interpreter through its thread-local pointer. Keep this snapshot
     // outside the borrowed runtime so its installation remains observable across native calls.
     // With the count of Lean snapshots made when it was installed: a scope's snapshot made later already has it.
     static INHERITED: RefCell<Option<(Obj<lean::Options>, usize, u64)>> = const { RefCell::new(None) };
-    // How many scope snapshots Lean's commands gave back (`ScopeOptions::forward`).
-    static SNAPSHOTS: Cell<u64> = const { Cell::new(0) };
     static SMART_UNFOLDING: Obj<lean::Name> = Obj::<lean::Name>::of_str("smartUnfolding");
     static IGNORE_BORROW_ANNOTATION: Obj<lean::Name> = Obj::<lean::Name>::str(Obj::<lean::Name>::of_str("compiler"), Obj::string_of("ignoreBorrowAnnotation"));
     static CHECK_CACHE_HITS: Obj<lean::Name> = Obj::<lean::Name>::str(
@@ -61,6 +64,7 @@ pub(super) fn smart_unfolding_cached<C: Core>(_rt: &mut Rt<MetaHost<C>>, core: R
 }
 
 /// The Lean option reader inherited by a native term and the extent of its source option scope.
+#[derive(Clone)]
 pub(in crate::elab) struct SavedOptions(Option<(Obj<lean::Options>, usize, u64)>);
 
 impl std::fmt::Debug for SavedOptions {
@@ -92,58 +96,36 @@ struct Forwarded<V> {
 }
 
 fn next_snapshot() -> u64 {
-    let seq = SNAPSHOTS.get() + 1;
-    SNAPSHOTS.set(seq);
-    seq
+    SNAPSHOTS.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// A command scope's native settings and the immutable Lean Options they project.
 #[derive(Clone, Default)]
 pub struct ScopeOptions {
-    entries: Rc<Vec<(String, String)>>,
-    snapshot: Option<Forwarded<Obj<lean::Options>>>,
+    entries: Arc<Vec<(String, String)>>,
+    snapshot: Option<Forwarded<Arc<Mutex<PublishedObj<lean::Options>>>>>,
 }
 
-/// A command scope's options with its Lean snapshot published for a proof runtime.
-pub(in crate::elab) struct BranchScopeOptions {
-    entries: Vec<(String, String)>,
-    snapshot: Option<Forwarded<PublishedObj<lean::Options>>>,
-    inherited: Option<(PublishedObj<lean_rt::views::Options>, usize, u64)>,
+/// The active Core reader, if a Lean call entered the command.
+pub(in crate::elab) struct PublishedOptions(Option<(PublishedObj<lean::Options>, usize, u64)>);
+
+fn publish<C: Core>(rt: &mut Rt<MetaHost<C>>, value: Ref<'_, lean::Options>) -> R<PublishedObj<lean::Options>> {
+    let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, 0, value.erase(), bx(0) as usize)?;
+    let lasting = lasting.downcast::<lean::Options>().map_err(lean_rt::interp::Trap)?;
+    PublishedObj::pure(lasting).map_err(lean_rt::interp::Trap)
 }
 
-impl BranchScopeOptions {
-    /// Capture the same command scope and inherited reader that `caller_scope` observes on this thread.
-    pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Self> {
-        let scope = rt.elab().command.scope.options.clone();
-        let mut publish = |value: Ref<'_, lean::Options>| -> R<PublishedObj<lean_rt::views::Options>> {
-            let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, 0, value.erase(), bx(0) as usize)?;
-            let lasting = lasting.downcast::<lean_rt::views::Options>().map_err(lean_rt::interp::Trap)?;
-            PublishedObj::pure(lasting).map_err(lean_rt::interp::Trap)
-        };
-        let snapshot = scope.snapshot.as_ref().map(|s| -> R<_> {
-            Ok(Forwarded { project: publish(s.project.borrow())?, value: publish(s.value.borrow())?, prefix: s.prefix, seq: s.seq })
-        }).transpose()?;
-        let inherited = inherited().map(|(value, from, seq)| {
-            publish(value.borrow()).map(|shared| (shared, from, seq))
-        }).transpose()?;
-        Ok(Self { entries: scope.entries.as_ref().clone(), snapshot, inherited })
+impl SavedOptions {
+    pub(in crate::elab) fn publish<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> R<PublishedOptions> {
+        self.0.as_ref().map(|(value, from, seq)| {
+            publish(rt, value.borrow()).map(|shared| (shared, *from, *seq))
+        }).transpose().map(PublishedOptions)
     }
+}
 
-    pub(in crate::elab) fn install(self) -> (ScopeOptions, SavedOptions) {
-        let scope_seq = self.snapshot.as_ref().map(|s| s.seq);
-        let inherited_seq = self.inherited.as_ref().map(|(_, _, seq)| *seq);
-        let first = SNAPSHOTS.get() + 1;
-        // `with_snapshot` ties with the last forwarded scope and wins that tie in `caller_scope`.
-        let scope_next = first + u64::from(matches!((scope_seq, inherited_seq), (Some(s), Some(i)) if s > i));
-        let inherited_next = first + u64::from(matches!((scope_seq, inherited_seq), (Some(s), Some(i)) if i > s));
-        if scope_seq.is_some() || inherited_seq.is_some() {
-            SNAPSHOTS.set(scope_next.max(inherited_next));
-        }
-        let snapshot = self.snapshot.map(|s| Forwarded {
-            project: s.project.into_obj(), value: s.value.into_obj(), prefix: s.prefix, seq: scope_next,
-        });
-        let inherited = self.inherited.map(|(value, from, _)| (value.into_obj(), from, inherited_next));
-        (ScopeOptions { entries: Rc::new(self.entries), snapshot }, SavedOptions(inherited))
+impl PublishedOptions {
+    pub(in crate::elab) fn install(self) -> SavedOptions {
+        SavedOptions(self.0.map(|(value, from, seq)| (value.into_obj(), from, seq)))
     }
 }
 
@@ -158,7 +140,9 @@ impl ScopeOptions {
     /// The native literals are a projection of two immutable values, the project and the scope.
     pub(super) fn forward<C: Core>(&mut self, rt: &mut Rt<MetaHost<C>>, project: Ref<lean::Options>, value: Ref<lean::Options>) -> R<()> {
         if let Some(s) = &mut self.snapshot
-            && s.prefix == self.entries.len() && s.project.borrow().same(project) && s.value.borrow().same(value)
+            && s.prefix == self.entries.len()
+            && s.project.lock().unwrap().acquire().borrow().same(project)
+            && s.value.lock().unwrap().acquire().borrow().same(value)
         {
             s.seq = next_snapshot();
             return Ok(());
@@ -176,10 +160,12 @@ impl ScopeOptions {
             };
             pairs.borrow().iter().map(|kv| (kv.fst().as_str().to_owned(), kv.snd().as_str().to_owned())).collect()
         };
+        let pub_project = Arc::new(Mutex::new(publish(rt, project)?));
+        let pub_value = if value.same(project) { pub_project.clone() } else { Arc::new(Mutex::new(publish(rt, value)?)) };
         self.snapshot = Some(Forwarded {
-            project: project.to_owned(), value: value.to_owned(), prefix: entries.len(), seq: next_snapshot(),
+            project: pub_project, value: pub_value, prefix: entries.len(), seq: next_snapshot(),
         });
-        self.entries = Rc::new(entries);
+        self.entries = Arc::new(entries);
         Ok(())
     }
 
@@ -193,11 +179,11 @@ impl ScopeOptions {
     }
 
     pub(in crate::elab) fn push(&mut self, setting: (String, String)) {
-        Rc::make_mut(&mut self.entries).push(setting);
+        Arc::make_mut(&mut self.entries).push(setting);
     }
 
     pub(in crate::elab) fn pop(&mut self) {
-        Rc::make_mut(&mut self.entries).pop();
+        Arc::make_mut(&mut self.entries).pop();
     }
 }
 
@@ -485,7 +471,8 @@ pub(super) fn caller_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptio
 /// Extend the typed caller scope or the project setup with its subsequent source settings.
 pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) -> R<Obj<lean::Options>> {
     if let Some(s) = &scope.snapshot {
-        extend(rt, s.value.clone(), scope.source())
+        let base = s.value.lock().unwrap().acquire();
+        extend(rt, base, scope.source())
     } else {
         memoized(rt, scope.entries.as_ref().clone())
     }
@@ -494,7 +481,7 @@ pub(super) fn of_scope<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: &ScopeOptions) 
 /// The project's options extended with the source scope's `scope` (owned): Lean's `Options` are values, so each
 /// combination is made once.
 fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> R<Obj<lean::Options>> {
-    let key = (rt.elab().project_options.clone(), scope);
+    let key = (rt.elab().project_options.to_vec(), scope);
     if let Some(o) = rt.host.options_memo.get(&key) {
         return Ok(o.clone());
     }
@@ -512,9 +499,9 @@ mod branch_tests {
 
     #[test]
     #[ignore = "requires a matching LeapMeta toolchain image"]
-    fn options_snapshot_reaches_proof_runtime() {
+    fn options_snapshot_reaches_command_runtime() {
         std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
-            use crate::elab::{Elab, proof_worker::ProofWorker};
+            use crate::elab::{Elab, command_worker::CommandWorker};
             use crate::env::{Env, Store};
             use crate::info::Info;
             use crate::meta::Meta as NativeMeta;
@@ -532,20 +519,21 @@ mod branch_tests {
                 let mut scope = ScopeOptions::default();
                 scope.forward(rt, project.borrow(), value.borrow()).unwrap();
                 rt.elab().command.scope.options = scope;
-                let plain = BranchScopeOptions::capture(rt).unwrap();
+                let plain = SavedOptions::capture().publish(rt).unwrap();
                 let mut override_scope = ScopeOptions::default();
                 override_scope.push(("Elab.async".into(), "true".into()));
                 let override_value = of_scope(rt, &override_scope).unwrap();
                 let inherited = with_snapshot(override_value, 0, || {
-                    BranchScopeOptions::capture(rt)
+                    SavedOptions::capture().publish(rt)
                 }).unwrap();
                 (plain, inherited)
             };
-            let runtime = super::super::ProofRuntime::capture(&mut main).unwrap();
-            let worker = ProofWorker::start_native(runtime, fresh).unwrap();
+            let runtime = super::super::CommandRuntime::capture(&mut main).unwrap();
+            let worker = CommandWorker::start_native(runtime, fresh).unwrap();
             for (packet, expected) in [(plain, 0), (inherited, 1)] {
+                let scope = main.command.scope.options.clone();
                 worker.submit(move |e| {
-                    let (scope, saved) = packet.install();
+                    let saved = packet.install();
                     e.command.scope.options = scope;
                     let mut meta = super::super::Meta::<NativeMeta>::enter(e).unwrap();
                     saved.with(|| {
@@ -556,7 +544,7 @@ mod branch_tests {
                         assert_eq!(bool_in(value.borrow(), key.borrow(), true), expected != 0);
                         assert_eq!(scope.iter().count(), 1);
                     });
-                }).unwrap().recv().unwrap();
+                }).unwrap().wait().unwrap();
             }
         }).unwrap().join().unwrap();
     }
@@ -614,7 +602,7 @@ pub(super) fn with_native_from<C: Core, T>(rt: &mut Rt<MetaHost<C>>, base: Obj<l
 }
 
 fn with_snapshot<T>(opts: Obj<lean::Options>, from: usize, f: impl FnOnce() -> T) -> T {
-    let outer = INHERITED.replace(Some((opts, from, SNAPSHOTS.get())));
+    let outer = INHERITED.replace(Some((opts, from, SNAPSHOTS.load(Ordering::Relaxed))));
     let result = f();
     INHERITED.set(outer);
     result
@@ -876,7 +864,7 @@ mod tests {
                 let scopes = super::super::scopes::all(rt).unwrap();
                 super::super::scopes::set_native(rt, scopes.borrow()).unwrap().unwrap();
                 let scope = rt.elab().command.scope.options.clone();
-                assert!(Rc::ptr_eq(&entries, &scope.entries));
+                assert!(Arc::ptr_eq(&entries, &scope.entries));
                 assert!(scope.snapshot.as_ref().unwrap().seq > seq);
                 let roundtrip = caller(rt).unwrap();
                 assert_eq!(roundtrip.borrow().addr(), options.borrow().addr());

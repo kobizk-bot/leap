@@ -1178,6 +1178,12 @@ impl<T> PublishedObj<T> {
         Ok(Self { obj: Some(object), transit_pid: None })
     }
 
+    /// Take a runtime-local reference to a published immutable root.
+    pub fn acquire(&self) -> Obj<T> {
+        assert!(self.transit_pid.is_none(), "a pending task handoff has a single receiver");
+        self.obj.as_ref().expect("published object").clone()
+    }
+
     pub fn into_obj(mut self) -> Obj<T> { self.obj.take().expect("published object") }
 }
 
@@ -1231,6 +1237,17 @@ impl Obj {
         }
         Obj(o, std::marker::PhantomData)
     }
+    /// Install a constructor's scalar area with its newly bound object fields.
+    #[inline]
+    pub(crate) fn ctor_with_scalars(tag: u8, fields: impl ExactSizeIterator<Item = Obj>, bytes: &[u8]) -> Obj {
+        let mut result = Self::ctor_of(tag, fields, bytes.len());
+        if !bytes.is_empty() {
+            let (_, _, dst) = result.ctor_parts_mut().expect("fresh exclusive constructor");
+            dst[..bytes.len()].copy_from_slice(bytes);
+        }
+        result
+    }
+
     /// A constructor of tag `tag`, `num_objs` object fields produced by `f(0..num_objs)`, and `scalar_sz` zeroed scalar bytes.
     #[inline(always)]
     pub fn ctor_from_fn(tag: u8, num_objs: usize, scalar_sz: usize, mut f: impl FnMut(usize) -> Obj) -> Obj {
@@ -1961,6 +1978,19 @@ impl Persistent {
     pub fn of(o: Ref<'static>) -> Option<Self> {
         (SpanLookup::new().is_immutable(o.addr()) || o.is_persistent()).then_some(Self(o))
     }
+    /// Fast path for an object already known to come from mapped immutable region `region`:
+    /// checks the region's bounds directly without consulting the global immutable span table.
+    /// The caller vouches that `region` describes a mapped immutable image (`begin..begin + size`).
+    #[inline(always)]
+    pub fn from_region(region: &crate::region::Region, o: Ref<'static>) -> Option<Self> {
+        let addr = o.addr();
+        let end = region.begin.saturating_add(region.size);
+        if o.is_scalar() || (addr >= region.begin && addr < end) {
+            Some(Self(o))
+        } else {
+            Self::of(o)
+        }
+    }
     /// An owned handle without touching the persistent object's reference count.
     pub fn to_obj(self) -> Obj { Obj(self.0.0, std::marker::PhantomData) }
     /// [`empty_array`].
@@ -2464,15 +2494,17 @@ impl<'a, T> Ref<'a, T> {
             increase_count(h, n);
         }
     }
+    /// The scalar area of a constructor, including its alignment padding.
+    #[inline(always)]
+    pub(crate) fn ctor_scalars(self) -> &'a [u8] {
+        self.erase().ctor_parts().expect("scalar area of a constructor").2
+    }
+
     /// A fresh exclusive copy of a borrowed constructor, sharing its fields.
     #[inline(always)]
     pub fn copy_ctor(self) -> Obj<T> {
         let (h, objs, scalars) = self.erase().ctor_parts().expect("copying a borrowed constructor of another object kind");
-        let mut copy = Obj::ctor_from_fn(h.tag, objs.len(), scalars.len(), |i| objs[i].to_owned());
-        if !scalars.is_empty() {
-            let (_, _, dst_scalars) = copy.ctor_parts_mut().expect("fresh exclusive constructor");
-            dst_scalars[..scalars.len()].copy_from_slice(scalars);
-        }
+        let copy = Obj::ctor_with_scalars(h.tag, objs.iter().map(|&o| o.to_owned()), scalars);
         Obj(copy.into_raw(), std::marker::PhantomData)
     }
     /// The same value, its Lean type forgotten.
@@ -2697,17 +2729,28 @@ static IMMUTABLE_MIN: AtomicUsize = AtomicUsize::new(usize::MAX);
 static IMMUTABLE_MAX: AtomicUsize = AtomicUsize::new(0);
 static IMMUTABLE_EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-#[derive(Clone, Copy)]
+const SPAN_CACHE_LEN: usize = 16;
+
 struct ImmutableSpanCache {
-    epoch: u64,
-    next: u8,
-    entries: [(usize, usize, bool); 4],
+    epoch: std::cell::Cell<u64>,
+    next: std::cell::Cell<u8>,
+    last: std::cell::Cell<u8>,
+    entries: [std::cell::Cell<(usize, usize, bool)>; SPAN_CACHE_LEN],
+}
+
+impl ImmutableSpanCache {
+    const fn new() -> Self {
+        Self {
+            epoch: std::cell::Cell::new(0),
+            next: std::cell::Cell::new(0),
+            last: std::cell::Cell::new(0),
+            entries: [const { std::cell::Cell::new((0, 0, false)) }; SPAN_CACHE_LEN],
+        }
+    }
 }
 
 thread_local! {
-    static IMMUTABLE_SPAN_CACHE: std::cell::Cell<ImmutableSpanCache> = const {
-        std::cell::Cell::new(ImmutableSpanCache { epoch: 0, next: 0, entries: [(0, 0, false); 4] })
-    };
+    static IMMUTABLE_SPAN_CACHE: ImmutableSpanCache = const { ImmutableSpanCache::new() };
 }
 
 /// Register a mapped compacted region `[begin, begin + size)` as persistent/immutable.
@@ -2737,9 +2780,9 @@ pub fn unregister_immutable_range(begin: usize, size: usize) {
     IMMUTABLE_EPOCH.fetch_add(1, Ordering::Release);
 }
 
-/// Per-traversal immutable-range membership checker backed by a 4-entry TLS span cache, avoiding
+/// Per-traversal immutable-range membership checker backed by a 16-entry TLS span cache, avoiding
 /// `IMMUTABLE_RANGES` lock acquisition and binary search on consecutive heap/region lookups.
-struct SpanLookup<'a> {
+pub(crate) struct SpanLookup<'a> {
     min: usize,
     max: usize,
     lo: usize,
@@ -2750,14 +2793,14 @@ struct SpanLookup<'a> {
 
 impl SpanLookup<'_> {
     #[inline(always)]
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let max = IMMUTABLE_MAX.load(Ordering::Acquire);
         let min = if max != 0 { IMMUTABLE_MIN.load(Ordering::Acquire) } else { usize::MAX };
         Self { min, max, lo: 0, hi: 0, imm: false, guard: None }
     }
 
     #[inline(always)]
-    fn is_immutable(&mut self, addr: usize) -> bool {
+    pub(crate) fn is_immutable(&mut self, addr: usize) -> bool {
         if self.max == 0 || addr < self.min || addr >= self.max {
             return false;
         }
@@ -2770,25 +2813,45 @@ impl SpanLookup<'_> {
     #[cold]
     fn lookup_miss(&mut self, addr: usize) -> bool {
         let epoch = IMMUTABLE_EPOCH.load(Ordering::Acquire);
-        let mut cache = IMMUTABLE_SPAN_CACHE.get();
-        if cache.epoch == epoch {
-            for &(lo, hi, imm) in &cache.entries {
+        let hit = IMMUTABLE_SPAN_CACHE.with(|cache| {
+            if cache.epoch.get() == epoch {
+                let last = (cache.last.get() as usize) & (SPAN_CACHE_LEN - 1);
+                let (lo, hi, imm) = cache.entries[last].get();
                 if addr >= lo && addr < hi {
-                    self.lo = lo;
-                    self.hi = hi;
-                    self.imm = imm;
-                    return imm;
+                    return Some((lo, hi, imm));
+                }
+                for (i, slot) in cache.entries.iter().enumerate() {
+                    if i == last { continue; }
+                    let (lo, hi, imm) = slot.get();
+                    if addr >= lo && addr < hi {
+                        cache.last.set(i as u8);
+                        return Some((lo, hi, imm));
+                    }
+                }
+            } else {
+                cache.epoch.set(epoch);
+                cache.next.set(0);
+                cache.last.set(0);
+                for slot in &cache.entries {
+                    slot.set((0, 0, false));
                 }
             }
-        } else {
-            cache = ImmutableSpanCache { epoch, next: 0, entries: [(0, 0, false); 4] };
+            None
+        });
+        if let Some((lo, hi, imm)) = hit {
+            self.lo = lo;
+            self.hi = hi;
+            self.imm = imm;
+            return imm;
         }
         let guard = self.guard.get_or_insert_with(|| IMMUTABLE_RANGES.read().expect("immutable ranges lock"));
         let (lo, hi, imm) = range_span(guard, self.min, self.max, addr);
-        let slot = (cache.next as usize) & 3;
-        cache.entries[slot] = (lo, hi, imm);
-        cache.next = ((slot + 1) & 3) as u8;
-        IMMUTABLE_SPAN_CACHE.set(cache);
+        IMMUTABLE_SPAN_CACHE.with(|cache| {
+            let slot = (cache.next.get() as usize) & (SPAN_CACHE_LEN - 1);
+            cache.entries[slot].set((lo, hi, imm));
+            cache.next.set(((slot + 1) & (SPAN_CACHE_LEN - 1)) as u8);
+            cache.last.set(slot as u8);
+        });
         self.lo = lo;
         self.hi = hi;
         self.imm = imm;
@@ -3320,12 +3383,12 @@ unsafe fn destroy(o: O) {
                         let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
                         Some(r.cell_size())
                     }
-                } else {
-                    let r = Ref(o, std::marker::PhantomData::<(&Obj, fn() -> Any)>);
-                    if tag == STRING || tag == SCALAR_ARRAY || (tag == EXTERNAL && h.other == EXTERNAL_FIELDS) {
-                        Some(r.cell_size())
-                    } else if tag == ARRAY {
-                        let elems = r.array_parts().expect("array").1;
+                } else if tag == ARRAY {
+                    let ah = &*(o as *const ArrayHeader);
+                    let n = ah.size;
+                    let cap = ah.capacity;
+                    if n != 0 {
+                        let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
                         release_ctor_children(elems, |c| {
                             if next.is_null() {
                                 next = c;
@@ -3337,26 +3400,47 @@ unsafe fn destroy(o: O) {
                                 spill_release(c);
                             }
                         });
-                        Some(r.cell_size())
-                    } else if tag == CLOSURE {
-                        let elems = r.closure_parts().expect("closure").1;
-                        release_ctor_children(elems, |c| {
-                            if next.is_null() {
-                                next = c;
-                            } else if len < 64 {
-                                stack[len].write(c);
-                                len += 1;
-                            } else {
-                                spilled = true;
-                                spill_release(c);
-                            }
-                        });
-                        Some(r.cell_size())
-                    } else {
-                        None
                     }
+                    Some(24 + 8 * cap)
+                } else if tag == CLOSURE {
+                    let ch = &*(o as *const ClosureHeader);
+                    let n = ch.fixed as usize;
+                    if n != 0 {
+                        let elems = std::slice::from_raw_parts((o as *const Ref<'_>).add(3), n);
+                        release_ctor_children(elems, |c| {
+                            if next.is_null() {
+                                next = c;
+                            } else if len < 64 {
+                                stack[len].write(c);
+                                len += 1;
+                            } else {
+                                spilled = true;
+                                spill_release(c);
+                            }
+                        });
+                    }
+                    Some(24 + 8 * n)
+                } else if tag == STRING {
+                    let sh = &*(o as *const StringHeader);
+                    Some(align8(32 + sh.capacity))
+                } else if tag == SCALAR_ARRAY {
+                    let ah = &*(o as *const ArrayHeader);
+                    Some(align8(24 + ((h.other & !LINEAR_MARK) as usize) * ah.capacity))
+                } else if tag == EXTERNAL && h.other == EXTERNAL_FIELDS {
+                    Some(align8(size))
+                } else {
+                    None
                 };
                 if let Some(sz) = free_sz {
+                    #[cfg(not(any(feature = "rc-check", feature = "heap-check")))]
+                    if sz <= SMALL {
+                        let c = (sz + 7) >> 3;
+                        *(o as *mut *mut u8) = free.heads[c];
+                        free.heads[c] = o as *mut u8;
+                    } else {
+                        raw_free(o, sz, Some(free));
+                    }
+                    #[cfg(any(feature = "rc-check", feature = "heap-check"))]
                     raw_free(o, sz, Some(free));
                     if !next.is_null() {
                         o = next;
@@ -4736,6 +4820,45 @@ impl<T> Obj<crate::view::Array<T>> {
         let (_, init, _) = self.array_parts_mut();
         // SAFETY: `Obj<T>` is `#[repr(transparent)]` over `O`, and every initialized element of `Array<T>` is an owned `T`.
         unsafe { std::slice::from_raw_parts_mut(init.as_mut_ptr() as *mut Obj<T>, init.len()) }
+    }
+    /// Replace element `i` with `v` when `i < len`, copying only the other elements if the array is shared
+    /// (avoiding a redundant retain+drop on the overwritten element and any temporary `empty_array` swap).
+    #[inline]
+    pub(crate) fn array_set(mut self, i: usize, v: Obj<T>) -> Self {
+        let r = self.borrow().erase();
+        let (ah, elems) = r.array_parts().expect("an array");
+        let n = ah.size;
+        if i >= n {
+            return self;
+        }
+        let marked = ah.header.other & LINEAR_MARK != 0;
+        if self.is_exclusive() {
+            let (_, init, _) = self.array_parts_mut();
+            let old = std::mem::replace(&mut init[i], v.into_raw());
+            drop(Obj::<T>(old, std::marker::PhantomData));
+            self
+        } else {
+            if marked {
+                report_nonlinear("array marked by `Array.markLinear`");
+            }
+            let mut dst = Self::array_with_capacity(n);
+            {
+                let (dst_ah, _, dst_spare) = dst.array_parts_mut();
+                if marked { dst_ah.header.other |= LINEAR_MARK; }
+                for (slot, &e) in dst_spare[..i].iter_mut().zip(&elems[..i]) {
+                    e.retain_n(1);
+                    slot.write(e.0);
+                }
+                dst_spare[i].write(v.into_raw());
+                for (slot, &e) in dst_spare[i + 1..n].iter_mut().zip(&elems[i + 1..n]) {
+                    e.retain_n(1);
+                    slot.write(e.0);
+                }
+                dst_ah.size = n;
+            }
+            drop(self);
+            dst
+        }
     }
     /// Append `v` in place when exclusive.
     pub(crate) fn array_push(self, v: Obj<T>) -> Self {

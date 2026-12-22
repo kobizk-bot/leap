@@ -176,19 +176,13 @@ const DEP_DIGESTS_RECORD_BYTES: usize = 8 * 32;
 const DEP_DIGESTS_HEADER_BYTES: usize = 8 + 32 + 4;
 
 fn dep_set_digests_cache_key(set: &crate::build::deps::DependencySet, ws_meta_raw: Option<&[u8]>) -> Hash {
-    let mut h = blake3::Hasher::new_derive_key("leap dep set digests cache v1");
+    // Each module's artifact hash (`m.hash`) cryptographically commits to `m.header` (including
+    // `module` and every `direct` import and flag), so hashing the ordered artifact hashes plus
+    // `ws-meta.bin` uniquely identifies all inputs without re-hashing ~40k import strings per start.
+    let mut h = blake3::Hasher::new_derive_key("leap dep set digests cache v2");
     h.update(&(set.modules.len() as u64).to_le_bytes());
     for m in &set.modules {
         h.update(&m.hash);
-        h.update(&(m.header.module.len() as u64).to_le_bytes());
-        h.update(m.header.module.as_bytes());
-        h.update(&(m.header.direct.len() as u32).to_le_bytes());
-        for d in &m.header.direct {
-            h.update(&(d.module.len() as u64).to_le_bytes());
-            h.update(d.module.as_bytes());
-            let flags = u8::from(d.public) | (u8::from(d.all) << 1) | (u8::from(d.meta) << 2);
-            h.update(&[flags]);
-        }
     }
     if let Some(raw) = ws_meta_raw {
         h.update(&[1u8]);
@@ -852,7 +846,7 @@ impl<'a> ConstHasher<'a> {
                 }
                 Kind::Thm { value, all } => {
                     h.update(&[2]);
-                    let vh = self.expr_hash(env.thm_value(self.st, value));
+                    let vh = self.expr_hash(env.thm_value(self.st, value).expect("completed theorem in artifact"));
                     h.update(&vh);
                     self.hash_block(&mut h, all);
                 }
@@ -1771,7 +1765,7 @@ mod tests {
         let head = dir.join("head.jsonl");
         let parse = dir.join("parse.jsonl");
         std::fs::write(&head, "").unwrap();
-        std::fs::write(&parse, "{\"builtin\":{}}\n").unwrap();
+        std::fs::write(&parse, "{\"builtin\":{\"inits\":[],\"kinds\":[]}}\n").unwrap();
         let base_dir = dir.join("base");
         crate::build::deps::empty(&head, &parse, &base_dir);
         let store = dir.join("store");

@@ -22,7 +22,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 24;
+pub const VERSION: u64 = 25;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -111,6 +111,10 @@ pub struct NativeCtx {
     pub file_name_observed: std::cell::Cell<u64>,
     /// `init_table(ctx, desc)`: initialize the module's per-thread table on first use and return its pointer.
     pub init_table: unsafe extern "C" fn(*mut NativeCtx, *const Desc) -> *mut u64,
+    /// `array_set(arr, i, v)`: `Array.set`/`Array.uset` on a shared in-bounds array, bypassing `call_slot`/`n_call`.
+    pub array_set: extern "C" fn(Obj<crate::view::Array<Any>>, u64, Obj) -> Obj<crate::view::Array<Any>>,
+    /// `array_push(arr, v)`: `Array.push` when shared or at capacity, bypassing `call_slot`/`n_call`.
+    pub array_push: extern "C" fn(Obj<crate::view::Array<Any>>, Obj) -> Obj<crate::view::Array<Any>>,
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
@@ -220,25 +224,63 @@ pub struct LitDesc {
 /// A name as bytes: the number of components, then each from the root, as LEB128 numbers: a string's length times two
 /// plus one and its UTF-8 text, or 0 and the number.
 pub fn encode_name(n: Ref<'_, crate::views::Name>) -> Vec<u8> {
-    encode_components(crate::name::name_components(n))
+    let mut out = Vec::new();
+    encode_name_into(n, &mut out);
+    out
 }
 
-fn encode_components(cs: Vec<crate::name::Comp<'_>>) -> Vec<u8> {
-    let mut v = Vec::new();
-    put_uleb(&mut v, cs.len() as u64);
-    for c in cs {
-        match c {
-            crate::name::Comp::Str(s) => {
-                put_uleb(&mut v, 2 * s.len() as u64 + 1);
-                v.extend(s.as_bytes());
+/// Encode `n` in [`encode_name`]'s format into `out`, clearing `out` first without allocating a component `Vec`.
+pub(crate) fn encode_name_into(mut n: Ref<'_, crate::views::Name>, out: &mut Vec<u8>) {
+    use crate::views::NameView;
+    let mut cs: smallvec::SmallVec<[crate::name::Comp<'_>; 8]> = smallvec::SmallVec::new();
+    loop {
+        match n.view() {
+            NameView::Anonymous => break,
+            NameView::Str(x) => {
+                cs.push(crate::name::Comp::Str(x.str().as_str()));
+                n = x.pre();
             }
-            crate::name::Comp::Num(k) => {
-                v.push(0);
-                put_uleb(&mut v, k);
+            NameView::Num(x) => {
+                let k = x.i().small().map_or(u64::MAX, |v| v as u64);
+                cs.push(crate::name::Comp::Num(k));
+                n = x.pre();
             }
         }
     }
-    v
+    out.clear();
+    put_uleb(out, cs.len() as u64);
+    for c in cs.into_iter().rev() {
+        match c {
+            crate::name::Comp::Str(s) => {
+                put_uleb(out, 2 * s.len() as u64 + 1);
+                out.extend_from_slice(s.as_bytes());
+            }
+            crate::name::Comp::Num(k) => {
+                out.push(0);
+                put_uleb(out, k);
+            }
+        }
+    }
+}
+
+/// Lean's `Name.hash` of an [`encode_name`] byte slice without allocating a `Name` or re-checking UTF-8.
+pub(crate) fn encoded_name_hash(bytes: &[u8]) -> u64 {
+    let mut at = 0;
+    let count = get_uleb(bytes, &mut at);
+    let mut h = 1723u64;
+    for _ in 0..count {
+        let tag = get_uleb(bytes, &mut at);
+        let k = if tag & 1 == 1 {
+            let len = (tag >> 1) as usize;
+            let s = &bytes[at..at + len];
+            at += len;
+            crate::name::string_hash(s)
+        } else {
+            get_uleb(bytes, &mut at)
+        };
+        h = crate::name::mix_hash(h, k);
+    }
+    h
 }
 
 fn put_uleb(v: &mut Vec<u8>, mut x: u64) {
@@ -819,6 +861,14 @@ pub(super) extern "C" fn n_name_eq(a: Ref<'_, Name>, b: Ref<'_, Name>) -> u64 {
 
 pub(super) extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
     crate::prog::expr_app_data(f, a)
+}
+
+pub(super) extern "C" fn n_array_set(arr: Obj<crate::view::Array<Any>>, i: u64, v: Obj) -> Obj<crate::view::Array<Any>> {
+    arr.set(i as usize, v)
+}
+
+pub(super) extern "C" fn n_array_push(arr: Obj<crate::view::Array<Any>>, v: Obj) -> Obj<crate::view::Array<Any>> {
+    arr.push(v)
 }
 
 impl<H: Host> Rt<H> {

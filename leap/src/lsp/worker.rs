@@ -141,7 +141,7 @@ fn dispatch_worker_request(
         return io_out.write_msg(&Message::error(
             id,
             ErrorCode::InternalError,
-            "File session unavailable (header error).",
+            "File session unavailable.",
         ));
     };
     let raw = sess.dispatch_request(method, params_json);
@@ -801,6 +801,11 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                 ElaborateOutcome::HeaderChanged
             };
 
+            // An import or BeginModule failure can leave the endpoint without a usable
+            // module transaction. A fresh session on the next edit rebuilds the entire prefix.
+            if session.as_ref().is_some_and(|s| s.kernel_failure().is_some()) {
+                session = None;
+            }
             let was_initial = is_initial;
             is_initial = false;
             need_elaborate = false;
@@ -860,7 +865,7 @@ fn serve(l: Loop, mut session: Option<LspSession>) -> i32 {
                         crate::elab::return_freed_memory();
                     }
                 }
-                ElaborateOutcome::FatalHeader => {
+                ElaborateOutcome::Fatal => {
                     let _ = io_out.emit_module_refs_failure(version, &module_name);
                     processed_version = version;
                     if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {

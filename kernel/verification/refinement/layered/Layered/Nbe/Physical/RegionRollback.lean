@@ -14,16 +14,16 @@ namespace Layered.Nbe.Physical.Region
 variable {W : World} {saved G : Ghost} {Δ : Ctx} {mark en out : nbe.Engine}
 
 /-- Show the sources of the surviving fields explicitly. -/
-def reset (mark en : nbe.Engine) (closed : alloc.vec.Vec (Option Bool)) : nbe.Engine :=
+def reset (mark en : nbe.Engine) (closed : alloc.vec.Vec (Option Bool)) (natsBytes : Usize) : nbe.Engine :=
   frozen mark { en with region := none, s := { en.s with
     vals := mark.s.vals, spines := mark.s.spines, spine_args := mark.s.spine_args,
     envs := mark.s.envs, frame_values := mark.s.frame_values, nats := mark.s.nats,
-    substs := mark.s.substs, closed := closed } }
+    nats_bytes := natsBytes, substs := mark.s.substs, closed := closed } }
 
-variable {closed : alloc.vec.Vec (Option Bool)}
+variable {closed : alloc.vec.Vec (Option Bool)} {natsBytes : Usize}
 
 theorem reset_extends (post : EnginePost W saved Δ mark en G) :
-    StoreExtends (EngineRd mark) (EngineRd (reset mark en closed)) where
+    StoreExtends (EngineRd mark) (EngineRd (reset mark en closed natsBytes)) where
   levels := post.ext.levels
   lists := post.ext.lists
   locals := post.ext.locals
@@ -36,14 +36,14 @@ theorem reset_extends (post : EnginePost W saved Δ mark en G) :
   substs _ _ h := h
 
 theorem reset_clearable (base : StoreClearable mark.s) (live : StoreClearable en.s) :
-    StoreClearable (reset mark en closed).s :=
+    StoreClearable (reset mark en closed natsBytes).s :=
   { base with
     imported := live.imported, list1 := live.list1, list2 := live.list2,
     const_lists := live.const_lists, listsBound := live.listsBound, uFlat := live.uFlat }
 
 theorem reset_cache (valid : Inv W saved Δ mark) (post : EnginePost W saved Δ mark en G) :
-    CacheOK W G (EngineRd (reset mark en closed)) := by
-  have hx := reset_extends (closed := closed) post
+    CacheOK W G (EngineRd (reset mark en closed natsBytes)) := by
+  have hx := reset_extends (closed := closed) (natsBytes := natsBytes) post
   have hg := post.ghost
   have base := valid.cache
   have live := post.inv.cache
@@ -71,8 +71,8 @@ theorem reset_post (valid : Inv W saved Δ mark) (idle : mark.region = none)
     (same : en.s.locals.val.length = mark.s.locals.val.length)
     (ids : en.s.local_ids = mark.s.local_ids)
     (cut : alloc.vec.Vec.truncate alloc.alloc.Global en.s.closed (alloc.vec.Vec.len mark.s.vals) =
-      ok closed) : EnginePost W saved Δ mark (reset mark en closed) G := by
-  have hx := reset_extends (closed := closed) post
+      ok closed) : EnginePost W saved Δ mark (reset mark en closed natsBytes) G := by
+  have hx := reset_extends (closed := closed) (natsBytes := natsBytes) post
   have hg := post.ghost
   have loc : en.s.locals = mark.s.locals := by
     apply vec_ext
@@ -117,11 +117,11 @@ theorem reopen (post : EnginePost W saved Δ mark en G)
     (same : alloc.vec.Vec.len en.s.locals = alloc.vec.Vec.len mark.s.locals)
     (ids : en.s.local_ids = mark.s.local_ids) (ready : ScratchReady frame.scratch)
     (empty : ScratchEmpty frame.scratch) :
-    Inv W G Δ (reset mark en closed) →
+    Inv W G Δ (reset mark en closed natsBytes) →
     EnginePost W saved Δ { mark with region := some first }
-      { reset mark en closed with region := some frame } G := by
-  have hx := reset_extends (closed := closed) post
-  have fresh : Marks (reset mark en closed).s frame :=
+      { reset mark en closed natsBytes with region := some frame } G := by
+  have hx := reset_extends (closed := closed) (natsBytes := natsBytes) post
+  have fresh : Marks (reset mark en closed natsBytes).s frame :=
     ⟨marks.vals, marks.spines, marks.args, marks.envs, marks.cells, marks.nats, marks.substs,
       marks.locals.trans same.symm⟩
   have route : SameMarks (some first) (some frame) := by
@@ -171,13 +171,13 @@ theorem rollback {hm : std.collections.hash.map.HashMap U64 Unit rustc_hash.FxBu
   have len : en.s.locals.val.length = mark.s.locals.val.length := by
     exact congrArg (fun x : Usize => x.val) length
   obtain ⟨cut, eq⟩ := truncate_to_frame (e := current) marks pre call
-  have actual : out = reset mark current out.s.closed := by
+  have actual : out = reset mark current out.s.closed frame.nats_bytes_mark := by
     refine eq.trans ?_
     exact congrFun frozenEq { current with s := { current.s with
       vals := mark.s.vals, spines := mark.s.spines, spine_args := mark.s.spine_args,
       envs := mark.s.envs, frame_values := mark.s.frame_values, nats := mark.s.nats,
-      substs := mark.s.substs, closed := out.s.closed } }
-  have base := reset_post (closed := out.s.closed) valid idle trial done len (keepIds len) cut
+      nats_bytes := frame.nats_bytes_mark, substs := mark.s.substs, closed := out.s.closed } }
+  have base := reset_post (closed := out.s.closed) (natsBytes := frame.nats_bytes_mark) valid idle trial done len (keepIds len) cut
   rw [actual]
   refine ⟨base, rfl, nontrial, rfl, rfl, rfl, rfl, rfl, ?_⟩
   intro st n clear

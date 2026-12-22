@@ -105,6 +105,7 @@ pub(crate) fn send_buf_size_error(data: crate::obj::Ref<'_, crate::view::Array<c
 crate::prim! {
     /// `Std.Internal.UV.Loop.configure (options : @&) : IO Unit`: { accumulateIdleTime, blockSigProfSignal : Bool }.
     pub(crate) fn loop_configure(rt, options: crate::obj::Ref, _w: crate::typed::Erased) -> crate::obj::Obj {
+        rt.check_reader_side_effect()?;
         uv_status(ffi::loop_configure(options.scalar_field::<u8>(0, 0) != 0, options.scalar_field::<u8>(0, 1) != 0))
     }
 }

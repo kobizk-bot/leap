@@ -4,6 +4,7 @@
 //! read this way; a parser with its own `ParserFn` that is not one of the combinators becomes
 //! [`P::Unsupported`].
 use super::engine::{Antiquot, Arg, Ctx, First, Graph, Interp, Kinds, LeanParser, P, PInfo, Pid, St};
+use std::sync::Arc;
 use super::parsers::Src;
 use super::stx::{Info, Stx};
 use crate::env::Kind;
@@ -27,7 +28,7 @@ const OWN_FN: &str = "parser with its own function";
 #[derive(Clone)]
 pub enum V {
     Nat(u64),
-    Str(Rc<str>),
+    Str(Arc<str>),
     Name(Name),
     P(Pid),
     /// A `ParserFn` combinator applied to its arguments: the parser whose `fn` it is.
@@ -335,7 +336,7 @@ pub struct Eval<'a, 'b> {
     kn: &'a Known,
     consts: &'a mut crate::shared::LaneMap<Name, V>,
     /// The file's text, for the substrings of syntax values.
-    pub text: Rc<str>,
+    pub text: Arc<str>,
     /// The parser declarations being evaluated, innermost last.
     stack: Vec<Name>,
     /// The other declarations being unfolded, innermost last.
@@ -907,7 +908,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             v => Err(format!("expected a natural number, got {}", self.show(&v))),
         }
     }
-    pub fn str(&mut self, t: &Th) -> R<Rc<str>> {
+    pub fn str(&mut self, t: &Th) -> R<Arc<str>> {
         match self.force(t)? {
             V::Str(s) => Ok(s),
             v => Err(format!("expected a string, got {} (under {:?})", self.show(&v), self.trail.iter().rev().take(4).map(|n| self.src.names().display(*n)).collect::<Vec<_>>())),
@@ -1155,7 +1156,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             }
             SetExpected => {
                 let ex = self.list(&a[0])?;
-                let ex: Vec<Rc<str>> = ex.iter().map(|t| self.str(t)).collect::<R<_>>()?;
+                let ex: Vec<Arc<str>> = ex.iter().map(|t| self.str(t)).collect::<R<_>>()?;
                 let x = self.parser(&a[1])?;
                 return self.add(P::SetExpected(ex.into(), x));
             }
@@ -1239,7 +1240,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             FieldIdxFn => V::Fn(self.g.add(P::FieldIdxFn)),
             WithForbiddens => {
                 let tks = self.array(&a[0])?;
-                let tks: Vec<Rc<str>> = tks.iter().map(|t| self.str(t)).collect::<R<_>>()?;
+                let tks: Vec<Arc<str>> = tks.iter().map(|t| self.str(t)).collect::<R<_>>()?;
                 let x = self.parser(&a[1])?;
                 return self.add(P::WithForbiddens(tks.into(), x));
             }
@@ -1413,7 +1414,7 @@ pub struct Rt<'a, 'b> {
     src: &'a mut Src<'b>,
     k: &'a Kinds,
     /// The file's text.
-    text: Rc<str>,
+    text: Arc<str>,
     preds: &'a mut Preds,
 }
 
@@ -1426,7 +1427,7 @@ pub trait NsScope {
 }
 
 impl<'a, 'b> Rt<'a, 'b> {
-    pub fn new(src: &'a mut Src<'b>, k: &'a Kinds, text: Rc<str>, preds: &'a mut Preds) -> Rt<'a, 'b> {
+    pub fn new(src: &'a mut Src<'b>, k: &'a Kinds, text: Arc<str>, preds: &'a mut Preds) -> Rt<'a, 'b> {
         Rt { src, k, text, preds }
     }
 }

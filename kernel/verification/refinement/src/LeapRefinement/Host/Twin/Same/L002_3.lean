@@ -22,7 +22,7 @@ derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.Ins
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.ResolvedImports.new
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.arena.Encoder.name
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.imported_declaration
-derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_loop0
+derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.io.bootstrap.encode_bootstrap_registry_head_loop0
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.artifact.manifest.read_references_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.check_level_masks_loop
 derive_same_for LeapRefinement.Host.Twin.Bodies.L002_3 Kernel.parse.ns_lex_order

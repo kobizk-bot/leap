@@ -532,6 +532,11 @@ theorem engine_apply_soundP (W : World) (o : Option InputId) (q : Cursor pureSig
     ApplySpec W (fun en f a => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.apply en f a) q) :=
   of_post.Engine_apply (fun x w mid h => (evaluator_twin_spec W o Engine.apply.index x q w mid h).2 hq)
 
+theorem engine_apply_spine_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
+    (hq : AllReplies (LegalReply pureClosures o) q) :
+    ApplySpineSpec W (fun en f sp => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.apply_spine en f sp) q) :=
+  of_post.Engine_apply_spine (fun x w mid h => (evaluator_twin_spec W o Engine.apply_spine.index x q w mid h).2 hq)
+
 theorem engine_project_soundP (W : World) (o : Option InputId) (q : Cursor pureSignature)
     (hq : AllReplies (LegalReply pureClosures o) q) :
     ProjectSpec W (fun en s n i => bodyAt (Leap.Host.Twin.Body.Kernel.nbe.Engine.project en s n i) q) :=

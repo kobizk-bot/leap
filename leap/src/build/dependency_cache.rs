@@ -203,8 +203,23 @@ impl DependencyGraph {
     }
 }
 
-/// The files a pack of a kernel image holds, which its consumer seals under the name it computes.
+/// The files of a kernel image, which its consumer seals under the name it computes.
 const IMAGE_FILES: [&str; 3] = ["kernel.image", super::driver::KERNEL_SECTIONS_FILE, super::checkpoint::WS_MANIFEST_FILE];
+
+/// The files a pack of a kernel image holds: [`IMAGE_FILES`] with the image in its slim form ([`super::slim_image`]),
+/// over the toolchain set's kernel image.
+pub(crate) const PACKED_IMAGE_FILES: [&str; 3] = [SLIM_IMAGE, super::driver::KERNEL_SECTIONS_FILE, super::checkpoint::WS_MANIFEST_FILE];
+const SLIM_IMAGE: &str = "kernel.slim";
+
+/// The kernel image of the toolchain set whose artifacts' key is `toolchain` ([`VerifiedSet::toolchain_artifacts`]),
+/// over which a pack's image is slim: bundled beside the executable, or in the user's snapshot cache `root`, with the
+/// lease that keeps it there while it is read.
+pub(crate) fn toolchain_image(root: &Path, toolchain: &Hash) -> Option<(PathBuf, Option<std::fs::File>)> {
+    let name = super::cache::KernelImageKeys::dependencies().key(toolchain);
+    super::cache::bundled_snapshot_roots().into_iter().map(|r| r.join(&name))
+        .find(|dir| super::cache::snapshot_complete(dir, &name)).map(|dir| (dir.join("kernel.image"), None))
+        .or_else(|| super::cache::try_lease_existing(root, &name).map(|(dir, lease)| (dir.join("kernel.image"), Some(lease))))
+}
 
 /// The artifacts the server's manifest of `key` brought into the user's cache `cache`, which a `get` unpacked
 /// (`downloads/KEY`): none when it did not.
@@ -345,8 +360,8 @@ impl Staged {
     /// this binary computes for that set and loaded once against the set's modules, its snapshot only under that set's
     /// name and when it loads over the set, the set recorded first as the top package's ([`DownloadedSet`]). The size of what came, or why it did not, which leaves the package's admission as it is; none when it was not
     /// asked for or the manifest names none. Once each part is in the cache, `downloads/KEY.derived` names them.
-    pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>)
-        -> Option<Result<u64, String>>
+    pub(crate) fn admit_derived(&mut self, cache: &Path, reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>,
+        make_toolchain_image: impl FnOnce() -> Result<(), String>) -> Option<Result<u64, String>>
     {
         let (refs, image, snapshot, marker) = match std::mem::replace(&mut self.derived, DerivedDownload::NotAsked) {
             DerivedDownload::NotAsked => return None,
@@ -366,7 +381,7 @@ impl Staged {
         let mut bytes = 0;
         let mut failed = Vec::new();
         if let Some(image) = image {
-            match image.and_then(|b| install_image(&self.staging.join("image"), &set, &root).map(|()| b)) {
+            match image.and_then(|b| install_image(&self.staging.join("image"), &set, &root, make_toolchain_image).map(|()| b)) {
                 Ok(b) => bytes += b,
                 Err(e) => failed.push(e),
             }
@@ -402,10 +417,12 @@ fn snapshot_present(root: &Path, set: &Hash) -> bool {
     super::cache::snapshot_complete(&root.join(&name), &name)
 }
 
-/// The kernel image staged in `dir` (a pack of [`IMAGE_FILES`]) into the user's snapshot cache `root` as the image of
-/// the set `set`, sealed here under the name this binary computes for it: when its section order replays each of the set's modules once, by its kernel section, the image loads as a replay of those
+/// The kernel image staged in `dir` (a pack of [`PACKED_IMAGE_FILES`]) into the user's snapshot cache `root` as the
+/// image of the set `set`, sealed here under the name this binary computes for it: when its section order replays each
+/// of the set's modules once, by its kernel section, it is made from its slim form over this binary's toolchain image
+/// ([`toolchain_image`], which `make_toolchain_image` makes in the cache when it has none), loads as a replay of those
 /// sections over this binary's toolchain, and its manifest, when it has one, is of the set's toolchain and modules.
-fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
+fn install_image(dir: &Path, set: &VerifiedSet, root: &Path, make_toolchain_image: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
     let what = |e: String| format!("the kernel image: {e}");
     let read = |name: &str| std::fs::read(dir.join(name)).map_err(|e| what(format!("{name}: {e}")));
     let sections = super::driver::decode_kernel_sections(&read(super::driver::KERNEL_SECTIONS_FILE)?)
@@ -416,6 +433,15 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
         slot < seen.len() && !std::mem::replace(&mut seen[slot], true) && set.modules[slot].kernel == hash
     });
     if !replays { return Err(what("its sections are not the set's modules', each once".into())); }
+    let (base, _lease) = match toolchain_image(root, &set.toolchain_artifacts) {
+        Some(found) => found,
+        None => {
+            make_toolchain_image().map_err(what)?;
+            toolchain_image(root, &set.toolchain_artifacts).ok_or_else(|| what("this binary's toolchain image is not here".into()))?
+        }
+    };
+    super::slim_image::rebuild_file(&dir.join(SLIM_IMAGE), &base, &dir.join("kernel.image")).map_err(what)?;
+    std::fs::remove_file(dir.join(SLIM_IMAGE)).map_err(|e| what(format!("{SLIM_IMAGE}: {e}")))?;
     if dir.join(super::checkpoint::WS_MANIFEST_FILE).exists() {
         let manifest: super::checkpoint::WsKernelManifest = bincode::deserialize(&read(super::checkpoint::WS_MANIFEST_FILE)?)
             .map_err(|e| what(format!("its manifest: {e}")))?;
@@ -457,7 +483,8 @@ fn install_image(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), Strin
 
 /// The dependency snapshot staged in `dir` (a pack of `snapshots/NAME/`) into the user's snapshot cache `root`: when NAME
 /// is the name of the set `set`'s snapshot, it holds the files a build writes and seals alone
-/// ([`super::driver::SNAPSHOT_FILES`]), is
+/// ([`super::driver::SNAPSHOT_FILES`]), its producer's parser import plan ([`is_parser_cache`]) and the visibility cache its
+/// producer's build added when it is of the set's modules and their imports, is
 /// complete under that name, and is the snapshot of the set's modules as a build writes and loads one
 /// ([`super::driver::snapshot_loads`]).
 fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), String> {
@@ -475,6 +502,20 @@ fn install_snapshot(dir: &Path, set: &VerifiedSet, root: &Path) -> Result<(), St
         let file = entry.file_name().to_string_lossy().into_owned();
         if !entry.file_type().is_ok_and(|t| t.is_file()) { return Err(format!("the snapshot: {file} is not a file")); }
         if file != "snapshot.json" { files.push(file); }
+    }
+    // The parser import plan the producer's build added after the seal, which a build here loads under the key it
+    // computes and makes again when it does not read.
+    files.retain(|f| !is_parser_cache(f));
+    // The visibility cache the producer's build added after the seal, read as a build here reads it, of the set's
+    // modules and their imports.
+    if let Some(at) = files.iter().position(|f| f == crate::modules::VISIBILITY_CACHE) {
+        files.remove(at);
+        let bytes = std::fs::read(staged.join(crate::modules::VISIBILITY_CACHE)).map_err(|e| format!("the snapshot: {e}"))?;
+        let imports: Vec<Vec<(u32, bool, bool, bool)>> = set.modules.iter()
+            .map(|m| m.imports.iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect()).collect();
+        if !crate::modules::Modules::visibility_cache_is_of(&bytes, &imports) {
+            return Err(format!("the snapshot: {} is not the visibility of the set's modules", crate::modules::VISIBILITY_CACHE));
+        }
     }
     files.sort();
     let mut expected: Vec<String> = super::driver::SNAPSHOT_FILES.iter().map(|f| f.to_string()).collect();
@@ -913,7 +954,7 @@ fn extract(archive: impl Read, what: &str, staging: &Path, role: Role) -> Result
             && match (role, rel.components().next().map(|c| c.as_os_str())) {
                 (Role::Artifacts, Some(d)) if d == "artifacts" || d == "partial" => depth == 2,
                 (Role::Artifacts, Some(d)) if d == "deferred" => depth == 1,
-                (Role::Image, Some(d)) => depth == 1 && IMAGE_FILES.iter().any(|f| d == *f),
+                (Role::Image, Some(d)) => depth == 1 && PACKED_IMAGE_FILES.iter().any(|f| d == *f),
                 (Role::Snapshot, Some(d)) if d == "snapshots" => depth >= 3,
                 _ => false,
             };
@@ -1006,8 +1047,9 @@ fn admit_entries(files: &[PathBuf], staging: &Path, cache: &Path) -> Result<(), 
 
 /// What a build derived from the dependency set `set` (its key) that the user's cache `cache` has complete, for a pack
 /// each: the kernel image's directory with its files ([`IMAGE_FILES`], under no name), and the dependency snapshot's
-/// sealed files relative to `cache`. The startup caches stay: they are keyed by this machine's files and its runtime
-/// images.
+/// sealed files relative to `cache` with the visibility cache and parser import plan a build added to it. The startup caches stay:
+/// the images' ones, keyed by the images' content, cost more to download than a first build takes to make them
+/// (Mathlib's: 47 MB compressed against 0.4 s), and the others are keyed by this machine's files.
 pub(crate) struct DerivedFiles {
     pub image: Option<(PathBuf, Vec<PathBuf>)>,
     pub snapshot: Option<Vec<PathBuf>>,
@@ -1022,12 +1064,34 @@ pub(crate) fn derived_files(cache: &Path, set: &Hash) -> Result<DerivedFiles, St
         let files = IMAGE_FILES.iter().map(PathBuf::from).filter(|f| dir.join(f).is_file()).collect();
         (dir, files)
     });
-    // The snapshot's sealed files alone: the caches a process adds to it later are this machine's.
+    // The snapshot's sealed files, and the visibility cache the first process loading it added
+    // ([`crate::modules::VISIBILITY_CACHE`]), which its directory keys by the set and the binary: the other caches a
+    // process adds to it are this machine's.
     let snapshot_name = super::cache::dependency_set(set);
     let rel = Path::new("snapshots").join(&snapshot_name);
+    let visibility = cache.join(&rel).join(crate::modules::VISIBILITY_CACHE).is_file();
+    let parsers: Vec<String> = match std::fs::read_dir(cache.join(&rel)) {
+        Ok(entries) => entries.flatten().filter_map(|e| e.file_name().into_string().ok()).filter(|n| is_parser_cache(n)).collect(),
+        Err(_) => Vec::new(),
+    };
     let snapshot = super::cache::sealed_files(&cache.join(&rel), &snapshot_name).map_err(|e| format!("{}: {e}", rel.display()))?
-        .map(|mut files| { files.sort(); files.into_iter().map(|f| rel.join(f)).collect() });
+        .map(|mut files| {
+            if visibility { files.push(crate::modules::VISIBILITY_CACHE.into()); }
+            files.extend(parsers);
+            files.sort();
+            files.into_iter().map(|f| rel.join(f)).collect()
+        });
     Ok(DerivedFiles { image, snapshot })
+}
+
+/// Whether `name` is the parser cache a build adds to a dependency snapshot after its seal that travels with it: the
+/// parser import plan (`parser-plan-KEY.bin`), under a key of its inputs' contents and the set, which a build over the
+/// same set and binary computes alike on any machine, and which a build reading it checks whole before it interns its
+/// names, making it again when it does not read. The base parsers (`parsers-base-KEY.bin`) stay: a build reads them
+/// trusting them whole.
+fn is_parser_cache(name: &str) -> bool {
+    name.strip_prefix("parser-plan-").and_then(|rest| rest.strip_suffix(".bin"))
+        .is_some_and(|key| key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// The manifest `manifest` of `key`, as `OUT/FORMAT/manifests/KEY.json.zst`: refused when `OUT` has one, a manifest of
@@ -1221,16 +1285,24 @@ pub(super) mod tests {
     }
 
     /// [`get_from`] for a workspace of the dependency modules `graph`, whose admission of what the build derived takes
-    /// the set `reconstruct` makes.
+    /// the set `reconstruct` makes, in a cache that never needs to make its toolchain image.
     fn get_with(server: &str, key: &Hash, cache: &Path, graph: Option<&DependencyGraph>,
         reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>, downloading: impl FnOnce()) -> Result<Got, String>
+    {
+        get_making(server, key, cache, graph, reconstruct, || panic!("a toolchain image made"), downloading)
+    }
+
+    /// [`get_with`], making the toolchain image with `make_toolchain_image` when an image to install needs it.
+    fn get_making(server: &str, key: &Hash, cache: &Path, graph: Option<&DependencyGraph>,
+        reconstruct: impl FnOnce(&DerivedRefs) -> Result<VerifiedSet, String>, make_toolchain_image: impl FnOnce() -> Result<(), String>,
+        downloading: impl FnOnce()) -> Result<Got, String>
     {
         match download_from(server, key, cache, graph, false, downloading)? {
             Fetched::Staged(mut staged) => {
                 staged.admit_artifacts(cache, |_| true)?;
                 let keys = staged.index_keys().into_iter().collect();
                 let got = staged.admit(cache, &keys)?;
-                if let Some(derived) = staged.admit_derived(cache, reconstruct) { derived?; }
+                if let Some(derived) = staged.admit_derived(cache, reconstruct, make_toolchain_image) { derived?; }
                 Ok(got)
             }
             Fetched::Had => Ok(Got::Had),
@@ -1377,7 +1449,8 @@ pub(super) mod tests {
         let key = set.key;
         let image = from.join("snapshots").join(super::super::cache::KernelImageKeys::dependencies().key(&key));
         std::fs::create_dir_all(&image).unwrap();
-        std::fs::write(image.join("kernel.image"), b"an image").unwrap();
+        std::fs::write(image.join("kernel.image"), super::super::slim_image::fixture_image(&[(8, b"toolchainrestof B".repeat(8))])).unwrap();
+        seed_toolchain_image(from, &set);
         std::fs::write(image.join(super::super::driver::KERNEL_SECTIONS_FILE),
             super::super::driver::encode_kernel_sections_pairs(&[(0, [0x11; 32]), (1, [0x22; 32])])).unwrap();
         super::super::cache::seal(&image, image.file_name().unwrap().to_str().unwrap()).unwrap();
@@ -1388,6 +1461,34 @@ pub(super) mod tests {
         std::fs::create_dir_all(from.join("startup/abc")).unwrap();
         std::fs::write(from.join("startup/abc/olean-entries.bin"), b"entries").unwrap();
         set
+    }
+
+    /// The toolchain image of [`derived_fixture`]'s set in the user's cache `cache`, over which its image is slim.
+    fn seed_toolchain_image(cache: &Path, set: &VerifiedSet) {
+        let root = cache.join("snapshots");
+        let name = super::super::cache::KernelImageKeys::dependencies().key(&set.toolchain_artifacts);
+        let staged = cache.join("toolchain-image").join(&name);
+        std::fs::create_dir_all(&staged).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(staged.join("kernel.image"), super::super::slim_image::fixture_image(&[(8, b"toolchain".repeat(8))])).unwrap();
+        super::super::cache::seal(&staged, &name).unwrap();
+        assert!(super::super::cache::install(&root, &staged).unwrap());
+    }
+
+    /// The image pack's files of the image directory `dir` of a producer cache `from` ([`derived_files`]), in `to`: the
+    /// image in its slim form over the toolchain image of `set`.
+    fn slim_files(from: &Path, dir: &Path, files: &[PathBuf], set: &VerifiedSet, to: &Path) -> Vec<PathBuf> {
+        std::fs::create_dir_all(to).unwrap();
+        let (base, _lease) = toolchain_image(&from.join("snapshots"), &set.toolchain_artifacts).expect("the toolchain image");
+        files.iter().map(|f| {
+            if f == Path::new("kernel.image") {
+                super::super::slim_image::write_file(&dir.join(f), &base, &to.join(SLIM_IMAGE)).unwrap();
+                PathBuf::from(SLIM_IMAGE)
+            } else {
+                std::fs::copy(dir.join(f), to.join(f)).unwrap();
+                f.clone()
+            }
+        }).collect()
     }
 
     /// The set of [`derived_fixture`], as a consumer makes it.
@@ -1408,6 +1509,17 @@ pub(super) mod tests {
     /// A workspace of the fixture's set, `B` alone, and one of no dependency module.
     fn set_graph() -> DependencyGraph { DependencyGraph(vec![("B".into(), vec![])]) }
     fn other_graph() -> DependencyGraph { DependencyGraph(vec![]) }
+
+    /// The parser cache a snapshot ships is the import plan under a full key, and nothing else.
+    #[test]
+    fn parser_caches_are_named_by_their_keys() {
+        let key = "a".repeat(64);
+        assert!(is_parser_cache(&format!("parser-plan-{key}.bin")));
+        for name in [format!("parser-plan-{}.bin", &key[1..]), format!("parser-plan-{key}.bin.tmp"), format!("parsers-base-{key}.bin"),
+                     "parser-plan-.bin".to_string(), format!("parser-plan-{}.bin", "g".repeat(64)), "nodes.bin".to_string()] {
+            assert!(!is_parser_cache(&name), "{name}");
+        }
+    }
 
     /// A baseline key of fixed inputs: release/cache-key.py `--baseline` computes the same (deferred-tier.sh checks it).
     #[test]
@@ -1448,6 +1560,9 @@ pub(super) mod tests {
         let derived = derived_files(&from, &set.key).unwrap();
         let (dir, files) = derived.image.expect("the image");
         assert_eq!(files, [PathBuf::from("kernel.image"), PathBuf::from(super::super::driver::KERNEL_SECTIONS_FILE)]);
+        let slim = root.join("slim");
+        let files = slim_files(&from, &dir, &files, &set, &slim);
+        let dir = slim;
         let snapshot_files = derived.snapshot.expect("the snapshot");
         assert!(snapshot_files.iter().all(|f| f.starts_with("snapshots")), "{snapshot_files:?}");
         let snapshot = write_pack(&from, &snapshot_files, &out, 2).unwrap().0;
@@ -1463,8 +1578,11 @@ pub(super) mod tests {
         };
         let key = publish(7, &dir, &files);
         let server = serve(out.clone());
+        let made = std::cell::Cell::new(0);
+        // A get into the cache `cache` with its toolchain image, of a workspace of `graph` that makes `set`, refused.
         let refused = |cache: &str, key: &Hash, graph: &DependencyGraph, set: VerifiedSet| -> String {
             let cache = root.join(cache);
+            seed_toolchain_image(&cache, &fixture_set());
             let e = get_with(&server, key, &cache, Some(graph), |_| Ok(set), || {}).map(|_| ()).unwrap_err();
             assert!(!installed(&cache, &image_name) && !installed(&cache, &snapshot_name), "{e}");
             assert!(derived_missing(key, &cache, graph), "{e}");
@@ -1479,22 +1597,41 @@ pub(super) mod tests {
         // A workspace of other modules: the image alone.
         let e = refused("fewer", &key, &other_graph(), fixture_set());
         assert!(e.contains("kernel.image") && !e.contains("the snapshot"), "{e}");
+        // A cache without this binary's toolchain image, over which the image is slim: it makes it for the image alone,
+        // and a failure to make it refuses the image, while the package and the snapshot's own admission stand.
+        let bare = root.join("bare");
+        let make = || { made.set(made.get() + 1); Err("no toolchain here".to_string()) };
+        let e = get_making(&server, &key, &bare, Some(&set_graph()), |_| Ok(fixture_set()), make, || {}).map(|_| ()).unwrap_err();
+        assert!(e.contains("the kernel image: no toolchain here") && e.contains("the snapshot: not the files a build writes"), "{e}");
+        assert_eq!(made.get(), 1);
+        assert!(had(&key, &bare) && derived_missing(&key, &bare, &set_graph()), "{e}");
+        let unmade = root.join("unmade");
+        let e = get_making(&server, &key, &unmade, Some(&other_graph()), |_| Ok(fixture_set()), || { made.set(made.get() + 1); Ok(()) }, || {})
+            .map(|_| ()).unwrap_err();
+        assert!(e.contains("toolchain image is not here"), "{e}");
+        assert_eq!(made.get(), 2);
+        // A set other than the one named makes no toolchain image.
+        let e = get_making(&server, &key, &root.join("bare-other"), Some(&set_graph()), |_| Ok(other_set()), make, || {}).map(|_| ()).unwrap_err();
+        assert!(e.contains("not the one"), "{e}");
+        assert_eq!(made.get(), 2);
         // An image whose sections replay a module's other section.
         let mut wrong = fixture_set();
         wrong.modules[1].kernel = [0x33; 32];
         let e = refused("wrong", &key, &set_graph(), wrong);
         assert!(e.contains("its sections are not the set's"), "{e}");
-        // An image of its section order alone, and one whose image is empty.
+        // An image of its section order alone, and one whose slim image is damaged.
         let sections = publish(8, &dir, &files[1..]);
         let e = refused("sections", &sections, &set_graph(), fixture_set());
-        assert!(e.contains("kernel.image: No such file"), "{e}");
-        let empty = root.join("empty");
-        std::fs::create_dir_all(&empty).unwrap();
-        std::fs::write(empty.join("kernel.image"), b"").unwrap();
-        std::fs::copy(dir.join(&files[1]), empty.join(&files[1])).unwrap();
-        let empty = publish(9, &empty, &files);
-        let e = refused("empty", &empty, &set_graph(), fixture_set());
-        assert!(e.contains("not a nonempty file"), "{e}");
+        assert!(e.contains("kernel.slim: No such file"), "{e}");
+        let damaged = root.join("damaged");
+        std::fs::create_dir_all(&damaged).unwrap();
+        let mut bytes = std::fs::read(dir.join(SLIM_IMAGE)).unwrap();
+        *bytes.last_mut().unwrap() ^= 1;
+        std::fs::write(damaged.join(SLIM_IMAGE), bytes).unwrap();
+        std::fs::copy(dir.join(&files[1]), damaged.join(&files[1])).unwrap();
+        let damaged = publish(9, &damaged, &files);
+        let e = refused("damaged", &damaged, &set_graph(), fixture_set());
+        assert!(e.contains("not the image it was made of"), "{e}");
         assert!(!root.join("to/startup").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
