@@ -1050,6 +1050,7 @@ fn build_with(
     let lane_out;
     let mut learned_prefix = None;
     let mut in_process_single = false;
+    let mut single_failed = false;
     let mut deferred_ws_restage: Option<super::checkpoint::DetachedWsKernelRestage> = None;
     let out: &Path = if let Some(lanes) = lanes.as_deref() {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
@@ -1627,6 +1628,7 @@ fn build_with(
             }
         };
         held.present[k] = matches!(s, Status::Built { .. });
+        if in_process_single { single_failed = !held.present[k]; }
         // A build with no stock reference stands nothing in: a module that failed is discarded, and its importers are
         // blocked.
         if cx.reference.is_none() && matches!(s, Status::Failed { .. }) {
@@ -1824,9 +1826,11 @@ fn build_with(
     if let Some(restage) = deferred_ws_restage.take() {
         restage.finish(&mut cx.e.m.kernel, &cx.artifacts);
     }
-    let unsettled_dep_write = deferred_dep_write
-        .take()
-        .and_then(|dep_write| dep_write.finish_bounded(&mut cx.e.m.kernel));
+    let unsettled_dep_write = if single_failed {
+        deferred_dep_write.take()
+    } else {
+        deferred_dep_write.take().and_then(|write| write.finish_bounded(&mut cx.e.m.kernel, top_out))
+    };
     if recovery::in_lane() {
         // `_exit` closes the lane's kernel session socket and the zygote cancels it immediately: skip the synchronous `Quit` RPC.
         std::mem::forget(cx);
@@ -3052,11 +3056,8 @@ pub(super) struct DetachedDepKernelWrite {
     manifest_meta: Option<DepManifestMeta>,
 }
 
-/// Maximum time a build waits at exit for an in-flight background workspace-prefix kernel image
-/// write to finish and publish before abandoning it. Long enough for a Mathlib-scale (~650 MiB)
-/// image write to complete on the first leaf edit so later edits map it directly, while keeping
-/// exit bounded on slow disks.
-const DETACHED_DEP_WRITE_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
+/// Allow for in-memory encoding and the final sync of a multi-gigabyte file between visible writes.
+const DEP_WRITE_IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl DetachedDepKernelWrite {
     fn is_done_with_alive(&self, alive: bool) -> bool {
@@ -3069,27 +3070,51 @@ impl DetachedDepKernelWrite {
         self.is_done_with_alive(alive)
     }
 
-    fn wait_bounded_with(
+    fn wait_while_growing(
         &self,
-        grace: std::time::Duration,
         mut is_done: impl FnMut(&Self) -> bool,
+        mut poll: impl FnMut() -> std::time::Duration,
     ) -> bool {
-        let deadline = std::time::Instant::now() + grace;
-        while !is_done(self) {
-            if std::time::Instant::now() >= deadline {
-                return false;
+        // snapshot::write_bootstrap streams into <destination>.<worker pid>.tmp before renaming.
+        let mut tmp = self.image.as_os_str().to_owned();
+        tmp.push(format!(".{}.tmp", self.worker_pid));
+        let mut bytes = 0;
+        let mut last_growth = std::time::Duration::ZERO;
+        loop {
+            output::check();
+            if output::skip_cache_writes() { return false; }
+            if is_done(self) { return true; }
+            let elapsed = poll();
+            if let Ok(meta) = std::fs::metadata(&tmp) && meta.len() > bytes {
+                bytes = meta.len();
+                last_growth = elapsed;
+            } else if elapsed.saturating_sub(last_growth) >= DEP_WRITE_IDLE_LIMIT {
+                // A rename between the completion check and stat also removes the temporary file.
+                return is_done(self);
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        true
     }
 
-    /// Wait briefly for an in-flight background workspace-prefix kernel image write to complete and publish
-    /// it if ready. Returns `Some(self)` without publishing if the write is still running after
-    /// [`DETACHED_DEP_WRITE_EXIT_GRACE`], so the caller shuts down the kernel worker before dropping the
-    /// staging directory rather than blocking build exit for tens of seconds on an optional cache write.
-    pub(super) fn finish_bounded(self, kernel: &mut Option<crate::kernel::worker::BuildKernel>) -> Option<Self> {
-        if !self.wait_bounded_with(DETACHED_DEP_WRITE_EXIT_GRACE, |w| w.is_done(kernel)) {
+    /// Keep a stalled write's staging directory alive until the caller stops its kernel worker.
+    pub(super) fn finish_bounded(
+        self,
+        kernel: &mut Option<crate::kernel::worker::BuildKernel>,
+        out: &Path,
+    ) -> Option<Self> {
+        let start = std::time::Instant::now();
+        let mut notified = false;
+        let ready = self.wait_while_growing(|w| w.is_done(kernel), || {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            let elapsed = start.elapsed();
+            if !notified && elapsed >= std::time::Duration::from_millis(250) {
+                notified = true;
+                if let Ok(mut f) = std::fs::File::options().create(true).append(true).open(out.join("progress.jsonl")) {
+                    let _ = std::io::Write::write_all(&mut f, b"{\"phase\":\"save-ws-kernel\"}\n");
+                }
+            }
+            elapsed
+        });
+        if !ready {
             return Some(self);
         }
         self.finish(kernel);
@@ -7557,7 +7582,7 @@ mod tests {
     }
 
     #[test]
-    fn detached_dep_write_bounds_exit_wait_on_delayed_write_and_cleans_staging_on_drop() {
+    fn detached_dep_write_waits_for_growth_and_cleans_staging_on_drop() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
@@ -7587,15 +7612,33 @@ mod tests {
             manifest_meta: None,
         };
 
-        // While the image file has not yet appeared and the worker is still alive, wait_bounded_with
-        // returns false once the grace period elapses without publishing anything.
-        let t0 = std::time::Instant::now();
-        let ready = write.wait_bounded_with(
-            std::time::Duration::from_millis(30),
-            |w| w.is_done_with_alive(true),
-        );
-        assert!(!ready, "delayed write must time out when grace expires");
-        assert!(t0.elapsed() < std::time::Duration::from_secs(1), "exit wait must be bounded");
+        let tmp = staging_dir.join(format!("kernel.image.{}.tmp", std::process::id()));
+        // Slow encoding, several idle limits of streaming, then a long sync before rename.
+        let mut seconds = 0;
+        assert!(write.wait_while_growing(|w| w.is_done_with_alive(true), || {
+            seconds += 5;
+            if seconds == 100 {
+                std::fs::rename(&tmp, &write.image).unwrap();
+            } else if (20..=80).contains(&seconds) {
+                std::fs::write(&tmp, vec![0; seconds as usize]).unwrap();
+            }
+            std::time::Duration::from_secs(seconds)
+        }));
+        assert_eq!(seconds, 100);
+        std::fs::remove_file(&write.image).unwrap();
+
+        // A live but stalled writer cannot hold up exit. Rewriting the same length is not growth.
+        seconds = 0;
+        assert!(!write.wait_while_growing(|w| w.is_done_with_alive(true), || {
+            seconds += 1;
+            assert!(seconds <= 31);
+            std::fs::write(&tmp, b"x").unwrap();
+            std::time::Duration::from_secs(seconds)
+        }));
+        assert_eq!(seconds, 31);
+        assert!(write.wait_while_growing(|w| w.is_done_with_alive(false), || unreachable!()));
+        std::fs::write(write.image.with_extension("err"), b"write failed").unwrap();
+        assert!(write.wait_while_growing(|w| w.is_done_with_alive(true), || unreachable!()));
         assert!(staging_dir.exists(), "staging dir stays alive until caller shuts down kernel worker");
         assert!(!cache_root.join(&key).exists(), "delayed write must not publish partial snapshot");
         assert!(!cache_root.join(format!("{key}.tmp")).exists(), "delayed write must not leave temp snapshot");
