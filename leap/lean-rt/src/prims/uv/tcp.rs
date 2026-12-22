@@ -448,6 +448,7 @@ crate::prim! {
 crate::prim! {
     /// `Socket.close (socket : @&) : IO Unit`.
     pub(crate) fn tcp_close(rt, sock: Ref<Handle<Socket>>, _w: Erased) -> Obj {
+        rt.check_reader_side_effect()?;
         let s = sock.state();
         if s.closed.replace(true) {
             return unit();
@@ -507,5 +508,39 @@ crate::prim! {
         let s = sock.state();
         if s.closed.get() { return closed_err(); }
         uv_status(s.uv.tcp_keepalive(enable as i8 as i32, delay))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::interp::Rt;
+
+    #[test]
+    fn tcp_close_traps_in_command_reader_without_closing_socket() {
+        struct NoHost;
+        impl Host for NoHost {
+            fn can_hold_local_handles(&self) -> bool { false }
+            fn ext_tag(_: &mut Rt<Self>, _: Ref<'_>) -> R<usize> { unreachable!() }
+            fn ext_proj<'a>(_: &mut Rt<Self>, _: Ref<'a>, _: usize) -> R<Ref<'a>> { unreachable!() }
+            fn ext_sproj(_: &mut Rt<Self>, _: Ref<'_>, _: usize, _: usize) -> R<u64> { unreachable!() }
+        }
+        let mut rt = Rt::new(NoHost);
+        let sock = new_socket().expect("new tcp socket");
+        let args = [sock.borrow().addr() as u64, 1];
+
+        let state = crate::interp::SharedRefState::new(rustc_hash::FxHashSet::default(), 0);
+        rt.set_shared_refs(state, crate::interp::SharedRefRole::Reader);
+        let err = (tcp_close().imp)(&mut rt, &args)
+            .err()
+            .expect("reader tcp_close must trap");
+        assert!(err.0.contains("command reader performed external IO"), "unexpected trap: {}", err.0);
+        assert!(!sock.borrow().state().closed.get(), "trapped reader call must not close socket");
+
+        rt.clear_shared_refs();
+        let word = (tcp_close().imp)(&mut rt, &args).unwrap();
+        let ok = <Obj as crate::typed::Plain>::decode(word).expect("EST.Out result");
+        assert_eq!(ok.borrow().tag(), 0);
+        assert!(sock.borrow().state().closed.get());
     }
 }
