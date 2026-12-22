@@ -284,7 +284,7 @@ import json, os, sys
 a, b = sys.argv[1:]
 lines = lambda p, drop: [json.dumps({k: v for k, v in json.loads(l).items() if k not in drop}, sort_keys=True) for l in open(p)]
 measured = {
-    'status.jsonl': ('instructions', 'instructionParts', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
+    'status.jsonl': ('countersSound', 'instructions', 'instructionParts', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
 }
 files = lambda d: {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) if not os.path.relpath(r, d).startswith('deps')
                    for f in fs if f not in ('memory.json', 'memory-samples.jsonl', 'trace.jsonl', 'externs.json') and not f.endswith('.log')}

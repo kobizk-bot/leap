@@ -56,8 +56,10 @@ rows = [json.loads(l) for l in open(f'{b}/status.jsonl')]
 built = sum(r['status'] == 'built' for r in rows); compat = sum(r.get('compatible') is True for r in rows)
 t = span.in_lanes(span.read(f'{b}/trace.jsonl'))
 sp, total, crit = span.summary(t)
+def billions(n):
+    return round(n / 1e9) if sp is not None else None
 print(json.dumps({'side': side, 'round': int(rnd), 'wall': int(wall) / 1000, 'peakGiB': round(json.loads(peak)['peakPss'] / 2**30, 2), 'modules': len(rows),
-                  'built': built, 'compatible': compat, 'spanG': round(sp / 1e9), 'totalG': round(total / 1e9), 'criticalG': round(crit / 1e9)}))
+                  'built': built, 'compatible': compat, 'spanG': billions(sp), 'totalG': billions(total), 'criticalG': billions(crit)}))
 PY
   complete "$side's round $r"
 }

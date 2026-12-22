@@ -447,6 +447,7 @@ struct Response {
     cpu: [u64; 2],
     /// The worker's cycles since it started.
     cycles: u64,
+    counters_sound: bool,
 }
 
 /// Byte payloads on the wire as one length and the raw bytes (serde's own `Vec<u8>` goes element by element).
@@ -1902,7 +1903,6 @@ impl BuildKernel {
         let pid = old.endpoint.pid;
         let trust_log = old.trust_log.clone();
         self.restage_with(|| Self::start_inheriting(pid, trust_log.as_deref()), image, snapshot, tail, hidden)?;
-        if let Self::Background(new) = self { new.charge(); }
         Ok(())
     }
 
@@ -1943,7 +1943,6 @@ impl BuildKernel {
         new.retired = std::mem::take(&mut old.retired);
         new.trust_log = old.trust_log.take();
         new.owns_trust_log = std::mem::replace(&mut old.owns_trust_log, false);
-        new.earlier = old.earlier + old.reported;
         new.retired.extend(old.child.take());
         new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
         *self = Self::Background(new);
@@ -2035,8 +2034,6 @@ impl BuildKernel {
         new.retired = std::mem::take(&mut old.retired);
         new.trust_log = old.trust_log.take();
         new.owns_trust_log = std::mem::replace(&mut old.owns_trust_log, false);
-        new.earlier = old.earlier + old.reported;
-        new.charge();
         *self = Self::Background(new);
     }
 
@@ -2532,10 +2529,8 @@ pub struct Worker {
     owns_trust_log: bool,
     /// Whether the worker was told to end ([`Request::Retire`]), so that dropping it sends nothing.
     ended: bool,
-    /// The worker's latest totals (instructions, cycles, CPU times), and those of the workers it replaced, which the
-    /// process's background counters are the sum of.
+    /// Work already charged from this endpoint's cumulative reports.
     reported: Totals,
-    earlier: Totals,
 }
 
 /// An in-flight kernel session asynchronously checking a repacked module (`BeginModule` + `CheckStrict`) inside
@@ -2591,11 +2586,18 @@ struct Totals {
     cpu: [u64; 2],
 }
 
-impl std::ops::Add for Totals {
-    type Output = Totals;
-    fn add(self, o: Totals) -> Totals {
-        Totals { instructions: self.instructions + o.instructions, cycles: self.cycles + o.cycles,
-            cpu: [self.cpu[0] + o.cpu[0], self.cpu[1] + o.cpu[1]] }
+impl Totals {
+    fn charge(&mut self, instructions: u64, cycles: u64, cpu: [u64; 2]) {
+        // CPU samples omit threads that have exited. Keep the high-water mark to
+        // avoid charging the same work again after a partial sample.
+        crate::instr::add_background(
+            crate::instr::delta(instructions, self.instructions),
+            crate::instr::delta(cycles, self.cycles),
+            std::array::from_fn(|i| cpu[i].saturating_sub(self.cpu[i])),
+        );
+        self.instructions = self.instructions.max(instructions);
+        self.cycles = self.cycles.max(cycles);
+        self.cpu = std::array::from_fn(|i| self.cpu[i].max(cpu[i]));
     }
 }
 
@@ -2948,7 +2950,7 @@ impl Worker {
             kept: Kept::default(), absent: FxHashSet::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, active_module: None, registered: Vec::new(), retired: Vec::new(),
             trust_log: None, owns_trust_log: false, ended: false,
-            reported: Totals::default(), earlier: Totals::default(),
+            reported: Totals::default(),
         };
         worker.endpoint = EndpointId::from_bytes(&worker.read_reply()??)?;
         Ok(BuildKernel::Background(worker))
@@ -3043,9 +3045,9 @@ impl Worker {
     /// Account for a complete response exactly once, whether it came from
     /// a blocking read or from a complete frame in the poll buffer.
     fn read_done(&mut self, response: Response) -> Result<Result<Vec<u8>, String>, String> {
-        let Response { result, diagnostic, instructions, cpu, cycles } = response;
-        self.reported = Totals { instructions, cycles, cpu };
-        self.charge();
+        let Response { result, diagnostic, instructions, cpu, cycles, counters_sound } = response;
+        if !counters_sound { crate::instr::invalidate(); }
+        if crate::instr::enabled() { self.reported.charge(instructions, cycles, cpu); }
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
         match diagnostic {
@@ -3074,13 +3076,6 @@ impl Worker {
             Err(RequestError::Refused(reason)) => Ok(Err(reason)),
             Err(RequestError::Irreversible(reason)) => Err(format!("kernel module installed before failure: {reason}")),
         }
-    }
-    /// Set the process's background counters to this worker's totals and its predecessors'.
-    fn charge(&self) {
-        let total = self.earlier + self.reported;
-        crate::instr::set_background(total.instructions);
-        crate::instr::set_background_cycles(total.cycles);
-        crate::instr::set_background_cpu_times(total.cpu);
     }
     fn drain_one_import(&mut self) -> Result<(), String> {
         self.pending_imports -= 1;
@@ -5040,9 +5035,10 @@ impl Endpoint {
         Response {
             result,
             diagnostic,
-            instructions: crate::instr::count_with_threads() - self.instructions,
+            instructions: crate::instr::difference(crate::instr::count_with_threads(), self.instructions),
             cpu: self.last_cpu,
-            cycles: crate::instr::cycles_with_threads() - self.cycles,
+            cycles: crate::instr::difference(crate::instr::cycles_with_threads(), self.cycles),
+            counters_sound: crate::instr::counters_sound(),
         }
     }
 
@@ -8024,7 +8020,38 @@ mod tests {
     }
 
     fn check_reply(result: Result<Vec<u8>, RequestError>) -> Response {
-        Response { result, diagnostic: None, instructions: 0, cpu: [0; 2], cycles: 0 }
+        Response { result, diagnostic: None, instructions: 0, cpu: [0; 2], cycles: 0, counters_sound: true }
+    }
+
+    #[test]
+    fn interleaved_checker_replies_charge_each_increment_once() {
+        crate::instr::after_fork();
+        let (mut a, mut b) = (Totals::default(), Totals::default());
+        a.charge(100, 200, [10, 20]);
+        b.charge(10, 20, [1, 2]);
+        assert_eq!(crate::instr::background(), 110);
+        a.charge(130, 260, [13, 26]);
+        b.charge(10, 20, [1, 2]);
+        assert_eq!(crate::instr::background(), 140);
+        assert_eq!(crate::instr::background_cycles(), 280);
+        assert_eq!(crate::instr::background_cpu_times(), [14, 28]);
+        assert!(crate::instr::counters_sound());
+        a.charge(120, 260, [13, 26]);
+        assert!(!crate::instr::counters_sound());
+        assert_eq!(crate::instr::background(), 140);
+    }
+
+    #[test]
+    fn invalid_worker_counters_reach_the_build_even_when_the_total_increases() {
+        let (mut bk, mut peer) = scripted_checks();
+        let BuildKernel::Background(w) = &mut bk else { unreachable!() };
+        crate::instr::after_fork();
+        let mut reply = check_reply(Ok(Vec::new()));
+        reply.instructions = w.reported.instructions + 1;
+        reply.counters_sound = false;
+        send(&mut peer, &reply).unwrap();
+        w.read_reply().unwrap().unwrap();
+        assert!(!crate::instr::counters_sound());
     }
 
     #[test]
