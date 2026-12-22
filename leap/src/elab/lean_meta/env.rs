@@ -3608,20 +3608,25 @@ pub(super) fn replayed_natively<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) -> R
         replayed_constants(rt, names, state.borrow())?;
         return Ok(());
     }
+    for &n in names {
+        rt.elab().restore_held_realization(n);
+    }
+    bind_replayed(rt, names);
+    Ok(())
+}
+
+/// Give the current Lean environment a binding for each installation
+/// replayed from a discarded branch. The binding on that branch stays live
+/// for snapshots which still refer to it.
+pub(super) fn bind_replayed<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
     let epoch = rt.host.exts.current_epoch;
     let exts = &rt.host.exts;
     let unseen: Vec<Name> = names.iter().copied()
         .filter(|n| exts.added_at.get(&n.0).is_some_and(|b| !exts.sees_epoch(epoch, b.epoch))).collect();
-    for &n in names {
-        rt.elab().restore_held_realization(n);
-    }
-    if unseen.is_empty() {
-        return Ok(());
-    }
+    if unseen.is_empty() { return; }
     let module = rt.elab().module;
     let installations = installed(rt, unseen);
     rt.host.exts.enter_constants_epoch_with_ownership(module, epoch, installations.into_iter().map(|(n, at)| (n, false, at)));
-    Ok(())
 }
 
 fn bind_constants<C: Core>(rt: &mut Rt<H<C>>, names: impl ExactSizeIterator<Item = (Name, bool)>, state: CoreRef<'_>) -> R<Option<usize>> {

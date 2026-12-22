@@ -13,7 +13,9 @@ builds already (the runner's part).
 unit is one measured build of UNIT by ARM, `stock` or a leap checkout, prepared, into OUT/records.json: of a verification
 project's own modules over its built dependencies (validate-part.sh's files-P for leap, stock-wall.py's build of the
 same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); of all of
-Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency); or
+Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency),
+the latter then again after a small edit, the middle of three such builds, of the project's one module (edit) and of a
+module in the middle of a real project (project-edit); or
 of a fresh project over each tool's published Mathlib cache, its download included (new-project), where ARM is an
 extracted leap release (memory-milestone/run.sh's shapes root, user and cached). Leap picks its own lanes. Each record
 says whether the build is a measurement (ok, or why not), with its window (bench/window.py: raw wall seconds,
@@ -23,6 +25,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -134,6 +137,41 @@ def suite_leap(tree, p, out):
     return records
 
 
+# A timed build of Mathlib as a dependency goes on with two kinds of rebuild after an edit (run.sh's rebuilds): each reading's
+# windows in its result, its outputs' name, what the N-th's output says when it built that edit, and which modules it builds.
+REBUILDS = {'edit': ('edits', 'edit', r"'editN' (depends on axioms: \[|does not depend on any axioms)", 'U'),
+            'project-edit': ('projectEdits', 'project-edit', r'editN \(a b : ℕ\) : a \+ b = b \+ a', 'CompPoly')}
+
+
+def rebuild(cache, x, out):
+    """The record of the reading CACHE of REBUILDS, of run.sh's result X and its outputs in OUT: the middle one of the three by
+    wall time. Its lanes are unknown: what run.sh counts is the cold build's."""
+    windows, name, shown, library = REBUILDS[cache]
+    texts = [f.read_text(errors='replace') if (f := out / f'{name}-{i}.out').exists() else '' for i in (1, 2, 3)]
+    built = [len(re.findall(rf'Built {library}\b', t)) for t in texts]
+    why = None
+    if len(x[windows]) != 3:
+        why = f'{len(x[windows])} of 3 rebuilds'
+    for i, (w, t) in enumerate(zip(x[windows], texts), 1):
+        why = why or (f'rebuild {i} exited {w["exit"]}' if w['exit'] != 0 else None if re.search(shown.replace('N', str(i)), t) else f'rebuild {i} did not build its edit')
+    if why is None and cache == 'project-edit' and min(built) < 2:
+        why = 'a rebuild built no module that imports the edited one'
+    middle = sorted(range(3), key=lambda i: x[windows][i]['wallSeconds'])[1] if why is None else None
+    return {'cache': cache, 'ok': why is None, 'why': why, 'window': None if middle is None else x[windows][middle],
+            'wallSeconds': [w['wallSeconds'] for w in x[windows]], 'rebuilt': None if middle is None else built[middle], 'lanes': None, 'startupList': None}
+
+
+def uncached(output):
+    """Why a new project's build, whose OUTPUT has a line where each of its phases starts, is not one over Mathlib's published
+    cache: either tool's download ends well when some of it failed, and its build then makes up for that. None when it is.
+    The parts leap's download leaves for a build that needs them (its deferred packs) are the build's own."""
+    phases = output.split('run.sh: phase\n')
+    if len(phases) != 3:
+        return f'{len(phases) - 1} of 2 phases'
+    built, fetched = len(re.findall(r'Built Mathlib\b', phases[2])), len(re.findall(r'downloaded \S+ \(\d+ modules', phases[2]))
+    return f'after the download the build built {built} modules of Mathlib and downloaded {fetched} packages' if built or fetched else None
+
+
 def mathlib(arm, name, out):
     side, tree = ('stock', REPO) if arm == 'stock' else ('leap', arm)
     env = {**{k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}, 'BENCH_TIMED': '1'}
@@ -148,8 +186,13 @@ def mathlib(arm, name, out):
         why = f'the build exited {x["exit"]}'
     elif x['cacheDownloads'] and name != 'new-project':
         why = f'the build took {x["cacheDownloads"]} things from the leap cache: not cold'
-    return [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
-             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
+    elif name == 'new-project':
+        why = uncached((out / 'mathlib/build.out').read_text(errors='replace'))
+    records = [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
+                'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'downloadSeconds': x['downloadSeconds']}]
+    if MATHLIB[name] == 'user':
+        records += [{**r, 'ok': False, 'why': why, 'window': None} if why else r for r in (rebuild(c, x, out / 'mathlib') for c in REBUILDS)]
+    return records
 
 
 def unit(out, arm, name):

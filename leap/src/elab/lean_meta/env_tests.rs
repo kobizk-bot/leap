@@ -1189,7 +1189,10 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         rt.elab().realize_const(owner, key, |me| {
             let ty = me.m.st().prop();
             let c = Const { name: key, lparams: vec![], ty, kind: crate::env::Kind::Thm { value: ty.into(), all: crate::env::Block::Alone }, unsafe_: false };
-            me.add_realized_const(owner, c)
+            me.add_realized_const(owner, c)?;
+            me.set_inline(key, 0);
+            me.queue_realization_compile(vec![key], crate::elab::CompileErrors::Ignore, owner);
+            Ok(())
         }).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 2);
         assert!(!core_ref.borrow().with_value(rt, |st| hidden(rt, super::Env::lean(st.env()), key)));
@@ -1225,6 +1228,8 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         let epoch0 = super::Env::of(env0.borrow()).unwrap().epoch();
         super::super::frame::finish_environment(rt, &env0_state, env0.borrow(), epoch0).unwrap();
         assert!(rt.elab().command.held_realizations.contains_key(&key));
+        assert!(rt.elab().compile_queue.is_empty());
+        assert!(rt.elab().inline_marks.is_empty());
         assert!(!rt.elab().contains_on_branch(key));
         assert!(rt.host.exts.added_at.get(&key.0).is_some_and(|b| !rt.host.exts.sees_epoch(rt.host.exts.current_epoch, b.epoch)));
 
@@ -1232,7 +1237,11 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         let saved_native = rt.elab().save_env();
         rt.elab().realize_const(owner, key, |_| panic!("speculative held replay must not re-run closure")).unwrap();
         assert!(rt.elab().contains_on_branch(key));
+        assert_eq!(rt.elab().compile_queue.len(), 1);
+        assert_eq!(rt.elab().inline_marks, [(key, 0, false)]);
         rt.elab().restore_env(&saved_native);
+        assert!(rt.elab().compile_queue.is_empty());
+        assert!(rt.elab().inline_marks.is_empty());
         assert!(rt.elab().command.held_realizations.contains_key(&key));
         assert!(!rt.elab().contains_on_branch(key));
         // Reset `aux_name_idx` back to 3 and roll back `exts.current_epoch` to `epoch0` before the kept replay.
@@ -1250,6 +1259,9 @@ fn realize_const_replays_and_advances_aux_name_idx_after_core_state_rollback() {
         // Repeating in native mode does not advance again or re-run the closure.
         rt.elab().realize_const(owner, key, |_| panic!("post-native-replay must not re-run closure")).unwrap();
         assert_eq!(rt.elab().aux_name_idx, 4);
+        assert_eq!(rt.elab().compile_queue.len(), 1);
+        assert_eq!(rt.elab().compile_queue[0].names, [key]);
+        assert_eq!(rt.elab().inline_marks, [(key, 0, false)]);
 
         // Two-declaration parity check: even when a held entry was empty (no constants re-added to
         // `effects.consts`), `take_effects` drops held entries that were replayed onto `branch_realized`.
