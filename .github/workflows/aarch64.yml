@@ -1,0 +1,55 @@
+# leap on Linux aarch64, on GitHub's hosted arm64 runners: the non-required check `Actions / aarch64` of each pull request
+# that changes what depends on the architecture (native code, the runtime and its fibers, the system layer, the Rust
+# toolchain with its LLVM), with no secrets and a read-only token. It runs lean-native's and lean-rt's tests, which
+# compile and run native code, then builds leap-elab and the native library of the whole toolchain and checks its calls
+# (bench/gate/aarch64-calls.py). Everything else of the CI runs on x86-64 alone.
+name: aarch64
+on:
+  pull_request:
+    branches: [main, next]
+    paths:
+      - leap/lean-native/**
+      - leap/lean-rt/**
+      - leap/leap-sys/**
+      - leap/rust-toolchain.toml
+      - leap/lean-meta/lean-toolchain
+      - bench/gate/aarch64-calls.py
+      - .github/workflows/aarch64.yml
+permissions:
+  contents: read
+concurrency:
+  group: aarch64-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+jobs:
+  aarch64:
+    name: Actions / aarch64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lean's toolchain manager
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/36ddaff586712bd1b667caf5ee2a55137eb5a89a/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          echo "a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53  $RUNNER_TEMP/elan-init.sh" | sha256sum -c
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "$(cat leap/lean-meta/lean-toolchain)"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: lean-native's and lean-rt's tests
+        run: |
+          (cd leap && cargo test --release -p lean-native)
+          (cd leap/lean-rt && cargo test --release --lib --bins --tests)
+      - name: leap-elab and the toolchain's native library
+        run: |
+          cd leap
+          cargo build --release --bin leap-elab
+          (cd lean-meta && lake build)
+          ./native.sh target/release/leap-elab
+      - name: The library's calls
+        run: |
+          tools=$(cd leap && rustc --print sysroot)/lib/rustlib/aarch64-unknown-linux-gnu/bin
+          python3 -B bench/gate/aarch64-calls.py "$tools/llvm-objdump" "$HOME/.cache/leap/native/objects"

@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(target_arch = "x86_64")]
 const RUSTLIB_BIN: &str = "lib/rustlib/x86_64-unknown-linux-gnu/bin";
+#[cfg(target_arch = "aarch64")]
+const RUSTLIB_BIN: &str = "lib/rustlib/aarch64-unknown-linux-gnu/bin";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");

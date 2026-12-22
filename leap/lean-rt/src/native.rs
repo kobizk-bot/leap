@@ -372,7 +372,7 @@ pub enum ModuleSource {
 
 /// The process's resident bytes.
 pub fn resident() -> usize {
-    std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split(' ').nth(1)?.parse::<usize>().ok()).unwrap_or(0) * 4096
+    std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split(' ').nth(1)?.parse::<usize>().ok()).unwrap_or(0) * leap_sys::mmap::page_size()
 }
 
 /// The resident bytes of the mappings of the file `lib` (native code and data the run touched).

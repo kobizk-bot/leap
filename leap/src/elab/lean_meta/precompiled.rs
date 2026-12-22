@@ -140,9 +140,10 @@ pub(super) fn stock_precompiled(olean: &std::path::Path, module: &str) -> bool {
 /// that import a module at once build its library once, the others waiting for it, not each its own copy.
 fn build_once(lib: &std::path::Path, build: impl FnOnce()) {
     if lean_native::used(lib) { return; }
-    std::fs::create_dir_all(lib.parent().expect("the precompiled libraries' directory")).unwrap_or_else(|e| panic!("{}: {e}", lib.display()));
+    let dir = lib.parent().expect("the precompiled libraries' directory");
+    crate::build::output::prepare_native_folders(dir.parent().expect("the native cache"), lib);
     let path = lib.with_extension("lock");
-    let lock = std::fs::File::options().create(true).append(true).open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lock = std::fs::File::options().create(true).append(true).open(&path).unwrap_or_else(|e| crate::build::output::cache_folder_error(dir, e));
     lock.lock().unwrap_or_else(|e| panic!("lock {}: {e}", path.display()));
     if !lean_native::used(lib) {
         build();
