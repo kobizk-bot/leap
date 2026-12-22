@@ -218,7 +218,11 @@ impl<H: Host> Rt<H> {
                 // A constant's value is persistent, or shared with a reference for each use.
                 match self.constant(f) {
                     Ok(v) => self.release_constant_use(f, v),
-                    Err(_) => self.fns[f as usize].const_failed = true,
+                    Err(_) => {
+                        self.fns[f as usize].const_failed = true;
+                        // The refusal is handled: its frames are not the next trap's.
+                        self.trapped_frames.clear();
+                    }
                 }
             }
         }

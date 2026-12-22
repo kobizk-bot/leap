@@ -4202,23 +4202,35 @@ pub fn externs_unchanged_since_fork<C: Core>() -> bool {
     Meta::<C>::enter_alone().is_some_and(|meta| meta.rt.externs_reached.len() == inherited)
 }
 
+/// The file of the learned function set persisted for `key`. `2` numbers what a row's computed flag vouches for: that
+/// the computation had no effect, the use of a standard stream among them.
+fn persisted_learned_file(cache: &std::path::Path, key: &str) -> std::path::PathBuf {
+    cache.join("learned").join(format!("{key}-2.bin"))
+}
+
 /// Load the process-independent learned function set `(encoded_name, computed)` persisted for `key`
-/// in `cache_dir()/learned/{key}.bin`, so a new `lsp-template` can resolve signatures, prepared code,
+/// ([`persisted_learned_file`]), so a new `lsp-template` can resolve signatures, prepared code,
 /// and pure constants before its first fork.
 pub fn load_persisted_learned(key: &str) -> Vec<lean_rt::learned::Learned> {
-    let path = cache_dir().join("learned").join(format!("{key}.bin"));
-    let Ok(bytes) = std::fs::read(&path) else { return Vec::new() };
+    load_learned_file(&persisted_learned_file(&cache_dir(), key))
+}
+
+fn load_learned_file(path: &std::path::Path) -> Vec<lean_rt::learned::Learned> {
+    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
     let Ok(rows) = bincode::deserialize::<Vec<(Vec<u8>, bool)>>(&bytes) else { return Vec::new() };
     rows.into_iter().map(|(n, c)| (n, 0, c)).collect()
 }
 
-/// Merge process-independent `(encoded_name, computed)` entries into `cache_dir()/learned/{key}.bin`
+/// Merge process-independent `(encoded_name, computed)` entries into `key`'s [`persisted_learned_file`]
 /// (atomically replaced) when any new name or computed flag is learned.
 pub fn merge_persisted_learned(key: &str, rows: &[(Vec<u8>, bool)]) {
+    merge_learned_file(&persisted_learned_file(&cache_dir(), key), rows);
+}
+
+fn merge_learned_file(path: &std::path::Path, rows: &[(Vec<u8>, bool)]) {
     if rows.is_empty() { return; }
-    let dir = cache_dir().join("learned");
-    let path = dir.join(format!("{key}.bin"));
-    let mut map: rustc_hash::FxHashMap<Vec<u8>, bool> = std::fs::read(&path)
+    let dir = path.parent().expect("the learned sets' directory");
+    let mut map: rustc_hash::FxHashMap<Vec<u8>, bool> = std::fs::read(path)
         .ok()
         .and_then(|b| bincode::deserialize::<Vec<(Vec<u8>, bool)>>(&b).ok())
         .map(|v| v.into_iter().collect())
@@ -4242,11 +4254,25 @@ pub fn merge_persisted_learned(key: &str, rows: &[(Vec<u8>, bool)]) {
     let mut out: Vec<(Vec<u8>, bool)> = map.into_iter().collect();
     out.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let Ok(bytes) = bincode::serialize(&out) else { return };
-    if std::fs::create_dir_all(&dir).is_err() { return; }
-    let tmp = dir.join(format!("{key}.tmp.{}", std::process::id()));
+    if std::fs::create_dir_all(dir).is_err() { return; }
+    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
     if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
+        let _ = std::fs::rename(&tmp, path);
     }
+}
+
+/// A set persisted when a constant that prints counted as computed without an effect vouches for none.
+#[test]
+fn a_learned_set_of_an_earlier_format_is_neither_read_nor_merged() {
+    let cache = std::env::temp_dir().join(format!("leap-learned-{}", std::process::id()));
+    let row = |name: &str| (name.as_bytes().to_vec(), true);
+    std::fs::create_dir_all(cache.join("learned")).unwrap();
+    std::fs::write(cache.join("learned/key.bin"), bincode::serialize(&vec![row("printing")]).unwrap()).unwrap();
+    let path = persisted_learned_file(&cache, "key");
+    assert!(load_learned_file(&path).is_empty());
+    merge_learned_file(&path, &[row("pure")]);
+    assert_eq!(load_learned_file(&path), [(b"pure".to_vec(), 0, true)]);
+    std::fs::remove_dir_all(&cache).unwrap();
 }
 
 pub fn freeze_import_layers() {

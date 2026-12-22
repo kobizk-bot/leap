@@ -1466,6 +1466,7 @@ crate::prim! {
 fn std_stream<H: Host>(rt: &mut Rt<H>, fd: i32) -> R<Obj> {
     // What a computation prints is an effect of it: a message computed once would be missing wherever it is due again.
     crate::obj::mark_impure();
+    if rt.absorbing { return crate::interp::trap("a constant computed ahead uses a standard stream"); }
     if let Some(s) = &rt.io.streams[fd as usize] {
         return Ok(s.clone());
     }
