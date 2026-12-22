@@ -20,7 +20,7 @@ The workloads leap is tested and measured against, and the harnesses that build,
 - [memory-census/](memory-census): where a build's memory goes (by mapping, page faults, copy-on-write), peak Pss A/Bs against a base tree and stock.
 - [heartbeats/](heartbeats): leap's heartbeat counts per command against stock's.
 - [breadth/](breadth): the breadth screen, a candidate's speed over the nightly's Lake projects.
-- [qualified/](qualified): a qualified speed session's measurement (`session.py`) and score (`score.py`).
+- [qualified/](qualified): the measured builds of a qualified speed session (`build.py`), stock's and leap's, of the verification projects and Mathlib.
 - `measure-build.sh`, `measured.sh`, `window.py`, `cgroup-anon-peak.py`, `span.py`, `performance.py`, `stock-wall.py`, `cpu-id.sh`: the measured release build, a command's peak memory and wall time in a cgroup of its own, the 8-core span, the regression bounds, stock's wall time, and the processor a measurement ran on.
 - `pgo.sh`, `bolt.sh`: the profiles for profile-guided optimisation and BOLT of the measured build.
 
