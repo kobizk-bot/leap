@@ -1322,3 +1322,68 @@ def panicOuter : Nat := panicInner + 10
         }
     }
 }
+
+/// A folder of leap's own cache that cannot be written ends a build with one error that names it and says what to do,
+/// not with a crash.
+#[test]
+fn an_unwritable_cache_folder_is_a_plain_error() {
+    use std::{fs, os::unix::fs::{PermissionsExt, symlink}};
+    let fixture = Project::temporary("cache-folder");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let cache = leap_home.join(".cache/leap");
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(app.join("lean-toolchain"), concat!(env!("LEAN_TOOLCHAIN"), "\n")).unwrap();
+    fs::write(app.join("lakefile.toml"), "name = \"app\"\ndefaultTargets = [\"App\"]\n[[lean_lib]]\nname = \"App\"\n").unwrap();
+    fs::write(app.join("App.lean"), "def one := 1\n").unwrap();
+    let run = |program: &std::path::Path, args: &[&str]| {
+        let mut command = Command::new(program);
+        command.env("HOME", &leap_home).env("ELAN_HOME", &elan).env("LEAP_TOOLCHAIN", toolchain_set())
+            .env("LEAP_BUILD_CACHE", run_cache()).env("LAKE_NO_CACHE", "1").env_remove("XDG_CACHE_HOME")
+            .env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH").current_dir(&app).args(args);
+        let out = run_fixture_command(&mut command);
+        (out.status.code(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)))
+    };
+    let refused = |(code, text): (Option<i32>, String), folder: &std::path::Path| {
+        assert!(code.is_some_and(|c| c != 0 && c < 128), "exit {code:?}\n{text}");
+        assert!(!text.contains("panicked"), "{text}");
+        assert_eq!(text.matches("cannot use leap's folder").count(), 1, "{text}");
+        assert!(text.contains(&format!("Make {} a folder your user can read and write, or remove it", folder.display())), "{text}");
+    };
+
+    let startup = cache.join("startup");
+    fs::create_dir(&startup).unwrap();
+    // One that cannot be written, and one that cannot be listed.
+    for mode in [0o500, 0o300] {
+        fs::set_permissions(&startup, fs::Permissions::from_mode(mode)).unwrap();
+        refused(run(&leap, &["build"]), &startup);
+    }
+    fs::set_permissions(&startup, fs::Permissions::from_mode(0o700)).unwrap();
+    // The last build made its own folder in there: one that cannot be opened, and one that cannot be filled.
+    let keys: Vec<_> = fs::read_dir(&startup).unwrap().map(|e| e.unwrap().path()).collect();
+    let [key] = &keys[..] else { panic!("one build's startup folder: {keys:?}") };
+    for mode in [0o000, 0o500] {
+        fs::set_permissions(key, fs::Permissions::from_mode(mode)).unwrap();
+        refused(run(&leap, &["build"]), key);
+    }
+    fs::set_permissions(key, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let native = cache.join("native");
+    fs::remove_file(&native).unwrap();
+    symlink(root.join("missing"), &native).unwrap();
+    let native_env = || run(std::path::Path::new(env!("CARGO_BIN_EXE_leap-elab")), &["native-env", "--cache"]);
+    refused(native_env(), &native);
+    // The folders the compiler writes in, below a cache that is otherwise fine.
+    fs::remove_file(&native).unwrap();
+    for (folder, broken) in [("objects", true), ("work", false)] {
+        let dir = native.join(folder);
+        fs::create_dir_all(&native).unwrap();
+        if broken { symlink(root.join("missing"), &dir).unwrap(); } else {
+            fs::create_dir(&dir).unwrap();
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        }
+        refused(native_env(), &dir);
+        if broken { fs::remove_file(&dir).unwrap(); }
+    }
+}
