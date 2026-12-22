@@ -98,7 +98,7 @@ def trace(records, weigh=INSTRUCTIONS):
             assert a in units, f'{u.name} is after unknown unit {a}'
             units[a].successors.append(u.name)
     # Check every record, including startup costs folded into the per-module charge.
-    sound = all(r.get('countersSound', True) and 0 <= r['instructions'] < 1 << 47 for r in records)
+    sound = all(r.get('countersSound', True) and 0 <= r['instructions'] < 1 << 46 for r in records)
     return Trace(units, per_module, sound)
 
 
