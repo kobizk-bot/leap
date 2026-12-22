@@ -9,8 +9,10 @@ prepare makes each leap checkout TREE's measured build (its own measure-build.sh
 packages (stock-deps.sh), unmeasured, their logs in OUT.
 unit is one measured build of UNIT by ARM, `stock` or a prepared leap checkout, into OUT/records.json: of a verification
 project's own modules over its built dependencies (validate-part.sh's files-P for leap, stock-wall.py's build of the
-same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); or of all
-of Mathlib as a fresh project's dependency (memory-milestone/run.sh user), cold. Leap picks its own lanes. Each record
+same modules for stock), once from a dropped page cache (cold) and again from the page cache that left (warm); of all of
+Mathlib from source, cold, as the workspace (mathlib-workspace) or a fresh project's dependency (mathlib-dependency); or
+of a fresh project over each tool's published Mathlib cache, its download included (new-project), where ARM is an
+extracted leap release (memory-milestone/run.sh's shapes root, user and cached). Leap picks its own lanes. Each record
 says whether the build is a measurement (ok, or why not), with its window (bench/window.py: raw wall seconds,
 instructions, CPU time, disk reads). Every arm is measured by this checkout's scripts, whatever its own are."""
 import hashlib
@@ -26,7 +28,9 @@ REPO = Path(__file__).resolve().parent.parent.parent
 SHARED = Path.home() / 'code/leap-scratch'
 PROJECTS = {'aeneas': SHARED / 'aeneas-lib/backends/lean', 'comppoly': SHARED / 'projects/CompPoly',
             'compstark': SHARED / 'projects/CompStark', 'strata': SHARED / 'projects/Strata', 'veil': SHARED / 'projects/veil'}
-UNITS = [*PROJECTS, 'mathlib']
+# Mathlib's units, by run.sh's shapes.
+MATHLIB = {'mathlib-workspace': 'root', 'mathlib-dependency': 'user', 'new-project': 'cached'}
+UNITS = [*PROJECTS, *MATHLIB]
 # What measures stock's builds.
 SCRIPTS = ['bench/qualified/build.py', 'bench/stock-wall.py', 'bench/stock-deps.sh', 'bench/window.py',
            'bench/memory-milestone/run.sh', 'bench/cgroup-anon-peak.py', 'bench/memory-census/peak.py']
@@ -103,11 +107,11 @@ def suite_leap(tree, p, out):
     return records
 
 
-def mathlib(arm, out):
+def mathlib(arm, name, out):
     side, tree = ('stock', REPO) if arm == 'stock' else ('leap', arm)
     env = {k: v for k, v in os.environ.items() if k not in ('LEAP_BUILD_LANES', 'BENCH_LANES')}
     with open(out / 'mathlib.log', 'w') as log:
-        r = subprocess.run([REPO / 'bench/memory-milestone/run.sh', side, 'user', out / 'mathlib'], cwd=tree, env=env,
+        r = subprocess.run([REPO / 'bench/memory-milestone/run.sh', side, MATHLIB[name], out / 'mathlib'], cwd=tree, env=env,
                            stdout=log, stderr=subprocess.STDOUT)
     if not (out / 'mathlib/result.json').exists():
         return [{'cache': 'cold', 'ok': False, 'why': f'run.sh exited {r.returncode}'}]
@@ -115,15 +119,16 @@ def mathlib(arm, out):
     why = None
     if x['exit'] != 0:
         why = f'the build exited {x["exit"]}'
-    elif x['cacheDownloads']:
+    elif x['cacheDownloads'] and name != 'new-project':
         why = f'the build took {x["cacheDownloads"]} things from the leap cache: not cold'
     return [{'cache': 'cold', 'ok': why is None, 'why': why, 'window': x['window'], 'lanes': x['effectiveLanes'],
-             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'peakPss': x['peakPss']}]
+             'startupList': x['startupList'], 'peakCgroup': x['peakCgroup'], 'peakPss': x['peakPss'],
+             'downloadSeconds': x['downloadSeconds']}]
 
 
 def unit(out, arm, name):
-    if name == 'mathlib':
-        records = mathlib(arm, out)
+    if name in MATHLIB:
+        records = mathlib(arm, name, out)
     else:
         records = suite_stock(name, out) if arm == 'stock' else suite_leap(arm, name, out)
     (out / 'records.json').write_text(json.dumps([{'unit': name, **r} for r in records], indent=1) + '\n')

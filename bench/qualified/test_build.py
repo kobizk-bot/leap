@@ -54,18 +54,19 @@ d = Path(sys.argv[2], 'files/aeneas')
 
     def test_a_script_that_left_nothing_is_no_measurement(self):
         for arm, name, script in (('leap', 'aeneas', 'bench/validate-part.sh'), ('stock', 'aeneas', 'bench/stock-wall.py'),
-                                  ('leap', 'mathlib', 'bench/memory-milestone/run.sh')):
+                                  ('leap', 'mathlib-dependency', 'bench/memory-milestone/run.sh')):
             body = 'raise SystemExit(2)' if script.endswith('.py') else '#!/bin/sh\nexit 2\n'
             records, _ = self.unit(arm, name, script, body)
             self.assertTrue(records and not any(r['ok'] for r in records), name)
             self.assertIn('exited 2', records[0]['why'])
 
-    def test_a_mathlib_build_from_the_cache_is_no_measurement(self):
-        for downloads, ok in ((0, True), (7, False)):
+    def test_a_mathlib_build_from_source_that_took_from_the_cache_is_no_measurement(self):
+        for name, shape, downloads, ok in (('mathlib-dependency', 'user', 0, True), ('mathlib-dependency', 'user', 7, False),
+                                           ('mathlib-workspace', 'root', 0, True), ('new-project', 'cached', 7, True)):
             result = {'exit': 0, 'cacheDownloads': downloads, 'window': WINDOW, 'effectiveLanes': 8, 'startupList': 'recorded',
-                      'peakCgroup': 1, 'peakPss': 2}
-            records, _ = self.unit('leap', 'mathlib', 'bench/memory-milestone/run.sh',
-                                   f"#!/bin/sh\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
+                      'peakCgroup': 1, 'peakPss': 2, 'downloadSeconds': None}
+            records, _ = self.unit('leap', name, 'bench/memory-milestone/run.sh',
+                                   f"#!/bin/sh\n[ $2 = {shape} ] || exit 9\nmkdir -p $3\ncat > $3/result.json <<'X'\n{json.dumps(result)}\nX\n")
             self.assertEqual([(r['cache'], r['ok']) for r in records], [('cold', ok)])
 
 
